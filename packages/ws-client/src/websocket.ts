@@ -110,6 +110,20 @@ export interface WebSocketOptions<
    */
   onReconnect?: (error: unknown, reconnect: { attempt: number }) => void
   /**
+   * Awaited before each redial, alongside the backoff, so that a new connection
+   * waits for whatever the previous one left running (e.g. handlers it
+   * cancelled). Called right after `onReconnect`, with the same `attempt`.
+   *
+   * `signal` aborts when the stream does (it may already be aborted), and the
+   * redial waits for the returned promise regardless: settle it promptly then.
+   * A rejection ends the stream with that error, or with the abort reason once
+   * aborted.
+   */
+  beforeReconnect?: (reconnect: {
+    attempt: number
+    signal: AbortSignal
+  }) => Awaitable<void>
+  /**
    * The stream ended. Fires exactly once per started stream, however it ended,
    * and only once the local socket is closed — so a caller can treat it as
    * "teardown is done". The end of a `for await` over the stream carries the same
@@ -214,8 +228,11 @@ export async function* websocketFactory<M extends DataMode = 'auto'>(
           headers: options.headers,
           heartbeat: options.heartbeat,
           idleTimeoutMs: options.idleTimeoutMs,
+          handshakeTimeoutMs: options.handshakeTimeoutMs,
           highWaterMark: options.highWaterMark,
           maxBufferedBytes: options.maxBufferedBytes,
+          maxPayload: options.maxPayload,
+          lookup: options.lookup,
           // Transport options wired by this websocket implementation and not directly by the caller
           url: resolved,
           signal: teardown.signal,
@@ -310,7 +327,27 @@ export async function* websocketFactory<M extends DataMode = 'auto'>(
         // Post-increment so the first reconnect waits ~1s (2^0) and each
         // consecutive failure escalates; a stable connection or a normal close
         // resets to 0.
-        await sleep(backoffMs(retries++, maxMs), signal)
+        //
+        // The redial waits for both the backoff and `beforeReconnect`. Its own
+        // controller cuts the backoff short if `beforeReconnect` rejects.
+        const backoff = new AbortController()
+        forwardAbort(signal, backoff)
+        try {
+          await Promise.all([
+            options.beforeReconnect?.call(null, {
+              attempt: retries,
+              signal: backoff.signal,
+            }),
+            sleep(backoffMs(retries++, maxMs), backoff.signal),
+          ])
+        } catch (error) {
+          // An abort is the caller's decision: surface its reason rather than
+          // however `beforeReconnect` reacted to it.
+          signal?.throwIfAborted()
+          throw error
+        } finally {
+          backoff.abort()
+        }
         // Loop: the check at the top catches an abort that landed during the
         // backoff, then the url is re-resolved and redialed.
       } finally {
@@ -356,11 +393,20 @@ function normalizeShouldReconnect(
 // Bound with `{ signal: target.signal }`, so aborting the target detaches the
 // listener. There's no separate cleanup to remember, and a per-attempt
 // controller that's always aborted in a `finally` can never leak one.
+//
+// An abort that already happened is forwarded at once, since the event won't
+// fire again: user code (`shouldReconnect`, the hooks) runs between the loop's
+// abort checks and some of these calls.
 function forwardAbort(
   source: AbortSignal | undefined,
   target: AbortController,
 ): void {
-  source?.addEventListener('abort', () => target.abort(source.reason), {
+  if (!source) return
+  if (source.aborted) {
+    target.abort(source.reason)
+    return
+  }
+  source.addEventListener('abort', () => target.abort(source.reason), {
     once: true,
     signal: target.signal,
   })
@@ -374,14 +420,14 @@ function forwardAbort(
 function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   if (signal?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onStop)
-      resolve()
-    }, ms)
     const onStop = () => {
       clearTimeout(timer)
       resolve()
     }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onStop)
+      resolve()
+    }, ms)
     signal?.addEventListener('abort', onStop, { once: true })
   })
 }
