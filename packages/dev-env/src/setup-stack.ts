@@ -29,7 +29,9 @@ export class SetupStack
     try {
       await this.disposeAsync()
     } catch {
-      // @NOTE dropped, so that the setup error is the one rethrown
+      // @NOTE dropped, so that the setup error is the one rethrown: vitest
+      // reports a SuppressedError without the errors it wraps
+      // (https://github.com/vitest-dev/vitest/issues/12130)
     }
   }
 }
