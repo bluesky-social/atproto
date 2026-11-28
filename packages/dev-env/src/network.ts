@@ -20,7 +20,10 @@ import { mockNetworkUtilities } from './util.js'
 const ADMIN_USERNAME = 'admin'
 const ADMIN_PASSWORD = 'admin-pass'
 
-export class TestNetwork extends TestNetworkNoAppView {
+export class TestNetwork
+  extends TestNetworkNoAppView
+  implements AsyncDisposable
+{
   constructor(
     public plc: TestPlc,
     public pds: TestPds,

@@ -3,7 +3,7 @@ import * as plc from '@did-plc/server'
 import getPort from './get-port.js'
 import type { PlcConfig } from './types.js'
 
-export class TestPlc {
+export class TestPlc implements AsyncDisposable {
   constructor(
     public url: string,
     public port: number,

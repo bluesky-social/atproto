@@ -13,7 +13,7 @@ import { SetupStack } from './setup-stack.js'
 import type { DidAndKey, OzoneConfig } from './types.js'
 import { createDidAndKey } from './util.js'
 
-export class TestOzone {
+export class TestOzone implements AsyncDisposable {
   constructor(
     public url: string,
     public port: number,

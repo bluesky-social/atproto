@@ -22,7 +22,7 @@ import type { PdsConfig } from './types.js'
 export { AtpAgent, Client, PDS }
 export type { AppContextOptions, KeyObject, PdsConfig, UriString }
 
-export class TestPds {
+export class TestPds implements AsyncDisposable {
   constructor(
     public url: UriString,
     public port: number,

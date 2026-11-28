@@ -13,7 +13,7 @@ import { SetupStack } from './setup-stack.js'
 import type { BskyConfig } from './types.js'
 export * from '@atproto/bsky'
 
-export class TestBsky {
+export class TestBsky implements AsyncDisposable {
   constructor(
     public url: UriString,
     public port: number,

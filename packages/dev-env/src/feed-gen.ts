@@ -8,7 +8,7 @@ import type { AtUriString, DidString } from '@atproto/syntax'
 import { InvalidRequestError, createServer } from '@atproto/xrpc-server'
 import getPort from './get-port.js'
 
-export class TestFeedGen {
+export class TestFeedGen implements AsyncDisposable {
   private terminator: HttpTerminator
   private terminatorPromise?: Promise<void>
 

@@ -17,7 +17,10 @@ import 'core-js/es/async-disposable-stack/index.js'
  * stack.move()
  * return new TestNetworkNoAppView(plc, pds)
  */
-export class SetupStack extends AsyncDisposableStack {
+export class SetupStack
+  extends AsyncDisposableStack
+  implements AsyncDisposable
+{
   override async [Symbol.asyncDispose](): Promise<void> {
     try {
       await this.disposeAsync()

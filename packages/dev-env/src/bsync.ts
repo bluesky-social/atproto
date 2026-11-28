@@ -3,7 +3,7 @@ import getPort from './get-port.js'
 import { SetupStack } from './setup-stack.js'
 import type { BsyncConfig } from './types.js'
 
-export class TestBsync {
+export class TestBsync implements AsyncDisposable {
   constructor(
     public url: string,
     public port: number,
