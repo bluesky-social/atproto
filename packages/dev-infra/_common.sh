@@ -12,7 +12,7 @@ get_container_id() {
   fi
 
  # first line of jq normalizes for docker compose breaking change, see docker/compose#10958
-  docker compose --file $compose_file ps --format json --status running \
+  docker compose --file "$compose_file" ps --format json --status running \
     | jq -sc '.[] | if type=="array" then .[] else . end' | jq -s \
     | jq -r '.[]? | select(.Service == "'${service}'") | .ID'
 }
@@ -133,7 +133,7 @@ main_docker() {
   # Expect a SERVICES env var to be set with the docker service names
   local services=${SERVICES}
 
-  dir=$(dirname $0)
+  dir="$(dirname "$0")"
   compose_file="${dir}/docker-compose.yaml"
 
   # whether this particular script started the container(s)
@@ -145,7 +145,7 @@ main_docker() {
     local services=$@
     echo # newline
     if $started_container; then
-      docker compose --file $compose_file rm --force --stop --volumes ${services}
+      docker compose --file "$compose_file" rm --force --stop --volumes ${services}
     fi
   }
 
@@ -159,8 +159,8 @@ main_docker() {
   # check if all services are running already
   not_running=false
   for service in $services; do
-    container_id=$(get_container_id $compose_file $service)
-    if [ -z $container_id ]; then
+    container_id=$(get_container_id "$compose_file" "$service")
+    if [ -z "$container_id" ]; then
       not_running=true
       break
     fi
@@ -169,7 +169,7 @@ main_docker() {
   # if any are missing, recreate all services
   if $not_running; then
     started_container=true
-    docker compose --file $compose_file up --wait --force-recreate ${services}
+    docker compose --file "$compose_file" up --wait --force-recreate ${services}
   else
     echo "all services ${services} are already running"
   fi
