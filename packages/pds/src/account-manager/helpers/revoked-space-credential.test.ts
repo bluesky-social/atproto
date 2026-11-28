@@ -1,4 +1,12 @@
-import { jest } from '@jest/globals'
+import {
+  type MockInstance,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { CLOCK_SKEW_SEC, SPACE_CREDENTIAL_MAX_AGE_SEC } from '@atproto/space'
 import type { SpaceRefString } from '@atproto/syntax'
 import { type AccountDb, getDb, getMigrator } from '../db/index.js'
@@ -26,11 +34,11 @@ describe('revoked space credentials', () => {
     await db.close()
   })
 
-  const at = (clock: jest.SpiedFunction<typeof Date.now>, ms: number) =>
+  const at = (clock: MockInstance<typeof Date.now>, ms: number) =>
     clock.mockReturnValue(ms)
 
   it('retains a revocation for the longest a credential can be used', async () => {
-    using clock = jest.spyOn(Date, 'now')
+    using clock = vi.spyOn(Date, 'now')
     const t0 = Date.UTC(2026, 0, 1)
 
     at(clock, t0)
@@ -43,7 +51,7 @@ describe('revoked space credentials', () => {
   })
 
   it('renews the retention of a repeated revocation', async () => {
-    using clock = jest.spyOn(Date, 'now')
+    using clock = vi.spyOn(Date, 'now')
     const t0 = Date.UTC(2026, 0, 1)
 
     at(clock, t0)
@@ -56,7 +64,7 @@ describe('revoked space credentials', () => {
   })
 
   it('prunes only expired revocations', async () => {
-    using clock = jest.spyOn(Date, 'now')
+    using clock = vi.spyOn(Date, 'now')
     const t0 = Date.UTC(2026, 0, 1)
 
     at(clock, t0)

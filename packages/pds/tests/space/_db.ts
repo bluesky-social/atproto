@@ -1,5 +1,6 @@
 import SqliteDB from 'better-sqlite3'
 import { type CompiledQuery, Kysely, SqliteDialect } from 'kysely'
+import { expect } from 'vitest'
 import { encode } from '@atproto/lex-cbor'
 import { cidForCbor } from '@atproto/lex-data'
 import { type BlobStore, WriteOpAction } from '@atproto/repo'

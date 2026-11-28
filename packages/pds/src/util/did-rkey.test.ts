@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest'
 import { type DidString, isValidRecordKey } from '@atproto/syntax'
 import { didToRecordKey, recordKeyToDid } from './did-rkey.js'
 

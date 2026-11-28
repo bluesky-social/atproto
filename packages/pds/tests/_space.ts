@@ -2,8 +2,8 @@ import { once } from 'node:events'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
-import { jest } from '@jest/globals'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
+import { expect, vi } from 'vitest'
 import { TID, getVerificationMaterial } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import {
@@ -431,7 +431,7 @@ export class SpaceClient {
    */
   asOAuth(actor: Actor, scope: string) {
     const verifier = actor.pds.ctx.authVerifier.oauthVerifier
-    const spy = jest
+    const spy = vi
       .spyOn(verifier, 'authenticateRequest')
       .mockResolvedValue({ sub: actor.did, scope } as Awaited<
         ReturnType<typeof verifier.authenticateRequest>

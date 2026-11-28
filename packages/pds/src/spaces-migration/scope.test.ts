@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest'
 import { grantsSpaceAccess } from './scope.js'
 
 describe('grantsSpaceAccess', () => {

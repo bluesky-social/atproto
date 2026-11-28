@@ -1,4 +1,4 @@
-import { jest } from '@jest/globals'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SECOND, TID, createDeferrable } from '@atproto/common'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import type { SpaceRefString } from '@atproto/syntax'
@@ -315,7 +315,7 @@ describe('syncer registration', () => {
       const { actorStore } = network.pds.ctx
       const keypair = actorStore.keypair.bind(actorStore)
       let deleted = false
-      using _keypair = jest
+      using _keypair = vi
         .spyOn(actorStore, 'keypair')
         .mockImplementation(async (did) => {
           if (did === alice.did && !deleted) {

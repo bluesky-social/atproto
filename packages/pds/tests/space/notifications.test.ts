@@ -1,4 +1,12 @@
-import { jest } from '@jest/globals'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import {
   DAY,
   type Deferrable,
@@ -207,7 +215,7 @@ describe('space notifications', () => {
         {
           await using _ = await sc.withStatus(alice, status)
           // Reaching the space host over the network would resolve its DID.
-          using _resolve = jest
+          using _resolve = vi
             .spyOn(network.pds.ctx.idResolver.did, 'resolve')
             .mockRejectedValue(new Error('resolver unavailable'))
           await notifications.notify(
@@ -292,7 +300,7 @@ describe('space notifications', () => {
       async (status) => {
         // With the clock stopped, the newer work has the older's attempts and
         // deadline, so only its revision tells them apart.
-        using _now = jest.spyOn(Date, 'now').mockReturnValue(Date.now())
+        using _now = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
         hostReply.status = 503
         await notifyHost()
         await updatePending({ retryAt: 0 })
@@ -310,7 +318,7 @@ describe('space notifications', () => {
 
     it('throws when a failed delivery cannot be queued', async () => {
       hostReply.status = 503
-      using _ = jest
+      using _ = vi
         .spyOn(db, 'executeWithRetry')
         .mockRejectedValueOnce(new Error('database unavailable'))
       await expect(notifyHost()).rejects.toThrow('database unavailable')
@@ -353,7 +361,7 @@ describe('space notifications', () => {
       await notifications.retryPending()
       expect(await pending()).toMatchObject([{ retryAt: expiresAt }])
 
-      using _now = jest.spyOn(Date, 'now').mockReturnValue(expiresAt)
+      using _now = vi.spyOn(Date, 'now').mockReturnValue(expiresAt)
       await notifications.retryPending()
       expect(host.calls).toHaveLength(2)
       expect(await pending()).toEqual([])
@@ -426,7 +434,7 @@ describe('space notifications', () => {
       const space = await sc.createSpace(alice, { members: [bob] })
       const { ctx } = bob.pds
       {
-        using _ = jest
+        using _ = vi
           .spyOn(ctx.idResolver.did, 'resolve')
           .mockRejectedValue(new Error('resolver unavailable'))
         await sc.write(bob, space)

@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest'
 import { type DidString, type NsidString, SpaceRef } from '@atproto/syntax'
 import {
   type UriRange,

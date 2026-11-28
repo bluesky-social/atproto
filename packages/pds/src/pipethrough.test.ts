@@ -3,7 +3,7 @@ import { Resolver } from 'node:dns/promises'
 import { once } from 'node:events'
 import http from 'node:http'
 import type { LookupFunction } from 'node:net'
-import { jest } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProxyConfig } from './config/config.js'
 import { buildProxyAgent, retryAfterSeconds } from './pipethrough.js'
 import { ProxyLimitExceededError, ProxyLimiter } from './proxy-limiter.js'
@@ -104,13 +104,13 @@ describe('buildProxyAgent hostname resolution', () => {
   const origin = 'https://pds.example.social'
 
   function stubLookups() {
-    const resolve4 = jest
+    const resolve4 = vi
       .spyOn(Resolver.prototype, 'resolve4')
       .mockResolvedValue(['127.0.0.1'])
-    const resolve6 = jest
+    const resolve6 = vi
       .spyOn(Resolver.prototype, 'resolve6')
       .mockResolvedValue([])
-    const lookup = jest.spyOn(dns, 'lookup').mockImplementation(((
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((
       _hostname,
       options,
       callback,
@@ -175,7 +175,7 @@ describe('buildProxyAgent hostname resolution', () => {
   it('runs one dns.lookup at a time with useSystemDnsLookup, across agents', async () => {
     // Answered (with loopback) when the test says so
     const answers: (() => void)[] = []
-    using lookup = jest.spyOn(dns, 'lookup').mockImplementation(((
+    using lookup = vi.spyOn(dns, 'lookup').mockImplementation(((
       _hostname,
       options,
       callback,

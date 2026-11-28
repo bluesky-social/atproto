@@ -1,4 +1,4 @@
-import { jest } from '@jest/globals'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MINUTE, TID, getVerificationMaterial } from '@atproto/common'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { parseCid } from '@atproto/lex-data'
@@ -457,7 +457,7 @@ describe('space sync', () => {
     it('records a co-located writer without resolving the space host', async () => {
       const space = await sc.createSpace(alice, { members: [dan] })
       {
-        using resolve = jest
+        using resolve = vi
           .spyOn(network.pds.ctx.idResolver.did, 'resolve')
           .mockRejectedValue(new Error('unreachable'))
         await sc.write(dan, space)
