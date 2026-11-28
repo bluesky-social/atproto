@@ -60,7 +60,9 @@ redis_clear() {
 
 main_native() {
   local services=${SERVICES}
-  local postgres_url_env_var=`[[ $services == *"db_test"* ]] && echo "DB_TEST_POSTGRES_URL" || echo "DB_POSTGRES_URL"`
+  # @NOTE every schema in this database is dropped on exit, so it is never read
+  # from DB_POSTGRES_URL, which may point at a database worth keeping
+  local postgres_url_env_var="DB_TEST_POSTGRES_URL"
   local redis_host_env_var=`[[ $services == *"redis_test"* ]] && echo "REDIS_TEST_HOST" || echo "REDIS_HOST"`
 
   postgres_url="${!postgres_url_env_var}"
