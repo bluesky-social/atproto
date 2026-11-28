@@ -109,7 +109,7 @@ main_native() {
   # trap SIGINT and performs cleanup
   trap "on_sigint ${services}" INT
   on_sigint() {
-    cleanup $@
+    cleanup "$@"
     exit $?
   }
 
@@ -150,7 +150,7 @@ main_docker() {
   # trap SIGINT and performs cleanup
   trap "on_sigint ${services}" INT
   on_sigint() {
-    cleanup $@
+    cleanup "$@"
     exit $?
   }
 
@@ -190,8 +190,8 @@ main_docker() {
 main() {
   if ! docker ps >/dev/null 2>&1; then
     echo "Docker unavailable. Running on host."
-    main_native $@
+    main_native "$@"
   else
-    main_docker $@
+    main_docker "$@"
   fi
 }
