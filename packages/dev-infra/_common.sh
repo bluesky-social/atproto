@@ -106,11 +106,11 @@ main_native() {
     fi
   }
 
-  # trap SIGINT and performs cleanup
+  # trap SIGINT, perform cleanup, then exit with the conventional 128 + SIGINT
   trap "on_sigint ${services}" INT
   on_sigint() {
     cleanup "$@"
-    exit $?
+    exit 130
   }
 
   # do not exit when the command fails, so we can still clean up & propagate its exit code
@@ -147,11 +147,11 @@ main_docker() {
     fi
   }
 
-  # trap SIGINT and performs cleanup
+  # trap SIGINT, perform cleanup, then exit with the conventional 128 + SIGINT
   trap "on_sigint ${services}" INT
   on_sigint() {
     cleanup "$@"
-    exit $?
+    exit 130
   }
 
   # check if all services are running already
