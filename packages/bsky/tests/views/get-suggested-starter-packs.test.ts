@@ -25,27 +25,31 @@ describe('getSuggestedStarterPacks', () => {
   let starterpacks: StarterPacks
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     mockServer = new MockServer()
     await mockServer.listen()
+    stack.use(mockServer)
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_tests_get_suggested_starter_packs',
-      bsky: {
-        irisUrl: mockServer.url,
-        irisApiKey: 'test',
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_tests_get_suggested_starter_packs',
+        bsky: {
+          irisUrl: mockServer.url,
+          irisApiKey: 'test',
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
 
     const result = await starterPacksSeed(sc)
     users = result.users
     starterpacks = result.starterpacks
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => mockServer?.stop())
 
   describe(`basic handling`, () => {
     beforeAll(() => {
@@ -87,7 +91,7 @@ describe('getSuggestedStarterPacks', () => {
   })
 })
 
-class MockServer {
+class MockServer implements AsyncDisposable {
   app: Application
   server: Server
   terminator: HttpTerminator
@@ -112,6 +116,10 @@ class MockServer {
 
   async stop() {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.stop()
   }
 
   get url() {

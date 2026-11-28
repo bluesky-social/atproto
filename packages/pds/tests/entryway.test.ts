@@ -1,7 +1,7 @@
 import * as plcLib from '@did-plc/lib'
 import getPort from 'get-port'
 import { request } from 'undici'
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { SeedClient, TestPds, TestPlc, mockResolvers } from '@atproto/dev-env'
@@ -19,46 +19,48 @@ describe('entryway', () => {
   let accessToken: string
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
     const plcRotationKey = await Secp256k1Keypair.create({ exportable: true })
     const entrywayPort = await getPort()
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({
-      entrywayUrl: `http://localhost:${entrywayPort}`,
-      entrywayDid: 'did:example:entryway',
-      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-      entrywayPlcRotationKey: plcRotationKey.did(),
-      adminPassword: 'admin-pass',
-      // matches the entryway's handle domains, which it makes resolvable
-      serviceHandleDomains: ['.test'],
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      didPlcUrl: plc.url,
-      serviceDid: 'did:example:pds',
-      inviteRequired: false,
-    })
-    entryway = await MockEntryway.create({
-      port: entrywayPort,
-      serviceDid: 'did:example:entryway',
-      plcUrl: plc.url,
-      pdsUrl: pds.url,
-      pdsDid: 'did:example:pds',
-      adminPassword: 'admin-pass',
-      jwtSigningKey,
-      plcRotationKey,
-    })
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        entrywayUrl: `http://localhost:${entrywayPort}`,
+        entrywayDid: 'did:example:entryway',
+        entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+        entrywayPlcRotationKey: plcRotationKey.did(),
+        adminPassword: 'admin-pass',
+        // matches the entryway's handle domains, which it makes resolvable
+        serviceHandleDomains: ['.test'],
+        bskyAppViewUrl: undefined,
+        bskyAppViewDid: undefined,
+        didPlcUrl: plc.url,
+        serviceDid: 'did:example:pds',
+        inviteRequired: false,
+      }),
+    )
+    entryway = stack.use(
+      await MockEntryway.create({
+        port: entrywayPort,
+        serviceDid: 'did:example:entryway',
+        plcUrl: plc.url,
+        pdsUrl: pds.url,
+        pdsDid: 'did:example:pds',
+        adminPassword: 'admin-pass',
+        jwtSigningKey,
+        plcRotationKey,
+      }),
+    )
     mockResolvers(pds.ctx.idResolver, pds, entryway.url)
     mockResolvers(entryway.idResolver, pds, entryway.url)
     pdsAgent = pds.getAgent()
     entrywayAgent = new AtpAgent({
       service: entryway.url,
     })
-  })
 
-  afterAll(async () => {
-    await plc.close()
-    await entryway.destroy()
-    await pds.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('creates account.', async () => {

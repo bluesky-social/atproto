@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import net from 'node:net'
 import type { Redis } from 'ioredis'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import { REDIS_COMMAND_TIMEOUT_MS, getRedisClient } from '../src/redis.js'
 import { FailOpenReplayStore } from '../src/replay-store.js'
@@ -23,13 +23,14 @@ async function hungRedis() {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address() as net.AddressInfo
+  const close = async () => {
+    for (const s of sockets) s.destroy()
+    await server[Symbol.asyncDispose]()
+  }
   return {
     address: `127.0.0.1:${port}`,
-    close: async () => {
-      for (const s of sockets) s.destroy()
-      server.close()
-      await once(server, 'close')
-    },
+    close,
+    [Symbol.asyncDispose]: close,
   }
 }
 
@@ -85,16 +86,13 @@ describe('scratch redis failures fail open', () => {
 
   it('the scratch client fails a command on a hung redis within its timeout', async () => {
     const redis = await hungRedis()
+    onTestFinished(() => redis.close())
     const client = getRedisClient(redis.address)
-    try {
-      await once(client, 'ready')
-      const start = Date.now()
-      await expect(client.get('k')).rejects.toThrow(/timed out/i)
-      expect(Date.now() - start).toBeLessThan(REDIS_COMMAND_TIMEOUT_MS * 3)
-    } finally {
-      client.disconnect()
-      await redis.close()
-    }
+    onTestFinished(() => client.disconnect())
+    await once(client, 'ready')
+    const start = Date.now()
+    await expect(client.get('k')).rejects.toThrow(/timed out/i)
+    expect(Date.now() - start).toBeLessThan(REDIS_COMMAND_TIMEOUT_MS * 3)
   })
 
   it('the scratch client fails a command at once when redis is unreachable', async () => {
@@ -102,13 +100,10 @@ describe('scratch redis failures fail open', () => {
     const address = redis.address
     await redis.close()
     const client = getRedisClient(address)
-    try {
-      const start = Date.now()
-      await expect(client.get('k')).rejects.toThrow()
-      expect(Date.now() - start).toBeLessThan(REDIS_COMMAND_TIMEOUT_MS)
-    } finally {
-      client.disconnect()
-    }
+    onTestFinished(() => client.disconnect())
+    const start = Date.now()
+    await expect(client.get('k')).rejects.toThrow()
+    expect(Date.now() - start).toBeLessThan(REDIS_COMMAND_TIMEOUT_MS)
   })
 
   describe('a PDS whose redis hangs', () => {
@@ -116,16 +111,17 @@ describe('scratch redis failures fail open', () => {
     let network: TestNetworkNoAppView
 
     beforeAll(async () => {
-      redis = await hungRedis()
-      network = await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'redis_fail_open',
-        pds: { redisScratchAddress: redis.address, rateLimitsEnabled: true },
-      })
-    })
+      await using stack = new AsyncDisposableStack()
+      redis = stack.use(await hungRedis())
+      network = stack.use(
+        await TestNetworkNoAppView.create({
+          dbPostgresSchema: 'redis_fail_open',
+          pds: { redisScratchAddress: redis.address, rateLimitsEnabled: true },
+        }),
+      )
 
-    afterAll(async () => {
-      await network?.close()
-      await redis?.close()
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('still creates accounts, writes and serves reads', async () => {

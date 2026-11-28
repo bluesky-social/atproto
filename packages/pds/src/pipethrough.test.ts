@@ -51,8 +51,7 @@ describe('buildProxyAgent', () => {
   })
 
   afterEach(async () => {
-    server.close()
-    await once(server, 'close')
+    await server[Symbol.asyncDispose]()
   })
 
   it('takes a limiter grant for every attempt, retries included', async () => {
@@ -62,16 +61,15 @@ describe('buildProxyAgent', () => {
       maxQueuedRequests: 0,
       maxQueueMs: 0,
     })
-    const agent = buildProxyAgent(proxyConfig, limiter)
-    try {
-      const res = await agent.request({ origin, path: '/', method: 'GET' })
-      await res.body.text()
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
+      agent.close(),
+    )
+    const res = await agent.request({ origin, path: '/', method: 'GET' })
+    await res.body.text()
 
-      expect(arrivals).toBe(2)
-      expect(limiter.acquisitions).toBe(2)
-    } finally {
-      await agent.close()
-    }
+    expect(arrivals).toBe(2)
+    expect(limiter.acquisitions).toBe(2)
   })
 
   it('does not retry a request the limiter turned away', async () => {
@@ -81,20 +79,21 @@ describe('buildProxyAgent', () => {
       maxQueuedRequests: 0,
       maxQueueMs: 0,
     })
-    const agent = buildProxyAgent(proxyConfig, limiter)
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
+      agent.close(),
+    )
+    // Released before the agent closes (the stack disposes in reverse order).
     const release = await limiter.acquire()
-    try {
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toBeInstanceOf(ProxyLimitExceededError)
+    stack.defer(() => release())
 
-      // One for the slot held above, one for the request: a retry would be a third.
-      expect(limiter.acquisitions).toBe(2)
-      expect(arrivals).toBe(0)
-    } finally {
-      release()
-      await agent.close()
-    }
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toBeInstanceOf(ProxyLimitExceededError)
+
+    // One for the slot held above, one for the request: a retry would be a third.
+    expect(limiter.acquisitions).toBe(2)
+    expect(arrivals).toBe(0)
   })
 })
 
@@ -132,44 +131,43 @@ describe('buildProxyAgent hostname resolution', () => {
 
   it('queries DNS with a dns.Resolver', async () => {
     using stubs = stubLookups()
-    const agent = buildProxyAgent({
-      ...proxyConfig,
-      disableSsrfProtection: false,
-    })
-    try {
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toThrow('Hostname resolved to non-unicast address')
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({ ...proxyConfig, disableSsrfProtection: false }),
+      (agent) => agent.close(),
+    )
 
-      expect(stubs.resolve4).toHaveBeenCalledWith('pds.example.social')
-      expect(stubs.lookup).not.toHaveBeenCalled()
-    } finally {
-      await agent.close()
-    }
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    expect(stubs.resolve4).toHaveBeenCalledWith('pds.example.social')
+    expect(stubs.lookup).not.toHaveBeenCalled()
   })
 
   it('uses dns.lookup with useSystemDnsLookup', async () => {
     using stubs = stubLookups()
-    const agent = buildProxyAgent({
-      ...proxyConfig,
-      disableSsrfProtection: false,
-      useSystemDnsLookup: true,
-    })
-    try {
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toThrow('Hostname resolved to non-unicast address')
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({
+        ...proxyConfig,
+        disableSsrfProtection: false,
+        useSystemDnsLookup: true,
+      }),
+      (agent) => agent.close(),
+    )
 
-      expect(stubs.lookup).toHaveBeenCalledWith(
-        'pds.example.social',
-        expect.anything(),
-        expect.any(Function),
-      )
-      expect(stubs.resolve4).not.toHaveBeenCalled()
-      expect(stubs.resolve6).not.toHaveBeenCalled()
-    } finally {
-      await agent.close()
-    }
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    expect(stubs.lookup).toHaveBeenCalledWith(
+      'pds.example.social',
+      expect.anything(),
+      expect.any(Function),
+    )
+    expect(stubs.resolve4).not.toHaveBeenCalled()
+    expect(stubs.resolve6).not.toHaveBeenCalled()
   })
 
   it('runs one dns.lookup at a time with useSystemDnsLookup, across agents', async () => {
@@ -193,40 +191,44 @@ describe('buildProxyAgent hostname resolution', () => {
       // A retry would queue another lookup, never answered
       maxRetries: 0,
     }
-    const agents = [buildProxyAgent(cfg), buildProxyAgent(cfg)]
-    try {
-      const requests = agents.map((agent, i) =>
-        agent
-          .request({
-            origin: `https://pds${i}.example.social`,
-            path: '/',
-            method: 'GET',
-          })
-          .catch((err: unknown) => err),
-      )
+    await using stack = new AsyncDisposableStack()
+    const agents = [0, 1].map(() =>
+      stack.adopt(buildProxyAgent(cfg), (agent) => agent.close()),
+    )
 
-      await until(() => lookup.mock.calls.length > 0)
-      // Long enough for the other agent's connection to reach its lookup
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      expect(lookup).toHaveBeenCalledTimes(1)
-
-      answers[0]()
-      await until(() => lookup.mock.calls.length > 1)
-      answers[1]()
-
-      for (const err of await Promise.all(requests)) {
-        expect(err).toMatchObject({
-          message: 'Hostname resolved to non-unicast address',
+    const requests = agents.map((agent, i) =>
+      agent
+        .request({
+          origin: `https://pds${i}.example.social`,
+          path: '/',
+          method: 'GET',
         })
-      }
-    } finally {
-      await Promise.all(agents.map((agent) => agent.close()))
+        .catch((err: unknown) => err),
+    )
+
+    await until(() => lookup.mock.calls.length > 0)
+    // Long enough for the other agent's connection to reach its lookup
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    answers[0]()
+    await until(() => lookup.mock.calls.length > 1)
+    answers[1]()
+
+    for (const err of await Promise.all(requests)) {
+      expect(err).toMatchObject({
+        message: 'Hostname resolved to non-unicast address',
+      })
     }
   })
 })
 
 async function until(condition: () => boolean) {
-  while (!condition()) await new Promise((resolve) => setImmediate(resolve))
+  const deadline = Date.now() + 5_000
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('Condition not met in 5s')
+    await new Promise((resolve) => setImmediate(resolve))
+  }
 }
 
 describe('retryAfterSeconds', () => {

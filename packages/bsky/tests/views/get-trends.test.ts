@@ -21,25 +21,29 @@ describe('getTrends', () => {
   let mockTrendServer: MockTrendsServer
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     mockTrendServer = new MockTrendsServer()
     await mockTrendServer.listen()
+    stack.use(mockTrendServer)
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_tests_get_trends_test_b',
-      bsky: {
-        irisUrl: mockTrendServer.url,
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_tests_get_trends_test_b',
+        bsky: {
+          irisUrl: mockTrendServer.url,
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
 
     const result = await trendsSeed(sc)
     users = result.users
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => mockTrendServer?.stop())
 
   describe(`basic handling`, () => {
     beforeAll(() => {
@@ -94,7 +98,7 @@ describe('getTrends', () => {
   })
 })
 
-class MockTrendsServer {
+class MockTrendsServer implements AsyncDisposable {
   app: Application
   server: Server
   terminator: HttpTerminator

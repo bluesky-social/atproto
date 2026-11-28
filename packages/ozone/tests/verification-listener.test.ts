@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type WebSocket, WebSocketServer } from 'ws'
 import type { AppBskyGraphVerification, AtpAgent } from '@atproto/api'
 import { wait } from '@atproto/common'
@@ -18,10 +18,12 @@ describe('verification-listener', () => {
   let terminator: HttpTerminator
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const server = createServer()
     terminator = createHttpTerminator({ server })
 
     await once(server.listen(0), 'listening')
+    stack.defer(() => terminator.terminate())
     const jetstreamPort = (server.address() as AddressInfo).port
 
     jetstream = new WebSocketServer({ server })
@@ -46,15 +48,17 @@ describe('verification-listener', () => {
     })
     relayPromise.catch(() => {})
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_verification_listener_test',
-      ozone: {
-        verifierUrl: 'http://localhost:2583',
-        verifierDid: 'did:example:verifier',
-        verifierPassword: 'test',
-        jetstreamUrl: `ws://localhost:${jetstreamPort}`,
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_verification_listener_test',
+        ozone: {
+          verifierUrl: 'http://localhost:2583',
+          verifierDid: 'did:example:verifier',
+          verifierPassword: 'test',
+          jetstreamUrl: `ws://localhost:${jetstreamPort}`,
+        },
+      }),
+    )
     sc = network.getSeedClient()
     await basicSeed(sc)
 
@@ -65,13 +69,18 @@ describe('verification-listener', () => {
     })
     await network.ozone.addAdminDid(sc.dids.alice)
 
-    relay = await relayPromise
+    relay = stack.adopt(await relayPromise, async (ws) => {
+      if (ws.readyState === ws.CLOSED) return
+      const closed = once(ws, 'close')
+      ws.close()
+      await closed
+    })
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => relay.close())
-  afterAll(async () => terminator?.terminate())
 
   it('indexes new and revoked verifications', async () => {
     const { verificationListener } = network.ozone.daemon.ctx

@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    // AsyncDisposableStack, which Node < 24 lacks (installs nothing otherwise)
+    setupFiles: ['core-js/es/async-disposable-stack/index.js'],
     include: ['tests/**/*.test.ts'],
     testTimeout: 60000,
     hookTimeout: 60000, // seeding can take a while

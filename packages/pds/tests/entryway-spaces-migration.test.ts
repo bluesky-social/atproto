@@ -1,15 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { createOp } from '@did-plc/lib'
 import getPort from 'get-port'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { wait } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
@@ -33,43 +25,45 @@ describe('entryway spaces migration', () => {
   let plcRotationKey: Secp256k1Keypair
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
     plcRotationKey = await Secp256k1Keypair.create({ exportable: true })
     const entrywayPort = await getPort()
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({
-      entrywayUrl: `http://localhost:${entrywayPort}`,
-      entrywayDid: 'did:example:entryway',
-      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-      entrywayPlcRotationKey: plcRotationKey.did(),
-      adminPassword: 'admin-pass',
-      serviceHandleDomains: ['.test'],
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      didPlcUrl: plc.url,
-      serviceDid: 'did:example:pds',
-      inviteRequired: false,
-    })
-    entryway = await MockEntryway.create({
-      port: entrywayPort,
-      serviceDid: 'did:example:entryway',
-      plcUrl: plc.url,
-      pdsUrl: pds.url,
-      pdsDid: 'did:example:pds',
-      adminPassword: 'admin-pass',
-      jwtSigningKey,
-      plcRotationKey,
-    })
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        entrywayUrl: `http://localhost:${entrywayPort}`,
+        entrywayDid: 'did:example:entryway',
+        entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+        entrywayPlcRotationKey: plcRotationKey.did(),
+        adminPassword: 'admin-pass',
+        serviceHandleDomains: ['.test'],
+        bskyAppViewUrl: undefined,
+        bskyAppViewDid: undefined,
+        didPlcUrl: plc.url,
+        serviceDid: 'did:example:pds',
+        inviteRequired: false,
+      }),
+    )
+    entryway = stack.use(
+      await MockEntryway.create({
+        port: entrywayPort,
+        serviceDid: 'did:example:entryway',
+        plcUrl: plc.url,
+        pdsUrl: pds.url,
+        pdsDid: 'did:example:pds',
+        adminPassword: 'admin-pass',
+        jwtSigningKey,
+        plcRotationKey,
+      }),
+    )
     mockResolvers(pds.ctx.idResolver, pds, entryway.url)
     mockResolvers(entryway.idResolver, pds, entryway.url)
     entrywayAgent = new AtpAgent({ service: entryway.url })
     client = new Client({ service: pds.url })
-  })
 
-  afterAll(async () => {
-    await plc?.close()
-    await entryway?.destroy()
-    await pds?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   afterEach(() => {
@@ -432,21 +426,22 @@ describe('spaces migration endpoints without an entryway', () => {
   let client: Client
 
   beforeAll(async () => {
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({
-      didPlcUrl: plc.url,
-      // Nowhere to proxy an unregistered method to
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      // Only the endpoints under test may touch the record
-      spacesMigration: 'disabled',
-    })
+    await using stack = new AsyncDisposableStack()
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        didPlcUrl: plc.url,
+        // Nowhere to proxy an unregistered method to
+        bskyAppViewUrl: undefined,
+        bskyAppViewDid: undefined,
+        // Only the endpoints under test may touch the record
+        spacesMigration: 'disabled',
+      }),
+    )
     client = new Client({ service: pds.url })
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('does not expose the entryway endpoints', async () => {

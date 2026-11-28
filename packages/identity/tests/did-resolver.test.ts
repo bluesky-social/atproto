@@ -1,42 +1,33 @@
 import * as plc from '@did-plc/lib'
 import { Database as DidPlcDb, PlcServer } from '@did-plc/server'
 import getPort from 'get-port'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { type DidDocument, DidResolver } from '../src/index.js'
 import { DidWebDb } from './web/db.js'
 import { DidWebServer } from './web/server.js'
 
 describe('did resolver', () => {
-  let close: () => Promise<void>
   let webServer: DidWebServer
   let plcUrl: string
   let resolver: DidResolver
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const webDb = DidWebDb.memory()
-    webServer = DidWebServer.create(webDb, await getPort())
-    await new Promise((resolve, reject) => {
-      webServer._httpServer?.on('listening', resolve)
-      webServer._httpServer?.on('error', reject)
-    })
+    webServer = stack.use(await DidWebServer.create(webDb, await getPort()))
 
     const plcDB = DidPlcDb.mock()
     const plcPort = await getPort()
     const plcServer = PlcServer.create({ db: plcDB, port: plcPort })
     await plcServer.start()
+    stack.defer(() => plcServer.destroy())
 
     plcUrl = 'http://localhost:' + plcPort
     resolver = new DidResolver({ plcUrl, fetch: globalThis.fetch })
 
-    close = async () => {
-      await webServer.close()
-      await plcServer.destroy()
-    }
-  })
-
-  afterAll(async () => {
-    await close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const handle = 'alice.test'

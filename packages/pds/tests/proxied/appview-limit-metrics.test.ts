@@ -3,7 +3,6 @@ import http from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   type MockInstance,
-  afterAll,
   beforeAll,
   beforeEach,
   describe,
@@ -49,8 +48,9 @@ describe.each([false, true])(
     }
 
     beforeAll(async () => {
-      grantedEvents = vi.spyOn(events, 'appViewRequestGranted')
-      rejectedEvents = vi.spyOn(events, 'appViewRequestRejected')
+      await using stack = new AsyncDisposableStack()
+      grantedEvents = stack.use(vi.spyOn(events, 'appViewRequestGranted'))
+      rejectedEvents = stack.use(vi.spyOn(events, 'appViewRequestRejected'))
       held = []
       holding = false
       appview = http.createServer((_req, res) => {
@@ -60,29 +60,30 @@ describe.each([false, true])(
       })
       appview.listen(0, '127.0.0.1')
       await once(appview, 'listening')
+      stack.use(appview)
+      stack.defer(() => appview.closeAllConnections())
       const address = appview.address()
       if (address === null || typeof address === 'string') {
         throw new Error('expected a TCP address')
       }
 
-      network = await TestNetworkNoAppView.create({
-        pds: {
-          bskyAppViewUrl: `http://127.0.0.1:${address.port}`,
-          bskyAppViewDid: 'did:example:fakeappview',
-          bskyAppViewMaxRequestsPerSecond: 0,
-          bskyAppViewMaxConcurrentRequests: enabled ? 1 : 0,
-          bskyAppViewMaxQueuedRequests: 0,
-          bskyAppViewMaxQueueMs: 60_000,
-        },
-      })
-    })
+      network = stack.use(
+        await TestNetworkNoAppView.create({
+          pds: {
+            bskyAppViewUrl: `http://127.0.0.1:${address.port}`,
+            bskyAppViewDid: 'did:example:fakeappview',
+            bskyAppViewMaxRequestsPerSecond: 0,
+            bskyAppViewMaxConcurrentRequests: enabled ? 1 : 0,
+            bskyAppViewMaxQueuedRequests: 0,
+            bskyAppViewMaxQueueMs: 60_000,
+          },
+        }),
+      )
+      // Answers held requests, so that closing the network doesn't wait on them
+      stack.defer(releaseAll)
 
-    afterAll(async () => {
-      releaseAll()
-      await network?.close()
-      appview?.close()
-      grantedEvents?.mockRestore()
-      rejectedEvents?.mockRestore()
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     beforeEach(() => {
@@ -119,7 +120,11 @@ describe.each([false, true])(
         holding = true
         const inFlight = getRemoteRecord()
         // The one slot is taken once the fake AppView holds the first request
-        while (held.length === 0) await sleep(10)
+        const deadline = Date.now() + 10_000
+        while (held.length === 0) {
+          if (Date.now() > deadline) throw new Error('AppView got no request')
+          await sleep(10)
+        }
 
         const rejected = await getRemoteRecord()
         expect(rejected.status).toBe(429)

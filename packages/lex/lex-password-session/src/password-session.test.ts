@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-namespace */
 
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest'
+import { assert, beforeAll, describe, expect, it, vi } from 'vitest'
 import { XrpcAuthenticationError, buildAgent, xrpcSafe } from '@atproto/lex-rpc'
 import { l } from '@atproto/lex-schema'
 import { LexRouter, LexServerAuthError } from '@atproto/lex-server'
@@ -56,6 +56,7 @@ describe(PasswordSession, () => {
   let pdsOrigin: string
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const authVerifier = new AuthVerifier()
 
     const entrywayRouter = new LexRouter()
@@ -140,7 +141,7 @@ describe(PasswordSession, () => {
         },
       })
 
-    entrywayServer = await serve(entrywayRouter)
+    entrywayServer = stack.use(await serve(entrywayRouter))
     const { port } = entrywayServer.address() as { port: number }
     entrywayOrigin = `http://localhost:${port}`
 
@@ -155,15 +156,13 @@ describe(PasswordSession, () => {
         throw new LexServerAuthError('ExpiredToken', 'Token expired')
       })
 
-    pdsServer = await serve(pdsRouter)
+    pdsServer = stack.use(await serve(pdsRouter))
     const { port: pdsPort } = pdsServer.address() as { port: number }
     pdsOrigin = `http://localhost:${pdsPort}`
     const pdsUrl = pdsOrigin
-  })
 
-  afterAll(async () => {
-    entrywayServer.close()
-    pdsServer.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('fails with invalid credentials', async () => {

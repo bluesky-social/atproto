@@ -31,6 +31,7 @@ describe('Stream', () => {
     })
 
     await once(httpServer.listen(), 'listening')
+    await using _listening = httpServer
     const { port } = server.wss.address() as AddressInfo
 
     const ws = new WebSocket(`ws://localhost:${port}`)
@@ -44,8 +45,6 @@ describe('Stream', () => {
       new MessageFrame(2),
       new MessageFrame(3),
     ])
-
-    httpServer.close()
   })
 
   it('kills handler and closes on error frame.', async () => {
@@ -68,6 +67,7 @@ describe('Stream', () => {
     })
 
     await once(httpServer.listen(), 'listening')
+    await using _listening = httpServer
     const { port } = server.wss.address() as AddressInfo
 
     const ws = new WebSocket(`ws://localhost:${port}`)
@@ -84,8 +84,6 @@ describe('Stream', () => {
       new MessageFrame(2),
       new ErrorFrame({ error: 'BadOops' }),
     ])
-
-    httpServer.close()
   })
 
   it('kills handler and closes client disconnect.', async () => {
@@ -102,6 +100,7 @@ describe('Stream', () => {
     })
 
     await once(httpServer.listen(), 'listening')
+    await using _listening = httpServer
     const { port } = server.wss.address() as AddressInfo
 
     const ws = new WebSocket(`ws://localhost:${port}`)
@@ -117,8 +116,6 @@ describe('Stream', () => {
     const currentCount = i
     await wait(5)
     expect(i).toBe(currentCount)
-
-    httpServer.close()
   })
 
   describe('byMessage()', () => {
@@ -142,6 +139,7 @@ describe('Stream', () => {
         },
       })
       await once(httpServer.listen(), 'listening')
+      await using _listening = httpServer
       const { port } = server.wss.address() as AddressInfo
 
       const ws = new WebSocket(`ws://localhost:${port}`)
@@ -163,8 +161,6 @@ describe('Stream', () => {
         expect(error.error).toEqual('BadOops')
         expect(error.message).toEqual('That was a bad one')
       }
-
-      httpServer.close()
     })
   })
 })

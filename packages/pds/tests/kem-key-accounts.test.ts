@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -9,13 +9,12 @@ describe('kem keys for new accounts', () => {
   let pds: TestPds
 
   beforeAll(async () => {
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({ didPlcUrl: plc.url })
-  })
+    await using stack = new AsyncDisposableStack()
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(await TestPds.create({ didPlcUrl: plc.url }))
 
-  afterAll(async () => {
-    await pds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const publishedKem = async (did: string) => {

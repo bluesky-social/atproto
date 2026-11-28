@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { wait } from '@atproto/common'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -29,19 +29,20 @@ describe('spaces migration health', () => {
   let progress: SpacesMigrationProgress
 
   beforeAll(async () => {
-    plcServer = await TestPlc.create({})
-    pds = await TestPds.create({
-      didPlcUrl: plcServer.url,
-      spacesMigration: 'disabled',
-    })
+    await using stack = new AsyncDisposableStack()
+    plcServer = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        didPlcUrl: plcServer.url,
+        spacesMigration: 'disabled',
+      }),
+    )
     ctx = pds.ctx as unknown as AppContext
     db = ctx.accountManager.db
     progress = new SpacesMigrationProgress(db)
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await plcServer?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const health = async () => {
@@ -139,26 +140,21 @@ describe('spaces migration health', () => {
       const { prototype } = PdsSpacesMigrationProgress
       using summary = vi.spyOn(prototype, 'summary')
       using seed = vi.spyOn(prototype, 'seed')
-      const plc = await TestPlc.create({})
-      const done = await TestPds.create({
+      await using plc = await TestPlc.create({})
+      await using done = await TestPds.create({
         didPlcUrl: plc.url,
         spacesMigration: 'complete',
       })
-      try {
-        await wait(100)
-        const res = await fetch(`${done.url}/xrpc/_health`)
-        expect(await res.json()).toEqual({
-          version: expect.any(String),
-          spacesMigration: { publisher: 'complete' },
-        })
-        const doneCtx = done.ctx as unknown as AppContext
-        expect(doneCtx.spacesMigration.sweep.state).toBe('complete')
-        expect(summary).not.toHaveBeenCalled()
-        expect(seed).not.toHaveBeenCalled()
-      } finally {
-        await done.close()
-        await plc.close()
-      }
+      await wait(100)
+      const res = await fetch(`${done.url}/xrpc/_health`)
+      expect(await res.json()).toEqual({
+        version: expect.any(String),
+        spacesMigration: { publisher: 'complete' },
+      })
+      const doneCtx = done.ctx as unknown as AppContext
+      expect(doneCtx.spacesMigration.sweep.state).toBe('complete')
+      expect(summary).not.toHaveBeenCalled()
+      expect(seed).not.toHaveBeenCalled()
     })
   })
 })

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { ActorStore } from '../src/actor-store/actor-store.js'
@@ -13,17 +13,16 @@ describe('kem key storage', () => {
   let store: ActorStore
 
   beforeAll(async () => {
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({ didPlcUrl: plc.url })
+    await using stack = new AsyncDisposableStack()
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(await TestPds.create({ didPlcUrl: plc.url }))
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kem-key-storage-'))
+    stack.defer(() => fs.rm(tmpDir, { recursive: true, force: true }))
     const { cfg, resources } = pds.ctx.actorStore
     store = new ActorStore({ ...cfg, directory: tmpDir }, resources)
-  })
 
-  afterAll(async () => {
-    await fs.rm(tmpDir, { recursive: true, force: true })
-    await pds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('creates a kem key once under concurrent ensure', async () => {

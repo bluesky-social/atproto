@@ -9,10 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import {
-  acquireSweepLock,
-  sweepStaleReservations,
-} from '../../dev-env/src/get-port.js'
+import { acquireSweepLock, sweepStaleReservations } from './get-port.js'
 
 describe('test port reservations', () => {
   let lockDir: string

@@ -173,7 +173,7 @@ describe('AWS IAM database auth', () => {
     })
 
     afterAll(async () => {
-      await server.close()
+      await server?.[Symbol.asyncDispose]()
     })
 
     beforeEach(() => {
@@ -294,10 +294,9 @@ function setEnv(vars: Record<string, string | undefined>): Disposable {
   return { [Symbol.dispose]: () => apply(saved) }
 }
 
-type FakePostgres = {
+type FakePostgres = AsyncDisposable & {
   port: number
   passwords: string[]
-  close: () => Promise<void>
 }
 
 // Accepts TLS with the fixture's localhost certificate, asks for a cleartext
@@ -355,10 +354,9 @@ async function startFakePostgres(): Promise<FakePostgres> {
   return {
     port: (server.address() as AddressInfo).port,
     passwords,
-    close: async () => {
+    async [Symbol.asyncDispose]() {
       for (const socket of sockets) socket.destroy()
-      server.close()
-      await once(server, 'close')
+      await server[Symbol.asyncDispose]()
     },
   }
 }

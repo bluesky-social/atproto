@@ -80,8 +80,7 @@ async function request(ctx: AppContext, path: string, method = 'GET') {
     }
   } finally {
     server.closeAllConnections()
-    server.close()
-    await once(server, 'close')
+    await server[Symbol.asyncDispose]()
   }
 }
 

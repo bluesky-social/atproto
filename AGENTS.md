@@ -59,6 +59,10 @@ For Ozone integration tests, verify state through existing endpoints (for exampl
 
 All packages' tests run concurrently against one Postgres database, isolated only by schema. A test must never commit a drop or rename of a schema, table, or column there: Kysely's `Migrator` scans every schema during dev-env setup and fails if one disappears mid-scan, breaking an unrelated package. Run schema changes (including migration `up`/`down` checks) inside a transaction that is rolled back.
 
+A test checks its own package's behavior; a new unit test sits next to its subject (`src/**/*.test.ts`) with stubbed collaborators. `@atproto/dev-env` is for suites in `./tests` that need real services; eslint rejects it in colocated tests.
+
+Tests close what they open without `afterAll` chains: helpers return `AsyncDisposable`s, suite-level resources go on an `AsyncDisposableStack` created in `beforeAll` (which returns its disposal), and per-test ones use `await using`. See the testing skill's "Tearing down".
+
 Before writing or extending any test, invoke the `testing` skill ([.agents/skills/testing/SKILL.md](.agents/skills/testing/SKILL.md)). It covers vitest configuration, file layout, and tsconfig setup. For browser-driven UI tests, or for demoing/debugging the OAuth flows or the Account Manager interface, invoke the `playwright` skill ([.agents/skills/playwright/SKILL.md](.agents/skills/playwright/SKILL.md)) instead.
 
 ## Codegen

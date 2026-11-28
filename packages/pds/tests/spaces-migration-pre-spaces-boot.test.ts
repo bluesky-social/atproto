@@ -4,7 +4,7 @@ import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
 import getPort from 'get-port'
 import * as ui8 from 'uint8arrays'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { wait } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -66,25 +66,24 @@ const migrations = (file: string) =>
  */
 describe('booting on a pre-spaces data directory', () => {
   let plc: TestPlc
-  let pds: TestPds | undefined
-  let dirs: string[] = []
 
   beforeAll(async () => {
-    plc = await TestPlc.create({})
-  })
+    await using stack = new AsyncDisposableStack()
+    plc = stack.use(await TestPlc.create({}))
 
-  afterAll(async () => {
-    await pds?.close()
-    await plc?.close()
-    await Promise.all(
-      dirs.map((dir) => rm(dir, { recursive: true, force: true })),
-    )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('migrates and publishes every existing account', async () => {
-    dirs = await Promise.all(
+    const dirs = await Promise.all(
       [0, 1].map(() => mkdtemp(path.join(tmpdir(), 'pds-pre-spaces-'))),
     )
+    onTestFinished(async () => {
+      await Promise.all(
+        dirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    })
     const [dataDirectory, blobstoreDiskLocation] = dirs
     const rotationKey = await Secp256k1Keypair.create({ exportable: true })
     const env = {
@@ -101,33 +100,36 @@ describe('booting on a pre-spaces data directory', () => {
 
     // Build the fixture: accounts made by this release, then everything the
     // spaces release added is reverted, as the release before it left them
-    const before = await TestPds.create({
-      ...env,
-      spacesMigration: 'disabled',
-    })
     const dids: DidString[] = []
-    for (let n = 0; n < 2; n++) {
-      const agent = before.getAgent()
-      await agent.createAccount({
-        handle: `prespaces${n}.test`,
-        email: `prespaces${n}@test.com`,
-        password: 'hunter2',
+    let accountDbLoc: string
+    let stores: { dbLocation: string; kemKeyLocation: string }[]
+    {
+      await using before = await TestPds.create({
+        ...env,
+        spacesMigration: 'disabled',
       })
-      dids.push(agent.assertDid as DidString)
+      for (let n = 0; n < 2; n++) {
+        const agent = before.getAgent()
+        await agent.createAccount({
+          handle: `prespaces${n}.test`,
+          email: `prespaces${n}@test.com`,
+          password: 'hunter2',
+        })
+        dids.push(agent.assertDid as DidString)
+      }
+      accountDbLoc = before.ctx.cfg.db.accountDbLoc
+      stores = await Promise.all(
+        dids.map((did) => before.ctx.actorStore.getLocation(did)),
+      )
+      // The release before spaces never published a KEM key
+      for (const did of dids) {
+        await before.ctx.plcClient.updateData(did, rotationKey, (op) => {
+          const { atproto_kem: _, ...verificationMethods } =
+            op.verificationMethods
+          return { ...op, verificationMethods }
+        })
+      }
     }
-    const accountDbLoc = before.ctx.cfg.db.accountDbLoc
-    const stores = await Promise.all(
-      dids.map((did) => before.ctx.actorStore.getLocation(did)),
-    )
-    // The release before spaces never published a KEM key
-    for (const did of dids) {
-      await before.ctx.plcClient.updateData(did, rotationKey, (op) => {
-        const { atproto_kem: _, ...verificationMethods } =
-          op.verificationMethods
-        return { ...op, verificationMethods }
-      })
-    }
-    await before.close()
 
     // Account DB: migrated through '008' only
     withFile(accountDbLoc, (db) => {
@@ -154,7 +156,7 @@ describe('booting on a pre-spaces data directory', () => {
 
     // Boot a stock PDS on it. The jitter window is closed so the publisher
     // starts right away.
-    pds = await TestPds.create({
+    await using pds = await TestPds.create({
       ...env,
       spacesMigrationSweepIntervalMs: 0,
       spacesMigrationJitterWindowMs: 0,

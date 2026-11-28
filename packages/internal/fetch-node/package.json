@@ -41,6 +41,7 @@
     "undici_v8": "npm:undici@^8.12.2"
   },
   "devDependencies": {
+    "core-js": "^3.50.0",
     "vitest": "^5.1.1"
   },
   "scripts": {

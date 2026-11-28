@@ -1,5 +1,5 @@
 import { decodeJwt } from 'jose'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { JoseKey } from '@atproto/oauth-provider/provider'
 import { spaceHostAud } from '@atproto/space'
@@ -25,14 +25,14 @@ describe('space access', () => {
   let clientApp: MockClientApp
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork())
-    clientApp = await MockClientApp.create()
-    clientApp.installOn(network.pds)
-  })
+    stack.use(network)
+    clientApp = stack.use(await MockClientApp.create())
+    stack.use(clientApp.installOn(network.pds))
 
-  afterAll(async () => {
-    await clientApp?.close()
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const attest = ({

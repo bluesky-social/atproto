@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { wait } from '@atproto/common'
 import { TestNetwork } from '@atproto/dev-env'
 import { Database } from '../src/db/index.js'
@@ -10,21 +10,24 @@ describe('moderation query cancellation', () => {
   let db: Database
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_query_cancellation',
-      // @NOTE one connection is held by the label channel's LISTEN subscription.
-      ozone: { dbPoolSize: 2 },
-    })
-    db = new Database({
-      ...network.ozone.ctx.db.opts,
-      pool: undefined,
-      poolSize: 2,
-    })
-  })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_query_cancellation',
+        // @NOTE one connection is held by the label channel's LISTEN subscription.
+        ozone: { dbPoolSize: 2 },
+      }),
+    )
+    db = stack.use(
+      new Database({
+        ...network.ozone.ctx.db.opts,
+        pool: undefined,
+        poolSize: 2,
+      }),
+    )
 
-  afterAll(async () => {
-    await db?.close()
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   async function queryIsActive(pattern: string) {

@@ -2,7 +2,6 @@ import { once } from 'node:events'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -74,6 +73,7 @@ describe('entryway api url', () => {
     const received: RecordedRequest[] = []
 
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       // Stands in for a local proxy in front of the entryway: answers every
       // call with an empty success, which suits procedures without output.
       apiServer = http.createServer((req, res) => {
@@ -87,30 +87,31 @@ describe('entryway api url', () => {
       })
       apiServer.listen(0, '127.0.0.1')
       await once(apiServer, 'listening')
+      stack.use(apiServer)
+      stack.defer(() => apiServer.closeAllConnections())
       const { port } = apiServer.address() as AddressInfo
       apiUrl = `http://127.0.0.1:${port}`
 
       const jwtSigningKey = await Secp256k1Keypair.create()
       const plcRotationKey = await Secp256k1Keypair.create()
-      plc = await TestPlc.create({})
-      pds = await TestPds.create({
-        entrywayUrl: ENTRYWAY_URL,
-        entrywayApiUrl: apiUrl,
-        entrywayDid: 'did:example:entryway',
-        entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-        entrywayPlcRotationKey: plcRotationKey.did(),
-        bskyAppViewUrl: undefined,
-        bskyAppViewDid: undefined,
-        didPlcUrl: plc.url,
-        serviceDid: 'did:example:pds',
-      })
-    })
+      plc = stack.use(await TestPlc.create({}))
+      pds = stack.use(
+        await TestPds.create({
+          entrywayUrl: ENTRYWAY_URL,
+          entrywayApiUrl: apiUrl,
+          entrywayDid: 'did:example:entryway',
+          entrywayJwtVerifyKeyK256PublicKeyHex:
+            jwtSigningKey.publicKeyStr('hex'),
+          entrywayPlcRotationKey: plcRotationKey.did(),
+          bskyAppViewUrl: undefined,
+          bskyAppViewDid: undefined,
+          didPlcUrl: plc.url,
+          serviceDid: 'did:example:pds',
+        }),
+      )
 
-    afterAll(async () => {
-      await pds?.close()
-      await plc?.close()
-      apiServer?.closeAllConnections()
-      await new Promise((resolve) => apiServer?.close(resolve))
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     beforeEach(() => {

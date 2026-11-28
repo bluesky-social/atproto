@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { isValidTld } from '@atproto/syntax'
 import { ensureHandleServiceConstraints } from '../src/handle/index.js'
 
 describe('handle validation', () => {
@@ -16,15 +15,6 @@ describe('handle validation', () => {
     expectThrow('about.test', 'Reserved handle')
     expectThrow('atp.test', 'Reserved handle')
     expectThrow('barackobama.test', 'Reserved handle')
-  })
-
-  it('handles bad tlds', () => {
-    expect(isValidTld('atproto.local')).toBe(false)
-    expect(isValidTld('atproto.arpa')).toBe(false)
-    expect(isValidTld('atproto.invalid')).toBe(false)
-    expect(isValidTld('atproto.localhost')).toBe(false)
-    expect(isValidTld('atproto.onion')).toBe(false)
-    expect(isValidTld('atproto.internal')).toBe(false)
   })
 
   it('validates handle length', () => {

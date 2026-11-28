@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises'
 import SqliteDB from 'better-sqlite3'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { wait } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -42,20 +42,21 @@ describe('spaces migration sweep', () => {
   let progress: SpacesMigrationProgress
 
   beforeAll(async () => {
-    plcServer = await TestPlc.create({})
-    pds = await TestPds.create({
-      didPlcUrl: plcServer.url,
-      // Only the workers under test may run
-      spacesMigration: 'disabled',
-    })
+    await using stack = new AsyncDisposableStack()
+    plcServer = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        didPlcUrl: plcServer.url,
+        // Only the workers under test may run
+        spacesMigration: 'disabled',
+      }),
+    )
     ctx = pds.ctx as unknown as AppContext
     db = ctx.accountManager.db
     progress = new SpacesMigrationProgress(db)
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await plcServer?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const sweep = (opts: Partial<SpacesMigrationSweepOptions> = {}) => {

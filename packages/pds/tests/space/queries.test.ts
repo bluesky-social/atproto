@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { encode } from '@atproto/lex-cbor'
 import { cidForCbor } from '@atproto/lex-data'
 import { WriteOpAction } from '@atproto/repo'
@@ -40,7 +32,8 @@ describe('space record paging', () => {
   const PK_RANGE = /sqlite_autoindex_space_record_1 \(uri>\? AND uri<\?\)/
 
   beforeAll(async () => {
-    h = await createSpaceTestDb()
+    await using stack = new AsyncDisposableStack()
+    h = stack.use(await createSpaceTestDb())
     await putRecords(h, ref, [
       [FOO, 'a'],
       [FOO, 'b'],
@@ -49,10 +42,8 @@ describe('space record paging', () => {
       ['com.example.foo2', 'a'],
     ])
     await putRecords(h, other, [[FOO, 'a']])
-  })
-
-  afterAll(async () => {
-    await h.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const streamPaths = async () => {
@@ -192,7 +183,8 @@ describe('listSpaces', () => {
     )
 
   beforeAll(async () => {
-    h = await createSpaceTestDb()
+    await using stack = new AsyncDisposableStack()
+    h = stack.use(await createSpaceTestDb())
     for (const ref of Object.values(refs)) {
       await h.space.ensureSpace(ref)
     }
@@ -201,10 +193,8 @@ describe('listSpaces', () => {
       .set({ deletedAt: new Date().toISOString() })
       .where('uri', '=', refs[4].toString())
       .execute()
-  })
-
-  afterAll(async () => {
-    await h.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('space keeps type, derives authority from the uri', () => {
@@ -288,7 +278,8 @@ describe('listRepoOps', () => {
   }) => h.space.listRepoOps(space, { limit: 10, ...opts })
 
   beforeAll(async () => {
-    h = await createSpaceTestDb()
+    await using stack = new AsyncDisposableStack()
+    h = stack.use(await createSpaceTestDb())
     const commit1 = await putRecords(h, ref, [
       [FOO, 'a'],
       [FOO, 'b'],
@@ -308,10 +299,8 @@ describe('listRepoOps', () => {
     )
     const commit3 = await putRecords(h, ref, [[FOO, 'c']])
     revs.push(commit1!.rev, commit2!.rev, commit3!.rev)
-  })
-
-  afterAll(async () => {
-    await h.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('the oplog keeps only what it serves', () => {
@@ -427,7 +416,8 @@ describe('isBlobInSpace', () => {
   const BLOB = 'bafyblob'
 
   beforeAll(async () => {
-    h = await createSpaceTestDb()
+    await using stack = new AsyncDisposableStack()
+    h = stack.use(await createSpaceTestDb())
     await putRecords(h, ref, [[FOO, 'a']])
     await h.db.db
       .insertInto('space_record_blob')
@@ -436,10 +426,8 @@ describe('isBlobInSpace', () => {
         recordUri: ref.recordUri(h.space.did, FOO, 'a').toString(),
       })
       .execute()
-  })
-
-  afterAll(async () => {
-    await h.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('is a single covering lookup', async () => {
@@ -529,11 +517,9 @@ describe('batches past the SQL variable limit', () => {
   })
 
   beforeEach(async () => {
-    h = await createSpaceTestDb()
-  })
-
-  afterEach(async () => {
-    await h.close()
+    const db = await createSpaceTestDb()
+    h = db
+    return () => db[Symbol.asyncDispose]()
   })
 
   it('deleteSpaceBlobs cleans up a blob linked from 33,000 records', async () => {

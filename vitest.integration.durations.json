@@ -142,7 +142,6 @@
   "packages/ozone/tests/get-atmosphere-record-view.test.ts": 10.2,
   "packages/ozone/tests/get-config.test.ts": 13,
   "packages/ozone/tests/get-lists.test.ts": 12.9,
-  "packages/ozone/tests/get-port.test.ts": 0,
   "packages/ozone/tests/get-profiles.test.ts": 11.1,
   "packages/ozone/tests/get-record.test.ts": 12.4,
   "packages/ozone/tests/get-records.test.ts": 14,

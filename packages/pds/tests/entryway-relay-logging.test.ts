@@ -1,13 +1,5 @@
 import { type Logger, symbols } from 'pino'
-import {
-  type MockInstance,
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { subsystemLogger } from '@atproto/common'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -34,7 +26,6 @@ describe('entryway relay logging', () => {
   let jwtSigningKey: Secp256k1Keypair
   let otherKey: Keypair
   const levels = new Map<Logger, string>()
-  let write: MockInstance<(chunk: string) => boolean> | undefined
   const written: string[] = []
 
   const relayToken = async (
@@ -75,6 +66,7 @@ describe('entryway relay logging', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     // @NOTE The loggers read LOG_* when first imported, which may already have
     // happened in this worker, so logging is enabled at runtime instead. Every
     // logger writes to the root logger's stream.
@@ -82,38 +74,38 @@ describe('entryway relay logging', () => {
       levels.set(logger, logger.level)
       logger.level = 'debug'
     }
-    write = vi
-      .spyOn(pdsLoggers.httpLogger[symbols.streamSym], 'write')
-      .mockImplementation((chunk: string) => {
-        written.push(chunk)
-        return true
-      })
+    stack.defer(() => {
+      for (const [logger, level] of levels) logger.level = level
+    })
+    stack.use(
+      vi
+        .spyOn(pdsLoggers.httpLogger[symbols.streamSym], 'write')
+        .mockImplementation((chunk: string) => {
+          written.push(chunk)
+          return true
+        }),
+    )
 
     jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
     otherKey = await Secp256k1Keypair.create()
     const plcRotationKey = await Secp256k1Keypair.create()
 
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({
-      didPlcUrl: plc.url,
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      serviceDid: 'did:example:pds',
-      entrywayUrl: 'https://entryway.invalid',
-      entrywayDid: ENTRYWAY_DID,
-      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-      entrywayPlcRotationKey: plcRotationKey.did(),
-    })
-  })
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        didPlcUrl: plc.url,
+        bskyAppViewUrl: undefined,
+        bskyAppViewDid: undefined,
+        serviceDid: 'did:example:pds',
+        entrywayUrl: 'https://entryway.invalid',
+        entrywayDid: ENTRYWAY_DID,
+        entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+        entrywayPlcRotationKey: plcRotationKey.did(),
+      }),
+    )
 
-  afterAll(async () => {
-    try {
-      await pds?.close()
-      await plc?.close()
-    } finally {
-      write?.mockRestore()
-      for (const [logger, level] of levels) logger.level = level
-    }
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('logs neither relay tokens nor client addresses.', async () => {

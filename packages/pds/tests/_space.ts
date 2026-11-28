@@ -102,20 +102,25 @@ type AuthorizeOptions = {
 export async function createSpaceNetwork(
   opts: { lexiconAuthority?: boolean } = {},
 ) {
-  const network = await TestNetworkNoAppView.create({
-    extraPdses: 2,
-    lexiconAuthority: opts.lexiconAuthority,
-  })
+  // Disposes the network if creating an account fails; on success the caller
+  // owns it.
+  await using stack = new AsyncDisposableStack()
+  const network = stack.use(
+    await TestNetworkNoAppView.create({
+      extraPdses: 2,
+      lexiconAuthority: opts.lexiconAuthority,
+    }),
+  )
   const sc = new SpaceClient(network)
   const [pds2, pds3] = network.extraPdses
-  return {
-    network,
-    sc,
+  const actors = {
     alice: await sc.createActor('alice'),
     dan: await sc.createActor('dan'),
     bob: await sc.createActor('bob', pds2),
     carol: await sc.createActor('carol', pds3),
   }
+  stack.move()
+  return { network, sc, ...actors }
 }
 
 /** Test helper for permissioned spaces, in the spirit of `SeedClient`. */
@@ -637,22 +642,30 @@ export class MockService {
     await once(server, 'listening')
     const url = `http://localhost:${(server.address() as AddressInfo).port}`
 
-    const keypair = await Secp256k1Keypair.create()
-    const plcOp = await plc.signOperation(
-      {
-        type: 'plc_operation',
-        rotationKeys: [keypair.did()],
-        alsoKnownAs: [],
-        verificationMethods: { atproto: keypair.did() },
-        services: {
-          [opts.serviceId]: { type: 'AtprotoSpaceService', endpoint: url },
+    let did: string
+    try {
+      const keypair = await Secp256k1Keypair.create()
+      const plcOp = await plc.signOperation(
+        {
+          type: 'plc_operation',
+          rotationKeys: [keypair.did()],
+          alsoKnownAs: [],
+          verificationMethods: { atproto: keypair.did() },
+          services: {
+            [opts.serviceId]: { type: 'AtprotoSpaceService', endpoint: url },
+          },
+          prev: null,
         },
-        prev: null,
-      },
-      keypair,
-    )
-    const did = await plc.didForCreateOp(plcOp)
-    await network.pds.ctx.plcClient.sendOperation(did, plcOp)
+        keypair,
+      )
+      did = await plc.didForCreateOp(plcOp)
+      await network.pds.ctx.plcClient.sendOperation(did, plcOp)
+    } catch (err) {
+      // The caller gets no service to close: stop listening here. The
+      // registration error is the one to report, so a close error is dropped.
+      await server[Symbol.asyncDispose]().catch(() => {})
+      throw err
+    }
 
     const service = new MockService(
       server,

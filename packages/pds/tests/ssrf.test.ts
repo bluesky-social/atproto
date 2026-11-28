@@ -50,9 +50,12 @@ describe('ssrf protection on did-resolved service endpoints', () => {
   })
 
   const setup = async (disableSsrfProtection: boolean) => {
-    const network = await TestNetworkNoAppView.create({
-      pds: { disableSsrfProtection },
-    })
+    await using stack = new AsyncDisposableStack()
+    const network = stack.use(
+      await TestNetworkNoAppView.create({
+        pds: { disableSsrfProtection },
+      }),
+    )
     const sc = network.getSeedClient()
     await sc.createAccount('reporter', {
       handle: 'reporter.test',
@@ -101,8 +104,9 @@ describe('ssrf protection on did-resolved service endpoints', () => {
       },
     }
 
+    const disposable = stack.move()
     return {
-      network,
+      [Symbol.asyncDispose]: () => disposable.disposeAsync(),
       registerPush: () =>
         agent.api.app.bsky.notification.registerPush(pushInput, {
           headers,
@@ -134,11 +138,10 @@ describe('ssrf protection on did-resolved service endpoints', () => {
     let ctx: Awaited<ReturnType<typeof setup>>
 
     beforeAll(async () => {
-      ctx = await setup(false)
-    })
-
-    afterAll(async () => {
-      await ctx?.network.close()
+      await using stack = new AsyncDisposableStack()
+      ctx = stack.use(await setup(false))
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('refuses to send registerPush to a non-unicast endpoint.', async () => {
@@ -168,11 +171,10 @@ describe('ssrf protection on did-resolved service endpoints', () => {
     let ctx: Awaited<ReturnType<typeof setup>>
 
     beforeAll(async () => {
-      ctx = await setup(true)
-    })
-
-    afterAll(async () => {
-      await ctx?.network.close()
+      await using stack = new AsyncDisposableStack()
+      ctx = stack.use(await setup(true))
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('sends registerPush to the endpoint.', async () => {
@@ -215,17 +217,24 @@ describe('ssrf protection on proxied requests', () => {
   let privateTargetConnections: number
 
   beforeAll(async () => {
-    appView = await startServer((req, res) => {
-      appViewRequests.push(`${req.method} ${req.url}`)
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end('{}')
-    })
+    await using stack = new AsyncDisposableStack()
+    appView = stack.use(
+      await startServer((req, res) => {
+        appViewRequests.push(`${req.method} ${req.url}`)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end('{}')
+      }),
+    )
 
     privateTarget = createServer((socket) => {
       privateTargetConnections++
       socket.destroy()
     }).listen(0, '127.0.0.1')
     await once(privateTarget, 'listening')
+    stack.use(privateTarget)
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
@@ -233,19 +242,17 @@ describe('ssrf protection on proxied requests', () => {
     privateTargetConnections = 0
   })
 
-  afterAll(async () => {
-    await appView?.[Symbol.asyncDispose]()
-    privateTarget?.close()
-  })
-
   const setup = async (disableSsrfProtection: boolean) => {
-    const network = await TestNetworkNoAppView.create({
-      pds: {
-        disableSsrfProtection,
-        bskyAppViewUrl: `http://localhost:${appView.port}`,
-        bskyAppViewDid: appViewDid,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    const network = stack.use(
+      await TestNetworkNoAppView.create({
+        pds: {
+          disableSsrfProtection,
+          bskyAppViewUrl: `http://localhost:${appView.port}`,
+          bskyAppViewDid: appViewDid,
+        },
+      }),
+    )
     const sc = network.getSeedClient()
     await sc.createAccount('alice', {
       handle: 'alice.test',
@@ -282,8 +289,9 @@ describe('ssrf protection on proxied requests', () => {
       return res.status
     }
 
+    const disposable = stack.move()
     return {
-      network,
+      [Symbol.asyncDispose]: () => disposable.disposeAsync(),
       // Handled by the catchall proxyHandler.
       catchall: (proxyTo?: string) => get('/xrpc/com.example.ok', proxyTo),
       // Handled by a route that calls pipethrough().
@@ -298,11 +306,10 @@ describe('ssrf protection on proxied requests', () => {
     let ctx: Awaited<ReturnType<typeof setup>>
 
     beforeAll(async () => {
-      ctx = await setup(false)
-    })
-
-    afterAll(async () => {
-      await ctx?.network.close()
+      await using stack = new AsyncDisposableStack()
+      ctx = stack.use(await setup(false))
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('proxies to the configured AppView at a private address.', async () => {
@@ -337,11 +344,10 @@ describe('ssrf protection on proxied requests', () => {
     let ctx: Awaited<ReturnType<typeof setup>>
 
     beforeAll(async () => {
-      ctx = await setup(true)
-    })
-
-    afterAll(async () => {
-      await ctx?.network.close()
+      await using stack = new AsyncDisposableStack()
+      ctx = stack.use(await setup(true))
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('connects to a DID document endpoint at a private address.', async () => {

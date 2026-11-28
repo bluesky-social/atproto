@@ -1,7 +1,15 @@
 import { type LookupOptions, lookup } from 'node:dns'
 import { once } from 'node:events'
 import { type AddressInfo, type Socket, createServer } from 'node:net'
-import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import {
+  assert,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import type { WebSocket as WsSocket } from 'ws'
 import { CloseCode, isReconnectableClose } from '../src/lib/close-codes.js'
 import {
@@ -398,17 +406,20 @@ describe(createTransport, () => {
       },
       onClose: () => {},
     })
-    await vi.waitFor(() => assert(sender))
-    await sender.send('go')
-    await vi.waitFor(
-      () => {
-        assert(serverWs)
-        expect(serverWs.bufferedAmount).toBeGreaterThan(1_000_000)
-      },
-      { timeout: 5000, interval: 20 },
-    )
-    clearInterval(interval)
-    controller.abort()
+    try {
+      await vi.waitFor(() => assert(sender))
+      await sender.send('go')
+      await vi.waitFor(
+        () => {
+          assert(serverWs)
+          expect(serverWs.bufferedAmount).toBeGreaterThan(1_000_000)
+        },
+        { timeout: 5000, interval: 20 },
+      )
+    } finally {
+      clearInterval(interval)
+      controller.abort()
+    }
   })
 
   it('keeps an idle connection alive via heartbeat against a real server', async () => {
@@ -732,25 +743,24 @@ describe(createTransport, () => {
     const sockets = new Set<Socket>()
     const tcp = createServer((socket) => sockets.add(socket))
     await once(tcp.listen(0), 'listening')
-    try {
-      const { port } = tcp.address() as AddressInfo
-      const onClose = vi.fn()
-      const transport = createTransport({
-        ...transportOptionDefaults,
-        url: `ws://localhost:${port}`,
-        dataMode: 'text',
-        signal: new AbortController().signal,
-        handshakeTimeoutMs: 50,
-        onClose,
-      })
-      const { error } = await drain(transport)
-      assert(error instanceof HandshakeTimeoutError)
-      expect(error.shouldRetry()).toBe(true)
-      expect(onClose).toHaveBeenCalledTimes(1)
-    } finally {
+    onTestFinished(() => {
       for (const socket of sockets) socket.destroy()
-      tcp.close()
-    }
+      return tcp[Symbol.asyncDispose]()
+    })
+    const { port } = tcp.address() as AddressInfo
+    const onClose = vi.fn()
+    const transport = createTransport({
+      ...transportOptionDefaults,
+      url: `ws://localhost:${port}`,
+      dataMode: 'text',
+      signal: new AbortController().signal,
+      handshakeTimeoutMs: 50,
+      onClose,
+    })
+    const { error } = await drain(transport)
+    assert(error instanceof HandshakeTimeoutError)
+    expect(error.shouldRetry()).toBe(true)
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('times a heartbeat out after timeoutMs rather than a full round', async () => {

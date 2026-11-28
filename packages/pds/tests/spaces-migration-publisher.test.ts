@@ -1,14 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as plc from '@did-plc/lib'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOUR, wait } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -41,20 +33,21 @@ describe('spaces migration publisher', () => {
   let progress: SpacesMigrationProgress
 
   beforeAll(async () => {
-    plcServer = await TestPlc.create({})
-    pds = await TestPds.create({
-      didPlcUrl: plcServer.url,
-      // Only the publishers under test may publish
-      spacesMigration: 'disabled',
-    })
+    await using stack = new AsyncDisposableStack()
+    plcServer = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        didPlcUrl: plcServer.url,
+        // Only the publishers under test may publish
+        spacesMigration: 'disabled',
+      }),
+    )
     ctx = pds.ctx as unknown as AppContext
     db = ctx.accountManager.db
     progress = new SpacesMigrationProgress(db)
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await plcServer?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {

@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import type * as Http from 'node:http'
 import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
@@ -10,7 +11,7 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from '@opentelemetry/sdk-trace'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { beforeAll, describe, expect, test } from 'vitest'
 import { ATTR_HTTP_ROUTE, ATTR_XRPC_METHOD } from '../conventions.js'
 import {
   UNKNOWN_XRPC_ROUTE,
@@ -82,8 +83,8 @@ class TestMetricReader extends MetricReader {
  * Runs the http server instrumentation suite against a real http server.
  *
  * @note The instrumentation patches process-wide state ("node:http", OTEL
- * globals). Each suite restores it in its afterAll, so suites in the same file
- * must run sequentially (vitest's default).
+ * globals). Each suite restores it when its beforeAll cleans up, so suites in
+ * the same file must run sequentially (vitest's default).
  */
 function describeHttpServerInstrumentation(options: {
   name: string
@@ -100,16 +101,20 @@ function describeHttpServerInstrumentation(options: {
     const tracerProvider = new TracerProvider({
       spanProcessors: [new SimpleSpanProcessor({ exporter: spanExporter })],
     })
-    let unpatchHttp: () => void
-    let server: Http.Server
     let origin: string
 
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       trace.setGlobalTracerProvider(tracerProvider)
+      stack.defer(async () => {
+        await tracerProvider.shutdown()
+        trace.disable()
+      })
       // Carries rpcMetadata across the request lifecycle
       context.setGlobalContextManager(
         new AsyncLocalStorageContextManager().enable(),
       )
+      stack.defer(() => context.disable())
 
       const instrumentation = new XrpcHttpInstrumentation({
         xrpcMethods,
@@ -121,8 +126,8 @@ function describeHttpServerInstrumentation(options: {
       // require hook it registers is shared process-wide and caches "node:http"
       // once patched, so it wouldn't patch it again for the next suite.
       const http: typeof Http = createRequire(import.meta.url)('node:http')
-      unpatchHttp = patchHttp(instrumentation, http)
-      server = http.createServer((req, res) => {
+      stack.defer(patchHttp(instrumentation, http))
+      const server = http.createServer((req, res) => {
         // Mimic express, which gives requests a "path" getter...
         Object.defineProperty(req, 'path', {
           get: () => req.url?.split('?')[0],
@@ -135,17 +140,14 @@ function describeHttpServerInstrumentation(options: {
         }
         res.end('ok')
       })
-      await new Promise<void>((resolve) => server.listen(0, resolve))
+      server.listen(0)
+      await once(server, 'listening')
+      stack.use(server)
       const { port } = server.address() as AddressInfo
       origin = `http://localhost:${port}`
-    })
 
-    afterAll(async () => {
-      await new Promise((resolve) => server.close(resolve))
-      unpatchHttp()
-      await tracerProvider.shutdown()
-      trace.disable()
-      context.disable()
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     beforeAll(async () => {

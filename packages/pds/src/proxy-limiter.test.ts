@@ -399,8 +399,7 @@ describe('limiterInterceptor', () => {
 
   afterEach(async () => {
     releaseAll()
-    server.close()
-    await once(server, 'close')
+    await server[Symbol.asyncDispose]()
   })
 
   const respond = () => {

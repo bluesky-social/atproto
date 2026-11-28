@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
 import { Secp256k1Keypair } from '@atproto/crypto'
@@ -23,25 +23,30 @@ describe('labels from 3p labelers', () => {
   let thirdPartyModClient: ModeratorClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_third_party_labeler_main',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_admin_third_party_labeler_main',
+      }),
+    )
     ozone = network.ozone
 
     const ozoneKey = await Secp256k1Keypair.create({ exportable: true })
     const ozoneDid = await createOzoneDid(network.plc.url, ozoneKey)
-    thirdPartyLabeler = await TestOzone.create({
-      plcUrl: network.plc.url,
-      signingKey: ozoneKey,
-      serverDid: ozoneDid,
-      dbPostgresSchema: `ozone_admin_third_party_labeler_third_party`,
-      dbPostgresUrl: ozone.ctx.cfg.db.postgresUrl,
-      appviewUrl: network.bsky.url,
-      appviewDid: network.bsky.ctx.cfg.serverDid,
-      appviewPushEvents: true,
-      pdsUrl: network.pds.url,
-      pdsDid: network.pds.ctx.cfg.service.did,
-    })
+    thirdPartyLabeler = stack.use(
+      await TestOzone.create({
+        plcUrl: network.plc.url,
+        signingKey: ozoneKey,
+        serverDid: ozoneDid,
+        dbPostgresSchema: `ozone_admin_third_party_labeler_third_party`,
+        dbPostgresUrl: ozone.ctx.cfg.db.postgresUrl,
+        appviewUrl: network.bsky.url,
+        appviewDid: network.bsky.ctx.cfg.serverDid,
+        appviewPushEvents: true,
+        pdsUrl: network.pds.url,
+        pdsDid: network.pds.ctx.cfg.service.did,
+      }),
+    )
 
     thirdPartyAgent = thirdPartyLabeler.getAgent()
     agent = ozone.getAgent()
@@ -50,11 +55,9 @@ describe('labels from 3p labelers', () => {
     thirdPartyModClient = thirdPartyLabeler.getModClient()
     await basicSeed(sc)
     await network.processAll()
-  })
 
-  afterAll(async () => {
-    await network?.close()
-    await thirdPartyLabeler?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getPostSubject = () => ({

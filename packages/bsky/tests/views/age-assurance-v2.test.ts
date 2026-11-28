@@ -5,7 +5,6 @@ import type { AddressInfo } from 'node:net'
 import express, { type Application, json } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -60,18 +59,6 @@ describe('age assurance v2 views', () => {
   const originalRegions = AGE_ASSURANCE_CONFIG.regions
   const originalV2Countries = [...KWS_V2_COUNTRIES]
 
-  beforeAll(() => {
-    AGE_ASSURANCE_CONFIG.regions = TEST_REGIONS
-    KWS_V2_COUNTRIES.clear()
-    KWS_V2_COUNTRIES.add('AA')
-  })
-
-  afterAll(() => {
-    AGE_ASSURANCE_CONFIG.regions = originalRegions
-    KWS_V2_COUNTRIES.clear()
-    for (const country of originalV2Countries) KWS_V2_COUNTRIES.add(country)
-  })
-
   let network: TestNetwork
   let db: Database
   let agent: AtpAgent
@@ -87,30 +74,43 @@ describe('age assurance v2 views', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
+    AGE_ASSURANCE_CONFIG.regions = TEST_REGIONS
+    KWS_V2_COUNTRIES.clear()
+    KWS_V2_COUNTRIES.add('AA')
+    stack.defer(() => {
+      AGE_ASSURANCE_CONFIG.regions = originalRegions
+      KWS_V2_COUNTRIES.clear()
+      for (const country of originalV2Countries) KWS_V2_COUNTRIES.add(country)
+    })
+
     kws = new MockKwsServer({
       oauthMock: kwsOauthMock,
       sendAgeVerifiedFlowEmailMock: kwsSendAgeVerifiedFlowEmailMock,
       sendAdultVerifiedFlowEmailMock: kwsSendAdultVerifiedFlowEmailMock,
     })
     await kws.listen()
+    stack.use(kws)
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_age_assurance_v_two',
-      bsky: {
-        kws: {
-          apiKey: 'apiKey',
-          apiOrigin: kws.url,
-          authOrigin: kws.url,
-          clientId: 'clientId',
-          redirectUrl: BSKY_REDIRECT_URL,
-          userAgent: 'userAgent',
-          verificationSecret: kws.verificationSecret,
-          webhookSecret: kws.webhookSecret,
-          ageVerifiedWebhookSecret: kws.ageVerifiedWebhookSecret,
-          ageVerifiedRedirectSecret: kws.ageVerifiedRedirectSecret,
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_age_assurance_v_two',
+        bsky: {
+          kws: {
+            apiKey: 'apiKey',
+            apiOrigin: kws.url,
+            authOrigin: kws.url,
+            clientId: 'clientId',
+            redirectUrl: BSKY_REDIRECT_URL,
+            userAgent: 'userAgent',
+            verificationSecret: kws.verificationSecret,
+            webhookSecret: kws.webhookSecret,
+            ageVerifiedWebhookSecret: kws.ageVerifiedWebhookSecret,
+            ageVerifiedRedirectSecret: kws.ageVerifiedRedirectSecret,
+          },
         },
-      },
-    })
+      }),
+    )
 
     kws.setBskyBaseUrl(network.bsky.url)
 
@@ -123,6 +123,8 @@ describe('age assurance v2 views', () => {
 
     actor.did = sc.dids.alice
     actor.email = sc.accounts[actor.did].email
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -155,9 +157,6 @@ describe('age assurance v2 views', () => {
     await clearPrivateData(db)
     await clearActorAgeAssurance(db)
   })
-
-  afterAll(async () => network?.close())
-  afterAll(async () => kws?.stop())
 
   const getState = async (params: AppBskyAgeassuranceGetState.QueryParams) => {
     const { data } = await agent.app.bsky.ageassurance.getState(params, {
@@ -641,7 +640,7 @@ const clearActorAgeAssurance = async (db: Database) => {
 
 type MockHandler = (req: express.Request, res: express.Response) => void
 
-class MockKwsServer {
+class MockKwsServer implements AsyncDisposable {
   verificationSecret = 'verificationSecret' // unused here
   webhookSecret = 'webhookSecret' // unused here
   ageVerifiedWebhookSecret = 'ageVerifiedWebhookSecret'
@@ -688,6 +687,10 @@ class MockKwsServer {
 
   async stop() {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.stop()
   }
 
   setBskyBaseUrl(url: string) {

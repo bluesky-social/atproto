@@ -45,7 +45,7 @@ export class TestNetwork
           stack.use(bsky)
           stack.use(pds)
           stack.use(ozone)
-          if (introspect) stack.defer(() => introspect.close())
+          if (introspect) stack.use(introspect)
         }),
     )
   }
@@ -188,7 +188,7 @@ export class TestNetwork
         bsky,
         ozone,
       )
-      stack.defer(() => introspectServer.close())
+      stack.use(introspectServer)
       introspect = introspectServer
     }
 

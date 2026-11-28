@@ -1,6 +1,14 @@
+import { once } from 'node:events'
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from 'vitest'
 import { WebSocket, WebSocketServer, createWebSocketStream } from 'ws'
 import { wait } from '@atproto/common'
 import { type LexiconDoc, Lexicons } from '@atproto/lexicon'
@@ -21,6 +29,13 @@ import {
   createBasicAuth,
   createServer,
 } from './_util.js'
+
+function closeWebSocketServer(wss: WebSocketServer) {
+  for (const client of wss.clients) client.terminate()
+  return new Promise<void>((resolve, reject) =>
+    wss.close((err) => (err ? reject(err) : resolve())),
+  )
+}
 
 const LEXICONS = [
   {
@@ -296,7 +311,8 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         // VM contexts, which the repo no longer uses): node and vitest are
         // single-realm, so this guards the close code, not that case.
         const wss = new WebSocketServer({ port: 0 })
-        await new Promise((r) => wss.once('listening', r))
+        await once(wss, 'listening')
+        onTestFinished(() => closeWebSocketServer(wss))
         const { port } = wss.address() as AddressInfo
         let serverSaw: number | undefined
         wss.on('connection', (s) => {
@@ -326,7 +342,6 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         for (let i = 0; i < 40 && serverSaw === undefined; i++) {
           await new Promise((r) => setTimeout(r, 25))
         }
-        wss.close()
         expect(serverSaw).toBe(1000)
       }, 20000)
 
@@ -339,7 +354,8 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         // A short interval is passed here to keep the test quick; the wiring it
         // exercises is the same one that carries the 10s default.
         const wss = new WebSocketServer({ port: 0 })
-        await new Promise((resolve) => wss.once('listening', resolve))
+        await once(wss, 'listening')
+        onTestFinished(() => closeWebSocketServer(wss))
         const { port: silentPort } = wss.address() as AddressInfo
 
         let pings = 0
@@ -369,7 +385,6 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         await wait(400)
         ac.abort(new Error('test cleanup'))
         await consume
-        wss.close()
 
         expect(pings).toBeGreaterThan(0)
       })

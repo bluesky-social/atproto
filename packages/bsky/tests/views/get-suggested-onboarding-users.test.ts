@@ -70,26 +70,30 @@ describe('getSuggestedOnboardingUsers', () => {
   let mockServer: MockServer
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     mockServer = new MockServer()
     await mockServer.listen()
+    stack.use(mockServer)
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_tests_get_suggested_onboarding_users',
-      bsky: {
-        suggestionsUrl: mockServer.url,
-        suggestionsApiKey: 'test',
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_tests_get_suggested_onboarding_users',
+        bsky: {
+          suggestionsUrl: mockServer.url,
+          suggestionsApiKey: 'test',
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
 
     const result = await seed(sc)
     seededUsers = result.users
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => mockServer?.stop())
 
   describe(`basic handling`, () => {
     beforeAll(() => {
@@ -146,7 +150,7 @@ describe('getSuggestedOnboardingUsers', () => {
   })
 })
 
-class MockServer {
+class MockServer implements AsyncDisposable {
   app: Application
   server: Server
   terminator: HttpTerminator
@@ -168,6 +172,10 @@ class MockServer {
 
   async stop() {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.stop()
   }
 
   get url() {

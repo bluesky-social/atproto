@@ -96,8 +96,13 @@ describe('server', () => {
   })
 
   it('healthcheck fails when dataplane is unavailable.', async () => {
-    const { port } = network.bsky.dataplane.server.address() as AddressInfo
-    await network.bsky.dataplane.destroy()
+    const { server } = network.bsky.dataplane
+    const { port } = server.address() as AddressInfo
+    // @NOTE Not dataplane.destroy(): its terminator only runs once, so the
+    // restarted server would be left listening when the network closes.
+    const closed = server[Symbol.asyncDispose]()
+    server.closeAllConnections()
+    await closed
 
     try {
       const response = await fetch(`${network.bsky.url}/xrpc/_health`)
@@ -108,8 +113,8 @@ describe('server', () => {
       })
     } finally {
       // restart dataplane server to allow test suite to cleanup
-      network.bsky.dataplane.server.listen(port)
-      await once(network.bsky.dataplane.server, 'listening')
+      server.listen(port)
+      await once(server, 'listening')
     }
   })
 })

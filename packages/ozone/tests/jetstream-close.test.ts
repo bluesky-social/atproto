@@ -1,6 +1,7 @@
+import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, it } from 'vitest'
-import { WebSocketServer } from 'ws'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { type WebSocket, WebSocketServer } from 'ws'
 import { Jetstream } from '../src/jetstream/service.js'
 
 describe('Jetstream.close()', () => {
@@ -13,20 +14,24 @@ describe('Jetstream.close()', () => {
     // wait on the peer without risking a hang, and `ws` fires its close event as
     // soon as the local socket is done.
     const wss = new WebSocketServer({ port: 0 })
-    await new Promise((r) => wss.once('listening', r))
+    await once(wss, 'listening')
+    onTestFinished(() => {
+      for (const client of wss.clients) client.terminate()
+      return new Promise<void>((resolve, reject) =>
+        wss.close((err) => (err ? reject(err) : resolve())),
+      )
+    })
     const { port } = wss.address() as AddressInfo
 
-    let socketClosed = false
-    wss.on('connection', (socket) => {
-      socket.on('close', () => {
-        socketClosed = true
-      })
-    })
-
+    const connection = once(wss, 'connection')
     const jetstream = new Jetstream({ endpoint: `ws://localhost:${port}` })
+    onTestFinished(() => jetstream.close())
     const running = jetstream.start({})
-    // Wait for the connection to be established.
-    await new Promise((r) => wss.once('connection', r))
+    const [socket] = (await connection) as [WebSocket]
+    let socketClosed = false
+    socket.on('close', () => {
+      socketClosed = true
+    })
 
     let finished = false
     void running.then(() => {
@@ -42,6 +47,5 @@ describe('Jetstream.close()', () => {
       await new Promise((r) => setTimeout(r, 20))
     }
     expect(socketClosed).toBe(true)
-    wss.close()
   }, 15000)
 })

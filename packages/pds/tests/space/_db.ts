@@ -29,7 +29,7 @@ export type SpaceTestDb = {
   queries: CompiledQuery[]
   deletedFromBlobstore: string[]
   plan(q: CompiledQuery): string[]
-  close(): Promise<void>
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 /** An in-memory, migrated actor store, logging the queries run against it. */
@@ -74,7 +74,7 @@ export async function createSpaceTestDb(): Promise<SpaceTestDb> {
         .prepare(`EXPLAIN QUERY PLAN ${q.sql}`)
         .all(...(q.parameters as unknown[]))
         .map((row) => (row as { detail: string }).detail),
-    close: () => db.close(),
+    [Symbol.asyncDispose]: () => db.close(),
   }
 }
 

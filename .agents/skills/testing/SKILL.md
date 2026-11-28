@@ -31,15 +31,53 @@ If the test imports `@atproto/lex` or any `@atproto/lex-*` package, also read th
 
 ## Where tests go
 
-- **Unit tests** sit next to their subject: `foo.ts` + `foo.test.ts`. This is the default whenever the test needs no infra and no cross-package setup.
-- **Integration / end-to-end tests** go in the package's top-level `./tests` folder (`packages/{pds,bsky,ozone}/tests`, `packages/lex/lex/tests`, …). Use it for tests that boot real services, hit a database, or exercise several modules together.
-- **Shared helpers** go in `./tests/_util.ts` (or a `./tests/_util/` directory). The leading underscore keeps them out of glob-based test discovery — see [packages/bsky/tests/\_util.ts](../../../packages/bsky/tests/_util.ts) and [packages/ws-client/tests/\_util/](../../../packages/ws-client/tests/_util). A helper for colocated `src` tests sits next to them under the same prefix (e.g. [packages/sync/src/firehose/\_stub-pds.ts](../../../packages/sync/src/firehose/_stub-pds.ts)): exclude `./src/**/_*.ts` from `tsconfig.build.json` and include it in `tsconfig.test.json`, or it ships in `dist`.
+A test lives in the package whose behavior it checks.
+
+- **Unit tests** sit next to their subject: `foo.ts` + `foo.test.ts`, with collaborators stubbed (`vi.fn`, a fake `fetch`, an in-memory store). This is the default for a new test that needs no infra and no cross-package setup.
+- **Broader tests** go in the package's top-level `./tests` folder (`packages/{pds,bsky,ozone}/tests`, `packages/lex/lex/tests`, …): tests that exercise several modules together, boot real services, or hit a database. A test that imports `@atproto/dev-env`, even for a fixture like `assetPath`, stays in `./tests`; eslint rejects it in colocated `src/**/*.test.ts` files.
+- **A backend's behavior is tested in the backend.** A client package checks how it builds requests and handles responses, against a stub; what a PDS or AppView answers belongs in `pds` or `bsky`.
+- **Shared helpers** go in `./tests/_util.ts` (or a `./tests/_util/` directory). The leading underscore keeps them out of glob-based test discovery — see [packages/bsky/tests/\_util.ts](../../../packages/bsky/tests/_util.ts) and [packages/ws-client/tests/\_util/](../../../packages/ws-client/tests/_util). A helper for colocated `src` tests sits next to them as `_<name>.test.ts` (e.g. [packages/sync/src/firehose/\_stub-pds.test.ts](../../../packages/sync/src/firehose/_stub-pds.test.ts)): the `.test.ts` suffix keeps it out of `dist` and under the test tsconfig and lint rules, and the package's vitest config adds `'**/_*.test.ts'` to `exclude` (after `...configDefaults.exclude`) so it isn't collected as a test file.
 
 Older packages (`pds`, `ozone`, `api`, `repo`, `xrpc-server`, …) predate the colocation convention and keep nearly everything in `./tests`. Don't relocate existing files just to match the convention.
 
+### Stubbing a server
+
+Prefer stubbing per test, with no server: most clients take a `fetch` or fetch handler, so build one in the test that answers just the calls it makes and records what the client sent, then assert on both ([packages/lex/lex-client/src/client.test.ts](../../../packages/lex/lex-client/src/client.test.ts)). Keep state out of shared stubs: when a test needs read-after-write, give it its own small store. When a test needs an actual XRPC server (routing, input validation), register handlers on an `@atproto/lex-server` `LexRouter` and hand the client `fetch: (input, init) => router.fetch(new Request(input, init))`: it runs in-process, with no port. Use `serve()` from `@atproto/lex-server/nodejs` only when the code under test opens its own connection (a websocket, a URL handed to another process), as [packages/sync/src/firehose/\_stub-pds.test.ts](../../../packages/sync/src/firehose/_stub-pds.test.ts) does for the firehose.
+
+### Waiting on servers and sockets
+
+Wait for an event with `await once(emitter, 'listening')` from `node:events`, never `new Promise((r) => emitter.once('listening', r))`: `once` rejects on `'error'`, while the hand-rolled promise never settles (a taken port becomes a hook timeout, or a worker that never exits). Give every polling loop a deadline. A close must be awaited and reject on its error: a bare `server.close()` returns before the server has closed, and `server.close(resolve)` drops the error.
+
+### Tearing down
+
+Close everything a test opens with these three rules, so that one failed close doesn't skip the rest and a setup that throws still closes what it registered:
+
+1. **Helpers return disposables.** A helper or fixture that opens something returns an object implementing `[Symbol.asyncDispose]()`, which awaits the close and rejects on its error. It never registers its own cleanup (no `onTestFinished`, `afterAll` or `afterEach` inside it): the caller owns the lifetime.
+2. **Suite-level resources go on an `AsyncDisposableStack`** created in `beforeAll` (or `beforeEach`), which returns the stack's disposal as the hook's cleanup:
+
+   ```ts
+   beforeAll(async () => {
+     await using stack = new AsyncDisposableStack()
+     plc = stack.use(await TestPlc.create({}))
+     pds = stack.use(await TestPds.create({ didPlcUrl: plc.url }))
+     const cleanup = stack.move()
+     return () => cleanup.disposeAsync()
+   })
+   ```
+
+   `stack.use(x)` takes anything with `Symbol.asyncDispose` or `Symbol.dispose`: every dev-env fixture, `http.Server`, puppeteer's `Browser`, a `vi.spyOn` spy. Use `stack.adopt(x, close)` or `stack.defer(fn)` only for what has none (an http-terminator, a temp dir, a patched global to restore). The stack disposes in reverse order (the PDS before its PLC) and runs every disposer even after one rejects. If setup throws, `await using` disposes what was registered so far; once it succeeds, `move()` hands the resources over to the returned cleanup.
+
+3. **Per-test resources use `await using`**: `await using server = await startServer(…)`. Use `onTestFinished(fn)` (`context.onTestFinished` in an `it.concurrent` test) only for cleanup that isn't a disposable object, such as removing a temp dir. A disposable that must outlive an inner block is declared with `await using` at the test's top level (or goes on a per-test stack) instead.
+
+Close a Node server with `server[Symbol.asyncDispose]()`, not a hand-rolled close promise, and register it for disposal only once it listens: an `http.Server`'s disposal rejects with `ERR_SERVER_NOT_RUNNING` before then (and after a first close), which hides the setup error.
+
+Don't spread one suite's teardown over `afterAll` hooks or a run of `await x.close()` calls: vitest runs a suite's `afterAll` hooks and `beforeAll` cleanups one after another and stops at the first that throws, leaking everything after it. Older suites still close a lone fixture with `afterAll(async () => network?.close())`; don't rewrite them just to match.
+
+`AsyncDisposableStack` needs no import. Node < 24 lacks it, so a package whose tests use it lists `'core-js/es/async-disposable-stack/index.js'` in the `setupFiles` of its vitest config (`vitest.config.ts`, or the `test` block of `vite.config.*` in a Vite-based package), with `core-js` as a devDependency (as [packages/pds](../../../packages/pds/vitest.config.ts) does); add both when a package starts using it. Its types come from the `ESNext.Disposable` lib in [tsconfig/vitest.tsconfig.json](../../../tsconfig/vitest.tsconfig.json), shared by every package's tests.
+
 ## Integration tests use the dev-env fixture
 
-Almost every integration test in `pds`, `bsky`, `ozone`, and `lexicon-resolver` boots a real service constellation through `@atproto/dev-env` rather than mocking. Reach for it instead of hand-wiring servers:
+Integration tests in `pds`, `bsky`, `ozone`, `lexicon-resolver` and `api` that need a real service constellation boot it through `@atproto/dev-env` rather than hand-wiring servers. Reach for it only when a stub can't do: a stub runs without infra and is faster. It resolves from the repo root in every package, so eslint is what keeps it out of colocated `src/**/*.test.ts` files.
 
 - `TestNetwork.create({ dbPostgresSchema })` — PDS + AppView + bsync + ozone + PLC. Needs postgres and redis. The schema must be unique per test file: it's the isolation boundary (the AppView and ozone databases are derived from it), so parallel files sharing one corrupt each other's data.
 - `TestNetworkNoAppView.create({ pds, plc })` — PDS + PLC only, on a temp-dir store and a mock PLC database. Lighter; use it when the test doesn't touch the AppView. It forwards only the `pds` and `plc` sub-options, so passing a top-level `dbPostgresSchema` here does nothing.
@@ -47,7 +85,7 @@ Almost every integration test in `pds`, `bsky`, `ozone`, and `lexicon-resolver` 
 - `network.getSeedClient()` plus a seed exported from `@atproto/dev-env` (`basicSeed`, `usersSeed`, `quotesSeed`, …) populates accounts and records.
 - `await network.processAll()` flushes the firehose so the AppView has caught up before you assert.
 
-Tear down with `afterAll(async () => network?.close())` — the prevailing pattern. Every fixture (both networks, `TestPds`, `TestPlc`, `TestBsky`, `TestBsync`, `TestOzone`, `TestFeedGen`) also implements `Symbol.asyncDispose`, so `await using` works when the fixture lives in a single scope.
+Every fixture (both networks, `TestPds`, `TestPlc`, `TestBsky`, `TestBsync`, `TestOzone`, `TestFeedGen`) implements `Symbol.asyncDispose`: register it with `stack.use(…)` in `beforeAll`, or `await using` within one test (see [Tearing down](#tearing-down)).
 
 A test that resolves identities (handles, `did:plc`, `did:web`) against localhost must construct its resolver with `fetch: globalThis.fetch` — `@atproto/identity`'s default fetch is SSRF-protected and refuses localhost/private-IP targets silently.
 

@@ -216,7 +216,7 @@ describe('/consent records the approved scopes', () => {
   })
 
   afterAll(async () => {
-    await new Promise((resolve) => server.close(resolve))
+    await server?.[Symbol.asyncDispose]()
   })
 
   /**

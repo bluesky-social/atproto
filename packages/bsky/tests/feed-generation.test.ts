@@ -1,15 +1,7 @@
 import assert from 'node:assert'
 import { randomBytes } from 'node:crypto'
 import * as jose from 'jose'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AppBskyFeedDefs,
   type AppBskyFeedGetActorFeeds,
@@ -58,10 +50,13 @@ describe('feed generation', () => {
   const bsgJwtSecret = randomBytes(32).toString('hex')
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_feed_generation',
-      bsky: { searchV2OverrideHeader: 'test', bsgJwtSecret },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_feed_generation',
+        bsky: { searchV2OverrideHeader: 'test', bsgJwtSecret },
+      }),
+    )
     vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
       () => ({
         Gate,
@@ -109,25 +104,27 @@ describe('feed generation', () => {
       'accepts-interactions',
     )
     const pinnedUri = AtUri.make(alice, 'app.bsky.feed.generator', 'pinned')
-    gen = await network.createFeedGen({
-      [allUri.toString()]: feedGenHandler('all'),
-      [evenUri.toString()]: feedGenHandler('even'),
-      [feedUriBadPaginationLimit.toString()]: feedGenHandler(
-        'bad-pagination-limit',
-      ),
-      [feedUriBadPaginationCursor.toString()]: feedGenHandler(
-        'bad-pagination-cursor',
-      ),
-      [emptyPageWithCursorUri.toString()]: feedGenHandler(
-        'empty-page-with-cursor',
-      ),
-      [primeUri.toString()]: feedGenHandler('prime'),
-      [needsAuthUri.toString()]: feedGenHandler('needs-auth'),
-      [acceptsInteractionsUri.toString()]: feedGenHandler(
-        'accepts-interactions',
-      ),
-      [pinnedUri.toString()]: feedGenHandler('pinned'),
-    })
+    gen = stack.use(
+      await network.createFeedGen({
+        [allUri.toString()]: feedGenHandler('all'),
+        [evenUri.toString()]: feedGenHandler('even'),
+        [feedUriBadPaginationLimit.toString()]: feedGenHandler(
+          'bad-pagination-limit',
+        ),
+        [feedUriBadPaginationCursor.toString()]: feedGenHandler(
+          'bad-pagination-cursor',
+        ),
+        [emptyPageWithCursorUri.toString()]: feedGenHandler(
+          'empty-page-with-cursor',
+        ),
+        [primeUri.toString()]: feedGenHandler('prime'),
+        [needsAuthUri.toString()]: feedGenHandler('needs-auth'),
+        [acceptsInteractionsUri.toString()]: feedGenHandler(
+          'accepts-interactions',
+        ),
+        [pinnedUri.toString()]: feedGenHandler('pinned'),
+      }),
+    )
 
     const feedSuggestions = [
       { uri: allUri.toString(), order: 1 },
@@ -139,11 +136,11 @@ describe('feed generation', () => {
       .insertInto('suggested_feed')
       .values(feedSuggestions)
       .execute()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => gen?.close())
 
   it('feed gen records can be created.', async () => {
     const all = await pdsAgent.api.app.bsky.feed.generator.create(

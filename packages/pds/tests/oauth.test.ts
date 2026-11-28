@@ -35,25 +35,32 @@ describe('oauth', () => {
   const languages = ['fr-BE', 'fr', 'en-US', 'en']
 
   beforeAll(async () => {
-    browser = await launch({
-      browser: 'chrome', // "firefox"
+    await using stack = new AsyncDisposableStack()
+    browser = stack.use(
+      await launch({
+        browser: 'chrome', // "firefox"
 
-      // For debugging:
-      // headless: false,
-      // devtools: true,
-      // slowMo: 25,
-    })
+        // For debugging:
+        // headless: false,
+        // devtools: true,
+        // slowMo: 25,
+      }),
+    )
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'oauth',
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'oauth',
+      }),
+    )
 
     // Catch-all: never actually deliver, but keep recording calls. Per-test
     // spies on the individual mailer methods stay un-stubbed, so the real
     // template still renders into the call this records.
-    sendMailMock = vi
-      .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
+    sendMailMock = stack.use(
+      vi
+        .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
+        .mockImplementation(async () => {}),
+    )
 
     const sc = network.getSeedClient()
 
@@ -66,6 +73,8 @@ describe('oauth', () => {
     server = createServer(oauthClientAssetsMiddleware)
     server.listen(0)
     await once(server, 'listening')
+    stack.use(server)
+    stack.defer(() => server.closeAllConnections())
 
     const { port } = server.address() as AddressInfo
 
@@ -83,16 +92,13 @@ describe('oauth', () => {
         (e): e is [string, string] => e[1] != null,
       ),
     )}`
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await server?.close()
-    await network?.close()
-    await browser?.close()
   })
 
   // This uses prompt=create under the hood:

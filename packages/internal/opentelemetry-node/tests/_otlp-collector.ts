@@ -85,12 +85,7 @@ export async function startOtlpCollector() {
     },
 
     async [Symbol.asyncDispose]() {
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => {
-          if (err) reject(err)
-          else resolve()
-        })
-      })
+      await server[Symbol.asyncDispose]()
     },
   }
 }

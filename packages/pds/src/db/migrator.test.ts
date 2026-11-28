@@ -257,64 +257,54 @@ describe('Migrator on a shared database file', () => {
       },
       '002': createsTable('t_c'),
     }
-    const db1 = Database.sqlite(file)
-    const db2 = Database.sqlite(file)
-    try {
-      const [results1, results2] = await Promise.all([
-        new Migrator(db1.db, migrations).migrateToLatestOrThrow(),
-        new Migrator(db2.db, migrations).migrateToLatestOrThrow(),
-      ])
+    await using db1 = Database.sqlite(file)
+    await using db2 = Database.sqlite(file)
+    const [results1, results2] = await Promise.all([
+      new Migrator(db1.db, migrations).migrateToLatestOrThrow(),
+      new Migrator(db2.db, migrations).migrateToLatestOrThrow(),
+    ])
 
-      // Exactly one connection did the work; the other found nothing pending
-      expect([resultNames(results1), resultNames(results2)].sort()).toEqual([
-        [],
-        ['001', '002'],
-      ])
-      expect(await tableNames(db1)).toEqual(['t_a', 't_b', 't_c'])
-      expect(await executedNames(db1)).toEqual(['001', '002'])
-    } finally {
-      await db1.close()
-      await db2.close()
-    }
+    // Exactly one connection did the work; the other found nothing pending
+    expect([resultNames(results1), resultNames(results2)].sort()).toEqual([
+      [],
+      ['001', '002'],
+    ])
+    expect(await tableNames(db1)).toEqual(['t_a', 't_b', 't_c'])
+    expect(await executedNames(db1)).toEqual(['001', '002'])
   })
 
   it('retries once when a newer version migrates between its read and its lock', async () => {
-    const older = Database.sqlite(file)
-    const newer = Database.sqlite(file)
-    try {
-      await new Migrator(
-        older.db,
-        migrationsFor('001', '002'),
-      ).migrateToLatestOrThrow()
+    await using older = Database.sqlite(file)
+    await using newer = Database.sqlite(file)
+    await new Migrator(
+      older.db,
+      migrationsFor('001', '002'),
+    ).migrateToLatestOrThrow()
 
-      // Right after the older migrator's unlocked read, a newer version
-      // commits 003, before the older one takes the migration lock.
-      const migrator = new Migrator(older.db, migrationsFor('001', '002'))
-      const read = migrator['readExecutedNames'].bind(migrator)
-      let interleaved = false
-      using spy = vi
-        .spyOn(migrator as any, 'readExecutedNames')
-        .mockImplementation(async () => {
-          const names = await read()
-          if (!interleaved) {
-            interleaved = true
-            await new Migrator(
-              newer.db,
-              migrationsFor('001', '002', '003'),
-            ).migrateToLatestOrThrow()
-          }
-          return names
-        })
+    // Right after the older migrator's unlocked read, a newer version
+    // commits 003, before the older one takes the migration lock.
+    const migrator = new Migrator(older.db, migrationsFor('001', '002'))
+    const read = migrator['readExecutedNames'].bind(migrator)
+    let interleaved = false
+    using spy = vi
+      .spyOn(migrator as any, 'readExecutedNames')
+      .mockImplementation(async () => {
+        const names = await read()
+        if (!interleaved) {
+          interleaved = true
+          await new Migrator(
+            newer.db,
+            migrationsFor('001', '002', '003'),
+          ).migrateToLatestOrThrow()
+        }
+        return names
+      })
 
-      const results = await migrator.migrateToLatestOrThrow()
+    const results = await migrator.migrateToLatestOrThrow()
 
-      expect(results).toEqual([])
-      expect(spy).toHaveBeenCalledTimes(2)
-      expect(await executedNames(older)).toEqual(['001', '002', '003'])
-    } finally {
-      await older.close()
-      await newer.close()
-    }
+    expect(results).toEqual([])
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(await executedNames(older)).toEqual(['001', '002', '003'])
   })
 
   it('does not retry an unknown migration that sorts before its latest', async () => {

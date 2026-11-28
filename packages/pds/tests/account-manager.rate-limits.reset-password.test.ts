@@ -1,5 +1,5 @@
 import type { Browser } from 'puppeteer'
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest'
+import { assert, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import type { OAuthProvider } from '@atproto/oauth-provider/provider'
 import {
@@ -38,23 +38,24 @@ describe('account manager rate limits', () => {
   let provider: OAuthProvider
 
   beforeAll(async () => {
-    browser = await launchBrowser()
+    await using stack = new AsyncDisposableStack()
+    browser = stack.use(await launchBrowser())
 
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_manager_rate_limits_reset_password',
-      pds: hcaptchaPdsConfig,
-    })
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account_manager_rate_limits_reset_password',
+        pds: hcaptchaPdsConfig,
+      }),
+    )
 
     assert(network.pds.ctx.oauthProvider, 'The PDS has no OAuth provider')
     provider = network.pds.ctx.oauthProvider
     setTestRateLimits(provider)
 
     await network.getSeedClient().createAccount('alice', alice)
-  })
 
-  afterAll(async () => {
-    await network?.close()
-    await browser?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it(

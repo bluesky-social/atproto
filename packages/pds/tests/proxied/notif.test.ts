@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import { createServer, verifyJwt } from '@atproto/xrpc-server'
@@ -15,16 +15,19 @@ describe('notif service proxy', () => {
   const spy: { current: unknown } = { current: null }
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'proxy_notifs',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'proxy_notifs',
+      }),
+    )
     const plc = network.plc.getClient()
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
     // piggybacking existing plc did, turn it into a notif service
-    notifServer = await createMockNotifService(spy)
+    notifServer = stack.use(await createMockNotifService(spy))
     notifDid = sc.dids.dan
     await plc.updateData(notifDid, network.pds.ctx.plcRotationKey, (x) => {
       x.services['bsky_notif'] = {
@@ -34,12 +37,10 @@ describe('notif service proxy', () => {
       return x
     })
     await network.pds.ctx.idResolver.did.resolve(notifDid, true)
-  }, 20_000) // @NOTE seeding can take a while
 
-  afterAll(async () => {
-    await notifServer?.[Symbol.asyncDispose]()
-    await network?.close()
-  })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
+  }, 20_000) // @NOTE seeding can take a while
 
   it('proxies registerPush to notif service.', async () => {
     await agent.api.app.bsky.notification.registerPush(

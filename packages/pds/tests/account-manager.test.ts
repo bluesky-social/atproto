@@ -1,13 +1,5 @@
 import { type Browser, launch } from 'puppeteer'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import { PageHelper } from './_puppeteer.js'
 
@@ -20,18 +12,23 @@ describe('account manager', () => {
   const languages = ['fr-BE', 'fr', 'en-US', 'en']
 
   beforeAll(async () => {
-    browser = await launch({
-      browser: 'chrome', // "firefox"
+    await using stack = new AsyncDisposableStack()
+    browser = stack.use(
+      await launch({
+        browser: 'chrome', // "firefox"
 
-      // For debugging:
-      // headless: false,
-      // devtools: true,
-      // slowMo: 25,
-    })
+        // For debugging:
+        // headless: false,
+        // devtools: true,
+        // slowMo: 25,
+      }),
+    )
 
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account-manager',
-    })
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account-manager',
+      }),
+    )
 
     const sc = network.getSeedClient()
 
@@ -40,15 +37,13 @@ describe('account manager', () => {
       handle: 'alice.test',
       password: 'alice-pass',
     })
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   afterEach(async () => {
     await network?.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-    await browser?.close()
   })
 
   it('allows creating an account', async () => {

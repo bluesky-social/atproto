@@ -4,7 +4,7 @@ import net from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as plc from '@did-plc/lib'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
 import { TestNetworkNoAppView, type TestServerParams } from '@atproto/dev-env'
 
@@ -18,10 +18,11 @@ describe('PDS requests to a fake AppView', () => {
   let accessJwt: string
 
   beforeAll(async () => {
-    appview = await FakeUpstream.start()
-    network = await createNetworkWithAppView(appview)
+    await using stack = new AsyncDisposableStack()
+    appview = stack.use(await FakeUpstream.start())
+    network = stack.use(await createNetworkWithAppView(appview))
 
-    otherService = await FakeUpstream.start()
+    otherService = stack.use(await FakeUpstream.start())
     otherServiceDid = await registerServiceDid(
       network.pds.ctx.plcClient,
       network.pds.ctx.plcRotationKey,
@@ -36,12 +37,9 @@ describe('PDS requests to a fake AppView', () => {
     })
     accessJwt = res.data.accessJwt
     await network.processAll()
-  })
 
-  afterAll(async () => {
-    await network?.close()
-    await otherService?.close()
-    await appview?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
@@ -152,17 +150,20 @@ describe('PDS limit on requests to the AppView', () => {
     )
 
   beforeAll(async () => {
-    appview = await FakeUpstream.start()
+    await using stack = new AsyncDisposableStack()
+    appview = stack.use(await FakeUpstream.start())
     // One request in flight and one waiting, so that a test can fill both
     // with two requests. No rate limit: the tests do not depend on the clock.
-    network = await createNetworkWithAppView(appview, {
-      bskyAppViewMaxRequestsPerSecond: 0,
-      bskyAppViewMaxConcurrentRequests: 1,
-      bskyAppViewMaxQueuedRequests: 1,
-      bskyAppViewMaxQueueMs: 60_000,
-    })
+    network = stack.use(
+      await createNetworkWithAppView(appview, {
+        bskyAppViewMaxRequestsPerSecond: 0,
+        bskyAppViewMaxConcurrentRequests: 1,
+        bskyAppViewMaxQueuedRequests: 1,
+        bskyAppViewMaxQueueMs: 60_000,
+      }),
+    )
 
-    otherService = await FakeUpstream.start()
+    otherService = stack.use(await FakeUpstream.start())
     otherServiceDid = await registerServiceDid(
       network.pds.ctx.plcClient,
       network.pds.ctx.plcRotationKey,
@@ -177,12 +178,9 @@ describe('PDS limit on requests to the AppView', () => {
     })
     accessJwt = res.data.accessJwt
     await network.processAll()
-  })
 
-  afterAll(async () => {
-    await network?.close()
-    await otherService?.close()
-    await appview?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
@@ -473,14 +471,17 @@ describe('PDS limit on a read-after-write lookup', () => {
   }
 
   beforeAll(async () => {
-    appview = await FakeUpstream.start()
+    await using stack = new AsyncDisposableStack()
+    appview = stack.use(await FakeUpstream.start())
     // One request a second and no queue: the request a test sends takes the
     // grant, and the lookup the PDS makes while answering it is turned away.
-    network = await createNetworkWithAppView(appview, {
-      bskyAppViewMaxRequestsPerSecond: 1,
-      bskyAppViewMaxConcurrentRequests: 0,
-      bskyAppViewMaxQueuedRequests: 0,
-    })
+    network = stack.use(
+      await createNetworkWithAppView(appview, {
+        bskyAppViewMaxRequestsPerSecond: 1,
+        bskyAppViewMaxConcurrentRequests: 0,
+        bskyAppViewMaxQueuedRequests: 0,
+      }),
+    )
     const res = await network.pds.getAgent().createAccount({
       email: 'alice@test.com',
       handle: 'alice.test',
@@ -489,11 +490,9 @@ describe('PDS limit on a read-after-write lookup', () => {
     accessJwt = res.data.accessJwt
     did = res.data.did
     await network.processAll()
-  })
 
-  afterAll(async () => {
-    await network?.close()
-    await appview?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   // When the AppView has not indexed the requester's new post yet,
@@ -737,10 +736,13 @@ class FakeUpstream {
 
   async close(): Promise<void> {
     this.release()
-    const closed = once(this.server, 'close')
-    this.server.close()
+    const closed = this.server[Symbol.asyncDispose]()
     this.server.closeAllConnections()
     await closed
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 
   private onRequest(req: http.IncomingMessage, res: http.ServerResponse) {

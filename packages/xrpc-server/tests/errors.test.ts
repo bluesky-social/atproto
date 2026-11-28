@@ -1,10 +1,10 @@
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XRPCError, XRPCInvalidResponseError, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import { closeServer, createServer } from './_util.js'
+import { createServer } from './_util.js'
 
 const UPSTREAM_LEXICONS: LexiconDoc[] = [
   {
@@ -177,21 +177,21 @@ describe('Errors', () => {
   let client: XrpcClient
   let badClient: XrpcClient
   beforeAll(async () => {
-    upstreamS = await createServer(upstreamServer)
+    await using stack = new AsyncDisposableStack()
+    upstreamS = stack.use(await createServer(upstreamServer))
     const { port: upstreamPort } = upstreamS.address() as AddressInfo
     upstreamClient = new XrpcClient(
       `http://localhost:${upstreamPort}`,
       UPSTREAM_LEXICONS,
     )
 
-    s = await createServer(server)
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
     badClient = new XrpcClient(`http://localhost:${port}`, MISMATCHED_LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
-    await closeServer(upstreamS)
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('serves requests', async () => {

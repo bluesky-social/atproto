@@ -1,6 +1,5 @@
 import {
   type MockInstance,
-  afterAll,
   assert,
   beforeAll,
   beforeEach,
@@ -36,17 +35,24 @@ describe('account migration', () => {
   >
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_migration',
-    })
-    newPds = await TestPds.create({
-      didPlcUrl: network.plc.url,
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account_migration',
+      }),
+    )
+    newPds = stack.use(
+      await TestPds.create({
+        didPlcUrl: network.plc.url,
+      }),
+    )
     mockNetworkUtilities(newPds)
-    completePds = await TestPds.create({
-      didPlcUrl: network.plc.url,
-      spacesMigration: 'complete',
-    })
+    completePds = stack.use(
+      await TestPds.create({
+        didPlcUrl: network.plc.url,
+        spacesMigration: 'complete',
+      }),
+    )
     mockNetworkUtilities(completePds)
 
     sc = network.getSeedClient()
@@ -93,17 +99,14 @@ describe('account migration', () => {
     sendMailMock = vi
       .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
       .mockImplementation(async () => {})
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await completePds?.close()
-    await newPds?.close()
-    await network?.close()
   })
 
   it('migrates an account', async () => {

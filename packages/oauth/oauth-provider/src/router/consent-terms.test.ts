@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { OAuthAuthorizationRequestParameters } from '@atproto/oauth-types'
 import type { AccountStore } from '../account/account-store.js'
 import { Client } from '../client/client.js'
@@ -288,22 +288,16 @@ async function startServer({ hook }: { hook: 'terms' | 'failing' | 'none' }) {
     errors,
     createRequest,
     post,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
   }
 }
 
 describe('/consent and the terms listed by getAuthorizationTerms', () => {
-  let current: Awaited<ReturnType<typeof startServer>> | undefined
-  const start = async (options: { hook: 'terms' | 'failing' | 'none' }) =>
-    (current = await startServer(options))
-
-  afterEach(async () => {
-    await current?.close()
-    current = undefined
-  })
-
   it('lists the terms the account must accept', async () => {
-    const { createRequest, post, termsCalls } = await start({ hook: 'terms' })
+    await using server = await startServer({
+      hook: 'terms',
+    })
+    const { createRequest, post, termsCalls } = server
     const requestUri = await createRequest()
 
     const { status, json } = await post('/consent-terms', requestUri, {})
@@ -318,7 +312,10 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
   })
 
   it('lets a consent missing the terms through, and asks again next time', async () => {
-    const { createRequest, post, authorized } = await start({ hook: 'terms' })
+    await using server = await startServer({
+      hook: 'terms',
+    })
+    const { createRequest, post, authorized } = server
 
     for (const acceptedTerms of [undefined, [], ['other-terms']]) {
       const { status, json } = await post('/consent', await createRequest(), {
@@ -335,7 +332,10 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
   })
 
   it('stops asking once the account accepted the terms', async () => {
-    const { createRequest, post, authorized } = await start({ hook: 'terms' })
+    await using server = await startServer({
+      hook: 'terms',
+    })
+    const { createRequest, post, authorized } = server
 
     await post('/consent', await createRequest(), {
       acceptedTerms: [TERMS.id],
@@ -350,7 +350,10 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
   })
 
   it('asks for nothing without the hook', async () => {
-    const { createRequest, post, authorized } = await start({ hook: 'none' })
+    await using server = await startServer({
+      hook: 'none',
+    })
+    const { createRequest, post, authorized } = server
 
     const { json } = await post('/consent-terms', await createRequest(), {})
     expect(json).toEqual({ terms: [] })
@@ -361,9 +364,10 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
   })
 
   it('asks for nothing, and logs why, when the hook fails', async () => {
-    const { createRequest, post, authorized, errors } = await start({
+    await using server = await startServer({
       hook: 'failing',
     })
+    const { createRequest, post, authorized, errors } = server
 
     const { json } = await post('/consent-terms', await createRequest(), {})
     expect(json).toEqual({ terms: [] })

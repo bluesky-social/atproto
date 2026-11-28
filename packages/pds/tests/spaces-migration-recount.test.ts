@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { Client } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
@@ -14,11 +14,14 @@ describe('spaces migration recount', () => {
   let client: Client
 
   beforeAll(async () => {
-    plcServer = await TestPlc.create({})
-    pds = await TestPds.create({
-      didPlcUrl: plcServer.url,
-      spacesMigration: 'disabled',
-    })
+    await using stack = new AsyncDisposableStack()
+    plcServer = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create({
+        didPlcUrl: plcServer.url,
+        spacesMigration: 'disabled',
+      }),
+    )
     ctx = pds.ctx as unknown as AppContext
     db = ctx.accountManager.db
     client = new Client({ service: pds.url })
@@ -29,11 +32,9 @@ describe('spaces migration recount', () => {
         password: 'hunter2',
       })
     }
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await plcServer?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   // Drift as a write around the stats would leave it

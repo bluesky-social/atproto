@@ -155,8 +155,6 @@ it('diverts a large blob and does not repeat an upload after a response timeout'
   } finally {
     vi.restoreAllMocks()
     server.closeAllConnections()
-    await new Promise<void>((resolve, reject) =>
-      server.close((err) => (err ? reject(err) : resolve())),
-    )
+    await server[Symbol.asyncDispose]()
   }
 })

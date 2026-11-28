@@ -48,9 +48,7 @@ describe('HTTP logger', () => {
       expect(logs[0]).not.toContain('request-secret')
       expect(logs[0]).not.toContain('response-secret')
     } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((err) => (err ? reject(err) : resolve())),
-      )
+      await server[Symbol.asyncDispose]()
     }
   })
 })

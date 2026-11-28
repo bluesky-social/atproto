@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import * as ui8 from 'uint8arrays'
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import {
@@ -17,24 +17,25 @@ describe('plcRotationKey override', () => {
   let alice: DidString
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     secretsKey = await Secp256k1Keypair.create({ exportable: true })
     overrideKey = await Secp256k1Keypair.create()
-    plc = await TestPlc.create({})
-    pds = await TestPds.create(
-      {
-        didPlcUrl: plc.url,
-        plcRotationKeyK256PrivateKeyHex: ui8.toString(
-          await secretsKey.export(),
-          'hex',
-        ),
-      },
-      { plcRotationKey: overrideKey },
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(
+      await TestPds.create(
+        {
+          didPlcUrl: plc.url,
+          plcRotationKeyK256PrivateKeyHex: ui8.toString(
+            await secretsKey.export(),
+            'hex',
+          ),
+        },
+        { plcRotationKey: overrideKey },
+      ),
     )
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const expectOverrideKey = async (did: string) => {

@@ -90,11 +90,15 @@ describe('space notifications', () => {
   const hostReply = new Reply()
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     ;({ network, sc, alice, dan, bob } = await createSpaceNetwork())
-    host = await MockService.create(network, {
-      serviceId: 'atproto_pds',
-      respond: hostReply.respond,
-    })
+    stack.use(network)
+    host = stack.use(
+      await MockService.create(network, {
+        serviceId: 'atproto_pds',
+        respond: hostReply.respond,
+      }),
+    )
     remote = new SpaceRef(
       host.did,
       TEST_SPACE_TYPE,
@@ -105,6 +109,9 @@ describe('space notifications', () => {
     await ctx.spaceNotifications.destroy()
     notifications = ctx.spaceNotifications = new SpaceNotifications(ctx)
     db = ctx.accountManager.db
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -116,11 +123,6 @@ describe('space notifications', () => {
       .updateTable('space_notification_lease')
       .set({ owner: '', expiresAt: 0 })
       .execute()
-  })
-
-  afterAll(async () => {
-    await host?.close()
-    await network?.close()
   })
 
   const notifyHost = async (commit = makeCommit(), repo = alice.did) => {

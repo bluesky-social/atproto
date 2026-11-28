@@ -1,5 +1,5 @@
 import * as plcLib from '@did-plc/lib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type Keypair, Secp256k1Keypair, randomStr } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import type { DidString, HandleString } from '@atproto/syntax'
@@ -281,11 +281,12 @@ describe('entryway service auth', () => {
   ]
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
     plcRotationKey = await Secp256k1Keypair.create({ exportable: true })
     modServiceKey = await Secp256k1Keypair.create()
 
-    plc = await TestPlc.create({})
+    plc = stack.use(await TestPlc.create({}))
 
     const modServiceOp = await plcLib.signOperation(
       {
@@ -316,30 +317,32 @@ describe('entryway service auth', () => {
       inviteRequired: false,
     }
 
-    pds = await TestPds.create({
-      ...commonCfg,
-      ...entrywayCfg,
-      serviceDid: PDS_DID,
-    })
-    strictPds = await TestPds.create({
-      ...commonCfg,
-      ...entrywayCfg,
-      serviceDid: STRICT_PDS_DID,
-      entrywayRequireServiceAuth: true,
-    })
-    plainPds = await TestPds.create({
-      ...commonCfg,
-      serviceDid: 'did:example:plain-pds',
-    })
+    pds = stack.use(
+      await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: PDS_DID,
+      }),
+    )
+    strictPds = stack.use(
+      await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: STRICT_PDS_DID,
+        entrywayRequireServiceAuth: true,
+      }),
+    )
+    plainPds = stack.use(
+      await TestPds.create({
+        ...commonCfg,
+        serviceDid: 'did:example:plain-pds',
+      }),
+    )
 
     carol = await createAccount(pds, 'carol.test')
-  })
 
-  afterAll(async () => {
-    await pds?.close()
-    await strictPds?.close()
-    await plainPds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('with service auth optional', () => {

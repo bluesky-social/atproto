@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
 import * as uint8arrays from 'uint8arrays'
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest'
+import { assert, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomBytes } from '@atproto/crypto'
 import {
   type SeedClient,
@@ -30,9 +30,12 @@ describe('file uploads', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'file_uploads',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'file_uploads',
+      }),
+    )
     ctx = network.pds.ctx
     client = network.pds.getClient()
     sc = network.getSeedClient()
@@ -40,17 +43,10 @@ describe('file uploads', () => {
     await sc.createAccount('bob', users.bob)
     alice = sc.dids.alice
     bob = sc.dids.bob
-    aliceDb = await network.pds.ctx.actorStore.openDb(alice)
-  })
+    aliceDb = stack.use(await network.pds.ctx.actorStore.openDb(alice))
 
-  afterAll(async () => {
-    // @TODO use an async disposable stack to manage the lifecycle of the
-    // disposable resources.
-    try {
-      await aliceDb?.close()
-    } finally {
-      await network?.close()
-    }
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   let smallBlob: TypedBlobRef

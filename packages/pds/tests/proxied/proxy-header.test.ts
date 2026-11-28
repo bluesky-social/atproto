@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
 import {
   type SeedClient,
@@ -24,26 +24,29 @@ describe('proxy header', () => {
   let proxyServer: ProxyServer
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'proxy_header',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'proxy_header',
+      }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
 
-    proxyServer = await ProxyServer.create(
-      network.pds.ctx.plcClient,
-      network.pds.ctx.plcRotationKey,
-      'atproto_test',
+    proxyServer = stack.use(
+      await ProxyServer.create(
+        network.pds.ctx.plcClient,
+        network.pds.ctx.plcRotationKey,
+        'atproto_test',
+      ),
     )
 
     alice = sc.dids.alice
     await network.processAll()
-  }, 20_000) // @NOTE seeding can take a while
 
-  afterAll(async () => {
-    await proxyServer?.close()
-    await network?.close()
-  })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
+  }, 20_000) // @NOTE seeding can take a while
 
   it('parses proxy header', async () => {
     await expect(
@@ -216,28 +219,40 @@ class ProxyServer {
     const { port } = server.address() as AddressInfo
 
     const url = `http://localhost:${port}`
-    const plcOp = await plc.signOperation(
-      {
-        type: 'plc_operation',
-        rotationKeys: [keypair.did()],
-        alsoKnownAs: [],
-        verificationMethods: {},
-        services: {
-          [serviceId]: {
-            type: 'TestAtprotoService',
-            endpoint: url,
+    let did: string
+    try {
+      const plcOp = await plc.signOperation(
+        {
+          type: 'plc_operation',
+          rotationKeys: [keypair.did()],
+          alsoKnownAs: [],
+          verificationMethods: {},
+          services: {
+            [serviceId]: {
+              type: 'TestAtprotoService',
+              endpoint: url,
+            },
           },
+          prev: null,
         },
-        prev: null,
-      },
-      keypair,
-    )
-    const did = await plc.didForCreateOp(plcOp)
-    await plcClient.sendOperation(did, plcOp)
+        keypair,
+      )
+      did = await plc.didForCreateOp(plcOp)
+      await plcClient.sendOperation(did, plcOp)
+    } catch (err) {
+      // The caller gets no service to close: stop listening here. The
+      // registration error is the one to report, so a close error is dropped.
+      await server[Symbol.asyncDispose]().catch(() => {})
+      throw err
+    }
     return new ProxyServer(server, url, did, requests)
   }
 
   async close(): Promise<void> {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 }

@@ -38,6 +38,7 @@
     "@atproto/lex-builder": "workspace:^",
     "@atproto/lex-installer": "workspace:^",
     "@atproto/lex-server": "workspace:^",
+    "core-js": "^3.50.0",
     "vitest": "^5.1.1"
   },
   "scripts": {

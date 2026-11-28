@@ -2,7 +2,7 @@ import EventEmitter, { getEventListeners, once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
 import { describe, expect, it, vi } from 'vitest'
-import { WebSocket } from 'ws'
+import { WebSocket, type WebSocketServer } from 'ws'
 import { createDeferrable } from '@atproto/common'
 import { Frame, Server } from '@atproto/xrpc-server'
 import subscribeLabels from '../src/api/label/subscribeLabels.js'
@@ -25,6 +25,13 @@ function createSequencer() {
 
 function event(seq: number): LabelsEvt {
   return { seq, labels: [] }
+}
+
+function closeServer(wss: WebSocketServer) {
+  for (const client of wss.clients) client.terminate()
+  return new Promise<void>((resolve, reject) =>
+    wss.close((err) => (err ? reject(err) : resolve())),
+  )
 }
 
 describe('outbox lifecycle', () => {
@@ -351,8 +358,9 @@ it('disconnects a stalled label socket before its send callback completes', asyn
   } as AppContext)
   const app = express()
   app.use(server.router)
-  await using httpServer = app.listen(0)
+  const httpServer = app.listen(0)
   await once(httpServer, 'listening')
+  await using _listening = httpServer
   const { port } = httpServer.address() as AddressInfo
   const nsid = com.atproto.label.subscribeLabels.$lxm
   const { wss } = server.subscriptions.get(nsid)!
@@ -390,8 +398,7 @@ it('disconnects a stalled label socket before its send callback completes', asyn
     pendingSend?.(new Error('socket closed'))
     slow.terminate()
     healthy.terminate()
-    for (const client of wss.clients) client.terminate()
-    await new Promise<void>((resolve) => wss.close(() => resolve()))
+    await closeServer(wss)
   }
   expect(sequencer.listenerCount('events')).toBe(0)
 })
@@ -413,11 +420,16 @@ it('attributes an upgraded replay connection without logging secret headers', as
   subscribeLabels(server, { sequencer, cfg: { service: {} } } as AppContext)
   const app = express()
   app.use(server.router)
-  await using httpServer = app.listen(0)
+  // The http server's close waits for the upgraded connections, so the stack
+  // terminates the clients and closes the wss first
+  await using stack = new AsyncDisposableStack()
+  const httpServer = app.listen(0)
   await once(httpServer, 'listening')
+  stack.use(httpServer)
   const { port } = httpServer.address() as AddressInfo
   const nsid = com.atproto.label.subscribeLabels.$lxm
   const { wss } = server.subscriptions.get(nsid)!
+  stack.defer(() => closeServer(wss))
   const client = new WebSocket(`ws://127.0.0.1:${port}/xrpc/${nsid}?cursor=0`, {
     headers: {
       'user-agent': 'replay-test',
@@ -426,29 +438,24 @@ it('attributes an upgraded replay connection without logging secret headers', as
       cookie: 'session=secret-cookie-marker',
     },
   })
+  stack.defer(() => client.terminate())
   const message = once(client, 'message')
-  try {
-    await once(client, 'open')
-    await message
-    client.terminate()
-    await closed.complete
-    expect(info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cursor: 0,
-        userAgent: 'replay-test',
-        forwardedFor: '198.51.100.44',
-        remotePort: expect.any(Number),
-      }),
-      'label subscription started',
-    )
-    expect(info).toHaveBeenCalledWith(
-      expect.objectContaining({ cursor: 0, lastSeq: 1, eventsSent: 1 }),
-      'label subscription closed',
-    )
-    expect(JSON.stringify(info.mock.calls)).not.toContain('secret-')
-  } finally {
-    client.terminate()
-    for (const ws of wss.clients) ws.terminate()
-    await new Promise<void>((resolve) => wss.close(() => resolve()))
-  }
+  await once(client, 'open')
+  await message
+  client.terminate()
+  await closed.complete
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      cursor: 0,
+      userAgent: 'replay-test',
+      forwardedFor: '198.51.100.44',
+      remotePort: expect.any(Number),
+    }),
+    'label subscription started',
+  )
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({ cursor: 0, lastSeq: 1, eventsSent: 1 }),
+    'label subscription closed',
+  )
+  expect(JSON.stringify(info.mock.calls)).not.toContain('secret-')
 })

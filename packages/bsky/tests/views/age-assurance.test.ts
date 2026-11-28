@@ -5,7 +5,6 @@ import type { AddressInfo } from 'node:net'
 import express, { type Application, type RequestHandler } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -55,6 +54,7 @@ describe('age assurance views', () => {
   })
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     kwsServer = new MockKwsServer({
       verificationSecret,
       webhookSecret,
@@ -62,29 +62,34 @@ describe('age assurance views', () => {
       sendEmailMock,
     })
     await kwsServer.listen()
+    stack.use(kwsServer)
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_age_assurance',
-      bsky: {
-        kws: {
-          apiKey: 'apiKey',
-          apiOrigin: kwsServer.url,
-          authOrigin: kwsServer.url,
-          clientId: 'clientId',
-          redirectUrl,
-          userAgent: 'userAgent',
-          verificationSecret,
-          webhookSecret,
-          ageVerifiedWebhookSecret: 'ageVerifiedWebhookSecret',
-          ageVerifiedRedirectSecret: 'ageVerifiedRedirectSecret',
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_age_assurance',
+        bsky: {
+          kws: {
+            apiKey: 'apiKey',
+            apiOrigin: kwsServer.url,
+            authOrigin: kwsServer.url,
+            clientId: 'clientId',
+            redirectUrl,
+            userAgent: 'userAgent',
+            verificationSecret,
+            webhookSecret,
+            ageVerifiedWebhookSecret: 'ageVerifiedWebhookSecret',
+            ageVerifiedRedirectSecret: 'ageVerifiedRedirectSecret',
+          },
         },
-      },
-    })
+      }),
+    )
     db = network.bsky.db
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc)
     actorDid = sc.dids.alice
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
@@ -102,9 +107,6 @@ describe('age assurance views', () => {
     await clearPrivateData(db)
     await clearActorAgeAssurance(db)
   })
-
-  afterAll(async () => network?.close())
-  afterAll(async () => kwsServer?.stop())
 
   const getAgeAssurance = async (did: string) => {
     const { data } = await agent.app.bsky.unspecced.getAgeAssuranceState(
@@ -376,7 +378,7 @@ const clearActorAgeAssurance = async (db: Database) => {
     .execute()
 }
 
-class MockKwsServer {
+class MockKwsServer implements AsyncDisposable {
   private verificationSecret: string
   private webhookSecret: string
   private app: Application
@@ -414,6 +416,10 @@ class MockKwsServer {
 
   async stop() {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.stop()
   }
 
   callVerificationResponse(

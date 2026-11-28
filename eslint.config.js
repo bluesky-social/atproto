@@ -195,4 +195,23 @@ export default [
       ],
     },
   },
+  {
+    // Colocated tests run without infra: a test that needs dev-env, even for
+    // a fixture, belongs in the package's ./tests directory.
+    files: ['packages/**/src/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@atproto/dev-env',
+              message:
+                'Colocated tests must not use @atproto/dev-env: stub what the test needs, or move it to ./tests.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]

@@ -3,15 +3,7 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { TestNetwork } from '@atproto/dev-env'
 import { Gate } from '../../src/feature-gates/gates.js'
@@ -151,18 +143,24 @@ describe('suggested content routing', () => {
   let aliceDid: string
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     suggestionsServer = new MockSuggestedContentServer()
+    await suggestionsServer.listen()
+    stack.use(suggestionsServer)
     irisServer = new MockSuggestedContentServer()
-    await Promise.all([suggestionsServer.listen(), irisServer.listen()])
+    await irisServer.listen()
+    stack.use(irisServer)
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_suggested_content_routing',
-      bsky: {
-        suggestionsUrl: suggestionsServer.url,
-        irisUrl: irisServer.url,
-        irisApiKey: IRIS_API_KEY,
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_suggested_content_routing',
+        bsky: {
+          suggestionsUrl: suggestionsServer.url,
+          irisUrl: irisServer.url,
+          irisApiKey: IRIS_API_KEY,
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
 
     // getSuggestions only calls the skeleton service for an authed viewer, and
@@ -175,16 +173,14 @@ describe('suggested content routing', () => {
     })
     await network.processAll()
     aliceDid = sc.dids.alice
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     suggestionsServer.reset()
     irisServer.reset()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-    await Promise.all([suggestionsServer?.stop(), irisServer?.stop()])
   })
 
   const headers = async (route: Route) =>

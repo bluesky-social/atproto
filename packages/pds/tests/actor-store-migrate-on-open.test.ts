@@ -1,5 +1,5 @@
 import SqliteDB from 'better-sqlite3'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { ActorStore } from '../src/actor-store/actor-store.js'
 import { Migrator } from '../src/db/migrator.js'
@@ -21,13 +21,12 @@ describe('actor store migration on open', () => {
   let pds: TestPds
 
   beforeAll(async () => {
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({ didPlcUrl: plc.url })
-  })
+    await using stack = new AsyncDisposableStack()
+    plc = stack.use(await TestPlc.create({}))
+    pds = stack.use(await TestPds.create({ didPlcUrl: plc.url }))
 
-  afterAll(async () => {
-    await pds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   let counter = 0

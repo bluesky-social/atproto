@@ -146,7 +146,7 @@ async function startServer(
       for (const ws of wss.clients) ws.terminate()
       wss.close()
       server.closeAllConnections()
-      await new Promise((resolve) => server.close(resolve))
+      await server[Symbol.asyncDispose]()
     },
   }
 }

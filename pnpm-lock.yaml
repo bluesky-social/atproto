@@ -529,6 +529,9 @@ importers:
       '@types/qs':
         specifier: ^6.15.1
         version: 6.15.1
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -795,6 +798,9 @@ importers:
       '@types/express':
         specifier: ^4.17.21
         version: 4.17.21
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       cors:
         specifier: ^2.8.5
         version: 2.8.5
@@ -860,6 +866,9 @@ importers:
         specifier: npm:undici@^8.12.2
         version: undici@8.12.3
     devDependencies:
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -961,6 +970,9 @@ importers:
       better-sqlite3:
         specifier: ^12.9.0
         version: 12.9.0
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -1290,6 +1302,9 @@ importers:
       '@atproto/lex-server':
         specifier: workspace:^
         version: link:../lex-server
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -2171,6 +2186,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -2373,6 +2391,9 @@ importers:
       '@types/qs':
         specifier: ^6.15.1
         version: 6.15.1
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       get-port:
         specifier: ^6.1.2
         version: 6.1.2
@@ -2663,6 +2684,9 @@ importers:
       '@types/ws':
         specifier: ^8.5.4
         version: 8.5.4
+      core-js:
+        specifier: ^3.50.0
+        version: 3.50.0
       get-port:
         specifier: ^6.1.2
         version: 6.1.2

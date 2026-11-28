@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { type Browser, launch } from 'puppeteer'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import {
   Client,
@@ -85,9 +85,10 @@ describe('account deactivation over OAuth', () => {
   }
 
   beforeAll(async () => {
-    browser = await launch({ browser: 'chrome' })
+    await using stack = new AsyncDisposableStack()
+    browser = stack.use(await launch({ browser: 'chrome' }))
 
-    network = await TestNetworkNoAppView.create({})
+    network = stack.use(await TestNetworkNoAppView.create({}))
 
     sc = network.getSeedClient()
     await sc.createAccount('alice', {
@@ -105,6 +106,8 @@ describe('account deactivation over OAuth', () => {
     })
     redirectServer.listen(0, '127.0.0.1')
     await once(redirectServer, 'listening')
+    stack.use(redirectServer)
+    stack.defer(() => redirectServer.closeAllConnections())
     const { port } = redirectServer.address() as AddressInfo
     redirectUri = `http://127.0.0.1:${port}/callback`
 
@@ -113,12 +116,9 @@ describe('account deactivation over OAuth', () => {
 
     scopedSession = await authorize('atproto account:status?action=manage')
     scopedClient = new Client(scopedSession)
-  })
 
-  afterAll(async () => {
-    redirectServer?.close()
-    await network?.close()
-    await browser?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('rejects deactivation when the session lacks the status scope', async () => {

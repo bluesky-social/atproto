@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
 import {
   type SeedClient,
@@ -36,20 +36,24 @@ describe('proxy oauth audience', () => {
   let sc: SeedClient
   let alice: string
   let upstream: ProxyServer
-  let terminator: HttpTerminator
   let serverUrl: string
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'proxy_oauth_aud',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'proxy_oauth_aud',
+      }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
     alice = sc.dids.alice
-    upstream = await ProxyServer.create(
-      network.pds.ctx.plcClient,
-      network.pds.ctx.plcRotationKey,
-      'atproto_test',
+    upstream = stack.use(
+      await ProxyServer.create(
+        network.pds.ctx.plcClient,
+        network.pds.ctx.plcRotationKey,
+        'atproto_test',
+      ),
     )
 
     // Replace only the `authorization` method on the real AuthVerifier so
@@ -95,16 +99,12 @@ describe('proxy oauth audience', () => {
     )
     const server = app.listen(0)
     await once(server, 'listening')
-    terminator = createHttpTerminator({ server })
+    const terminator = createHttpTerminator({ server })
+    stack.defer(() => terminator.terminate())
     serverUrl = `http://localhost:${(server.address() as AddressInfo).port}`
-  })
 
-  afterAll(async () => {
-    await Promise.all([
-      terminator?.terminate(),
-      upstream?.close(),
-      network?.close(),
-    ])
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('matches an OAuth rpc scope granted with combined did#serviceId aud', async () => {
@@ -158,28 +158,40 @@ class ProxyServer {
 
     const { port } = server.address() as AddressInfo
     const url = `http://localhost:${port}`
-    const plcOp = await plc.signOperation(
-      {
-        type: 'plc_operation',
-        rotationKeys: [keypair.did()],
-        alsoKnownAs: [],
-        verificationMethods: {},
-        services: {
-          [serviceId]: {
-            type: 'TestAtprotoService',
-            endpoint: url,
+    let did: string
+    try {
+      const plcOp = await plc.signOperation(
+        {
+          type: 'plc_operation',
+          rotationKeys: [keypair.did()],
+          alsoKnownAs: [],
+          verificationMethods: {},
+          services: {
+            [serviceId]: {
+              type: 'TestAtprotoService',
+              endpoint: url,
+            },
           },
+          prev: null,
         },
-        prev: null,
-      },
-      keypair,
-    )
-    const did = await plc.didForCreateOp(plcOp)
-    await plcClient.sendOperation(did, plcOp)
+        keypair,
+      )
+      did = await plc.didForCreateOp(plcOp)
+      await plcClient.sendOperation(did, plcOp)
+    } catch (err) {
+      // The caller gets no service to close: stop listening here. The
+      // registration error is the one to report, so a close error is dropped.
+      await server[Symbol.asyncDispose]().catch(() => {})
+      throw err
+    }
     return new ProxyServer(server, url, did)
   }
 
   close(): Promise<void> {
     return this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 }

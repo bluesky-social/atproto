@@ -2,21 +2,20 @@ import { execFile } from 'node:child_process'
 import { X509Certificate, createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { type Server, createServer } from 'node:https'
+import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execPath } from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, expect, it, test } from 'vitest'
+import { beforeAll, expect, it, test } from 'vitest'
 import intermediates from './fixtures/emudhra-intermediates.json' with { type: 'json' }
 import fixture from './fixtures/emudhra-tls.json' with { type: 'json' }
 
 const run = promisify(execFile)
 const preload = new URL('../src/emudhra-preload.mjs', import.meta.url)
 const cwd = fileURLToPath(new URL('..', import.meta.url))
-const servers: Server[] = []
 let directory: string
 let testPreload: string
 let tracing: string
@@ -25,7 +24,9 @@ let blockedUrl: string
 let blockedRequests = 0
 
 beforeAll(async () => {
+  await using stack = new AsyncDisposableStack()
   directory = await mkdtemp(join(tmpdir(), 'emudhra-preload-'))
+  stack.defer(() => rm(directory, { recursive: true, force: true }))
   testPreload = join(directory, 'preload.mjs')
   tracing = join(directory, 'tracing.mjs')
   const source = await readFile(preload, 'utf8')
@@ -51,25 +52,17 @@ beforeAll(async () => {
      globalThis.tracingConnect = connect\n`,
   )
   await writeFile(join(directory, 'root.pem'), fixture.root)
-  allowedUrl = await listen(fixture.allowed.cert, false)
-  blockedUrl = await listen(fixture.blocked.cert, true)
+  allowedUrl = stack.use(await listen(fixture.allowed.cert, false)).url
+  blockedUrl = stack.use(await listen(fixture.blocked.cert, true)).url
+
+  const cleanup = stack.move()
+  return () => cleanup.disposeAsync()
 })
 
-afterAll(async () => {
-  await Promise.all(
-    servers.map(
-      (server) =>
-        new Promise<void>((resolve, reject) => {
-          if (!server.listening) return resolve()
-          server.closeAllConnections()
-          server.close((err) => (err ? reject(err) : resolve()))
-        }),
-    ),
-  )
-  if (directory) await rm(directory, { recursive: true, force: true })
-})
-
-async function listen(cert: string, blocked: boolean): Promise<string> {
+async function listen(
+  cert: string,
+  blocked: boolean,
+): Promise<AsyncDisposable & { url: string }> {
   const server = createServer({ cert, key: fixture.key }, async (req, res) => {
     if (blocked) blockedRequests++
     for await (const _chunk of req) {
@@ -77,10 +70,15 @@ async function listen(cert: string, blocked: boolean): Promise<string> {
     }
     res.end('ok')
   })
-  servers.push(server)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  return `https://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return {
+    url: `https://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    async [Symbol.asyncDispose]() {
+      server.closeAllConnections()
+      await server[Symbol.asyncDispose]()
+    },
+  }
 }
 
 async function request(

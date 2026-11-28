@@ -3,15 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { connectNodeAdapter } from '@connectrpc/connect-node'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
 import { Gate } from '../../src/feature-gates/gates.js'
@@ -36,42 +28,45 @@ describe('actor typeahead from a typeahead service', () => {
   let termsDir: string
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     termsDir = await mkdtemp(join(tmpdir(), 'typeahead-terms-'))
+    stack.defer(() => rm(termsDir, { recursive: true, force: true }))
     const termsFile = join(termsDir, 'prohibited_terms.csv')
     await writeFile(termsFile, PROHIBITED_TERMS_CSV)
-    typeahead = await startServer(
-      connectNodeAdapter({
-        routes: (router) =>
-          router.service(Service, {
-            searchActorsTypeahead: (req) => {
-              requests.push(req.params)
-              return { actors: respond().map((did) => ({ did, score: 1 })) }
-            },
-          }),
+    typeahead = stack.use(
+      await startServer(
+        connectNodeAdapter({
+          routes: (router) =>
+            router.service(Service, {
+              searchActorsTypeahead: (req) => {
+                requests.push(req.params)
+                return { actors: respond().map((did) => ({ did, score: 1 })) }
+              },
+            }),
+        }),
+      ),
+    )
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_actor_search_typeahead',
+        bsky: {
+          typeaheadUrls: [`http://localhost:${typeahead.port}`],
+          typeaheadProhibitedTermsFile: termsFile,
+        },
       }),
     )
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_actor_search_typeahead',
-      bsky: {
-        typeaheadUrls: [`http://localhost:${typeahead.port}`],
-        typeaheadProhibitedTermsFile: termsFile,
-      },
-    })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc)
     await network.processAll()
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     requests = []
     respond = () => [sc.dids.bob, UNKNOWN_DID, sc.dids.alice]
-  })
-
-  afterAll(async () => {
-    await network?.close()
-    await typeahead?.[Symbol.asyncDispose]()
-    if (termsDir) await rm(termsDir, { recursive: true, force: true })
   })
 
   it.each([

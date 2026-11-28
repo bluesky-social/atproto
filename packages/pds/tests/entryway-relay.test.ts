@@ -1,5 +1,5 @@
 import { createOp } from '@did-plc/lib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type Keypair, Secp256k1Keypair, randomStr } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { createPublicKeyObject } from '../src/auth-verifier.js'
@@ -141,11 +141,12 @@ describe('entryway relay attribution', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
     otherKey = await Secp256k1Keypair.create()
     plcRotationKey = await Secp256k1Keypair.create()
 
-    plc = await TestPlc.create({})
+    plc = stack.use(await TestPlc.create({}))
 
     const entrywayCfg = {
       entrywayUrl: 'https://entryway.invalid',
@@ -160,28 +161,30 @@ describe('entryway relay attribution', () => {
       rateLimitsEnabled: true,
     }
 
-    pds = await TestPds.create({
-      ...commonCfg,
-      ...entrywayCfg,
-      serviceDid: 'did:example:pds',
-    })
-    bypassIpPds = await TestPds.create({
-      ...commonCfg,
-      ...entrywayCfg,
-      serviceDid: 'did:example:bypass-ip-pds',
-      rateLimitBypassIps: ['127.0.0.1', '::ffff:127.0.0.1', '::1'],
-    })
-    plainPds = await TestPds.create({
-      ...commonCfg,
-      serviceDid: 'did:example:plain-pds',
-    })
-  })
+    pds = stack.use(
+      await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: 'did:example:pds',
+      }),
+    )
+    bypassIpPds = stack.use(
+      await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: 'did:example:bypass-ip-pds',
+        rateLimitBypassIps: ['127.0.0.1', '::ffff:127.0.0.1', '::1'],
+      }),
+    )
+    plainPds = stack.use(
+      await TestPds.create({
+        ...commonCfg,
+        serviceDid: 'did:example:plain-pds',
+      }),
+    )
 
-  afterAll(async () => {
-    await pds?.close()
-    await bypassIpPds?.close()
-    await plainPds?.close()
-    await plc?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('relay tokens', () => {

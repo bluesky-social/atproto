@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import { startServer } from '../_util.js'
@@ -32,26 +32,31 @@ describe('proxied response decompression bounds', () => {
   let upstreamRepoRev: string | undefined
 
   beforeAll(async () => {
-    upstream = await startServer((req, res) => {
-      const raw = Buffer.from(
-        JSON.stringify({ error: 'Bomb', message: 'A'.repeat(DECODED_SIZE) }),
-      )
-      const body = upstreamEncoding === 'gzip' ? gzipSync(raw) : raw
-      res.writeHead(upstreamStatus, {
-        'content-type': 'application/json',
-        ...(upstreamEncoding === 'gzip'
-          ? { 'content-encoding': 'gzip' }
-          : undefined),
-        ...(upstreamRepoRev
-          ? { 'atproto-repo-rev': upstreamRepoRev }
-          : undefined),
-      })
-      res.end(body)
-    })
+    await using stack = new AsyncDisposableStack()
+    upstream = stack.use(
+      await startServer((req, res) => {
+        const raw = Buffer.from(
+          JSON.stringify({ error: 'Bomb', message: 'A'.repeat(DECODED_SIZE) }),
+        )
+        const body = upstreamEncoding === 'gzip' ? gzipSync(raw) : raw
+        res.writeHead(upstreamStatus, {
+          'content-type': 'application/json',
+          ...(upstreamEncoding === 'gzip'
+            ? { 'content-encoding': 'gzip' }
+            : undefined),
+          ...(upstreamRepoRev
+            ? { 'atproto-repo-rev': upstreamRepoRev }
+            : undefined),
+        })
+        res.end(body)
+      }),
+    )
 
-    network = await TestNetworkNoAppView.create({
-      pds: { proxyMaxResponseSize: MAX_RESPONSE_SIZE },
-    })
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        pds: { proxyMaxResponseSize: MAX_RESPONSE_SIZE },
+      }),
+    )
     const sc = network.getSeedClient()
     await sc.createAccount('alice', {
       handle: 'alice.test',
@@ -84,17 +89,15 @@ describe('proxied response decompression bounds', () => {
     })
     sinceRev = commit.data.rev
     await sc.post(sc.dids.alice, 'world')
+
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   }, 60_000)
 
   beforeEach(() => {
     upstreamStatus = 200
     upstreamEncoding = 'gzip'
     upstreamRepoRev = undefined
-  })
-
-  afterAll(async () => {
-    await upstream?.[Symbol.asyncDispose]()
-    await network?.close()
   })
 
   const getProfile = () =>
