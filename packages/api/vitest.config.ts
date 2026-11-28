@@ -1,11 +1,14 @@
-import { defineProject } from 'vitest/config'
+import { configDefaults, defineProject } from 'vitest/config'
 
 export default defineProject({
   test: {
-    // @NOTE dist may still hold test files compiled by older builds
-    exclude: ['dist/**', 'node_modules/**'],
+    exclude: [
+      ...configDefaults.exclude,
+      // @NOTE dist may still hold test files compiled by older builds
+      'dist/**',
+      // Colocated test helpers
+      '**/_*.test.ts',
+    ],
     setupFiles: ['./vitest.setup.ts'],
-    testTimeout: 60_000,
-    hookTimeout: 60_000,
   },
 })
