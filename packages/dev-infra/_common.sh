@@ -63,10 +63,9 @@ main_native() {
   # @NOTE every schema in this database is dropped on exit, so it is never read
   # from DB_POSTGRES_URL, which may point at a database worth keeping
   local postgres_url_env_var="DB_TEST_POSTGRES_URL"
-  local redis_host_env_var=`[[ $services == *"redis_test"* ]] && echo "REDIS_TEST_HOST" || echo "REDIS_HOST"`
 
   postgres_url="${!postgres_url_env_var}"
-  redis_host="${!redis_host_env_var}"
+  redis_host=""
 
   if [ -n "${postgres_url}" ]; then
     echo "Using ${postgres_url_env_var} (${postgres_url}) to connect to postgres."
@@ -74,12 +73,18 @@ main_native() {
     echo "Postgres connection string missing did you set ${postgres_url_env_var}?"
     exit 1
   fi
+  export DB_POSTGRES_URL="${postgres_url}"
 
-  if [ -n "${redis_host}" ]; then
-    echo "Using ${redis_host_env_var} (${redis_host}) to connect to Redis."
-  else
-    echo "Redis connection string missing did you set ${redis_host_env_var}?"
-    echo "Continuing without Redis..."
+  # with-test-db.sh doesn't provide redis, so it leaves REDIS_HOST as it found it
+  if [[ $services == *"redis_test"* ]]; then
+    redis_host="${REDIS_TEST_HOST}"
+    if [ -n "${redis_host}" ]; then
+      echo "Using REDIS_TEST_HOST (${redis_host}) to connect to Redis."
+    else
+      echo "Redis connection string missing did you set REDIS_TEST_HOST?"
+      echo "Continuing without Redis..."
+    fi
+    export REDIS_HOST="${redis_host}"
   fi
 
   # @NOTE Wrappers nest: the root `test` script wraps `pnpm --recursive test`,
@@ -88,8 +93,6 @@ main_native() {
   # redis, so a suite finishing first can't wipe them under the others.
   if [ -n "${DEV_INFRA_OWNER_PID}" ]; then
     echo "Nested in dev-infra wrapper ${DEV_INFRA_OWNER_PID}, leaving setup and cleanup to it."
-    DB_POSTGRES_URL="${postgres_url}" \
-    REDIS_HOST="${redis_host}" \
     exec "$@"
   fi
   export DEV_INFRA_OWNER_PID=$$
@@ -119,8 +122,6 @@ main_native() {
   set +e
 
   # Run the arguments as a command
-  DB_POSTGRES_URL="${postgres_url}" \
-  REDIS_HOST="${redis_host}" \
   "$@"
   code=$?
 
