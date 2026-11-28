@@ -196,18 +196,44 @@ export default [
     },
   },
   {
-    // Colocated tests run without infra: a test that needs dev-env, even for
-    // a fixture, belongs in the package's ./tests directory.
-    files: ['packages/**/src/**/*.test.ts'],
+    // @atproto/dev-env resolves from the repo root in every package, so these
+    // two blocks are what keep it in the service packages' integration tests.
+    // They use typescript-eslint's copy of `no-restricted-imports`, so that
+    // their options don't replace the @atproto/lex restriction above.
+    files: ['**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
+    ignores: ['packages/{bsky,bsync,ozone,pds,dev-env}/**'],
     rules: {
-      'no-restricted-imports': [
+      '@typescript-eslint/no-restricted-imports': [
         'error',
         {
           paths: [
             {
               name: '@atproto/dev-env',
               message:
-                'Colocated tests must not use @atproto/dev-env: stub what the test needs, or move it to ./tests.',
+                'Only the service packages (bsky, bsync, ozone, pds) test with @atproto/dev-env: stub the server instead, and test PDS behavior in packages/pds.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Within the service packages, only the ./tests suites use dev-env: its
+    // production code never does, and colocated tests run without infra (a
+    // service test that needs dev-env, even for a fixture, belongs in ./tests).
+    files: [
+      'packages/{bsky,bsync,ozone,pds}/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}',
+    ],
+    ignores: ['packages/{bsky,bsync,ozone,pds}/tests/**'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@atproto/dev-env',
+              message:
+                'Only ./tests suites use @atproto/dev-env: production code never does, and a colocated test stubs what it needs or moves to ./tests.',
             },
           ],
         },

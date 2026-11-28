@@ -4,7 +4,9 @@
   "references": [
     { "path": "../api/tsconfig.build.json" },
     { "path": "../dev-env/tsconfig.build.json" },
+    { "path": "../internal/did-resolver/tsconfig.build.json" },
     { "path": "../lex/lex/tsconfig.build.json" },
+    { "path": "../lex/lex-space/tsconfig.build.json" },
     { "path": "../oauth/oauth-client-node/tsconfig.build.json" },
     { "path": "../sync/tsconfig.build.json" },
     { "path": "./tsconfig.build.json" },

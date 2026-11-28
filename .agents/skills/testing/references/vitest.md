@@ -36,7 +36,7 @@ Repo-specific conventions and setup. Assumes working knowledge of vitest itself 
    }
    ```
 
-   Adjust the `../../` depth for nested packages (`packages/lex/*` and `packages/oauth/*` need `../../../`). `./tsconfig.build.json` is normally the only reference needed — it already pulls in the package's build-time deps, so a test importing `@atproto/lex-data` from `lex-json` resolves without an extra entry. Add one only for a package the tests import but `src` doesn't; that's `{ "path": "../dev-env/tsconfig.build.json" }` in the integration-test packages, and little else.
+   Adjust the `../../` depth for nested packages (`packages/lex/*` and `packages/oauth/*` need `../../../`). `./tsconfig.build.json` is normally the only reference needed — it already pulls in the package's build-time deps, so a test importing `@atproto/lex-data` from `lex-json` resolves without an extra entry. Add one only for a package the tests import but `src` doesn't, such as `@atproto/lex-server` for a stub server, or `@atproto/dev-env` in a service package's integration tests.
 
    Extend `include` for other test-only sources: benchmarks (`./src/**/*.bench.ts`, as [lex-json](../../../../packages/lex/lex-json/tsconfig.test.json) does) or ambient declarations (`./src/core-js.d.ts`, as [oauth-client](../../../../packages/oauth/oauth-client/tsconfig.test.json) does).
 
@@ -205,7 +205,7 @@ When calls don't need inspecting, a plain typed function is clearer than a mock:
 
 ### Module mocks
 
-Mocking a node built-in usually needs both the default and the named exports, since callers may use either form ([lexicon-resolver](../../../../packages/lexicon-resolver/tests/lexicon.test.ts) does this for DNS):
+Mocking a node built-in usually needs both the default and the named exports, since callers may use either form ([lexicon-resolver](../../../../packages/lexicon-resolver/src/lexicon.test.ts) does this for DNS):
 
 ```ts
 vi.mock('node:dns/promises', () => {

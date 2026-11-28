@@ -59,7 +59,7 @@ For Ozone integration tests, verify state through existing endpoints (for exampl
 
 All packages' tests run concurrently against one Postgres database, isolated only by schema. A test must never commit a drop or rename of a schema, table, or column there: Kysely's `Migrator` scans every schema during dev-env setup and fails if one disappears mid-scan, breaking an unrelated package. Run schema changes (including migration `up`/`down` checks) inside a transaction that is rolled back.
 
-A test checks its own package's behavior; a new unit test sits next to its subject (`src/**/*.test.ts`) with stubbed collaborators. `@atproto/dev-env` is for suites in `./tests` that need real services; eslint rejects it in colocated tests.
+A test checks its own package's behavior, colocated as `src/**/*.test.ts` with stubbed collaborators unless it genuinely needs more. `@atproto/dev-env` stays in the service packages (`pds`, `bsky`, `bsync`, `ozone`), for the `./tests` suites that need real services: other packages test against stubs, and the PDS behavior they rely on is tested in `pds`. eslint enforces both.
 
 Tests close what they open without `afterAll` chains: helpers return `AsyncDisposable`s, suite-level resources go on an `AsyncDisposableStack` created in `beforeAll` (which returns its disposal), and per-test ones use `await using`. See the testing skill's "Tearing down".
 

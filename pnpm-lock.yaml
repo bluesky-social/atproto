@@ -284,9 +284,6 @@ importers:
       '@atproto/lex-installer':
         specifier: workspace:^
         version: link:../lex/lex-installer
-      http-terminator:
-        specifier: ^3.2.0
-        version: 3.2.0
       prettier:
         specifier: ^3.9.6
         version: 3.9.6
@@ -1481,9 +1478,6 @@ importers:
         specifier: ^2.8.1
         version: 2.8.1
     devDependencies:
-      '@atproto/dev-env':
-        specifier: workspace:^
-        version: link:../../dev-env
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../../oauth/jwk
@@ -1496,6 +1490,9 @@ importers:
       '@atproto/lex-installer':
         specifier: workspace:^
         version: link:../lex-installer
+      '@atproto/lex-server':
+        specifier: workspace:^
+        version: link:../lex-server
       '@atproto/oauth-client':
         specifier: workspace:^
         version: link:../../oauth/oauth-client
@@ -1549,12 +1546,18 @@ importers:
         specifier: workspace:^
         version: link:../syntax
     devDependencies:
+      '@atproto/crypto':
+        specifier: workspace:^
+        version: link:../crypto
       '@atproto/lex':
         specifier: workspace:^
         version: link:../lex/lex
       '@atproto/lex-cbor':
         specifier: workspace:^
         version: link:../lex/lex-cbor
+      '@atproto/lex-server':
+        specifier: workspace:^
+        version: link:../lex/lex-server
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -2358,12 +2361,18 @@ importers:
         specifier: ^3.23.8
         version: 3.24.2
     devDependencies:
+      '@atproto-labs/did-resolver':
+        specifier: workspace:^
+        version: link:../internal/did-resolver
       '@atproto/api':
         specifier: workspace:^
         version: link:../api
       '@atproto/lex':
         specifier: workspace:^
         version: link:../lex/lex
+      '@atproto/lex-space':
+        specifier: workspace:^
+        version: link:../lex/lex-space
       '@atproto/oauth-client-browser-example':
         specifier: workspace:^
         version: link:../oauth/oauth-client-browser-example

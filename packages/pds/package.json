@@ -91,8 +91,10 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@atproto-labs/did-resolver": "workspace:^",
     "@atproto/api": "workspace:^",
     "@atproto/lex": "workspace:^",
+    "@atproto/lex-space": "workspace:^",
     "@atproto/oauth-client-browser-example": "workspace:^",
     "@atproto/oauth-client-node": "workspace:^",
     "@atproto/sync": "workspace:^",

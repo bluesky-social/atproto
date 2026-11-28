@@ -6,7 +6,7 @@ export default defineConfig({
     setupFiles: ['core-js/es/async-disposable-stack/index.js'],
     testTimeout: 60000,
     hookTimeout: 60000, // booting a PDS and seeding can take a while
-    exclude: ['dist/**', 'node_modules/**'],
+    exclude: ['dist/**', 'node_modules/**', '**/_*.test.ts'],
     server: {
       deps: {
         // @NOTE Workspace packages resolve to `packages/*/dist`, outside
