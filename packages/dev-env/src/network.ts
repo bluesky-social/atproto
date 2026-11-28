@@ -60,10 +60,11 @@ export class TestNetwork
       inviteRequired: false,
       port: await getPort(),
     })
-    // @NOTE Only needed during setup, so it gets its own stack, disposed below.
-    // Disposing that stack again while unwinding a failure is a no-op.
-    const thirdPartyPdsStack = stack.use(new AsyncDisposableStack())
-    thirdPartyPdsStack.use(thirdPartyPds)
+    // @NOTE Only needed during setup: closed when create() returns or unwinds
+    // (disposing it again through `stack` is a no-op). A SetupStack, so that a
+    // failing close() neither masks a setup error nor rejects a finished setup.
+    await using setupOnlyStack = stack.use(new SetupStack())
+    setupOnlyStack.use(thirdPartyPds)
 
     const ozoneUrl = `http://localhost:${ozonePort}`
 
@@ -154,7 +155,6 @@ export class TestNetwork
     await ozone.processAll()
     await bsky.sub.processAll()
     await bsky.bsyncSub.processAll(await bsync.getStreamHeads())
-    await thirdPartyPdsStack.disposeAsync()
 
     // Weird but if we do this before pds.processAll() somehow appview loses this user and tests in different parts fail because appview doesn't return this user in various contexts anymore
     const ozoneVerifierPassword =
