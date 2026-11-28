@@ -1,6 +1,6 @@
 import assert from 'node:assert'
 import * as uint8arrays from 'uint8arrays'
-import { allFulfilled, wait } from '@atproto/common-web'
+import { wait } from '@atproto/common-web'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import { TestBsky } from './bsky.js'
 import { TestBsync } from './bsync.js'
@@ -13,7 +13,7 @@ import { TestPds } from './pds.js'
 import { TestPlc } from './plc.js'
 import { LexiconAuthorityProfile } from './service-profile-lexicon.js'
 import { OzoneServiceProfile } from './service-profile-ozone.js'
-import { SetupStack } from './setup-stack.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { TestServerParams } from './types.js'
 import { mockNetworkUtilities } from './util.js'
 
@@ -31,8 +31,21 @@ export class TestNetwork
     public bsky: TestBsky,
     public ozone: TestOzone,
     public introspect?: IntrospectServer,
+    disposable?: AsyncDisposable,
   ) {
-    super(plc, pds)
+    super(
+      plc,
+      pds,
+      disposable ??
+        disposableStack((stack) => {
+          stack.use(plc)
+          stack.use(bsync)
+          stack.use(bsky)
+          stack.use(pds)
+          stack.use(ozone)
+          if (introspect) stack.defer(() => introspect.close())
+        }),
+    )
   }
 
   static async create(
@@ -165,7 +178,7 @@ export class TestNetwork
 
     let introspect: IntrospectServer | undefined = undefined
     if (params.introspect?.port) {
-      introspect = await IntrospectServer.start(
+      const introspectServer = await IntrospectServer.start(
         params.introspect.port,
         plc,
         pds,
@@ -173,10 +186,19 @@ export class TestNetwork
         bsky,
         ozone,
       )
+      stack.defer(() => introspectServer.close())
+      introspect = introspectServer
     }
 
-    stack.move()
-    return new TestNetwork(plc, pds, bsync, bsky, ozone, introspect)
+    return new TestNetwork(
+      plc,
+      pds,
+      bsync,
+      bsky,
+      ozone,
+      introspect,
+      stack.move(),
+    )
   }
 
   async processFullSubscription(timeout = 5000) {
@@ -243,15 +265,7 @@ export class TestNetwork
     try {
       await this.processAll()
     } finally {
-      await allFulfilled([
-        ...this.feedGens.map(async (fg) => fg.close()),
-        this.ozone.close(),
-        this.bsky.close(),
-        this.bsync.close(),
-        this.pds.close(),
-        this.plc.close(),
-        this.introspect?.close(),
-      ])
+      await super.close()
     }
   }
 

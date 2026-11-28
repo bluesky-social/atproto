@@ -1,18 +1,29 @@
+import { allFulfilled } from '@atproto/common-web'
 import type { SkeletonHandler } from '@atproto/pds'
 import { TestFeedGen } from './feed-gen.js'
 import { TestPds } from './pds.js'
 import { TestPlc } from './plc.js'
 import { SeedClient } from './seed/client.js'
-import { SetupStack } from './setup-stack.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { TestServerParams } from './types.js'
 import { mockNetworkUtilities } from './util.js'
 
 export class TestNetworkNoAppView implements AsyncDisposable {
   feedGens: TestFeedGen[] = []
+  readonly #disposable: AsyncDisposable
+
   constructor(
     public plc: TestPlc,
     public pds: TestPds,
-  ) {}
+    disposable?: AsyncDisposable,
+  ) {
+    this.#disposable =
+      disposable ??
+      disposableStack((stack) => {
+        stack.use(plc)
+        stack.use(pds)
+      })
+  }
 
   static async create(
     params: Partial<TestServerParams> = {},
@@ -28,8 +39,7 @@ export class TestNetworkNoAppView implements AsyncDisposable {
 
     mockNetworkUtilities(pds)
 
-    stack.move()
-    return new TestNetworkNoAppView(plc, pds)
+    return new TestNetworkNoAppView(plc, pds, stack.move())
   }
 
   async createFeedGen(
@@ -51,27 +61,12 @@ export class TestNetworkNoAppView implements AsyncDisposable {
   }
 
   async close() {
-    // @TODO Use disposable stack to implement this
-    const errors = await Promise.allSettled(
-      this.feedGens.map((fg) => fg.close()),
-    ).then((results) =>
-      results.filter((r) => r.status === 'rejected').map((r) => r.reason),
-    )
-
     try {
-      await this.pds.close()
-    } catch (err) {
-      errors.push(err)
+      // @NOTE created after create() returned, so they aren't on the stack
+      await allFulfilled(this.feedGens.map((fg) => fg.close()))
+    } finally {
+      await this.#disposable[Symbol.asyncDispose]()
     }
-
-    try {
-      await this.plc.close()
-    } catch (err) {
-      errors.push(err)
-    }
-
-    if (errors.length === 1) throw errors[0]
-    if (errors.length > 1) throw new AggregateError(errors)
   }
 
   async [Symbol.asyncDispose]() {
