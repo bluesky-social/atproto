@@ -15,18 +15,28 @@ import {
 } from '@atproto/pds'
 import { ADMIN_PASSWORD, EXAMPLE_LABELER, JWT_SECRET } from './const.js'
 import getPort from './get-port.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { PdsConfig } from './types.js'
 
 // Re-export types that are part of the public API
 export { AtpAgent, Client, PDS }
 export type { AppContextOptions, KeyObject, PdsConfig, UriString }
 
-export class TestPds {
+export class TestPds implements AsyncDisposable {
+  readonly #disposable: AsyncDisposable
+
   constructor(
     public url: UriString,
     public port: number,
     public server: PDS,
-  ) {}
+    disposable?: AsyncDisposable,
+  ) {
+    this.#disposable =
+      disposable ??
+      disposableStack((stack) => {
+        stack.use(server)
+      })
+  }
 
   static async create(
     env: PdsConfig,
@@ -36,6 +46,8 @@ export class TestPds {
 
     const port = env.port || (await getPort())
     const url: UriString = `http://localhost:${port}`
+
+    await using stack = new SetupStack()
 
     const server = await PDS.fromEnv(
       {
@@ -75,10 +87,11 @@ export class TestPds {
       },
       overrides,
     )
+    stack.use(server)
 
     await server.start()
 
-    return new TestPds(url, port, server)
+    return new TestPds(url, port, server, stack.move())
   }
 
   get ctx(): AppContext {
@@ -122,7 +135,7 @@ export class TestPds {
   }
 
   async close() {
-    await this.server.destroy()
+    await this.#disposable[Symbol.asyncDispose]()
   }
 
   async [Symbol.asyncDispose]() {
