@@ -59,7 +59,7 @@
   },
   "devDependencies": {
     "@types/express": "^4.17.13",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "build": "tsc --build tsconfig.build.json",
