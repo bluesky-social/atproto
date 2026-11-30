@@ -713,6 +713,8 @@ describe(createWebSocket, () => {
       { messages: [], end: 'clean' },
     ])
     const delays: number[] = []
+    // Pin the jitter: the jittered ranges of the first two backoffs overlap.
+    using _random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
     using _spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
       fn: () => void,
       ms?: number,
@@ -724,10 +726,8 @@ describe(createWebSocket, () => {
     const websocket = createWebSocket(createTransport)
     await drain(websocket('ws://x', { stableAfterMs: 60_000 }))
     // The open in between was too short-lived to restart the backoff, so the
-    // second backoff escalates (2s ± 0.5s).
-    expect(delays).toHaveLength(2)
-    expect(delays[0]).toBeLessThan(1500)
-    expect(delays[1]).toBeGreaterThanOrEqual(1500)
+    // second backoff escalates.
+    expect(delays).toEqual([1000, 2000])
   })
 
   it('forwards the dial and payload options to the transport', async () => {
