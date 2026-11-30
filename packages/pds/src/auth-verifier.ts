@@ -641,7 +641,7 @@ export class AuthVerifier {
       // Return xrpc flavored errors for missing or malformed authorization headers
       if (!req.headers.authorization) {
         throw new AuthRequiredError(undefined, 'AuthMissing')
-      } else if (!/^(Bearer|DPoP) /.test(req.headers.authorization)) {
+      } else if (!/^(Bearer|DPoP) /i.test(req.headers.authorization)) {
         throw new InvalidRequestError(
           'Only OAuth credentials are supported for this endpoint',
           'InvalidToken',
