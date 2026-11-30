@@ -141,7 +141,7 @@
         "followedMembers": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of list members that the viewer follows. Only set on the list returned by app.bsky.graph.getList."
+          "description": "Number of list members that the viewer follows. Only set on the list returned by the first page of app.bsky.graph.getList."
         },
         "referenceListOptOut": {
           "type": "string",

@@ -754,7 +754,7 @@
     },
     "app.bsky.graph.defs": {
       "uri": "file://../../lexicons-overrides/app/bsky/graph/defs.json",
-      "cid": "bafyreia6omuttvxverbmcnv7vjh2wpley5ykkhmqsthnemdeanu6fgdehu"
+      "cid": "bafyreiefww54dngowu5pisfg2ifbmedhxynsx3rkv4kdvs5zstiims6d6y"
     },
     "app.bsky.graph.follow": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/graph/follow.json",

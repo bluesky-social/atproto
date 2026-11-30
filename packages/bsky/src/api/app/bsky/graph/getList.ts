@@ -84,7 +84,11 @@ const hydration = async (
       listitems.map(({ did }) => did as DidString),
       params.hydrateCtx,
     ),
-    ctx.hydrator.hydrateListFollowedMembers([listUri], params.hydrateCtx),
+    // Clients read the count from the first page, and counting it scans the viewer's follows or
+    // the list's members, so later pages skip it.
+    params.cursor
+      ? {}
+      : ctx.hydrator.hydrateListFollowedMembers([listUri], params.hydrateCtx),
   ])
   const bidirectionalBlocks = await maybeGetBlocksForReferenceAndCurateList({
     ctx,

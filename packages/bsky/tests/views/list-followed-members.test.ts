@@ -96,6 +96,22 @@ describe('list followed members', () => {
     expect((await getList(curateList, dan)).viewer?.followedMembers).toBe(1)
   })
 
+  it('is only set on the first page', async () => {
+    const headers = await network.serviceHeaders(alice, ids.AppBskyGraphGetList)
+    const first = await agent.app.bsky.graph.getList(
+      { list: curateList.uriStr, limit: 1 },
+      { headers },
+    )
+    expect(first.data.list.viewer?.followedMembers).toBe(3)
+    expect(first.data.cursor).toBeDefined()
+    const second = await agent.app.bsky.graph.getList(
+      { list: curateList.uriStr, limit: 1, cursor: first.data.cursor },
+      { headers },
+    )
+    expect(second.data.list.viewer).toBeDefined()
+    expect(second.data.list.viewer?.followedMembers).toBeUndefined()
+  })
+
   it('returns zero when the viewer follows no members', async () => {
     expect((await getList(curateList, eve)).viewer?.followedMembers).toBe(0)
   })
