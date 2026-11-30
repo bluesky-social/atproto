@@ -89,6 +89,7 @@ export async function setupProvider({
     updateHandle: noop,
     upsertDeviceAccount: noop,
     verifyEmailConfirm: noop,
+    confirmEmail: noop,
     verifyEmailRequest: noop,
     verifyHandleAvailability: noop,
     createDevice: noop,

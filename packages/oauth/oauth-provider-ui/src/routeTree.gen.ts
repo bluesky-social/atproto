@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AccountIndexRouteImport } from './routes/account/index'
+import { Route as AccountConfirmEmailRouteImport } from './routes/account/confirm-email'
 import { Route as AccountResetPasswordRouteImport } from './routes/account/reset-password'
 import { Route as AccountSignInRouteImport } from './routes/account/sign-in'
 import { Route as AccountSignUpRouteImport } from './routes/account/sign-up'
@@ -23,6 +24,11 @@ import { Route as AccountUAccountIdManageRouteImport } from './routes/account/u/
 const AccountIndexRoute = AccountIndexRouteImport.update({
   id: '/account/',
   path: '/account/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountConfirmEmailRoute = AccountConfirmEmailRouteImport.update({
+  id: '/account/confirm-email',
+  path: '/account/confirm-email',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AccountResetPasswordRoute = AccountResetPasswordRouteImport.update({
@@ -73,6 +79,7 @@ const AccountUAccountIdManageRoute = AccountUAccountIdManageRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
+  '/account/confirm-email': typeof AccountConfirmEmailRoute
   '/account/reset-password': typeof AccountResetPasswordRoute
   '/account/sign-in': typeof AccountSignInRoute
   '/account/sign-up': typeof AccountSignUpRoute
@@ -85,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/account/u/$accountId/': typeof AccountUAccountIdIndexRoute
 }
 export interface FileRoutesByTo {
+  '/account/confirm-email': typeof AccountConfirmEmailRoute
   '/account/reset-password': typeof AccountResetPasswordRoute
   '/account/sign-in': typeof AccountSignInRoute
   '/account/sign-up': typeof AccountSignUpRoute
@@ -97,6 +105,7 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/account/confirm-email': typeof AccountConfirmEmailRoute
   '/account/reset-password': typeof AccountResetPasswordRoute
   '/account/sign-in': typeof AccountSignInRoute
   '/account/sign-up': typeof AccountSignUpRoute
@@ -111,6 +120,7 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/account/confirm-email'
     | '/account/reset-password'
     | '/account/sign-in'
     | '/account/sign-up'
@@ -123,6 +133,7 @@ export interface FileRouteTypes {
     | '/account/u/$accountId/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/account/confirm-email'
     | '/account/reset-password'
     | '/account/sign-in'
     | '/account/sign-up'
@@ -134,6 +145,7 @@ export interface FileRouteTypes {
     | '/account/u/$accountId'
   id:
     | '__root__'
+    | '/account/confirm-email'
     | '/account/reset-password'
     | '/account/sign-in'
     | '/account/sign-up'
@@ -147,6 +159,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AccountConfirmEmailRoute: typeof AccountConfirmEmailRoute
   AccountResetPasswordRoute: typeof AccountResetPasswordRoute
   AccountSignInRoute: typeof AccountSignInRoute
   AccountSignUpRoute: typeof AccountSignUpRoute
@@ -161,6 +174,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account/'
       preLoaderRoute: typeof AccountIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account/confirm-email': {
+      id: '/account/confirm-email'
+      path: '/account/confirm-email'
+      fullPath: '/account/confirm-email'
+      preLoaderRoute: typeof AccountConfirmEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/account/reset-password': {
@@ -252,6 +272,7 @@ const AccountUAccountIdRouteRouteWithChildren =
   )
 
 const rootRouteChildren: RootRouteChildren = {
+  AccountConfirmEmailRoute: AccountConfirmEmailRoute,
   AccountResetPasswordRoute: AccountResetPasswordRoute,
   AccountSignInRoute: AccountSignInRoute,
   AccountSignUpRoute: AccountSignUpRoute,
