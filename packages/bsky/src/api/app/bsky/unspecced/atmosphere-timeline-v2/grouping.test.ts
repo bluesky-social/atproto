@@ -1,6 +1,11 @@
 import { assert, describe, expect, it, test } from 'vitest'
 import { DAY, MINUTE as minute } from '@atproto/common'
-import { type AtUriString, type DidString, atUri } from '@atproto/lex'
+import {
+  type AtUriString,
+  type DidString,
+  atUri,
+  toDatetimeString,
+} from '@atproto/lex'
 import { app, site, social } from '../../../../../lexicons/index.js'
 import {
   type TimelineActivity,
@@ -210,7 +215,7 @@ describe('groupAtmosphereActivities', () => {
         input.map((item) =>
           timeline.activityActorGroupItem.$build({
             ref: item.ref,
-            indexedAt: new Date(item.sortedAt).toISOString(),
+            indexedAt: toDatetimeString(item.sortedAt),
             subject: item.subject,
           }),
         ),
