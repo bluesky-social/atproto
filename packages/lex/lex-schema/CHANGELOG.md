@@ -1,5 +1,26 @@
 # @atproto/lex-schema
 
+## 0.4.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `at-uri` strings (`l.string({ format: 'at-uri' })`, `isAtUriString()`, `AtUriString`) also accept [permissioned space](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) URIs: `at:space/{spaceDid}/{spaceType}/{skey}`, optionally followed by `/{authorDid}/{collection}/{rkey}`. Code that assumes a validated `at-uri` value starts with `at://` must handle them.
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export `recordKey()`, the schema of a key matching a `LexiconRecordKey`, and `recordKeyLiteral()`, the schema of a literal record key (e.g. `recordKeyLiteral('self')`). Both throw a `TypeError` on an invalid key. Also export the `LEXICON_RKEY_ANY`, `LEXICON_RKEY_TID`, `LEXICON_RKEY_NSID` and `LEXICON_RKEY_LITERAL_PREFIX` constants.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add the `space-ref` string format: `l.string({ format: 'space-ref' })` validates a space ref, typed as `SpaceRefString`. `isSpaceRefString` is re-exported from `@atproto/syntax`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `l.space()` infers the record schemas of its collections from the whole list, so a space type of collections with different keys or types (as `lex build` writes one, a `typedRef` to each) type-checks, and so does a list mixing record schemas and references to them.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Support `space` definitions.
+  
+  - `l.space(key, spaceType, collections)` declares a space type as a `Space` (with `type: 'space'`), inferring its key type, space type (NSID, as `Space#spaceType` and `Space#$spaceType`) and collections, and throws on an invalid `key`. `collections` lists the `RecordSchema`s of the recommended collections, or `l.typedRef()`s to them (their types are only inferred from a list of either form). `Space#collections` returns the record schemas, resolved on first access.
+  - `Space#keySchema`, `Space#isKey()` and `Space#matchesRef()` validate a space key or ref against the space type, and `Space#spaceRefFor()` builds its `SpaceRef` (the key defaults to the literal of a `literal:` key type).
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/syntax@0.8.0
+
 ## 0.3.2
 
 ### Patch Changes

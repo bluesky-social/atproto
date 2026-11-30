@@ -1,6 +1,6 @@
 {
   "name": "@atproto-labs/did-resolver",
-  "version": "0.3.15",
+  "version": "0.4.0",
   "license": "MIT",
   "description": "DID resolution and verification library",
   "keywords": [

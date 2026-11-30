@@ -1,6 +1,6 @@
 {
   "name": "@atproto/star",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "license": "MIT",
   "description": "Reading and writing STAR archives",
   "keywords": [

@@ -1,5 +1,12 @@
 # @atproto/xrpc
 
+## 0.8.22
+
+### Patch Changes
+
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/lexicon@0.7.23
+
 ## 0.8.21
 
 ### Patch Changes

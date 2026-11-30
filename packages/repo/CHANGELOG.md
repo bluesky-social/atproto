@@ -1,5 +1,70 @@
 # @atproto/repo
 
+## 0.12.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: Remove `zod` from the public interface. The `schema` export (an object of zod schemas) is removed, and the `def` entries and `nodeDataDef` are now `check.Def` objects from `@atproto/common-web`, whose `schema` only exposes `parse()` and `safeParse()`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: Make the `BlobStore` interface isomorphic. `putTemp()` and `putPermanent()` take a `Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>` instead of a `Uint8Array | Readable`, and `getStream()` resolves to an `AsyncIterable<Uint8Array>` instead of a Node.js `Readable`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: `CidSet.size` is now a getter instead of a method.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: `BlockMap` holds `CarBlock`s (`{ cid, bytes }`). Its constructor takes an iterable of `CarBlock` instead of `[cid, bytes]` entries, iterating it yields `CarBlock` objects instead of `[cid, bytes]` tuples, and `entries()` returns an iterator of `[cid, bytes]` tuples instead of an array of `{ cid, bytes }`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: Remove `BlockMap#forEach()` and `addMap()`. Iterate the map, and use `addBlocks()`, instead.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: Remove `concatBytes()` and `concatBytesAsync()`. Use `ui8Concat()` and `ui8ConcatAsync()` from `@atproto/lex-data` instead.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: Reading a CAR rejects any root or block CID that is not a CIDv1 DAG-CBOR SHA-256 CID. `readCar()` and `readCarWithRoot()` type the blocks they return as a `BlockMap<CborCid>` and the roots as `CborCid` (a `readonly CborCid[]` for `readCar()`).
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: `readCarStream()` resolves to a `CarReader`, which exposes `roots` and `blocks` and is itself an async iterable of blocks. It must be disposed of with `await using` (or the deprecated `destroy()`) instead of calling `blocks.dump()`. The `CarBlockIterable` type, `readCarReader()` and `verifyIncomingCarBlocks()` are removed.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: `RepoStorage.getBlocks()` (and `ReadableBlockstore.getBlocks()`) receives an `Iterable<Cid>`, such as a `CidSet`, instead of a `Cid[]`, so custom storage implementations must not assume an array.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking**: `verifyRepo()` requires a `BlockMap<CborCid>` and a `CborCid` head.
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `BlockMap` is generic over its CID type, and `getMany()` accepts any iterable of CIDs. Add `BlockMap#addBlocks()` and `addEntries()`, which add `CarBlock`s and `[cid, bytes]` entries, `BlockMap.from()`, which builds a map from a sync or async iterable of `CarBlock`s, and the `BlockMapEntry` type.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - The CAR and `BlockMap` utilities moved to the new `@atproto/car` package, which this package re-exports.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `CidSet` is generic over its CID type.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `CidSet`'s constructor, `addSet()` and `subtractSet()` accept any iterable of CIDs.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Deprecate `CidSet#toList()` in favor of iterating the set.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `Cid` and `CborCid` types, along with `CarHeader`, `Bytes`, `String`, `Map` and `Unknown`, which are inferred from the corresponding `def` entries.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Deprecate `blocksToCarStream()` in favor of `writeCarStream()`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `encodeCarHeader()` and `encodeCarBlock()`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `def.legacyV2Commit`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `Repo.load()` and `ReadableRepo.load()` no longer log.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `MemoryBlockstore`'s constructor and `putMany()` accept any iterable of `CarBlock`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `readCar()` and `readCarWithRoot()` also accept an iterable or async iterable of chunks, and `readCarStream()` also accepts a `Uint8Array`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Split `RepoStorage` into `ReadableRepoStorage` and `WritableRepoStorage`, which it now extends. `ReadableBlockstore` implements `ReadableRepoStorage`, and `applyCommit()` is declared as returning a `Promise<void>`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `def.versionedCommit` is named `'versionedCommit'` (was `'versioned_commit'`).
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `writeCarStream()` accepts several roots and a sync iterable of blocks.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `CidSet` and `BlockMap` keep the CID instances that were added, and iterating them yields those instances instead of re-parsing each CID from a string.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - This package is now isomorphic: it no longer depends on Node.js built-ins or on `@atproto/common`, and runs in any JavaScript environment.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/crypto@0.5.9
+  - @atproto/car@0.1.0
+  - @atproto/common-web@0.5.21
+  - @atproto/syntax@0.8.0
+
 ## 0.11.9
 
 ### Patch Changes

@@ -1,5 +1,27 @@
 # @atproto/oauth-scopes
 
+## 0.6.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Support the `space:` OAuth scope, which grants access to permissioned spaces: `space:<spaceType>` (or `space?spaceType=…`), narrowed by `authority` (`self` by default), `skey`, `collection`, `action` (`read_self`, `read`, `create`, `update`, `delete`) and `manage` (`create`, `update`, `delete`).
+  
+  - Add `SpacePermission`, whose `withDefaultCollections()` and `withResolvedAuthority()` materialize a bare grant and a `self` authority at token issuance. `isAtprotoOauthScope()`, `normalizeAtprotoOauthScopeValue()` and `ScopesSet` handle `space:` scopes.
+  - Add `ScopePermissions#allowsSpace(target, operation)` and `assertSpace(target, operation)`, where the target (`SpaceTarget`) is a space ref string, an object with `spaceDid`, `spaceType` and `skey`, or a match reference that may hold wildcards. A `create`, `update` or `delete` check may pass `collection: '*'`, which only a grant covering every collection matches. `transition:generic` grants no space access.
+  - `space` permissions declared by `include:` permission sets, previously ignored, are now granted when their space type falls under the set's NSID authority, so `IncludeScope#toPermissions()` and `toScopes()` may return `SpacePermission`s and `space:` scopes.
+  - Add `listSpacePermissions(scope, getPermissionSet?)`, which lists the space permissions of a scope string (or iterable of scope values), including those carried by `include:` permission sets.
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `DidString` type and `isDidString()`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `NeArray` and `NeRoArray` types and `isNonEmpty()`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Deprecate the `Nsid` type and `isNsid()` in favor of `NsidString` and `isNsidString()` (also exported as `isValidNsid()`).
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/did@0.5.7
+  - @atproto/syntax@0.8.0
+
 ## 0.5.16
 
 ### Patch Changes
