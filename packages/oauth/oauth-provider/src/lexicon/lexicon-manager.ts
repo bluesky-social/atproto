@@ -23,24 +23,16 @@ export class LexiconManager {
     return this.extractPermissionSets(includeScopes)
   }
 
-  public async getSpacesFromScope(
-    scope?: string,
+  /**
+   * The declarations of the space types `permissions` grant. As at token
+   * issuance, only a bare grant needs its declaration, for the collections it
+   * implies. A grant that names its collections is looked up for display only,
+   * which can do without the declaration.
+   */
+  public async getSpacesFromPermissions(
+    permissions: Iterable<SpacePermission>,
   ): Promise<Map<NsidString, LexiconSpace>> {
-    const { includeScopes, otherScopes } = parseScope(scope)
-
-    const concreteScopes = includeScopes.length
-      ? Array.from(includeScopes)
-          .flatMap(
-            nsidToPermissionScopes,
-            await this.extractPermissionSets(includeScopes),
-          )
-          .concat(otherScopes)
-      : otherScopes
-
-    // As at token issuance, only a bare grant needs its declaration, for the
-    // collections it implies. A grant that names its collections is looked up
-    // for display only, which can do without the declaration.
-    const { required, optional } = extractSpaceTypeNsids(concreteScopes)
+    const { required, optional } = extractSpaceTypeNsids(permissions)
     const entries = await Promise.all([
       ...Array.from(required, this.getSpaceEntry, this),
       ...Array.from(optional, (nsid) =>
@@ -187,17 +179,16 @@ function resolveSpaceSelfAuthority(value: string, userDid: DidString): string {
 }
 
 /**
- * The space types named in `scopes`, split by whether a grant needs the type's
+ * The space types `permissions` name, split by whether a grant needs the type's
  * declaration: a bare grant takes its collections from it.
  */
-function extractSpaceTypeNsids(scopes: readonly string[]) {
+function extractSpaceTypeNsids(permissions: Iterable<SpacePermission>) {
   const required = new Set<NsidString>()
   const optional = new Set<NsidString>()
-  for (const value of scopes) {
-    const parsed = SpacePermission.fromString(value)
-    if (!parsed || parsed.spaceType === '*') continue
-    if (parsed.hasCollections) optional.add(parsed.spaceType)
-    else required.add(parsed.spaceType)
+  for (const permission of permissions) {
+    if (permission.spaceType === '*') continue
+    if (permission.hasCollections) optional.add(permission.spaceType)
+    else required.add(permission.spaceType)
   }
   for (const nsid of required) optional.delete(nsid)
   return { required, optional }

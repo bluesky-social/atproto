@@ -4,6 +4,7 @@ import type { Jwks } from '@atproto/jwk'
 import { LexResolver } from '@atproto/lex-resolver'
 import type { Account } from '@atproto/oauth-provider-api'
 import { createOAuthResolver } from '@atproto/oauth-resolver'
+import { listSpacePermissions } from '@atproto/oauth-scopes'
 import {
   CLIENT_ASSERTION_TYPE_JWT_BEARER,
   type OAuthAccessToken,
@@ -35,6 +36,7 @@ import {
   type HandleResolver,
   createHandleResolverNode,
 } from '@atproto-labs/handle-resolver-node'
+import { AtprotoIdentityResolver } from '@atproto-labs/identity-resolver'
 import type { SimpleStore } from '@atproto-labs/simple-store'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import { AccessTokenMode } from './access-token/access-token-mode.js'
@@ -75,7 +77,7 @@ import { InvalidGrantError } from './errors/invalid-grant-error.js'
 import { InvalidRequestError } from './errors/invalid-request-error.js'
 import { LoginRequiredError } from './errors/login-required-error.js'
 import { HCaptchaManager } from './hcaptcha/hcaptcha-manager.js'
-import { IdentityManager } from './identity/identity-manager.js'
+import { resolveSpaceHandles } from './identity/space-handles.js'
 import { LexiconManager } from './lexicon/lexicon-manager.js'
 import { type LexiconStore, asLexiconStore } from './lexicon/lexicon-store.js'
 import type { HcaptchaConfig } from './lib/hcaptcha.js'
@@ -322,13 +324,14 @@ export class OAuthProvider extends OAuthVerifier {
 
   public readonly authenticationMaxAge: number
 
+  public readonly identityResolver: AtprotoIdentityResolver
+
   public readonly hcaptchaManager: HCaptchaManager
   public readonly rateLimitManager: RateLimitManager
   public readonly accountManager: AccountManager
   public readonly deviceManager: DeviceManager
   public readonly clientManager: ClientManager
   public readonly lexiconManager: LexiconManager
-  public readonly identityManager: IdentityManager
   public readonly requestManager: RequestManager
   public readonly tokenManager: TokenManager
 
@@ -435,13 +438,18 @@ export class OAuthProvider extends OAuthVerifier {
     })
     const handleResolver = createHandleResolverNode({ ...rest, safeFetch })
 
+    const identityResolver = new AtprotoIdentityResolver(
+      didResolver,
+      handleResolver,
+    )
+
+    this.identityResolver = identityResolver
     this.accountManager = new AccountManager(
       this.issuer,
       accountStore,
       this.hooks,
       createOAuthResolver({
-        handleResolver,
-        didResolver,
+        identityResolver,
         fetch: safeFetch,
         allowHttp,
       }),
@@ -458,7 +466,6 @@ export class OAuthProvider extends OAuthVerifier {
       clientMetadataCache,
     )
     this.lexiconManager = new LexiconManager(lexiconStore, lexResolver)
-    this.identityManager = new IdentityManager(didResolver, handleResolver)
     this.requestManager = new RequestManager(
       requestStore,
       this.lexiconManager,
@@ -799,6 +806,11 @@ export class OAuthProvider extends OAuthVerifier {
           )
         })
 
+      const spacePermissions = listSpacePermissions(
+        parameters.scope ?? [],
+        (nsid) => permissionSets.get(nsid),
+      )
+
       return {
         issuer,
         client,
@@ -819,7 +831,7 @@ export class OAuthProvider extends OAuthVerifier {
         ),
         permissionSets,
         spaces: await this.lexiconManager
-          .getSpacesFromScope(parameters.scope)
+          .getSpacesFromPermissions(spacePermissions)
           .catch((cause) => {
             throw new AuthorizationError(
               parameters,
@@ -828,15 +840,9 @@ export class OAuthProvider extends OAuthVerifier {
               cause,
             )
           }),
-        // @NOTE a handle is only ever displayed, so failing to resolve one
-        // doesn't fail the request: the consent screen shows `handle.invalid`.
-        spaceHandles: await this.identityManager.getSpaceHandlesFromScope(
-          parameters.scope,
-          {
-            permissionSets,
-            // @TODO: Should we log here ?
-            onError: (_did, _error) => {},
-          },
+        spaceHandles: await resolveSpaceHandles.call(
+          this.identityResolver,
+          spacePermissions,
         ),
       }
     } catch (err) {

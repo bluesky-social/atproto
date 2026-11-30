@@ -1794,6 +1794,9 @@ importers:
       '@atproto-labs/handle-resolver-node':
         specifier: workspace:^
         version: link:../../internal/handle-resolver-node
+      '@atproto-labs/identity-resolver':
+        specifier: workspace:^
+        version: link:../../internal/identity-resolver
       '@atproto-labs/pipe':
         specifier: workspace:^
         version: link:../../internal/pipe

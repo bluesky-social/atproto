@@ -9,6 +9,7 @@ import {
   LexResolverError,
   type LexResolverResult,
 } from '@atproto/lex-resolver'
+import { listSpacePermissions } from '@atproto/oauth-scopes'
 import { AtUri, NSID, type NsidString } from '@atproto/syntax'
 import { LexiconManager } from './lexicon-manager.js'
 import type { LexiconData, LexiconStore } from './lexicon-store.js'
@@ -65,14 +66,24 @@ function setup(mains: Record<string, LexiconSpace | LexiconPermissionSet>) {
   return { manager, lexResolver }
 }
 
-describe('LexiconManager', () => {
-  describe('getSpacesFromScope', () => {
+describe(LexiconManager, () => {
+  describe('getSpacesFromPermissions', () => {
+    /** The space declarations the consent screen gets for `scope`. */
+    async function getSpacesFromScope(manager: LexiconManager, scope?: string) {
+      const permissionSets = await manager.getPermissionSetsFromScope(scope)
+      const permissions = listSpacePermissions(scope ?? [], (nsid) =>
+        permissionSets.get(nsid),
+      )
+      return manager.getSpacesFromPermissions(permissions)
+    }
+
     it('returns the declaration for each space type named', async () => {
       const { manager } = setup({
         [FORUM]: space([THREAD, REPLY]),
         [GROUP]: space([]),
       })
-      const spaces = await manager.getSpacesFromScope(
+      const spaces = await getSpacesFromScope(
+        manager,
         `space:${FORUM}?authority=${OWNER_DID} space:${GROUP}`,
       )
       expect(spaces).toEqual(
@@ -90,14 +101,14 @@ describe('LexiconManager', () => {
           { type: 'permission', resource: 'space', spaceType: FORUM },
         ]),
       })
-      const spaces = await manager.getSpacesFromScope(`include:${BUNDLE}`)
+      const spaces = await getSpacesFromScope(manager, `include:${BUNDLE}`)
       expect(spaces).toEqual(new Map([[FORUM, space([THREAD, REPLY])]]))
     })
 
     it('requires the declaration of a bare grant, as token issuance does', async () => {
       const { manager } = setup({})
       const scope = `space:${FORUM}?authority=${OWNER_DID}`
-      await expect(manager.getSpacesFromScope(scope)).rejects.toThrow(
+      await expect(getSpacesFromScope(manager, scope)).rejects.toThrow(
         new LexResolverError(FORUM),
       )
       await expect(manager.buildTokenScope(scope, USER_DID)).rejects.toThrow(
@@ -116,7 +127,7 @@ describe('LexiconManager', () => {
         `space:${GROUP}?authority=${OWNER_DID}&collection=${REPLY}`,
         `space:${BUNDLE}?authority=${OWNER_DID}&collection=${REPLY}`,
       ].join(' ')
-      await expect(manager.getSpacesFromScope(scope)).resolves.toEqual(
+      await expect(getSpacesFromScope(manager, scope)).resolves.toEqual(
         new Map([[FORUM, space([THREAD])]]),
       )
       await expect(manager.buildTokenScope(scope, USER_DID)).resolves.toBe(
@@ -126,15 +137,15 @@ describe('LexiconManager', () => {
 
     it('skips a wildcard space type', async () => {
       const { manager, lexResolver } = setup({})
-      const spaces = await manager.getSpacesFromScope('space:*?authority=*')
+      const spaces = await getSpacesFromScope(manager, 'space:*?authority=*')
       expect(spaces.size).toBe(0)
       expect(lexResolver.get).not.toHaveBeenCalled()
     })
 
     it('returns nothing for a scope with no space grants', async () => {
       const { manager } = setup({})
-      expect((await manager.getSpacesFromScope()).size).toBe(0)
-      expect((await manager.getSpacesFromScope('atproto')).size).toBe(0)
+      expect((await getSpacesFromScope(manager)).size).toBe(0)
+      expect((await getSpacesFromScope(manager, 'atproto')).size).toBe(0)
     })
   })
 

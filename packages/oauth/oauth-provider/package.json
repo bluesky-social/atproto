@@ -64,6 +64,7 @@
     "@atproto-labs/did-resolver": "workspace:^",
     "@atproto-labs/fetch-node": "workspace:^",
     "@atproto-labs/handle-resolver-node": "workspace:^",
+    "@atproto-labs/identity-resolver": "workspace:^",
     "@atproto-labs/pipe": "workspace:^",
     "@atproto-labs/simple-store": "workspace:^",
     "@atproto-labs/simple-store-memory": "workspace:^",
