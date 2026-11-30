@@ -2,6 +2,8 @@ import { l } from '@atproto/lex-schema'
 
 // https://atproto.com/specs/lexicon
 
+const nsidString = l.string({ format: 'nsid' })
+
 // "Concrete" Types
 
 /**
@@ -669,7 +671,7 @@ export const lexiconSpaceSchema = l.object({
   key: lexiconSpaceKeySchema,
   title: l.optional(l.string({ minLength: 1, maxLength: 64 })),
   'title:lang': l.optional(lexiconLanguageDict),
-  collections: l.array(l.string({ format: 'nsid' })),
+  collections: l.array(nsidString),
   description: l.optional(l.string()),
 })
 
@@ -728,7 +730,7 @@ export type MainLexiconDefinition = l.Infer<
  * Validates that the identifier follows the Namespaced Identifier format
  * (e.g., "com.atproto.repo.createRecord").
  */
-export const lexiconIdentifierSchema = l.string({ format: 'nsid' })
+export const lexiconIdentifierSchema = nsidString
 
 /**
  * TypeScript type for a Lexicon document identifier.
