@@ -68,6 +68,34 @@ export class AtprotoIdentityResolver implements IdentityResolver {
     }
   }
 
+  public async resolveFromDids(
+    input: Iterable<AtprotoDid>,
+    options?: ResolveDidOptions & {
+      onError?: (did: AtprotoDid, err: unknown) => void
+    },
+  ): Promise<Map<AtprotoDid, IdentityInfo>> {
+    const results: Map<AtprotoDid, IdentityInfo> = new Map()
+    const dids = new Set(input)
+    if (dids.size === 0) return results
+
+    const CHUNK_SIZE = 5
+    const didArray = Array.from(dids)
+    for (let i = 0; i < didArray.length; i += CHUNK_SIZE) {
+      await Promise.all(
+        didArray.slice(i, i + CHUNK_SIZE).map(async (did) => {
+          try {
+            const info = await this.resolveFromDid(did, options)
+            results.set(did, info)
+          } catch (err) {
+            options?.onError?.call(null, did, err)
+          }
+        }),
+      )
+    }
+
+    return results
+  }
+
   public async resolveFromHandle(
     handle: string,
     options?: ResolveHandleOptions,
