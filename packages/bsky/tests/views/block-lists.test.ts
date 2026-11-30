@@ -7,10 +7,11 @@ import { forSnapshot } from '../_util.js'
 
 const it = networkTestWithSeed(async (sc) => {
   await basicSeed(sc)
-  const { carol, dan } = sc.dids
-  // add follows to ensure blocks work even w follows
+  const { bob, carol, dan } = sc.dids
+  // a listed account following the subscriber doesn't lift the list's block
   await sc.follow(carol, dan)
-  await sc.follow(dan, carol)
+  // the subscriber's own follows do, so dan follows no one on the list
+  await sc.unfollow(dan, bob)
 })
   // Every test sees this reply, before the first one reads it.
   .extend('aliceReplyToDan', { scope: 'file', auto: true }, async ({ sc }) => {
@@ -456,7 +457,6 @@ describe('pds views with blocking from block lists', () => {
     const { carol, dan } = sc.dids
     // unfollow so they _would_ show up in suggestions if not for block
     await sc.unfollow(carol, dan)
-    await sc.unfollow(dan, carol)
     await network.processAll()
 
     const resCarol = await agent.api.app.bsky.actor.getSuggestions(
@@ -705,17 +705,16 @@ describe('pds views with blocking from block lists', () => {
       resCarol.data.feed.some((post) => post.post.author.did === dan),
     ).toBeTruthy()
 
-    const resDan = await agent.api.app.bsky.feed.getTimeline(
-      { limit: 100 },
+    // dan follows no one on the list, so only the list's purpose keeps them unblocked
+    const resDan = await agent.api.app.bsky.actor.getProfiles(
+      { actors: [bob, carol] },
       {
-        headers: await network.serviceHeaders(dan, ids.AppBskyFeedGetTimeline),
+        headers: await network.serviceHeaders(dan, ids.AppBskyActorGetProfiles),
       },
     )
-    expect(
-      resDan.data.feed.some((post) =>
-        [bob, carol].includes(post.post.author.did as DidString),
-      ),
-    ).toBeTruthy()
+    for (const profile of resDan.data.profiles) {
+      expect(profile.viewer?.blockingByList).toBeUndefined()
+    }
   })
 
   it('does not apply deleted blocklists (whose items are still around)', async ({
@@ -749,16 +748,15 @@ describe('pds views with blocking from block lists', () => {
       resCarol.data.feed.some((post) => post.post.author.did === dan),
     ).toBeTruthy()
 
-    const resDan = await agent.api.app.bsky.feed.getTimeline(
-      { limit: 100 },
+    // dan follows no one on the list, so only the list's purpose keeps them unblocked
+    const resDan = await agent.api.app.bsky.actor.getProfiles(
+      { actors: [bob, carol] },
       {
-        headers: await network.serviceHeaders(dan, ids.AppBskyFeedGetTimeline),
+        headers: await network.serviceHeaders(dan, ids.AppBskyActorGetProfiles),
       },
     )
-    expect(
-      resDan.data.feed.some((post) =>
-        [bob, carol].includes(post.post.author.did as DidString),
-      ),
-    ).toBeTruthy()
+    for (const profile of resDan.data.profiles) {
+      expect(profile.viewer?.blockingByList).toBeUndefined()
+    }
   })
 })

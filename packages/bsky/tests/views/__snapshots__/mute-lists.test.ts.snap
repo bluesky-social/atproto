@@ -194,8 +194,7 @@ exports[`bsky views with mutes from mute lists > flags mutes in threads 1`] = `
           "labels": [],
           "viewer": {
             "blockedBy": false,
-            "followedBy": "record(8)",
-            "following": "record(7)",
+            "followedBy": "record(7)",
             "muted": true,
             "mutedByList": {
               "avatar": "https://bsky.public.url/img/avatar/plain/user(1)/cids(1)",
@@ -263,7 +262,6 @@ exports[`bsky views with mutes from mute lists > flags mutes in threads 1`] = `
           "labels": [],
           "viewer": {
             "blockedBy": false,
-            "following": "record(10)",
             "muted": true,
             "mutedByList": {
               "avatar": "https://bsky.public.url/img/avatar/plain/user(1)/cids(1)",
@@ -300,14 +298,14 @@ exports[`bsky views with mutes from mute lists > flags mutes in threads 1`] = `
             "cid": "cids(5)",
             "cts": "1970-01-01T00:00:00.000Z",
             "src": "did:example:labeler",
-            "uri": "record(9)",
+            "uri": "record(8)",
             "val": "test-label",
           },
           {
             "cid": "cids(5)",
             "cts": "1970-01-01T00:00:00.000Z",
             "src": "did:example:labeler",
-            "uri": "record(9)",
+            "uri": "record(8)",
             "val": "test-label-2",
           },
         ],
@@ -346,7 +344,7 @@ exports[`bsky views with mutes from mute lists > flags mutes in threads 1`] = `
         },
         "replyCount": 1,
         "repostCount": 0,
-        "uri": "record(9)",
+        "uri": "record(8)",
         "viewer": {
           "bookmarked": false,
           "embeddingDisabled": false,
@@ -651,7 +649,6 @@ exports[`bsky views with mutes from mute lists > returns the contents of a list 
         "labels": [],
         "viewer": {
           "blockedBy": false,
-          "following": "record(7)",
           "muted": true,
           "mutedByList": {
             "avatar": "https://bsky.public.url/img/avatar/plain/user(0)/cids(1)",
