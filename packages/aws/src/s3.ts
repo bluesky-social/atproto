@@ -175,14 +175,15 @@ export class S3BlobStore implements BlobStore {
     const abortController = new AbortController()
     abortSignal.addEventListener('abort', () => abortController.abort())
 
+    const body =
+      ArrayBuffer.isView(bytes) || bytes instanceof Readable
+        ? bytes
+        : Readable.from(bytes)
     const upload = new Upload({
       client: this.client,
       params: {
         Bucket: this.bucket,
-        Body:
-          ArrayBuffer.isView(bytes) || bytes instanceof Readable
-            ? bytes
-            : Readable.from(bytes),
+        Body: body,
         Key: path,
       },
       abortController,
@@ -202,6 +203,10 @@ export class S3BlobStore implements BlobStore {
       }
 
       throw err
+    } finally {
+      if (body instanceof Readable) {
+        body.destroy()
+      }
     }
   }
 
