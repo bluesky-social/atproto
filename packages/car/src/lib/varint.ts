@@ -14,7 +14,7 @@ const varint =
 // @TODO we might optimize this:
 // - by using a pre-allocated buffer and writing into it, then slicing it to the correct length
 // - by re-writing the varint encoding logic to avoid the intermediate array allocation
-export function encodeVarInt(num: number): Uint8Array {
+export function encodeVarInt(num: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array(varint.encode(num))
 }
 
