@@ -59,8 +59,10 @@ import {
   SpaceRef,
   type SpaceRefString,
 } from '@atproto/syntax'
-import { createDidResolver } from '@atproto-labs/did-resolver'
-import type { AtprotoDidResolver } from './atproto-did-resolver.js'
+import {
+  type AtprotoDidResolver,
+  createDidResolver,
+} from '@atproto-labs/did-resolver'
 import { RepoGapError } from './errors.js'
 import {
   type RepoRemoved,
@@ -94,6 +96,7 @@ import type { SpaceCredential } from './space-credential.js'
 
 export type * from './client-attestation-provider.js'
 export type * from './delegation-token-provider.js'
+export { SpaceRef }
 export type {
   AtprotoDidResolver,
   BuildSpaceCredentialProviderOptions,
@@ -104,7 +107,6 @@ export type {
   SpaceRecordInput,
   SpaceRecordSchema,
 }
-export { SpaceRef }
 
 export declare namespace SpaceReader {
   /** Requests made with a space credential are not proxied, nor labeled. */

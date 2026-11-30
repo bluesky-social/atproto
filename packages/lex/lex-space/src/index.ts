@@ -1,7 +1,6 @@
 export * from './actions.js'
 export * from './client-attestation-provider.js'
 export * from './delegation-token-provider.js'
-export * from './atproto-did-resolver.js'
 export * from './errors.js'
 export * as lexicons from './lexicons/index.js'
 export * from './policies/index.js'
