@@ -721,6 +721,7 @@ exports[`bsky views with mutes from mute lists > returns the contents of a list 
     "purpose": "app.bsky.graph.defs#modlist",
     "uri": "record(0)",
     "viewer": {
+      "followedMembers": 1,
       "muted": true,
     },
   },

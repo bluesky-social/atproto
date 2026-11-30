@@ -704,6 +704,7 @@ exports[`pds views with blocking from block lists > returns the contents of a li
     "uri": "record(0)",
     "viewer": {
       "blocked": "record(1)",
+      "followedMembers": 1,
       "muted": false,
     },
   },
