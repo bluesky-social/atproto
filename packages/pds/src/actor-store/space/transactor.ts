@@ -318,9 +318,9 @@ export class SpaceTransactor extends SpaceReader {
    * the records that differ from what this host holds are indexed, but the
    * difference isn't recorded as ops: the op log is cleared and the repo reset to a
    * new rev, so a syncer finds its set hash no longer matches and resyncs from the
-   * full repo. Its records are taken as they are, including those the PDS publishes
-   * from a space's configuration. Its blobs are uploaded afterwards, so they're
-   * associated without being checked.
+   * full repo. Its records are taken as they are, so the caller leaves out those the
+   * PDS publishes from a space's configuration. Its blobs are uploaded afterwards,
+   * so they're associated without being checked.
    */
   async importRepo(ref: SpaceRef, records: VerifiedRecord[]): Promise<void> {
     this.db.assertTransaction()

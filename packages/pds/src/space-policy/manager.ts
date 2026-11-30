@@ -201,8 +201,9 @@ export class SpacePolicyManager {
   /**
    * Import a space exported by its previous host, as its authority's account
    * migrates here, replacing whatever this host held for it. The policy and member
-   * list are published to readers by records in the authority's repo, which
-   * arrives afterwards with importRepo, so nothing is published here.
+   * list are published to readers by records in the authority's repo. That repo
+   * arrives afterwards with importRepo, which publishes them from what is set here,
+   * so nothing is published here.
    */
   async importSpaceMeta(
     ref: SpaceRef,

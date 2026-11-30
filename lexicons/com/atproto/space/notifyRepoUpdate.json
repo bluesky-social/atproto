@@ -24,7 +24,8 @@
               "format": "tid"
             },
             "data": {
-              "type": "bytes"
+              "type": "bytes",
+              "description": "SHA-256 digest of the repo's LtHash state."
             }
           }
         }

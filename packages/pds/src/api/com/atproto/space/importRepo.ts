@@ -3,6 +3,11 @@ import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import { ACCESS_FULL } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
+import {
+  PUBLISHED_COLLECTIONS,
+  prepareMemberListWrites,
+  preparePolicyRecordWrites,
+} from '../../../../space-policy/publish.js'
 import { throwInvalidArchive, toSpaceRef } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -45,9 +50,24 @@ export default function (server: Server, ctx: AppContext) {
         permissions?.assertSpace(ref, { action, collection: '*' })
       }
 
-      await ctx.actorStore.transact(did, (actorTxn) =>
-        actorTxn.space.importRepo(ref, records),
+      // Policy and member records are only written by the PDS, so the archive's are
+      // left out. In the authority's own repo, they're published again from the
+      // configuration importSpaceMeta set.
+      const imported = records.filter(
+        ({ collection }) => !PUBLISHED_COLLECTIONS.includes(collection),
       )
+
+      await ctx.actorStore.transact(did, async (actorTxn) => {
+        await actorTxn.space.importRepo(ref, imported)
+        if (ref.spaceDid !== did) return
+
+        const policy = await actorTxn.space.getActiveSpacePolicy(ref.toString())
+        const writes = [
+          ...(await preparePolicyRecordWrites(actorTxn.space, ref, policy)),
+          ...(await prepareMemberListWrites(actorTxn.space, ref, policy)),
+        ]
+        await actorTxn.space.applyWrites(ref, writes)
+      })
     },
   })
 }
