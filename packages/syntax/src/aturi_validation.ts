@@ -7,13 +7,29 @@ import type { NsidString } from './nsid.js'
 import { isValidNsid } from './nsid.js'
 import { isValidRecordKey } from './recordkey.js'
 
-export type AtUriStringBase =
+export type AtUriStringFragment = `#/${string}`
+
+type PublicAtUriStringBase =
   | `at://${AtIdentifierString}`
   | `at://${AtIdentifierString}/${NsidString}`
   | `at://${AtIdentifierString}/${NsidString}/${string}`
-  | `at:space/${DidString}/${NsidString}/${string}`
 
-export type AtUriStringFragment = `#/${string}`
+/**
+ * A public AT URI string, which may optionally include a fragment.
+ */
+export type PublicAtUriString =
+  PublicAtUriStringBase | `${PublicAtUriStringBase}${AtUriStringFragment}`
+
+type SpaceAtUriStringBase = `at:space/${DidString}/${NsidString}/${string}`
+
+/**
+ * An ATURI addressing permissioned space data: either a space ref or a record
+ * within a space.
+ *
+ * @example "at:space/did:plc:ewvi7nxzyoun6zhxrhs64oiz/app.bsky.group/default/did:plc:44ybard66vv44zksje25o7dz/app.bsky.feed.post/3jui7kd54zh2y"
+ */
+export type SpaceAtUriString =
+  SpaceAtUriStringBase | `${SpaceAtUriStringBase}${AtUriStringFragment}`
 
 /**
  * A URI string as used to point at resources in the AT Protocol
@@ -67,18 +83,24 @@ export type AtUriStringFragment = `#/${string}`
  *
  * @see {@link https://atproto.com/specs/at-uri-scheme AT protocol - AT URI Scheme}
  */
-export type AtUriString =
-  AtUriStringBase | `${AtUriStringBase}${AtUriStringFragment}`
+export type AtUriString = PublicAtUriString | SpaceAtUriString
+
+export type CheckAtUriStringOptions = Omit<ParseAtUriStringOptions, 'detailed'>
+export type InferAtUriStringType<O> = O extends { type: 'public' }
+  ? PublicAtUriString
+  : O extends { type: 'space' }
+    ? SpaceAtUriString
+    : AtUriString
 
 /**
  * Type guard that checks if a value is a valid {@link AtUriString}
  *
  * @see {@link AtUriString}
  */
-export function isAtUriString<I>(
-  input: I,
-  options?: Omit<ParseAtUriStringOptions, 'detailed'>,
-): input is I & AtUriString {
+export function isAtUriString<
+  I,
+  O extends CheckAtUriStringOptions = CheckAtUriStringOptions,
+>(input: I, options?: O): input is I & InferAtUriStringType<O> {
   return parseAtUriString(input, options).success
 }
 
@@ -88,10 +110,10 @@ export function isAtUriString<I>(
  *
  * @see {@link AtUriString}
  */
-export function ifAtUriString<I>(
-  input: I,
-  options?: Omit<ParseAtUriStringOptions, 'detailed'>,
-): undefined | (I & AtUriString) {
+export function ifAtUriString<
+  I,
+  O extends CheckAtUriStringOptions = CheckAtUriStringOptions,
+>(input: I, options?: O): undefined | (I & InferAtUriStringType<O>) {
   return isAtUriString(input, options) ? input : undefined
 }
 
@@ -102,10 +124,10 @@ export function ifAtUriString<I>(
  * @throws InvalidAtUriError if the input string does not meet the atproto AT URI format requirements.
  * @see {@link AtUriString}
  */
-export function asAtUriString<I>(
-  input: I,
-  options?: ParseAtUriStringOptions,
-): I & AtUriString {
+export function asAtUriString<
+  I,
+  O extends ParseAtUriStringOptions = ParseAtUriStringOptions,
+>(input: I, options?: O): I & InferAtUriStringType<O> {
   assertAtUriString(input, options)
   return input
 }
@@ -116,10 +138,10 @@ export function asAtUriString<I>(
  *
  * @throws InvalidAtUriError if the {@link input} is not a valid {@link AtUriString}
  */
-export function assertAtUriString<I>(
-  input: I,
-  options?: ParseAtUriStringOptions,
-): asserts input is I & AtUriString {
+export function assertAtUriString<
+  I,
+  O extends ParseAtUriStringOptions = ParseAtUriStringOptions,
+>(input: I, options?: O): asserts input is I & InferAtUriStringType<O> {
   // Optimistically use faster isAtUriString(), throwing a detailed error only
   // in case of failure. This check, and the fact that the code after it always
   // throws, also ensures that isAtUriString() and assertAtUriString()'s
@@ -189,6 +211,12 @@ export type ParseAtUriStringOptions = {
    * @default false
    */
   detailed?: boolean
+
+  /**
+   * Specifies the type of AT URI to parse. Use `'public'` for standard AT URIs
+   * and `'space'` for space-specific AT URIs.
+   */
+  type?: 'public' | 'space'
 }
 
 type AtUriPartsBase = {
@@ -229,6 +257,18 @@ const SPACE_AT_URI_REGEXP =
  */
 export function parseAtUriString(
   input: unknown,
+  options: ParseAtUriStringOptions & { type: 'space' },
+): Result<SpaceAtUriParts>
+export function parseAtUriString(
+  input: unknown,
+  options: ParseAtUriStringOptions & { type: 'public' },
+): Result<PublicAtUriParts>
+export function parseAtUriString(
+  input: unknown,
+  options?: ParseAtUriStringOptions,
+): Result<AtUriParts>
+export function parseAtUriString(
+  input: unknown,
   options?: ParseAtUriStringOptions,
 ): Result<AtUriParts> {
   if (typeof input !== 'string') {
@@ -246,6 +286,10 @@ export function parseAtUriString(
 
   if (isSpaceUri(input)) {
     return parseSpaceAtUriString(input, options)
+  }
+
+  if (options?.type != null && options.type !== 'public') {
+    return failure(`Expected a ${options.type} AT URI`)
   }
 
   const match = input.match(AT_URI_REGEXP)
@@ -326,7 +370,7 @@ export function parseAtUriString(
  * Whether a string addresses permissioned space data. Checks only for the
  * `at:space/` prefix — use {@link isAtUriString} to validate the URI itself.
  */
-function isSpaceUri(input: unknown): boolean {
+function isSpaceUri(input: unknown): input is `at:space/${string}` {
   return typeof input === 'string' && input.startsWith(SPACE_URI_PREFIX)
 }
 
@@ -337,14 +381,6 @@ export function isPublicAtUriString<I>(
 ): input is I & AtUriString {
   return !isSpaceUri(input) && isAtUriString(input, options)
 }
-
-/**
- * An ATURI addressing permissioned space data: either a space ref or a record
- * within a space.
- *
- * @example "at:space/did:plc:ewvi7nxzyoun6zhxrhs64oiz/app.bsky.group/default/did:plc:44ybard66vv44zksje25o7dz/app.bsky.feed.post/3jui7kd54zh2y"
- */
-export type SpaceAtUriString = AtUriString & `at:space/${string}`
 
 /** Whether a string is a valid ATURI addressing permissioned space data. */
 export function isSpaceAtUriString<I>(
@@ -366,11 +402,8 @@ export type SpaceRefString = `at:space/${DidString}/${NsidString}/${string}`
  * a record within a space is not a space ref.
  */
 export function isSpaceRefString<I>(input: I): input is I & SpaceRefString {
-  if (!isSpaceAtUriString(input)) return false
-  const result = parseAtUriString(input)
-  return (
-    result.success && result.value.isSpace && result.value.authorDid == null
-  )
+  const result = parseAtUriString(input, { type: 'space' })
+  return result.success && result.value.authorDid == null
 }
 
 /**
@@ -378,27 +411,31 @@ export function isSpaceRefString<I>(input: I): input is I & SpaceRefString {
  * neither the authority nor the author may be a handle.
  */
 function parseSpaceAtUriString(
-  input: string,
+  input: `at:space/${string}`,
   options?: ParseAtUriStringOptions,
 ): Result<AtUriParts> {
+  if (options?.type != null && options.type !== 'space') {
+    return failure(`Expected a ${options.type} AT URI`)
+  }
+
   const groups = input.match(SPACE_AT_URI_REGEXP)?.groups
   if (!groups) {
     return failure('Space ATURI does not match expected format')
   }
 
-  if (!isValidDid(groups.authority)) {
+  if (!groups.authority || !isValidDid(groups.authority)) {
     return failure('Space ATURI authority must be a DID')
   }
 
-  if (!isValidNsid(groups.spaceType)) {
+  if (!groups.spaceType || !isValidNsid(groups.spaceType)) {
     return failure('Space ATURI has invalid space type')
   }
 
   if (groups.authorDid != null) {
-    if (!isValidDid(groups.authorDid)) {
+    if (!groups.authorDid || !isValidDid(groups.authorDid)) {
       return failure('Space ATURI author must be a DID')
     }
-    if (!isValidNsid(groups.collection)) {
+    if (!groups.collection || !isValidNsid(groups.collection)) {
       return failure('Space ATURI has invalid collection')
     }
   }
