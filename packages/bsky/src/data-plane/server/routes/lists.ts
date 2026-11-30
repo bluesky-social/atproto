@@ -98,6 +98,45 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     }
   },
 
+  async getListFollowedMemberCount(req) {
+    const { listUri, viewerDid } = req
+    if (!listUri || !viewerDid) return { count: 0 }
+    const list = await db.db
+      .selectFrom('list')
+      .where('uri', '=', listUri)
+      .select(['creator', 'purpose'])
+      .executeTakeFirst()
+    const isReferenceList = list?.purpose === app.bsky.graph.defs.Referencelist
+    const isOwner = isReferenceList && list.creator === viewerDid
+    let builder = db.db
+      .selectFrom('list_item')
+      .innerJoin('follow', 'follow.subjectDid', 'list_item.subjectDid')
+      .where('list_item.listUri', '=', listUri)
+      .where('follow.creator', '=', viewerDid)
+      .select((eb) =>
+        eb.fn.count<number>('list_item.subjectDid').distinct().as('count'),
+      )
+    if (isReferenceList && !isOwner) {
+      builder = builder.where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('reference_list_opt_out')
+              .select('uri')
+              .whereRef(
+                'reference_list_opt_out.creator',
+                '=',
+                'list_item.subjectDid',
+              )
+              .where('reference_list_opt_out.subjectUri', '=', listUri),
+          ),
+        ),
+      )
+    }
+    const res = await builder.executeTakeFirst()
+    return { count: res?.count ?? 0 }
+  },
+
   async getListMembership(req) {
     const { actorDid, listUris } = req
     if (listUris.length === 0) {
