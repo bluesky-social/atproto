@@ -85,9 +85,8 @@ export function ConsentForm({
   // Access to every space on the network turns the submit button destructive,
   // on top of the warning <ScopeDescription /> renders.
   const universalSpaceAccess = useMemo(() => {
-    const rows = buildSpaceAccessRows(
-      listSpacePermissions(scope?.split(' ') ?? []),
-    )
+    if (!scope) return false
+    const rows = buildSpaceAccessRows(listSpacePermissions(scope))
     return highestSpaceAccessLevel(rows) === 'universal'
   }, [scope])
 
