@@ -322,10 +322,7 @@ export class SpaceTransactor extends SpaceReader {
    * PDS publishes from a space's configuration. Its blobs are uploaded afterwards,
    * so they're associated without being checked.
    */
-  async importRepo(
-    ref: SpaceRef,
-    records: VerifiedRecord[],
-  ): Promise<{ rev: string; setHash: Uint8Array }> {
+  async importRepo(ref: SpaceRef, records: VerifiedRecord[]): Promise<void> {
     this.db.assertTransaction()
     await this.ensureRepo(ref)
     const space = ref.toString()
@@ -395,14 +392,11 @@ export class SpaceTransactor extends SpaceReader {
       .deleteFrom('space_record_oplog')
       .where('space', '=', space)
       .execute()
-    const setHash = repo.setHash.state()
     await this.db.db
       .updateTable('space_repo')
-      .set({ setHash, rev })
+      .set({ setHash: repo.setHash.state(), rev })
       .where('space', '=', space)
       .execute()
-
-    return { rev, setHash }
   }
 
   /**

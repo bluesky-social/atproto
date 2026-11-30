@@ -418,35 +418,6 @@ describe('space account migration', () => {
     ])
   })
 
-  it('queues the notification of an import until the account is activated', async () => {
-    const space = await sc.createSpace(bob, { members: [alice] })
-    await sc.write(alice, space)
-    await importRepo(newAlice, await getRepo(alice, space))
-
-    const { rev } = (await latestCommit(newAlice, space)).commit
-    const { db } = newAlice.pds.ctx.accountManager
-    const queued = await db.db
-      .selectFrom('space_notification_retry')
-      .selectAll()
-      .where('space', '=', space)
-      .execute()
-    // Due at once, so an account that is already active is notified promptly.
-    expect(queued).toMatchObject([
-      { repo: alice.did, repoRev: rev, attempts: 0 },
-    ])
-    expect(queued[0].retryAt).toBeLessThanOrEqual(Date.now())
-
-    // The account is still deactivated, so the retry worker holds it.
-    await sc.retryNotifications(newAlice.pds)
-    expect(
-      await db.db
-        .selectFrom('space_notification_retry')
-        .select('repoRev')
-        .where('space', '=', space)
-        .execute(),
-    ).toEqual([{ repoRev: rev }])
-  })
-
   it('rejects a repo with a record that is not canonical DRISL', async () => {
     // DRISL orders map keys by length first, so `text` belongs before `$type`.
     const bytes = ui8Concat([

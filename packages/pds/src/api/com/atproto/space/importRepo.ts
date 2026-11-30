@@ -57,22 +57,17 @@ export default function (server: Server, ctx: AppContext) {
         ({ collection }) => !PUBLISHED_COLLECTIONS.includes(collection),
       )
 
-      const head = await ctx.actorStore.transact(did, async (actorTxn) => {
-        const commit = await actorTxn.space.importRepo(ref, imported)
-        if (ref.spaceDid !== did) return commit
+      await ctx.actorStore.transact(did, async (actorTxn) => {
+        await actorTxn.space.importRepo(ref, imported)
+        if (ref.spaceDid !== did) return
 
         const policy = await actorTxn.space.getActiveSpacePolicy(ref.toString())
         const writes = [
           ...(await preparePolicyRecordWrites(actorTxn.space, ref, policy)),
           ...(await prepareMemberListWrites(actorTxn.space, ref, policy)),
         ]
-        return (await actorTxn.space.applyWrites(ref, writes)) ?? commit
+        await actorTxn.space.applyWrites(ref, writes)
       })
-
-      // Queued rather than sent. Mid-migration the account is still deactivated, and
-      // until its DID document names this host, the space host can't verify a
-      // notification signed here.
-      await ctx.spaceNotifications.enqueue(ref, did, head)
     },
   })
 }
