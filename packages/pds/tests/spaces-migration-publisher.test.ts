@@ -537,6 +537,64 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(waiting)).toBeUndefined()
   })
 
+  it('publishes promptly when an OAuth token grants space access', async () => {
+    const waiting = await createPreSpacesAccount()
+    const did = await createPreSpacesAccount()
+    // @NOTE use the same progress instance as the PDS OAuth hook, including
+    // its in-process wake listeners.
+    const progress = ctx.spacesMigration.progress
+    await progress.publishStartAt(HOUR, Date.now() + HOUR)
+    using claimDue = jest.spyOn(progress, 'claimDue')
+    await using pub = new SpacesMigrationPublisher(ctx, progress, {
+      state: 'enabled',
+      jitterWindowMs: HOUR,
+      publishIntervalMs: HOUR,
+      pollIntervalMs: HOUR,
+    })
+    pub.start()
+    await waitFor(async () => claimDue.mock.calls.length > 0)
+    await claimDue.mock.results[0].value
+    await wait(50)
+    expect(pub.state).toBe('waiting')
+
+    const provider = ctx.oauthProvider!
+    const found = await provider.accountManager.getAccount(did)
+    if (!found) throw new Error('Account not found')
+    const scope = 'atproto space:com.example.space'
+    // @NOTE isolate permission-set resolution; token creation, the configured
+    // hook, publisher wake-up, and PLC publication all use their real paths.
+    using buildTokenScope = jest
+      .spyOn(provider.lexiconManager, 'buildTokenScope')
+      .mockResolvedValue(scope)
+    type TokenArgs = Parameters<typeof provider.tokenManager.createToken>
+    const clientId = 'https://client.example/client-metadata.json'
+    const response = await provider.tokenManager.createToken(
+      {
+        id: clientId,
+        metadata: { grant_types: ['authorization_code'] },
+        sessionLifetime: HOUR,
+      } as unknown as TokenArgs[0],
+      { method: 'none' },
+      {} as TokenArgs[2],
+      found.account,
+      null,
+      {
+        client_id: clientId,
+        scope: 'atproto include:com.example.perms',
+      } as TokenArgs[5],
+      'cod-space-migration' as TokenArgs[6],
+    )
+    expect(response.scope).toBe(scope)
+    expect(buildTokenScope).toHaveBeenCalledWith(
+      'atproto include:com.example.perms',
+      did,
+    )
+
+    await waitFor(() => isPublished(did))
+    expect(await publishedKem(did)).toBe(await kemDid(did))
+    expect(await publishedKem(waiting)).toBeUndefined()
+  })
+
   it('records an account failure and moves on', async () => {
     const failing = await createPreSpacesAccount()
     using _getLastOp = jest
