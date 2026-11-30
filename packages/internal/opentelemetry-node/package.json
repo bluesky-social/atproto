@@ -55,7 +55,7 @@
     "@opentelemetry/resources": "^3.1.1",
     "@opentelemetry/sdk-node": "^0.301.2",
     "@opentelemetry/semantic-conventions": "^1.45.0",
-    "import-in-the-middle": "^3.6.0"
+    "import-in-the-middle": "^3.7.0"
   },
   "devDependencies": {
     "@opentelemetry/context-async-hooks": "^3.1.1",
