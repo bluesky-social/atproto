@@ -1,5 +1,13 @@
 # @atproto/jwk-jose
 
+## 0.2.5
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `Key#deriveJwkThumbprint(digestAlgorithm?)`, which computes the key's RFC 7638 JWK thumbprint (base64url-encoded, `sha256` by default). The method is abstract on `Key`, so custom `Key` subclasses must now implement it; `JoseKey` (and `WebcryptoKey`, which extends it) does.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/jwk@0.8.0
+
 ## 0.2.4
 
 ### Patch Changes

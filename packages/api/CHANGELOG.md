@@ -1,5 +1,16 @@
 # @atproto/api
 
+## 0.32.11
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add client support for permissioned spaces: the `com.atproto.space.*`, `com.atproto.memberspace.*`, `com.atproto.managedspace.*`, and `com.atproto.personalspace.*` methods and records (`agent.com.atproto.space.createSpace()`, `agent.com.atproto.memberspace.putMembers()`, …), with their `ComAtprotoSpace*`, `ComAtprotoMemberspace*`, `ComAtprotoManagedspace*`, and `ComAtprotoPersonalspace*` types.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/lexicon@0.7.23
+  - @atproto/common-web@0.5.21
+  - @atproto/syntax@0.8.0
+  - @atproto/xrpc@0.8.22
+
 ## 0.32.10
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @atproto-labs/xrpc-utils
 
+## 0.1.41
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.20
+  - @atproto/xrpc@0.8.22
+
 ## 0.1.40
 
 ### Patch Changes

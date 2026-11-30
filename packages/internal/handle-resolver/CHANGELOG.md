@@ -1,5 +1,12 @@
 # @atproto-labs/handle-resolver
 
+## 0.4.12
+
+### Patch Changes
+
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/did@0.5.7
+
 ## 0.4.11
 
 ### Patch Changes
