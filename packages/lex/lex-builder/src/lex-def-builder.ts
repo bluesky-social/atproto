@@ -74,7 +74,7 @@ export class LexDefBuilder {
     private readonly options: LexDefBuilderOptions,
     private readonly file: SourceFile,
     private readonly doc: LexiconDocument,
-    private readonly indexer: LexiconIndexer,
+    indexer: LexiconIndexer,
   ) {
     this.refResolver = new RefResolver(doc, file, indexer, options)
   }
@@ -223,14 +223,14 @@ export class LexDefBuilder {
   }
 
   private async compileSpaceCollectionRef(nsid: string): Promise<string> {
-    const doc = await this.indexer.get(nsid)
+    const { doc, varName } = await this.refResolver.resolve(nsid)
+
     if (doc.defs.main?.type !== 'record') {
       throw new Error(
         `Collection ${nsid} of space ${this.doc.id} is not a record`,
       )
     }
 
-    const { varName } = await this.refResolver.resolve(nsid)
     // @NOTE Unlike other refs, the type of the record schema is inferred (no
     // "as any") so that the space retains the schema types of its collections.
     // This cannot cause a circular inference since the type of a generated

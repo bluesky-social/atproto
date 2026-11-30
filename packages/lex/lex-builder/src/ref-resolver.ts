@@ -52,6 +52,8 @@ export type ResolvedRef = {
    * Always a valid TypeScript identifier, either simple or qualified.
    */
   typeName: string
+
+  doc: LexiconDocument
 }
 
 /**
@@ -146,7 +148,7 @@ export class RefResolver {
    * valid TypeScript identifiers.
    */
   public readonly resolveLocal: (hash: string) => Promise<ResolvedRef> =
-    memoize(async (hash) => {
+    memoize(async (hash): Promise<ResolvedRef> => {
       const hashes = Object.keys(this.doc.defs)
 
       if (!hashes.includes(hash)) {
@@ -199,7 +201,7 @@ export class RefResolver {
       assert(isSafeLocalIdentifier(typeName), 'Expected safe type identifier')
       assert(varName !== typeName, 'Variable and type name should be different')
 
-      return { varName, typeName }
+      return { varName, typeName, doc: this.doc }
     })
 
   /**
@@ -260,6 +262,7 @@ export class RefResolver {
           ? `${nsIdentifier}.${publicIds.varName}`
           : `${nsIdentifier}[${JSON.stringify(publicIds.varName)}]`,
         typeName: `${nsIdentifier}.${publicIds.typeName}`,
+        doc: srcDoc,
       }
     },
   )
@@ -403,7 +406,10 @@ function nsidToIdentifier(nsid: string) {
  * identifier. `varName` may not be a valid identifier (eg. if the hash contains
  * unsafe characters), and may need to be accessed using string indexing.
  */
-export function getPublicIdentifiers(hash: string): ResolvedRef {
+export function getPublicIdentifiers(hash: string): {
+  varName: string
+  typeName: string
+} {
   const varName = hash
 
   // @NOTE we try to circumvent the issue of unsafe type names described in
