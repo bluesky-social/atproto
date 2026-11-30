@@ -1,14 +1,14 @@
 import {
   LEXICON_RKEY_ANY,
+  LEXICON_RKEY_LITERAL_PREFIX,
+  LEXICON_RKEY_NSID,
+  LEXICON_RKEY_TID,
+  type LexiconRecordKey,
+  type RecordKeyValue,
+  type Schema,
   isNsidString,
   isRecordKeyString,
   isTidString,
-  type LexiconRecordKey,
-  LEXICON_RKEY_LITERAL_PREFIX,
-  LEXICON_RKEY_NSID,
-  type RecordKeyValue,
-  Schema,
-  LEXICON_RKEY_TID,
 } from '../core.js'
 import { custom } from './custom.js'
 import { literal } from './literal.js'
@@ -63,8 +63,7 @@ export function recordKey(key: string): RecordKeySchema {
 // Cached schemas for common literal record keys
 
 const SELF_LITERAL = 'self'
-const selfLiteralSchema: RecordKeySchema<'literal:self'> =
-  recordKeyLiteral(SELF_LITERAL)
+const selfLiteralSchema = createLiteralSchema(SELF_LITERAL)
 
 /**
  * Creates a schema for a literal record key.
@@ -79,9 +78,13 @@ export function recordKeyLiteral<T extends string>(
 export function recordKeyLiteral(
   rkey: string,
 ): RecordKeySchema<`literal:${string}`> {
+  if (rkey === SELF_LITERAL) return selfLiteralSchema
   if (!isRecordKeyString(rkey)) {
     throw new TypeError(`Invalid record key value: ${rkey}`)
   }
-  if (rkey === SELF_LITERAL) return selfLiteralSchema
+  return createLiteralSchema(rkey)
+}
+
+function createLiteralSchema<T extends string>(rkey: T) {
   return withDefault(literal(rkey), rkey)
 }
