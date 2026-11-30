@@ -16,12 +16,14 @@ import {
 import {
   type DidString,
   type HandleString,
+  type NsidString,
   type RecordKeyString,
   SpaceRef,
   type SpaceRefString,
 } from '@atproto/syntax'
 import { com } from '../../src/lexicons/index.js'
 import { prepareCreate } from '../../src/repo/index.js'
+import { didToRecordKey } from '../../src/util/did-rkey.js'
 import {
   type Actor,
   SpaceClient,
@@ -355,6 +357,94 @@ describe('space account migration', () => {
       { headers: newAlice.headers },
     )
     expect(members).toEqual([{ did, read: true, write: true }])
+  })
+
+  it("publishes the authority's policy and member records from its configuration, not the archive's", async () => {
+    const space = await sc.createSpace(alice, {
+      policy: memberspace.policy.$build({
+        publishPolicy: true,
+        publishMembers: true,
+      }),
+      members: [bob],
+    })
+    const meta = await exportSpaceMeta(alice, space)
+    // Added after the export, so only the repo archive has dan's member record.
+    await sc.putMember(alice, space, dan)
+    const star = await getRepo(alice, space)
+
+    await importSpaceMeta(newAlice, meta)
+    await importRepo(newAlice, star)
+
+    const { records } = await newAlice.client.call(
+      com.atproto.space.listRecords,
+      { space, repo: alice.did, collection: memberspace.member.$type },
+      { headers: newAlice.headers },
+    )
+    expect(records.map(({ rkey }) => rkey)).toEqual([didToRecordKey(bob.did)])
+  })
+
+  it("leaves out policy and member records from another authority's space", async () => {
+    const space = await sc.createSpace(bob, { members: [alice] })
+    const planted = {
+      collection: memberspace.member.$type as NsidString,
+      rkey: didToRecordKey(alice.did),
+      bytes: encode(memberspace.member.$build({ read: true, write: true })),
+    }
+    const kept = {
+      collection: TEST_COLLECTION,
+      rkey: 'kept' as RecordKeyString,
+      bytes: encode(record(TEST_COLLECTION)),
+    }
+    const commit = new RepoCommit()
+    for (const { collection, rkey, bytes } of [planted, kept]) {
+      commit.add(collection, rkey, await cidForCbor(bytes))
+    }
+    const star = await collect(
+      writeRepoStar(
+        commit.toCommit({ space, repo: alice.did, rev: TID.nextStr() }),
+        [planted, kept],
+      ),
+    )
+
+    await importRepo(newAlice, star)
+
+    const { records } = await newAlice.client.call(
+      com.atproto.space.listRecords,
+      { space, repo: alice.did },
+      { headers: newAlice.headers },
+    )
+    expect(records.map(({ collection, rkey }) => [collection, rkey])).toEqual([
+      [TEST_COLLECTION, kept.rkey],
+    ])
+  })
+
+  it('queues the notification of an import until the account is activated', async () => {
+    const space = await sc.createSpace(bob, { members: [alice] })
+    await sc.write(alice, space)
+    await importRepo(newAlice, await getRepo(alice, space))
+
+    const { rev } = (await latestCommit(newAlice, space)).commit
+    const { db } = newAlice.pds.ctx.accountManager
+    const queued = await db.db
+      .selectFrom('space_notification_retry')
+      .selectAll()
+      .where('space', '=', space)
+      .execute()
+    // Due at once, so an account that is already active is notified promptly.
+    expect(queued).toMatchObject([
+      { repo: alice.did, repoRev: rev, attempts: 0 },
+    ])
+    expect(queued[0].retryAt).toBeLessThanOrEqual(Date.now())
+
+    // The account is still deactivated, so the retry worker holds it.
+    await sc.retryNotifications(newAlice.pds)
+    expect(
+      await db.db
+        .selectFrom('space_notification_retry')
+        .select('repoRev')
+        .where('space', '=', space)
+        .execute(),
+    ).toEqual([{ repoRev: rev }])
   })
 
   it('rejects a repo with a record that is not canonical DRISL', async () => {

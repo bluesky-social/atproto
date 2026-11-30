@@ -79,13 +79,8 @@ export class SpaceNotifications implements AsyncDisposable {
     repo: DidString,
     commit: { rev: string; setHash: Uint8Array },
   ): Promise<void> {
-    const space = ref.toString()
-    const update = {
-      space,
-      repo,
-      repoRev: commit.rev,
-      data: new LtHash(commit.setHash).digest(),
-    }
+    const update = toRepoUpdate(ref, repo, commit)
+    const { space } = update
     try {
       await this.deliver(ref, update)
       await this.clearRetry(update)
@@ -98,31 +93,48 @@ export class SpaceNotifications implements AsyncDisposable {
         )
         return
       }
-      const schedule = {
-        attempts: 1,
-        retryAt: nextRetryAt(1),
-        expiresAt: Date.now() + DAY,
-      }
-      await this.db.executeWithRetry(
-        this.db.db
-          .insertInto('space_notification_retry')
-          .values({ ...update, ...schedule })
-          .onConflict((oc) =>
-            oc
-              .columns(['repo', 'space'])
-              .doUpdateSet({
-                repoRev: update.repoRev,
-                data: update.data,
-                ...schedule,
-              })
-              .where('space_notification_retry.repoRev', '<', update.repoRev),
-          ),
-      )
+      await this.queue(update, { attempts: 1, retryAt: nextRetryAt(1) })
       spaceLogger.warn(
         { err, space, repo },
         'space notification queued for retry',
       )
     }
+  }
+
+  /**
+   * Leave to the retry worker rather than send now. The worker holds it while the
+   * writer's account is inactive, so it is delivered once the account is activated,
+   * if that is within the usual 24 hours.
+   */
+  async enqueue(
+    ref: SpaceRef,
+    repo: DidString,
+    commit: { rev: string; setHash: Uint8Array },
+  ): Promise<void> {
+    const update = toRepoUpdate(ref, repo, commit)
+    await this.queue(update, { attempts: 0, retryAt: Date.now() })
+  }
+
+  private async queue(
+    update: Pick<SpaceNotificationRetry, 'space' | 'repo' | 'repoRev' | 'data'>,
+    { attempts, retryAt }: Pick<SpaceNotificationRetry, 'attempts' | 'retryAt'>,
+  ): Promise<void> {
+    const schedule = { attempts, retryAt, expiresAt: Date.now() + DAY }
+    await this.db.executeWithRetry(
+      this.db.db
+        .insertInto('space_notification_retry')
+        .values({ ...update, ...schedule })
+        .onConflict((oc) =>
+          oc
+            .columns(['repo', 'space'])
+            .doUpdateSet({
+              repoRev: update.repoRev,
+              data: update.data,
+              ...schedule,
+            })
+            .where('space_notification_retry.repoRev', '<', update.repoRev),
+        ),
+    )
   }
 
   /**
@@ -537,6 +549,19 @@ export class SpaceNotifications implements AsyncDisposable {
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.destroy()
+  }
+}
+
+function toRepoUpdate(
+  ref: SpaceRef,
+  repo: DidString,
+  commit: { rev: string; setHash: Uint8Array },
+) {
+  return {
+    space: ref.toString(),
+    repo,
+    repoRev: commit.rev,
+    data: new LtHash(commit.setHash).digest(),
   }
 }
 
