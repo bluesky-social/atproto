@@ -1,13 +1,15 @@
 import { SpaceRef } from '@atproto/syntax'
 import {
   type DidString,
+  LEXICON_RKEY_LITERAL_PREFIX,
   type LexiconRecordKey,
   type NsidString,
   type RecordKeyValue,
   asLexiconRecordKey,
 } from '../core.js'
 import { lazyProperty } from '../util/lazy-property.js'
-import { type RecordKeySchema, type RecordSchema, recordKey } from './record.js'
+import { type RecordKeySchema, recordKey } from './record-key.js'
+import type { RecordSchema } from './record.js'
 import type { TypedRefSchema } from './typed-ref.js'
 
 /**
@@ -114,13 +116,15 @@ export class Space<
     // technically also default for "tid"/"any" values, but we don't know
     // whether this will be used to reference an existing space, or a new one
     // being created.
-    if (this.key.startsWith('literal:')) {
+    if (this.key.startsWith(LEXICON_RKEY_LITERAL_PREFIX)) {
       if (skey == null) {
-        skey = this.key.slice(8) as RecordKeyValue<TKey>
+        skey = this.key.slice(
+          LEXICON_RKEY_LITERAL_PREFIX.length,
+        ) as RecordKeyValue<TKey>
       } else if (
         // @NOTE let's check the value (it's cheap since we don't create a new
         // string)
-        skey.length !== this.key.length - 8 ||
+        skey.length !== this.key.length - LEXICON_RKEY_LITERAL_PREFIX.length ||
         !this.key.endsWith(skey)
       ) {
         throw new TypeError(
