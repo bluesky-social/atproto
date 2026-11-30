@@ -245,7 +245,7 @@ export class S3BlobStore implements BlobStore {
 
   async putPermanent(
     cid: CID,
-    bytes: Uint8Array | AsyncIterable<Uint8Array>,
+    bytes: Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   ): Promise<void> {
     await this.uploadBytes(this.getStoredPath(cid), bytes)
   }
