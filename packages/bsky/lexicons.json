@@ -770,8 +770,8 @@
       "cid": "bafyreieykrgqaau3nyp5iqbyn52x7pct3xcbf7yhiopnmxhvexbgocnad4"
     },
     "app.bsky.graph.defs": {
-      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/graph/defs.json",
-      "cid": "bafyreif4fsnrzrdprbwqejyrogpebqkue4n2klkspovfj5475qgb7szk3i"
+      "uri": "file://../../lexicons-overrides/app/bsky/graph/defs.json",
+      "cid": "bafyreia6omuttvxverbmcnv7vjh2wpley5ykkhmqsthnemdeanu6fgdehu"
     },
     "app.bsky.graph.follow": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/graph/follow.json",
