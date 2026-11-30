@@ -741,6 +741,16 @@ describe('space sync', () => {
       ])
     })
 
+    it('rejects data that is not a SHA-256 digest', async () => {
+      const space = await sc.createSpace(alice, { members: [bob] })
+      for (const data of [new Uint8Array(31), new Uint8Array(33)]) {
+        await expect(notify(bob, { space, data })).rejects.toMatchObject({
+          error: 'InvalidRequest',
+        })
+      }
+      expect(await sc.writers(space, alice)).toEqual([])
+    })
+
     it('rejects future revisions while allowing a small clock skew', async () => {
       const space = await sc.createSpace(alice, { members: [bob] })
       const revIn = (ms: number) =>

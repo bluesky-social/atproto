@@ -24,7 +24,10 @@
               "format": "tid"
             },
             "data": {
-              "type": "bytes"
+              "type": "bytes",
+              "minLength": 32,
+              "maxLength": 32,
+              "description": "SHA-256 digest of the repo's LtHash state."
             }
           }
         }
