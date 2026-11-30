@@ -1,6 +1,7 @@
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
 import {
+  type ModeratorClient,
   type SeedClient,
   TestNetwork,
   type TestOzone,
@@ -13,6 +14,7 @@ describe('post versions', () => {
   let ozone: TestOzone
   let agent: AtpAgent
   let sc: SeedClient
+  let modClient: ModeratorClient
 
   let uri: string
   let v1Cid: string
@@ -25,6 +27,7 @@ describe('post versions', () => {
     ozone = network.ozone
     agent = ozone.getAgent()
     sc = network.getSeedClient()
+    modClient = ozone.getModClient()
     await basicSeed(sc)
     await network.processAll()
 
@@ -106,5 +109,32 @@ describe('post versions', () => {
       [v2Cid, 'version two'],
       [v1Cid, 'version one'],
     ])
+  })
+
+  // Mutates the post, so it runs last.
+  it('serves versions of a taken-down post', async () => {
+    await modClient.emitEvent({
+      event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
+      subject: { $type: 'com.atproto.repo.strongRef', uri, cid: v2Cid },
+    })
+    await network.bsky.ctx.dataplane.takedownRecord({ recordUri: uri })
+    await network.processAll()
+
+    // The post is hidden from regular viewers...
+    const { data: posts } = await network.bsky
+      .getAgent()
+      .app.bsky.feed.getPosts({ uris: [uri] })
+    expect(posts.posts).toEqual([])
+
+    // ...but moderators still see the reported version.
+    const record = await getRecord(v1Cid)
+    expect(record.cid).toBe(v1Cid)
+    expect(record.value.text).toBe('version one')
+
+    const { data } = await agent.app.bsky.feed.getPostVersions(
+      { uri },
+      { headers: await ozone.modHeaders(ids.AppBskyFeedGetPostVersions) },
+    )
+    expect(data.versions.map((v) => v.cid)).toEqual([v2Cid, v1Cid])
   })
 })
