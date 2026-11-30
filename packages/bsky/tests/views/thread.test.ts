@@ -25,6 +25,7 @@ describe('appview thread views', () => {
   let alice: DidString
   let bob: DidString
   let carol: DidString
+  let dan: DidString
 
   beforeAll(async () => {
     network = await TestNetwork.create({
@@ -37,6 +38,7 @@ describe('appview thread views', () => {
     alice = sc.dids.alice
     bob = sc.dids.bob
     carol = sc.dids.carol
+    dan = sc.dids.dan
 
     await sc.like(alice, sc.replies[alice][0].ref)
     await sc.like(alice, sc.replies[bob][0].ref)
@@ -504,13 +506,14 @@ describe('appview thread views', () => {
   })
 
   describe('listblock', () => {
+    // bob doesn't follow dan, so the list block applies to him. dan following bob doesn't change that.
     it(`doesn't apply listblock if list was taken down by private takedown`, async () => {
-      const post = await sc.post(carol, `I'm carol`)
-      const reply = await sc.reply(bob, post.ref, post.ref, `hi carol`)
+      const post = await sc.post(dan, `I'm dan`)
+      const reply = await sc.reply(bob, post.ref, post.ref, `hi dan`)
 
-      // alice creates a block list that includes carol
+      // alice creates a block list that includes dan
       const listRef = await sc.createList(alice, 'alice blocks', 'mod')
-      await sc.addToList(alice, carol, listRef)
+      await sc.addToList(alice, dan, listRef)
       // bob subscribes to that list
       const listblockRef = await pdsAgent.app.bsky.graph.listblock.create(
         { repo: bob },
@@ -526,7 +529,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },
@@ -545,7 +548,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },
@@ -564,12 +567,12 @@ describe('appview thread views', () => {
     })
 
     it(`doesn't apply listblock if list was taken down by takedown label`, async () => {
-      const post = await sc.post(carol, `I'm carol`)
-      const reply = await sc.reply(bob, post.ref, post.ref, `hi carol`)
+      const post = await sc.post(dan, `I'm dan`)
+      const reply = await sc.reply(bob, post.ref, post.ref, `hi dan`)
 
-      // alice creates a block list that includes carol
+      // alice creates a block list that includes dan
       const listRef = await sc.createList(alice, 'alice blocks', 'mod')
-      await sc.addToList(alice, carol, listRef)
+      await sc.addToList(alice, dan, listRef)
       // bob subscribes to that list
       const listblockRef = await pdsAgent.app.bsky.graph.listblock.create(
         { repo: bob },
@@ -586,7 +589,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },
@@ -613,7 +616,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },

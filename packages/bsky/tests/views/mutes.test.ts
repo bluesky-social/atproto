@@ -483,22 +483,23 @@ describe('mute views', () => {
   it('suppresses scoped mute flags when a mutelist fully mutes the account', async () => {
     // a scoped direct mute overlapping a mutelist mute must not surface
     // both muted and a mutedOnly* flag: the scoped flags are exclusive
-    // with muted, which wins.
+    // with muted, which wins. carol is the viewer because she doesn't follow
+    // dan, and list mutes don't apply to accounts the subscriber follows.
     await agent.api.app.bsky.graph.muteActor(
       { actor: dan, onlyReposts: true },
       {
-        headers: await network.serviceHeaders(alice, ids.AppBskyGraphMuteActor),
+        headers: await network.serviceHeaders(carol, ids.AppBskyGraphMuteActor),
         encoding: 'application/json',
       },
     )
-    const listRef = await sc.createList(alice, 'exclusivity test', 'mod')
-    await sc.addToList(alice, dan, listRef)
+    const listRef = await sc.createList(carol, 'exclusivity test', 'mod')
+    await sc.addToList(carol, dan, listRef)
     await network.processAll()
     await agent.api.app.bsky.graph.muteActorList(
       { list: listRef.uriStr },
       {
         headers: await network.serviceHeaders(
-          alice,
+          carol,
           ids.AppBskyGraphMuteActorList,
         ),
         encoding: 'application/json',
@@ -511,7 +512,7 @@ describe('mute views', () => {
         { actor: dan },
         {
           headers: await network.serviceHeaders(
-            alice,
+            carol,
             ids.AppBskyActorGetProfile,
           ),
         },
@@ -526,7 +527,7 @@ describe('mute views', () => {
         { list: listRef.uriStr },
         {
           headers: await network.serviceHeaders(
-            alice,
+            carol,
             ids.AppBskyGraphUnmuteActorList,
           ),
           encoding: 'application/json',
@@ -537,7 +538,7 @@ describe('mute views', () => {
         { actor: dan },
         {
           headers: await network.serviceHeaders(
-            alice,
+            carol,
             ids.AppBskyActorGetProfile,
           ),
         },
@@ -549,7 +550,7 @@ describe('mute views', () => {
         { list: listRef.uriStr },
         {
           headers: await network.serviceHeaders(
-            alice,
+            carol,
             ids.AppBskyGraphUnmuteActorList,
           ),
           encoding: 'application/json',
@@ -559,7 +560,7 @@ describe('mute views', () => {
         { actor: dan },
         {
           headers: await network.serviceHeaders(
-            alice,
+            carol,
             ids.AppBskyGraphUnmuteActor,
           ),
           encoding: 'application/json',
