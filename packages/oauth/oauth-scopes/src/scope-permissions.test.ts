@@ -5,8 +5,7 @@ import {
   type SpaceRefString,
 } from '@atproto/syntax'
 import { ScopeMissingError } from './scope-missing-error.js'
-import { ScopePermissions } from './scope-permissions.js'
-import type { SpaceTarget } from './scopes/space-permission.js'
+import { ScopePermissions, type SpaceTarget } from './scope-permissions.js'
 
 const SPACE_REF = new SpaceRef(
   'did:plc:owner',

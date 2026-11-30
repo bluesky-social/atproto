@@ -4,11 +4,9 @@ import {
   type RepoPermissionMatch,
   type RpcPermissionMatch,
   ScopePermissions,
+  type SpaceTarget,
 } from './scope-permissions.js'
-import type {
-  SpacePermissionMatchOperation,
-  SpaceTarget,
-} from './scopes/space-permission.js'
+import type { SpacePermissionMatchOperation } from './scopes/space-permission.js'
 
 /**
  * Overrides the default permission set to allow transitional scopes to be used
