@@ -10,14 +10,17 @@ import type {
   HandleResolver,
   ResolveHandleOptions,
 } from '@atproto-labs/handle-resolver'
-import { HANDLE_INVALID } from './constants.js'
+import {
+  HANDLE_INVALID,
+  asNormalizedHandle,
+  extractNormalizedHandle,
+} from './handle.js'
 import { IdentityResolverError } from './identity-resolver-error.js'
 import type {
   IdentityInfo,
   IdentityResolver,
   ResolveIdentityOptions,
 } from './identity-resolver.js'
-import { asNormalizedHandle, extractNormalizedHandle } from './util.js'
 
 // @TODO Move this to its own package as soon as we have a distinct
 // implementation based on XRPC calls to the
@@ -70,9 +73,16 @@ export class AtprotoIdentityResolver implements IdentityResolver {
 
   public async resolveFromDids(
     input: Iterable<AtprotoDid>,
-    options?: ResolveDidOptions & {
+    {
+      onError = (did, cause) => {
+        throw new IdentityResolverError(`Failed to resolve DID "${did}"`, {
+          cause,
+        })
+      },
+      ...options
+    }: ResolveDidOptions & {
       onError?: (did: AtprotoDid, err: unknown) => void
-    },
+    } = {},
   ): Promise<Map<AtprotoDid, IdentityInfo>> {
     const results: Map<AtprotoDid, IdentityInfo> = new Map()
     const dids = new Set(input)
@@ -87,7 +97,7 @@ export class AtprotoIdentityResolver implements IdentityResolver {
             const info = await this.resolveFromDid(did, options)
             results.set(did, info)
           } catch (err) {
-            options?.onError?.call(null, did, err)
+            onError(did, err)
           }
         }),
       )
