@@ -40,6 +40,31 @@ describe(Space, () => {
     expectTypeOf(sp.collections).toEqualTypeOf<readonly (typeof later)[]>()
   })
 
+  it('infers the record schemas of references to collections of different types', () => {
+    // As lex-builder writes a space type: a reference to each collection,
+    // their keys and shapes differing.
+    const about = record('literal:self', 'com.example.about', object({}))
+    const sp = space('literal:self', 'com.example.group', [
+      typedRef(() => about),
+      typedRef(() => thread),
+    ])
+    expect(sp.collections).toEqual([about, thread])
+    expectTypeOf(sp.collections).toEqualTypeOf<
+      readonly (typeof about | typeof thread)[]
+    >()
+  })
+
+  it('infers the record schemas of a list mixing schemas and references', () => {
+    const sp = space('any', 'com.example.forum', [
+      thread,
+      typedRef(() => reply),
+    ])
+    expect(sp.collections).toEqual([thread, reply])
+    expectTypeOf(sp.collections).toEqualTypeOf<
+      readonly (typeof thread | typeof reply)[]
+    >()
+  })
+
   it('infers no collections from an empty list', () => {
     const sp = space('any', 'com.example.forum', [])
     expectTypeOf(sp.collections).toEqualTypeOf<readonly never[]>()
