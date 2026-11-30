@@ -104,7 +104,7 @@ export type AppContextOptions = {
   /**
    * Whether a token's scope, with permission sets expanded, grants space
    * access. Injected because nothing does until spaces are served: tests, and
-   * the release that serves spaces, supply it. Defaults to never.
+   * the release that serves spaces, supply it.
    */
   grantsSpaceAccess?: GrantsSpaceAccess
   spacesMigrationProgress: SpacesMigrationProgress

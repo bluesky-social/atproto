@@ -2,4 +2,4 @@
 '@atproto/oauth-provider': patch
 ---
 
-Add `OAuthProvider#identityManager`, which verifies handles using the same DID resolver (and cache) and handle resolver as account resolution.
+Add `OAuthProvider#identityResolver`, an `AtprotoIdentityResolver` that shares the DID resolver (and its cache) and the handle resolver used for account resolution.

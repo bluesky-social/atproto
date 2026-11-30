@@ -2,4 +2,4 @@
 '@atproto/repo': patch
 ---
 
-Export the `CarHeader`, `Bytes`, `String`, `Map` and `Unknown` types, inferred from the corresponding `def` entries.
+Export the `Cid` and `CborCid` types, along with `CarHeader`, `Bytes`, `String`, `Map` and `Unknown`, which are inferred from the corresponding `def` entries.

@@ -2,4 +2,4 @@
 "@atproto-labs/did-resolver": patch
 ---
 
-Expose `AtprotoDidResolver` type
+Export the `AtprotoDidResolver` type, an alias for `DidResolver<AtprotoIdentityDidMethods>`.
