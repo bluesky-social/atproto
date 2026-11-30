@@ -142,14 +142,24 @@ export class Space<
 }
 
 /**
+ * A collection of a space type, as {@link space} takes it: a record schema,
+ * or a (lazy) reference to one.
+ */
+export type SpaceCollectionInput = RecordSchema | TypedRefSchema<RecordSchema>
+
+/**
+ * The record schema a {@link SpaceCollectionInput} names.
+ */
+export type SpaceCollectionSchema<T extends SpaceCollectionInput> =
+  T extends TypedRefSchema<infer R extends RecordSchema> ? R : T
+
+/**
  * Creates a space declaration.
  *
  * @param key - Recommended space key type
  * @param spaceType - The NSID identifying this space type
  * @param collections - The record schemas (or references to them) of the
- *   collections recommended for clients of this space type. The schema types
- *   are not inferred from a list mixing schemas and references: use either
- *   form for all of them.
+ *   collections recommended for clients of this space type.
  * @returns A new {@link Space} instance
  *
  * @example
@@ -162,13 +172,20 @@ export class Space<
 export function space<
   const TKey extends LexiconRecordKey,
   const TSpaceType extends NsidString,
-  const TRecord extends RecordSchema = never,
+  // The record schemas are inferred from the whole list: inferring them
+  // from each element, as `(TRecord | TypedRefSchema<TRecord>)[]` would,
+  // fixes them to one element's, and rejects collections of other types.
+  const TCollections extends readonly SpaceCollectionInput[] = [],
 >(
   key: TKey,
   spaceType: TSpaceType,
-  collections: readonly (TRecord | TypedRefSchema<TRecord>)[],
-): Space<TKey, TSpaceType, TRecord> {
-  return new Space<TKey, TSpaceType, TRecord>(key, spaceType, collections)
+  collections: TCollections,
+): Space<TKey, TSpaceType, SpaceCollectionSchema<TCollections[number]>> {
+  return new Space(key, spaceType, collections) as Space<
+    TKey,
+    TSpaceType,
+    SpaceCollectionSchema<TCollections[number]>
+  >
 }
 
 function getCollectionSchema<T extends RecordSchema>(
