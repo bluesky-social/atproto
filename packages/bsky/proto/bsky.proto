@@ -689,6 +689,18 @@ message GetListMembersResponse {
   string cursor = 2;
 }
 
+// - Return how many members of list A the viewer follows
+//     - E.g. to tell a viewer which accounts they follow are on a list before
+//       they subscribe to it
+message GetListFollowedMemberCountRequest {
+  string list_uri = 1;
+  string viewer_did = 2;
+}
+
+message GetListFollowedMemberCountResponse {
+  int32 count = 1;
+}
+
 // - Return list uris where user A in list B, C, D…
 //     - Used in thread reply gates
 message GetListMembershipRequest {
@@ -1924,6 +1936,7 @@ service Service {
   rpc GetActorLists(GetActorListsRequest) returns (GetActorListsResponse);
   rpc GetListMembers(GetListMembersRequest) returns (GetListMembersResponse);
   rpc GetListMembership(GetListMembershipRequest) returns (GetListMembershipResponse);
+  rpc GetListFollowedMemberCount(GetListFollowedMemberCountRequest) returns (GetListFollowedMemberCountResponse);
   rpc GetListCount(GetListCountRequest) returns (GetListCountResponse);
   rpc GetReferencelistoptoutsByActorAndSubjects(GetReferencelistoptoutsByActorAndSubjectsRequest) returns (GetReferencelistoptoutsByActorAndSubjectsResponse);
 
