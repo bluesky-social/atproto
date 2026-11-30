@@ -12,6 +12,7 @@ import {
 import type { DidResolver } from './did-resolver.js'
 
 export type { AtprotoIdentityDidMethods }
+export type AtprotoDidResolver = DidResolver<AtprotoIdentityDidMethods>
 
 export type CreateDidResolverOptions = {
   didResolver?: DidResolver<AtprotoIdentityDidMethods>
