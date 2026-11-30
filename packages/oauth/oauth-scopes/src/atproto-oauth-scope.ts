@@ -90,10 +90,12 @@ export function normalizeAtprotoOauthScopeValue(
  * provide is skipped.
  */
 export function listSpacePermissions(
-  scopes: Iterable<string>,
+  scope: string | Iterable<string>,
   getPermissionSet?: (nsid: NsidString) => LexiconPermissionSet | undefined,
 ): SpacePermission[] {
   const result: SpacePermission[] = []
+
+  const scopes = typeof scope === 'string' ? scope.split(' ') : scope
 
   for (const scope of scopes) {
     const include = IncludeScope.fromString(scope)
