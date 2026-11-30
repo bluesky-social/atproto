@@ -12,6 +12,7 @@ const timeline = app.bsky.unspecced.getAtmosphereTimelineV2
 
 // @NOTE Match social-app's MAX_ACTIVITY_LIST_URIS so "View all" fits in its URL.
 const MAX_ACTOR_GROUP_SIZE = 150
+const ACTOR_GROUP_SUBJECT_LIMIT = 3
 
 /** Profiles of at most this many newest actors per subject group or related collection. */
 const RELATED_ACTOR_LIMIT = 3
@@ -153,9 +154,9 @@ export function groupAtmosphereActivities(
         ) {
           continue
         }
-        const subject = hydration.subject(first)
-        if (!subject) continue
         if (groupBy === 'subject') {
+          const subject = hydration.subject(first)
+          if (!subject) continue
           output.set(
             members[0],
             timeline.activitySubjectGroup.$build({
@@ -172,13 +173,26 @@ export function groupAtmosphereActivities(
             }),
           )
         } else {
+          const subjects: app.bsky.unspecced.getAtmosphereTimelineV2.ActivitySubject[] =
+            []
+          const seen = new Set<AtUriString>()
+          for (const index of members) {
+            const activity = activities[index]
+            if (seen.has(activity.subject)) continue
+            seen.add(activity.subject)
+            const subject = hydration.subject(activity)
+            if (!subject) continue
+            subjects.push(subject)
+            if (subjects.length === ACTOR_GROUP_SUBJECT_LIMIT) break
+          }
+          if (!subjects.length) continue
           output.set(
             members[0],
             timeline.activityActorGroup.$build({
               collection: first.collection,
               indexedAt: indexedAt(first),
               actor: first.actor,
-              subjects: [subject],
+              subjects,
               activities: members.map((index) =>
                 timeline.activityActorGroupItem.$build({
                   ref: activities[index].ref,
