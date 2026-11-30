@@ -1,5 +1,20 @@
 # @atproto/bsky
 
+## 0.5.25
+
+### Patch Changes
+
+- [#6066](https://github.com/bluesky-social/atproto/pull/6066) [`cfe729b`](https://github.com/bluesky-social/atproto/commit/cfe729bd978c5b182e9b67c34bdd8b69be7225f7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add a `backgroundConcurrency` option to `RepoSubscription`, which dev-env sets to 1 so the AppView's count recounts run one at a time, working around a lost update in bsky's indexer that made snapshot tests flaky
+
+- [#6079](https://github.com/bluesky-social/atproto/pull/6079) [`17fa277`](https://github.com/bluesky-social/atproto/commit/17fa277a6ebf51b1b2e135bb6fe214713b5d143e) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Skip unsupported notification subjects during grouped notification post hydration.
+- Updated dependencies [[`3b56112`](https://github.com/bluesky-social/atproto/commit/3b56112c75f97e9c188acb3c5ccdc3fe8c6a4fc8)]:
+  - @atproto/common@0.8.14
+  - @atproto/api@0.32.10
+  - @atproto/repo@0.11.9
+  - @atproto/sync@0.4.33
+  - @atproto/xrpc-server@0.13.19
+  - @atproto-labs/xrpc-utils@0.1.40
+
 ## 0.5.24
 
 ### Patch Changes
