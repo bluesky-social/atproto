@@ -377,17 +377,17 @@ function isSpaceUri(input: unknown): input is `at:space/${string}` {
 /** Whether a string is a valid ATURI addressing public repo data. */
 export function isPublicAtUriString<I>(
   input: I,
-  options?: Omit<ParseAtUriStringOptions, 'detailed'>,
-): input is I & AtUriString {
-  return !isSpaceUri(input) && isAtUriString(input, options)
+  options?: Omit<ParseAtUriStringOptions, 'detailed' | 'type'>,
+): input is I & PublicAtUriString {
+  return isAtUriString(input, { ...options, type: 'public' })
 }
 
 /** Whether a string is a valid ATURI addressing permissioned space data. */
 export function isSpaceAtUriString<I>(
   input: I,
-  options?: Omit<ParseAtUriStringOptions, 'detailed'>,
+  options?: Omit<ParseAtUriStringOptions, 'detailed' | 'type'>,
 ): input is I & SpaceAtUriString {
-  return isSpaceUri(input) && isAtUriString(input, options)
+  return isAtUriString(input, { ...options, type: 'space' })
 }
 
 /**
