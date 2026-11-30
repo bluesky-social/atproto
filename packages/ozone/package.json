@@ -80,7 +80,7 @@
     "@types/pg": "^8.15.5",
     "@types/qs": "^6.15.1",
     "@types/ws": "^8.18.1",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "lex:build": "lex build --clear --indexFile --lib @atproto/lex-schema",
