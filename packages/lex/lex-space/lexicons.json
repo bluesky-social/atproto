@@ -89,7 +89,7 @@
     },
     "com.atproto.space.defs": {
       "uri": "file://../../../lexicons/com/atproto/space/defs.json",
-      "cid": "bafyreie7hv2qjbru2kzk5o42isfhvq27ymnizsrndcany4lrdkbiikxbc4"
+      "cid": "bafyreibduv77izg73loxbywck5vubymk4pvel5pynsskckjybr3qi6votq"
     },
     "com.atproto.space.deleteRecord": {
       "uri": "file://../../../lexicons/com/atproto/space/deleteRecord.json",
@@ -137,7 +137,7 @@
     },
     "com.atproto.space.listSpaces": {
       "uri": "file://../../../lexicons/com/atproto/space/listSpaces.json",
-      "cid": "bafyreig42g3ab4zo22ddouuwl4lfdwdpid2zy4o35msnzcskc7c2urbf6m"
+      "cid": "bafyreifo4ompndojkin5mrf24sz7si625yignwt6uehv6kjsssm6az2qwm"
     },
     "com.atproto.space.listWriters": {
       "uri": "file://../../../lexicons/com/atproto/space/listWriters.json",

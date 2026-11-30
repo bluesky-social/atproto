@@ -361,14 +361,6 @@ describe('space auth', () => {
       })
     })
 
-    it('bounds the length of a credential ID', async () => {
-      const space = await sc.createSpace(alice, { members: [bob] })
-      await revoke(space, ['a'.repeat(128)])
-      await expect(revoke(space, ['a'.repeat(129)])).rejects.toMatchObject({
-        error: 'InvalidRequest',
-      })
-    })
-
     it('requires the space authority as issuer', async () => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await expect(

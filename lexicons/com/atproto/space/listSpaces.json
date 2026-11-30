@@ -68,8 +68,6 @@
         },
         "data": {
           "type": "bytes",
-          "minLength": 32,
-          "maxLength": 32,
           "description": "The current commit data of the account's repo in the space, if it has one."
         },
         "spaceRev": {
