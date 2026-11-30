@@ -88,6 +88,7 @@ import {
   type Follows,
   GraphHydrator,
   type ListAggs,
+  type ListFollowedMembers,
   type ListItems,
   type ListMembershipState,
   type ListMembershipStates,
@@ -175,6 +176,7 @@ export type HydrationState = {
   listAggs?: ListAggs
   listMemberships?: ListMembershipStates
   listViewers?: ListViewerStates
+  listFollowedMembers?: ListFollowedMembers
   listItems?: ListItems
   listItemSubjectOptOuts?: ListItemSubjectOptOuts
   likes?: Likes
@@ -599,6 +601,23 @@ export class Hydrator {
     }
 
     return { lists, listAggs, listViewers, labels, actors, ctx }
+  }
+
+  async hydrateListFollowedMembers(
+    uris: AtUriString[],
+    ctx: HydrateCtx,
+  ): Promise<HydrationState> {
+    if (!ctx.viewer || !uris.length) return {}
+    const listFollowedMembers = await this.graph
+      .getListFollowedMembers(uris, ctx.viewer)
+      .catch((err) => {
+        hydrationLogger.error(
+          { err },
+          'Failed to get followed member counts for lists',
+        )
+        return undefined
+      })
+    return { listFollowedMembers }
   }
 
   // app.bsky.graph.defs#listItemView
@@ -2707,6 +2726,10 @@ export const mergeStates = (
       stateB.listMemberships,
     ),
     listViewers: mergeMaps(stateA.listViewers, stateB.listViewers),
+    listFollowedMembers: mergeMaps(
+      stateA.listFollowedMembers,
+      stateB.listFollowedMembers,
+    ),
     listItems: mergeMaps(stateA.listItems, stateB.listItems),
     listItemSubjectOptOuts: mergeMaps(
       stateA.listItemSubjectOptOuts,

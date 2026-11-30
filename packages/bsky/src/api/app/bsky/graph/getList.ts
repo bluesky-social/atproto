@@ -78,12 +78,13 @@ const hydration = async (
 ) => {
   const { ctx, params, skeleton } = input
   const { listUri, listitems } = skeleton
-  const [listState, profileState] = await Promise.all([
+  const [listState, profileState, followedMembersState] = await Promise.all([
     ctx.hydrator.hydrateLists([listUri], params.hydrateCtx),
     ctx.hydrator.hydrateProfiles(
       listitems.map(({ did }) => did as DidString),
       params.hydrateCtx,
     ),
+    ctx.hydrator.hydrateListFollowedMembers([listUri], params.hydrateCtx),
   ])
   const bidirectionalBlocks = await maybeGetBlocksForReferenceAndCurateList({
     ctx,
@@ -91,7 +92,9 @@ const hydration = async (
     skeleton,
     listState,
   })
-  return mergeManyStates(listState, profileState, { bidirectionalBlocks })
+  return mergeManyStates(listState, profileState, followedMembersState, {
+    bidirectionalBlocks,
+  })
 }
 
 const noBlocks = (input: RulesFnInput<Context, Params, SkeletonState>) => {
@@ -112,6 +115,10 @@ const presentation = (
   const list = ctx.views.list(listUri, hydration)
   if (!list) {
     throw new InvalidRequestError('List not found')
+  }
+  const followedMembers = hydration.listFollowedMembers?.get(listUri)
+  if (list.viewer && followedMembers != null) {
+    list.viewer.followedMembers = followedMembers
   }
   const showOptOuts =
     hydration.ctx?.viewer === didFromUri(listUri) &&

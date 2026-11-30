@@ -32,6 +32,8 @@ export type ListViewerState = {
 
 export type ListViewerStates = HydrationMap<AtUriString, ListViewerState>
 
+export type ListFollowedMembers = HydrationMap<AtUriString, number>
+
 export type ListMembershipState = {
   actorListItemUri?: AtUriString
 }
@@ -183,6 +185,23 @@ export class GraphHydrator {
       })
     }
 
+    return map
+  }
+
+  async getListFollowedMembers(
+    uris: AtUriString[],
+    viewer: string,
+  ): Promise<ListFollowedMembers> {
+    const map: ListFollowedMembers = new HydrationMap()
+    const res = await Promise.all(
+      uris.map((uri) =>
+        this.dataplane.getListFollowedMemberCount({
+          listUri: uri,
+          viewerDid: viewer,
+        }),
+      ),
+    )
+    uris.forEach((uri, i) => map.set(uri, res[i].count))
     return map
   }
 
