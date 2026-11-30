@@ -1,5 +1,4 @@
 import { ForbiddenError, type Server } from '@atproto/xrpc-server'
-import { ACCESS_FULL } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 import { PUBLISHED_COLLECTIONS } from '../../../../space-policy/publish.js'
@@ -7,8 +6,7 @@ import { fireNotifyRepoUpdate, toSpaceRef } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.space.clearRecords, {
-    auth: ctx.authVerifier.authorization({
-      scopes: ACCESS_FULL,
+    auth: ctx.authVerifier.oauth({
       checkTakedown: true,
       checkDeactivated: true,
       authorize: () => {
@@ -44,7 +42,7 @@ export default function (server: Server, ctx: AppContext) {
         const collections = await actorTxn.space.listCollections(space)
         for (const collection of collections) {
           if (keep.includes(collection)) continue
-          auth.credentials.permissions?.assertSpace(ref, {
+          auth.credentials.permissions.assertSpace(ref, {
             action: 'delete',
             collection,
           })

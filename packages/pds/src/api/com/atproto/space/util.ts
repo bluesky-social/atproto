@@ -36,7 +36,6 @@ import {
 import type { ActorStore } from '../../../../actor-store/actor-store.js'
 import type { SpaceRepo } from '../../../../actor-store/db/index.js'
 import {
-  type AccessOutput,
   type AdminTokenOutput,
   type OAuthOutput,
   type SpaceCredentialOutput,
@@ -111,18 +110,18 @@ async function getSpaceHostAccount(ctx: AppContext, ref: SpaceRef) {
 // A space created on a PDS is anchored on its creator's own DID, so being its
 // authority is a comparison against the space URI.
 export function assertSpaceAuthority(
-  auth: AccessOutput | OAuthOutput,
+  auth: OAuthOutput,
   ref: SpaceRef,
   op: SpacePermissionMatchOperation,
 ): void {
-  auth.credentials.permissions?.assertSpace(ref, op)
+  auth.credentials.permissions.assertSpace(ref, op)
   if (ref.spaceDid !== auth.credentials.did) {
     throw new InvalidRequestError('Not the space authority', 'NotAuthorized')
   }
 }
 
 export type SpaceReadAuth =
-  AccessOutput | OAuthOutput | SpaceCredentialOutput | AdminTokenOutput
+  OAuthOutput | SpaceCredentialOutput | AdminTokenOutput
 
 /**
  * An account credential reads only that account's own repo in the space. Reaching
@@ -150,7 +149,7 @@ export function assertSpaceRead(
       'RepoNotFound',
     )
   }
-  auth.credentials.permissions?.assertSpace(ref, {
+  auth.credentials.permissions.assertSpace(ref, {
     action: 'read_self',
   })
 }

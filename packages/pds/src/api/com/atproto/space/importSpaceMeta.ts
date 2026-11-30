@@ -1,6 +1,5 @@
 import { readSpaceMetaStar } from '@atproto/space'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
-import { ACCESS_FULL } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 import {
@@ -14,9 +13,8 @@ export default function (server: Server, ctx: AppContext) {
     opts: {
       blobLimit: ctx.cfg.service.maxImportSize,
     },
-    auth: ctx.authVerifier.authorization({
+    auth: ctx.authVerifier.oauth({
       checkTakedown: true,
-      scopes: ACCESS_FULL,
       authorize: () => {
         // Performed in the handler as it requires the archive's space
       },

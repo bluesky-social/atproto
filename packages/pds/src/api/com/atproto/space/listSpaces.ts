@@ -1,14 +1,11 @@
 import { LtHash } from '@atproto/space'
 import type { Server } from '@atproto/xrpc-server'
-import { ACCESS_FULL, AuthScope } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.space.listSpaces, {
-    auth: ctx.authVerifier.authorization({
-      scopes: ACCESS_FULL,
-      additional: [AuthScope.Takendown],
+    auth: ctx.authVerifier.oauth({
       authorize: () => {
         // Performed in the handler as it requires the query params
       },
@@ -19,16 +16,14 @@ export default function (server: Server, ctx: AppContext) {
       // No one space to check against, so the filters are the target: an
       // unfiltered listing needs a wildcard grant. Lists only the caller's own
       // spaces, so `read_self` is the grant that fits; `read` satisfies it too.
-      if (auth.credentials.type === 'oauth') {
-        auth.credentials.permissions.assertSpace(
-          {
-            spaceType: spaceType ?? '*',
-            authority: spaceDid ?? '*',
-            skey: '*',
-          },
-          { action: 'read_self' },
-        )
-      }
+      auth.credentials.permissions.assertSpace(
+        {
+          spaceType: spaceType ?? '*',
+          authority: spaceDid ?? '*',
+          skey: '*',
+        },
+        { action: 'read_self' },
+      )
 
       const spaces = await ctx.actorStore.read(auth.credentials.did, (store) =>
         store.space.listSpaces({

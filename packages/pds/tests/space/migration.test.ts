@@ -24,6 +24,7 @@ import { com } from '../../src/lexicons/index.js'
 import { prepareCreate } from '../../src/repo/index.js'
 import {
   type Actor,
+  FULL_OAUTH_SCOPE,
   SpaceClient,
   TEST_COLLECTION,
   TEST_COLLECTION_ALT,
@@ -49,7 +50,7 @@ describe('space account migration', () => {
     alice = await sc.createActor('alice', network.pds)
     bob = await sc.createActor('bob', network.pds)
     dan = await sc.createActor('dan', network.pds)
-    newAlice = await createMigratedAccount(alice, network.extraPdses[0])
+    newAlice = await createMigratedAccount(sc, alice, network.extraPdses[0])
   })
 
   afterAll(async () => {
@@ -533,6 +534,7 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
 // Create the account on another host under the same DID, as account migration
 // does. The new account stays deactivated, as it would until the migration ends.
 async function createMigratedAccount(
+  sc: SpaceClient,
   actor: Actor,
   pds: TestPds,
 ): Promise<Actor> {
@@ -542,7 +544,7 @@ async function createMigratedAccount(
       aud: pds.ctx.cfg.service.did as DidString,
       lxm: com.atproto.server.createAccount.$lxm,
     },
-    { headers: actor.headers },
+    { headers: actor.legacyHeaders },
   )
   const [domain] = pds.ctx.cfg.identity.serviceHandleDomains
   const client = pds.getClient()
@@ -558,7 +560,8 @@ async function createMigratedAccount(
   )
   return {
     ...actor,
-    headers: SeedClient.getHeaders(account.accessJwt),
+    headers: sc.oauthHeaders(pds, actor.did, FULL_OAUTH_SCOPE).headers,
+    legacyHeaders: SeedClient.getHeaders(account.accessJwt),
     pds,
     client,
   }

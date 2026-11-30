@@ -94,57 +94,93 @@ describe('space auth', () => {
       }
     })
 
-    it('are refused for an app password, even a privileged one', async () => {
+    it('are asked for when absent', async () => {
+      const space = await sc.createSpace(alice)
+      const calls = [
+        () => alice.client.call(com.atproto.space.getSpace, { space }),
+        () =>
+          alice.client.call(com.atproto.space.listRecords, {
+            space,
+            repo: alice.did,
+          }),
+      ]
+      for (const call of calls) {
+        await expect(call()).rejects.toMatchObject({
+          status: 401,
+          error: 'AuthMissing',
+        })
+      }
+    })
+
+    it('are refused for a legacy session, even a full one', async () => {
       const space = await sc.createSpace(alice)
       await sc.write(alice, space)
       const { password } = await alice.client.call(
         com.atproto.server.createAppPassword,
         { name: 'space', privileged: true },
-        { headers: alice.headers },
+        { headers: alice.legacyHeaders },
       )
-      const { accessJwt } = await alice.client.call(
+      const appPassword = await alice.client.call(
         com.atproto.server.createSession,
         { identifier: alice.did, password },
       )
-      const headers = SeedClient.getHeaders(accessJwt)
-
-      const calls = [
-        () =>
-          alice.client.call(
-            com.atproto.space.createSpace,
-            {
-              spaceType: TEST_SPACE_TYPE,
-              policy: com.atproto.memberspace.policy.$build({}),
-            },
-            { headers },
-          ),
-        () =>
-          alice.client.call(com.atproto.space.getSpace, { space }, { headers }),
-        () =>
-          alice.client.call(
-            com.atproto.memberspace.putMembers,
-            { space, members: [{ did: carol.did, read: true, write: true }] },
-            { headers },
-          ),
-        () => sc.write(alice, space, { headers }),
-        () =>
-          alice.client.call(
-            com.atproto.space.listRecords,
-            { space, repo: alice.did },
-            { headers },
-          ),
-        () =>
-          alice.client.call(
-            com.atproto.space.getDelegationToken,
-            { space },
-            { headers },
-          ),
+      const sessions = [
+        alice.legacyHeaders,
+        SeedClient.getHeaders(appPassword.accessJwt),
       ]
-      for (const call of calls) {
-        await expect(call()).rejects.toMatchObject({
-          error: 'InvalidToken',
-          message: 'Bad token scope',
-        })
+
+      for (const headers of sessions) {
+        const params = { space, repo: alice.did }
+        const calls = [
+          () =>
+            alice.client.call(
+              com.atproto.space.createSpace,
+              {
+                spaceType: TEST_SPACE_TYPE,
+                policy: com.atproto.memberspace.policy.$build({}),
+              },
+              { headers },
+            ),
+          () =>
+            alice.client.call(
+              com.atproto.space.getSpace,
+              { space },
+              { headers },
+            ),
+          () =>
+            alice.client.call(com.atproto.space.listSpaces, {}, { headers }),
+          () =>
+            alice.client.call(
+              com.atproto.memberspace.putMembers,
+              { space, members: [{ did: carol.did, read: true, write: true }] },
+              { headers },
+            ),
+          () =>
+            alice.client.call(
+              com.atproto.memberspace.listMembers,
+              { space },
+              { headers },
+            ),
+          () => sc.write(alice, space, { headers }),
+          () =>
+            alice.client.call(com.atproto.space.listRecords, params, {
+              headers,
+            }),
+          () =>
+            alice.client.xrpc(com.atproto.space.getRepo, { params, headers }),
+          () =>
+            alice.client.call(
+              com.atproto.space.getDelegationToken,
+              { space },
+              { headers },
+            ),
+        ]
+        for (const call of calls) {
+          await expect(call()).rejects.toMatchObject({
+            status: 401,
+            error: 'invalid_token',
+          })
+        }
       }
     })
   })
@@ -244,7 +280,10 @@ describe('space auth', () => {
       it('are required to present a credential', async () => {
         await expect(
           listRecords({ authorization: `Bearer ${cred.credential}` }),
-        ).rejects.toMatchObject({ error: 'InvalidToken' })
+        ).rejects.toMatchObject({
+          status: 401,
+          error: 'invalid_token',
+        })
 
         const {
           signature,
@@ -588,7 +627,7 @@ describe('space auth', () => {
       ).resolves.toMatchObject({ body: bytes })
     })
 
-    it('lets a taken-down account export its spaces', async () => {
+    it("refuses a taken-down account's legacy session, even to export", async () => {
       const josie = await sc.createActor('josie')
       const space = await sc.createSpace(josie)
       const bytes = new Uint8Array([4, 5, 6])
@@ -610,35 +649,33 @@ describe('space auth', () => {
       const params = { space, repo: josie.did }
       const cid = getBlobCidString(blob)
 
-      await expect(
-        josie.client.call(com.atproto.space.listSpaces, {}, { headers }),
-      ).resolves.toMatchObject({ spaces: [{ space }] })
-      await expect(
-        josie.client.xrpc(com.atproto.space.exportSpaceMeta, {
-          params: { space },
-          headers,
-        }),
-      ).resolves.toMatchObject({ status: 200 })
-      await expect(
-        josie.client.xrpc(com.atproto.space.getRepo, { params, headers }),
-      ).resolves.toMatchObject({ status: 200 })
-      await expect(
-        josie.client.call(com.atproto.space.listBlobs, params, { headers }),
-      ).resolves.toMatchObject({ cids: [cid] })
-      await expect(
-        josie.client.xrpc(com.atproto.space.getBlob, {
-          params: { ...params, cid },
-          headers,
-        }),
-      ).resolves.toMatchObject({ body: bytes })
-
-      // Nothing beyond export.
-      await expect(
-        josie.client.call(com.atproto.space.listRecords, params, { headers }),
-      ).rejects.toMatchObject({ error: 'InvalidToken' })
-      await expect(sc.write(josie, space, { headers })).rejects.toMatchObject({
-        error: 'InvalidToken',
-      })
+      const calls = [
+        () => josie.client.call(com.atproto.space.listSpaces, {}, { headers }),
+        () =>
+          josie.client.xrpc(com.atproto.space.exportSpaceMeta, {
+            params: { space },
+            headers,
+          }),
+        () => josie.client.xrpc(com.atproto.space.getRepo, { params, headers }),
+        () =>
+          josie.client.call(com.atproto.space.listBlobs, params, { headers }),
+        () =>
+          josie.client.xrpc(com.atproto.space.getBlob, {
+            params: { ...params, cid },
+            headers,
+          }),
+        () =>
+          josie.client.call(com.atproto.space.listRecords, params, {
+            headers,
+          }),
+        () => sc.write(josie, space, { headers }),
+      ]
+      for (const call of calls) {
+        await expect(call()).rejects.toMatchObject({
+          status: 401,
+          error: 'invalid_token',
+        })
+      }
     })
 
     it('refuses a space record as a takedown subject', async () => {

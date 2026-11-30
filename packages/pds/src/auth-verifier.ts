@@ -591,16 +591,13 @@ export class AuthVerifier {
     }
   }
 
-  public authorizationOrSpaceCredential<P extends Params>(
-    options: VerifiedOptions &
-      ScopedOptions &
-      ExtraScopedOptions &
-      AuthorizedOptions<P>,
+  public oauthOrSpaceCredential<P extends Params>(
+    options: VerifiedOptions & AuthorizedOptions<P>,
   ): MethodAuthVerifier<
-    SpaceCredentialOutput | OAuthOutput | AccessOutput | AdminTokenOutput,
+    SpaceCredentialOutput | OAuthOutput | AdminTokenOutput,
     P
   > {
-    const authorizationVerifier = this.authorization(options)
+    const oauthVerifier = this.oauth(options)
     return async (ctx) => {
       if (isSpaceCredentialAuth(ctx.req)) {
         return this.spaceCredentialAuth(ctx)
@@ -608,12 +605,16 @@ export class AuthVerifier {
         // Read routes accept the admin token, as `sync.*` does.
         return this.adminToken(ctx)
       } else {
-        return authorizationVerifier(ctx)
+        return oauthVerifier(ctx)
       }
     }
   }
 
-  protected oauth<P extends Params>({
+  /**
+   * OAuth only, for methods whose permissions only OAuth scopes express: a
+   * legacy session is refused rather than let bypass them.
+   */
+  public oauth<P extends Params>({
     authorize,
     ...verifyStatusOptions
   }: VerifiedOptions & AuthorizedOptions<P>): MethodAuthVerifier<
@@ -635,6 +636,16 @@ export class AuthVerifier {
       if (dpopNonce) {
         res.setHeader('DPoP-Nonce', dpopNonce)
         res.appendHeader('Access-Control-Expose-Headers', 'DPoP-Nonce')
+      }
+
+      // Return xrpc flavored errors for missing or malformed authorization headers
+      if (!req.headers.authorization) {
+        throw new AuthRequiredError(undefined, 'AuthMissing')
+      } else if (!/^(Bearer|DPoP) /.test(req.headers.authorization)) {
+        throw new InvalidRequestError(
+          'Only OAuth credentials are supported for this endpoint',
+          'InvalidToken',
+        )
       }
 
       const originalUrl = req.originalUrl || req.url || '/'

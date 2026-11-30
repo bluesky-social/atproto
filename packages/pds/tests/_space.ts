@@ -61,10 +61,23 @@ export type Actor = {
   name: string
   did: DidString
   password: string
+  /** OAuth, granting every space and `transition:generic`. */
   headers: { authorization: string }
+  /** A legacy session, for account methods OAuth can't call. Spaces refuse it. */
+  legacyHeaders: { authorization: string }
   pds: TestPds
   client: Client
 }
+
+/** What an actor's {@link Actor.headers} grant. */
+export const FULL_OAUTH_SCOPE = [
+  'atproto',
+  'transition:generic',
+  'space:*?authority=*&collection=*',
+  'space:*?authority=*&manage=create&manage=update&manage=delete',
+].join(' ')
+
+type OAuthGrant = { sub: DidString; scope: string }
 
 export type AccountStatus = 'takendown' | 'deactivated'
 
@@ -120,6 +133,10 @@ export async function createSpaceNetwork(
 
 /** Test helper for permissioned spaces, in the spirit of `SeedClient`. */
 export class SpaceClient {
+  // The test OAuth tokens each PDS accepts, by token
+  private readonly oauthGrants = new Map<TestPds, Map<string, OAuthGrant>>()
+  private oauthTokenCount = 0
+
   constructor(public network: TestNetworkNoAppView) {}
 
   /** The PDS hosting every space authority in these tests. */
@@ -147,10 +164,48 @@ export class SpaceClient {
       name,
       did,
       password,
-      headers: SeedClient.getHeaders(accessJwt),
+      headers: this.oauthHeaders(pds, did, FULL_OAUTH_SCOPE).headers,
+      legacyHeaders: SeedClient.getHeaders(accessJwt),
       pds,
       client,
     }
+  }
+
+  /**
+   * Headers for an OAuth token acting as `did` with `scope`, which `pds`
+   * accepts until revoked. Only token verification is stubbed: everything past
+   * it is real.
+   */
+  oauthHeaders(pds: TestPds, did: DidString, scope: string) {
+    const grants = this.oauthGrantsOf(pds)
+    const token = `test-oauth-${++this.oauthTokenCount}`
+    grants.set(token, { sub: did, scope })
+    return {
+      headers: { authorization: `DPoP ${token}` },
+      revoke: () => grants.delete(token),
+    }
+  }
+
+  private oauthGrantsOf(pds: TestPds): Map<string, OAuthGrant> {
+    const existing = this.oauthGrants.get(pds)
+    if (existing) return existing
+    const grants = new Map<string, OAuthGrant>()
+    this.oauthGrants.set(pds, grants)
+    const verifier = pds.ctx.authVerifier.oauthVerifier
+    const authenticateRequest = verifier.authenticateRequest.bind(verifier)
+    jest
+      .spyOn(verifier, 'authenticateRequest')
+      .mockImplementation(async (method, url, headers, options) => {
+        const { authorization } = headers
+        const token =
+          typeof authorization === 'string'
+            ? /^DPoP (test-oauth-\d+)$/.exec(authorization)?.[1]
+            : undefined
+        const grant = token && grants.get(token)
+        if (!grant) return authenticateRequest(method, url, headers, options)
+        return grant as Awaited<ReturnType<typeof authenticateRequest>>
+      })
+    return grants
   }
 
   /** Put `actor` in `status` until disposed, through the admin and account APIs. */
@@ -162,12 +217,12 @@ export class SpaceClient {
       await actor.client.call(
         com.atproto.server.deactivateAccount,
         {},
-        { headers: actor.headers },
+        { headers: actor.legacyHeaders },
       )
       return {
         [Symbol.asyncDispose]: async () => {
           await actor.client.xrpc(com.atproto.server.activateAccount, {
-            headers: actor.headers,
+            headers: actor.legacyHeaders,
           })
         },
       }
@@ -426,20 +481,15 @@ export class SpaceClient {
   }
 
   /**
-   * Accept a DPoP-scheme request on `actor`'s PDS as an OAuth token carrying
-   * `scope`, until disposed. Everything past token verification is real.
+   * Act as `actor` through an OAuth token carrying `scope`, until disposed.
+   * See {@link oauthHeaders}.
    */
   asOAuth(actor: Actor, scope: string) {
-    const verifier = actor.pds.ctx.authVerifier.oauthVerifier
-    const spy = jest
-      .spyOn(verifier, 'authenticateRequest')
-      .mockResolvedValue({ sub: actor.did, scope } as Awaited<
-        ReturnType<typeof verifier.authenticateRequest>
-      >)
+    const { headers, revoke } = this.oauthHeaders(actor.pds, actor.did, scope)
     return {
       client: actor.client,
-      headers: { authorization: 'DPoP test-oauth-token' },
-      [Symbol.dispose]: () => spy.mockRestore(),
+      headers,
+      [Symbol.dispose]: revoke,
     }
   }
 

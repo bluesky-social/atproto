@@ -191,7 +191,7 @@ describe('space policy', () => {
 
       const refused = {
         error: 'InvalidToken',
-        message: 'Unexpected authorization type',
+        message: 'Only OAuth credentials are supported for this endpoint',
       }
       await expect(
         client.call(com.atproto.space.getSpace, { space }),

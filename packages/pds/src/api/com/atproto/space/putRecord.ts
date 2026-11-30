@@ -1,5 +1,4 @@
 import { ForbiddenError, type Server } from '@atproto/xrpc-server'
-import { ACCESS_FULL } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 import { prepareCreate, prepareUpdate } from '../../../../repo/index.js'
@@ -8,8 +7,7 @@ import { fireNotifyRepoUpdate, toSpaceRef } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.space.putRecord, {
-    auth: ctx.authVerifier.authorization({
-      scopes: ACCESS_FULL,
+    auth: ctx.authVerifier.oauth({
       checkTakedown: true,
       checkDeactivated: true,
       authorize: () => {
@@ -48,7 +46,7 @@ export default function (server: Server, ctx: AppContext) {
           const uri = ref.recordUri(did, collection, rkey)
           const exists = await actorTxn.space.hasRecord(uri.toString())
 
-          auth.credentials.permissions?.assertSpace(ref, {
+          auth.credentials.permissions.assertSpace(ref, {
             action: exists ? 'update' : 'create',
             collection,
           })

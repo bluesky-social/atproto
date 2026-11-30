@@ -31,7 +31,6 @@ export type AccessOutput<S extends AuthScope = AuthScope> = {
     type: 'access'
     did: DidString
     scope: S
-    permissions?: undefined
   }
 }
 

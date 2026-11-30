@@ -1,15 +1,13 @@
 import { TID } from '@atproto/common'
 import { SpaceRef } from '@atproto/syntax'
 import type { Server } from '@atproto/xrpc-server'
-import { ACCESS_FULL } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 import { fireNotifyRepoUpdate } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.space.createSpace, {
-    auth: ctx.authVerifier.authorization({
-      scopes: ACCESS_FULL,
+    auth: ctx.authVerifier.oauth({
       checkTakedown: true,
       checkDeactivated: true,
       authorize: () => {
@@ -23,7 +21,7 @@ export default function (server: Server, ctx: AppContext) {
       const ref = new SpaceRef(authorityDid, spaceType, skey)
       const space = ref.toString()
 
-      auth.credentials.permissions?.assertSpace(ref, {
+      auth.credentials.permissions.assertSpace(ref, {
         manage: 'create',
       })
 
