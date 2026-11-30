@@ -1,4 +1,10 @@
-import { SpaceRef } from '@atproto/syntax'
+import {
+  type DidString,
+  type NsidString,
+  type RecordKeyString,
+  SpaceRef,
+  type SpaceRefString,
+} from '@atproto/syntax'
 import { ScopeMissingError } from './scope-missing-error.js'
 import {
   AccountPermission,
@@ -25,7 +31,6 @@ import {
   type SpacePermissionMatch,
   type SpacePermissionMatchOperation,
   type SpacePermissionMatchReference,
-  type SpaceTarget,
 } from './scopes/space-permission.js'
 import { ScopesSet } from './scopes-set.js'
 
@@ -124,12 +129,31 @@ export class ScopePermissions {
   }
 }
 
+/**
+ * @see {@link SpaceRef.parse}
+ */
+type SpaceRefParsed = {
+  readonly spaceDid: DidString
+  readonly spaceType: NsidString
+  readonly skey: RecordKeyString
+
+  // Make sure that we can safely distinguish between a parsed SpaceRef and a
+  // match reference
+  readonly authority?: never
+}
+
+/**
+ * The space a permission check is about. A match reference may hold wildcards,
+ * for checks that span several spaces (e.g. listing them).
+ */
+export type SpaceTarget =
+  SpaceRefString | SpaceRefParsed | SpacePermissionMatchReference
+
 function toMatchReference(target: SpaceTarget): SpacePermissionMatchReference {
   // A string must be a space ref: a record uri within a space is rejected
   // rather than read as the space it belongs to.
   const ref = typeof target === 'string' ? SpaceRef.parse(target) : target
-  if ('spaceDid' in ref) {
-    return { spaceType: ref.spaceType, authority: ref.spaceDid, skey: ref.skey }
-  }
-  return ref
+  if ('authority' in ref && ref.authority !== undefined) return ref
+
+  return { spaceType: ref.spaceType, authority: ref.spaceDid, skey: ref.skey }
 }

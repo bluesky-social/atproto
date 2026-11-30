@@ -270,8 +270,8 @@ describe('SpacePermission', () => {
       it('formats a scope', () => {
         expect(
           new SpacePermission(
-            'com.atmoboards.forum',
             'did:plc:abc',
+            'com.atmoboards.forum',
             'default',
             [THREAD],
             ['create'],

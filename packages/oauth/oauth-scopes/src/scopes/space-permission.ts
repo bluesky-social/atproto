@@ -2,7 +2,6 @@ import {
   type DidString,
   type NsidString,
   type RecordKeyString,
-  type SpaceRefString,
   isValidDid,
   isValidNsid,
   isValidRecordKey,
@@ -81,19 +80,6 @@ export type SpacePermissionMatchReference = {
   skey: SpaceKeyParam
 }
 
-/**
- * The space a permission check is about. A match reference may hold wildcards,
- * for checks that span several spaces (e.g. listing them).
- */
-export type SpaceTarget =
-  | SpaceRefString
-  | {
-      readonly spaceDid: DidString
-      readonly spaceType: NsidString
-      readonly skey: RecordKeyString
-    }
-  | SpacePermissionMatchReference
-
 export type SpacePermissionMatchOperation =
   | {
       action: 'read'
@@ -125,8 +111,8 @@ export class SpacePermission implements ResourcePermission<
   SpacePermissionMatch
 > {
   constructor(
-    public readonly spaceType: SpaceTypeParam,
     public readonly authority: SpaceAuthorityParam,
+    public readonly spaceType: SpaceTypeParam,
     public readonly skey: SpaceKeyParam,
     public readonly collection: undefined | NeRoArray<SpaceCollectionParam>,
     public readonly action: NeRoArray<SpaceAction>,
@@ -185,8 +171,8 @@ export class SpacePermission implements ResourcePermission<
     if (this.hasCollections) return this
     if (!isNonEmpty(collections)) return this
     return new SpacePermission(
-      this.spaceType,
       this.authority,
+      this.spaceType,
       this.skey,
       collections,
       this.action,
@@ -205,8 +191,8 @@ export class SpacePermission implements ResourcePermission<
   withResolvedAuthority(userDid: DidString): SpacePermission {
     if (this.authority !== 'self') return this
     return new SpacePermission(
-      this.spaceType,
       userDid,
+      this.spaceType,
       this.skey,
       this.collection,
       this.action,
@@ -282,8 +268,8 @@ export class SpacePermission implements ResourcePermission<
     if (!result) return null
 
     return new SpacePermission(
-      result.spaceType,
       result.authority,
+      result.spaceType,
       result.skey,
       result.collection,
       result.action,
