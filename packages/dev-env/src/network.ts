@@ -36,6 +36,8 @@ export class TestNetwork
     super(
       plc,
       pds,
+      [],
+      undefined,
       disposable ??
         disposableStack((stack) => {
           stack.use(plc)

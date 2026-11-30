@@ -13,6 +13,7 @@ export default defineConfig({
     },
     projects: [
       'packages/aws',
+      'packages/car',
       'packages/common',
       'packages/dev-env',
       'packages/internal/*',
@@ -20,6 +21,8 @@ export default defineConfig({
       'packages/lex-cli',
       'packages/lexicon-resolver',
       'packages/oauth/*',
+      'packages/space',
+      'packages/star',
       'packages/syntax',
       'packages/tap',
       'packages/ws-client',

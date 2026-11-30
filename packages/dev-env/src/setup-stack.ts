@@ -19,7 +19,7 @@ import 'core-js/es/async-disposable-stack/index.js'
  * stack.use(plc)
  * const pds = await TestPds.create({ didPlcUrl: plc.url })
  * stack.use(pds)
- * return new TestNetworkNoAppView(plc, pds, stack.move())
+ * return new TestNetworkNoAppView(plc, pds, [], undefined, stack.move())
  */
 export class SetupStack
   extends AsyncDisposableStack

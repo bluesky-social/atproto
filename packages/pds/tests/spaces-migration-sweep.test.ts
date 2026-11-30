@@ -43,14 +43,11 @@ describe('spaces migration sweep', () => {
 
   beforeAll(async () => {
     plcServer = await TestPlc.create({})
-    pds = await TestPds.create(
-      {
-        didPlcUrl: plcServer.url,
-        // Only the workers under test may run
-        spacesMigration: 'disabled',
-      },
-      { grantsSpaceAccess: (scope) => scope.includes('space') },
-    )
+    pds = await TestPds.create({
+      didPlcUrl: plcServer.url,
+      // Only the workers under test may run
+      spacesMigration: 'disabled',
+    })
     ctx = pds.ctx as unknown as AppContext
     db = ctx.accountManager.db
     progress = new SpacesMigrationProgress(db)
@@ -424,17 +421,22 @@ describe('spaces migration sweep', () => {
       using bump = jest.spyOn(ctx.spacesMigration.progress, 'bump')
 
       // As expanded from a permission set
-      await authorize(did, 'atproto space:foo')
+      await authorize(did, 'atproto space:com.example.space')
 
       expect((await row(did))?.priority).toBe(1)
       expect(bump).toHaveBeenCalledTimes(1)
     })
 
-    it('leaves an account that authorizes without space access', async () => {
+    it.each([
+      'atproto',
+      'atproto transition:generic',
+      'atproto repo:com.example.record',
+      'atproto space:not-an-nsid',
+    ])('does not prioritize an authorization with %s', async (scope) => {
       const did = await createMigratingAccount()
       using bump = jest.spyOn(ctx.spacesMigration.progress, 'bump')
 
-      await authorize(did, 'atproto')
+      await authorize(did, scope)
 
       expect((await row(did))?.priority).toBe(0)
       expect(bump).not.toHaveBeenCalled()
@@ -446,7 +448,7 @@ describe('spaces migration sweep', () => {
       const before = await progress.summary()
       using bump = jest.spyOn(ctx.spacesMigration.progress, 'bump')
 
-      await authorize(did, 'atproto space:foo')
+      await authorize(did, 'atproto space:com.example.space')
 
       expect(bump).toHaveBeenCalledTimes(1)
       expect(await row(did)).toBeUndefined()
@@ -460,7 +462,9 @@ describe('spaces migration sweep', () => {
         .spyOn(ctx.spacesMigration.progress, 'bump')
         .mockRejectedValue(new Error('db down'))
 
-      await expect(authorize(did, 'atproto space:foo')).resolves.toBeUndefined()
+      await expect(
+        authorize(did, 'atproto space:com.example.space'),
+      ).resolves.toBeUndefined()
       expect(bump).toHaveBeenCalledTimes(1)
     })
   })
