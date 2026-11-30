@@ -1,4 +1,5 @@
 import type {
+  ConfirmEmailInput,
   ConfirmResetPasswordInput,
   InitiatePasswordResetInput,
   SignInInput,
@@ -21,4 +22,8 @@ export type HcaptchaVerifyData =
   | {
       action: 'reset-password-confirm'
       input: ConfirmResetPasswordInput
+    }
+  | {
+      action: 'confirm-email'
+      input: ConfirmEmailInput
     }

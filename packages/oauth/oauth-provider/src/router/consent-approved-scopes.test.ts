@@ -97,6 +97,7 @@ describe('/consent records the approved scopes', () => {
     // Only the members this test reaches are real; the rest are inert.
     const store = {
       authenticateAccount: noop,
+      confirmEmail: noop,
       createAccount: noop,
       deactivateAccount: noop,
       deleteAccountConfirm: noop,

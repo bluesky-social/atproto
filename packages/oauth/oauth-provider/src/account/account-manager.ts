@@ -1,5 +1,6 @@
 import type { Did } from '@atproto/did'
 import type {
+  ConfirmEmailInput,
   ConfirmResetPasswordInput,
   InitiatePasswordResetInput,
   SignInInput,
@@ -469,6 +470,27 @@ export class AccountManager {
       deviceMetadata,
       account,
       input,
+    })
+  }
+
+  /**
+   * Confirms an account's email address from the token alone, for the
+   * unauthenticated flow behind the confirmation email's link. The account is
+   * resolved from the token, so no session is required.
+   */
+  public async confirmEmail(
+    _deviceId: DeviceId,
+    _deviceMetadata: RequestMetadata,
+    input: ConfirmEmailInput,
+  ): Promise<Account> {
+    return constantTime(TIMING_ATTACK_MITIGATION_DELAY, async () => {
+      const account = await this.store.confirmEmail(input)
+
+      if (!account) {
+        throw new InvalidRequestError('Invalid token')
+      }
+
+      return account
     })
   }
 
