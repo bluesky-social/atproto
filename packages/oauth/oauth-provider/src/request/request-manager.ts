@@ -28,6 +28,7 @@ import {
 } from '../oauth-constants.js'
 import type { OAuthHooks } from '../oauth-hooks.js'
 import type { Signer } from '../signer/signer.js'
+import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { type Code, generateCode } from './code.js'
 import {
   type RequestDataAuthorized,
@@ -393,6 +394,8 @@ export class RequestManager {
     deviceId: DeviceId,
     deviceMetadata: RequestMetadata,
     scopeOverride?: string,
+    /** @see {@link OAuthHooks.onAuthorized} */
+    acceptedTerms: readonly AuthorizationTerms[] = [],
   ): Promise<{
     code: Code
     parameters: Readonly<OAuthAuthorizationRequestParameters>
@@ -459,6 +462,7 @@ export class RequestManager {
         deviceId,
         deviceMetadata,
         requestId,
+        acceptedTerms,
       })
 
       return { code, parameters }

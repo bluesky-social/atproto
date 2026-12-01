@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
 import type { DatetimeString, DidString } from '@atproto/lex-schema'
 import type { Database } from '../db/index.js'
-import { tools } from '../lexicons/index.js'
+import { chat, tools } from '../lexicons/index.js'
 import { subjectFromEventRow } from '../mod-service/subject.js'
 import { APPEAL_REASON_TYPE, REVERSE_TAKEDOWN } from './appeal.js'
 import { isRead } from './seen.js'
@@ -9,9 +9,8 @@ import { inboxHasStarted } from './start.js'
 import { parseSubjectCursor } from './subjects.js'
 import {
   type PublicEventRow,
-  publicActionType,
   publicEventSelection,
-  toActionViews,
+  toActionView,
 } from './views.js'
 
 const reportSelection = [
@@ -285,13 +284,13 @@ function latestReportAction(row: InboxReportRow, actions: ReportActions) {
   const event = findClosingEvent(row, actions)
   if (!event) return null
   if (event.action === REVERSE_TAKEDOWN) {
+    if (event.subjectType === chat.bsky.convo.defs.messageRef.$type) return null
     return {
       type: event.subjectUri ? 'contentRestored' : 'accountRestored',
       scope: undefined,
     }
   }
-  if (!publicActionType(event)) return null
-  return toActionViews([event])[0] ?? null
+  return toActionView(event)
 }
 
 function findClosingEvent(row: InboxReportRow, actions: ReportActions) {

@@ -49,6 +49,8 @@ Configure alert thresholds and notification routing in Prometheus, Grafana, or y
 
 For a message event, matching reports must also have the event's conversation ID. This keeps messages with the same ID in different conversations separate.
 
+The inbox uses the public action type `actionTaken` for a message takedown. It appears in `lastActionTaken`, `resolution.actionTaken`, and the appealed subject's `latestAction.type` where applicable. These actions omit `scope`. A message takedown records a moderation decision without removing the message or changing its public enforcement state.
+
 The linked event may predate a report. The resulting action attribution refers to that event, which may no longer be in effect. An event that predates an appeal, or an account event linked to an appeal about another subject, does not determine the appeal's outcome: appeal outcomes require a later event on the appealed subject.
 
 ## Wildcard label queries

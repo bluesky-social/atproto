@@ -41,7 +41,6 @@ import {
 } from './policies.js'
 import { isRead } from './seen.js'
 import { inboxHasStarted } from './start.js'
-export { publicActionType } from './action.js'
 
 /**
  * Newest events mapped into the action history. The totals query supplies the
@@ -295,7 +294,7 @@ export const toActionView = (
   if (row.expiresAt) view.expiresAt = row.expiresAt
 
   if (row.action === TAKEDOWN) {
-    view.scope = takedownScope(row)
+    if (type !== 'actionTaken') view.scope = takedownScope(row)
     const keys = splitMeta(row, 'policies')
     if (keys.length) {
       view.policies = toActionPolicies(keys, policyList, defaultPolicyUrl)
@@ -401,7 +400,8 @@ export const toEnforcementView = ({
   const temporary =
     !!suspendUntil &&
     (!!status?.takendown || new Date(suspendUntil) > new Date())
-  const enforced = !!status?.takendown || temporary
+  // @NOTE Ozone records message takedowns without removing the message.
+  const enforced = !subject.isMessage() && (!!status?.takendown || temporary)
 
   let state: EnforcementView['state'] = 'none'
   if (enforced) {

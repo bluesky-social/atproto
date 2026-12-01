@@ -4850,6 +4850,26 @@ describe('Atmosphere recommended activity', () => {
     },
   )
 
+  it('passes feedContext through from Iris and preserves the first duplicate', async () => {
+    await using f = await setup()
+    f.iris.activityResponse = {
+      items: [
+        { uri: galleryUri, feedContext: 'atmosphere_friends' },
+        { uri: docUri },
+        { uri: galleryUri, feedContext: 'later-gallery-context' },
+        { uri: docUri, feedContext: 'later-article-context' },
+      ],
+      recIdStr: 'context',
+    }
+    const { status, body } = await f.queryRecommendedActivity()
+    expect(status).toBe(200)
+    expect(body.items).toMatchObject([
+      { view: { title: 'Gallery' }, feedContext: 'atmosphere_friends' },
+      { view: { title: 'Article' } },
+    ])
+    expect(body.items[1]).not.toHaveProperty('feedContext')
+  })
+
   test.each(
     ([undefined, 'article', 'gallery'] as const).flatMap((kind) =>
       [0, 101].map((limit) => ({ kind, limit })),

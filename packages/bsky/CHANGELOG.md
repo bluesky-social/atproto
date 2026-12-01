@@ -1,5 +1,11 @@
 # @atproto/bsky
 
+## 0.5.27
+
+### Patch Changes
+
+- [#6087](https://github.com/bluesky-social/atproto/pull/6087) [`1537f6b`](https://github.com/bluesky-social/atproto/commit/1537f6b529a86a6596eb6bacd646fdb971277e6f) Thanks [@ocseckin](https://github.com/ocseckin)! - Pass `feedContext` from Iris through `app.bsky.unspecced.getAtmosphereRecommendedActivity` items.
+
 ## 0.5.26
 
 ### Patch Changes

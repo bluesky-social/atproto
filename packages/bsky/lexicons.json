@@ -975,7 +975,7 @@
     },
     "app.bsky.unspecced.getAtmosphereActivityRecommendations": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereActivityRecommendations.json",
-      "cid": "bafyreidwcpb6zk2foqpvzj55uyvi2p7l7eyv7kqkzd74lpsfy7sw3drvsy"
+      "cid": "bafyreid74aol2l756zdxff336dud3ydqpi2cbm3pxkelmxcbziqy7iovai"
     },
     "app.bsky.unspecced.getAtmosphereApps": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereApps.json",
@@ -995,7 +995,7 @@
     },
     "app.bsky.unspecced.getAtmosphereRecommendedActivity": {
       "uri": "file://../../lexicons-overrides/app/bsky/unspecced/getAtmosphereRecommendedActivity.json",
-      "cid": "bafyreihut7kykaaguwho6tridbzpwtkga4cat3vn2yhdc63375n5tl4mii"
+      "cid": "bafyreidehit3uygbonkfjwtqacgswjgevncnjrbf5vbyka4e3lzh3tkuhu"
     },
     "app.bsky.unspecced.getAtmosphereRecordView": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereRecordView.json",

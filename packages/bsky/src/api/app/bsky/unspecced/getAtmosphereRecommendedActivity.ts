@@ -45,7 +45,10 @@ export default function (server: Server, ctx: AppContext) {
         signal,
         validateResponse: true,
       }
-      let recommendations: { items: { uri: AtUriString }[]; recIdStr: string }
+      let recommendations: {
+        items: { uri: AtUriString; feedContext?: string }[]
+        recIdStr: string
+      }
       if (params.kind === 'article') {
         const result = await ctx.irisClient.call(
           app.bsky.unspecced.getAtmosphereExploreArticleRecommendations,
@@ -73,25 +76,25 @@ export default function (server: Server, ctx: AppContext) {
           options,
         )
       }
-      const uris = [
-        ...new Set(
-          mapDefined(
-            recommendations.items.slice(0, params.limit),
-            ({ uri }) => {
-              const article =
-                params.kind !== 'gallery'
-                  ? recordUriOf(uri, site.standard.document.$type)
-                  : undefined
-              return (
-                article ??
-                (params.kind !== 'article'
-                  ? recordUriOf(uri, social.grain.gallery.$type)
-                  : undefined)
-              )
-            },
-          ),
-        ),
-      ]
+      const feedContexts = new Map<AtUriString, string | undefined>()
+      for (const { uri, feedContext } of recommendations.items.slice(
+        0,
+        params.limit,
+      )) {
+        const article =
+          params.kind !== 'gallery'
+            ? recordUriOf(uri, site.standard.document.$type)
+            : undefined
+        const recordUri =
+          article ??
+          (params.kind !== 'article'
+            ? recordUriOf(uri, social.grain.gallery.$type)
+            : undefined)
+        if (recordUri && !feedContexts.has(recordUri)) {
+          feedContexts.set(recordUri, feedContext)
+        }
+      }
+      const uris = [...feedContexts.keys()]
       const state = await ctx.hydrator.hydrateEmbedExternalViewFromUris(
         uris,
         hydrateCtx,
@@ -100,15 +103,16 @@ export default function (server: Server, ctx: AppContext) {
       const items = mapDefined(uris, (uri) => {
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
+        const feedContext = feedContexts.get(uri)
         if (
           params.kind !== 'article' &&
           app.bsky.embed.external.viewGallery.$isTypeOf(view)
         ) {
-          return view.items.length ? { view } : undefined
+          return view.items.length ? { view, feedContext } : undefined
         }
         return params.kind !== 'gallery' &&
           app.bsky.embed.external.viewArticle.$isTypeOf(view)
-          ? { view }
+          ? { view, feedContext }
           : undefined
       })
       return {

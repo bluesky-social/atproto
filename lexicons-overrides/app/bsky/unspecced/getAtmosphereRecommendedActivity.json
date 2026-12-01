@@ -55,7 +55,8 @@
             "app.bsky.embed.external#viewArticle",
             "app.bsky.embed.external#viewGallery"
           ]
-        }
+        },
+        "feedContext": { "type": "string", "maxLength": 2000 }
       }
     }
   }

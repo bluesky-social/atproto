@@ -235,18 +235,6 @@ describe('appealActionedSubject', () => {
     })
   }
 
-  // Historical message takedowns can exist even though new ones are rejected.
-  async function legacyMessageTakedown(subject: MessageSubject) {
-    const { event } = await network.ozone.ctx.db.transaction((dbTxn) =>
-      network.ozone.ctx.modService(dbTxn).logEvent({
-        event: tools.ozone.moderation.defs.modEventTakedown.$build({}),
-        subject,
-        createdBy: network.ozone.adminAccnt.did,
-      }),
-    )
-    return event
-  }
-
   async function label(subject: EmitSubject, reportIds?: number[]) {
     return modClient.emitEvent({
       event: {
@@ -1744,9 +1732,7 @@ describe('appealActionedSubject', () => {
       $type: 'com.atproto.admin.defs#repoRef',
       did: account.did,
     })
-    await legacyMessageTakedown(
-      new MessageSubject(account.did, convoId, messageId),
-    )
+    await takedown(new MessageSubject(account.did, convoId, messageId).lex())
     // Exercise a distinct event on the conversation.
     await label({
       $type: 'chat.bsky.convo.defs#convoRef',
@@ -1787,9 +1773,7 @@ describe('appealActionedSubject', () => {
       messageId,
     })
 
-    const action = await legacyMessageTakedown(
-      new MessageSubject(account.did, 'convo-a', messageId),
-    )
+    const action = await takedown(subject('convo-a'))
     await expect(
       callAppeal(
         {
@@ -1803,7 +1787,17 @@ describe('appealActionedSubject', () => {
       ),
     ).rejects.toMatchObject({ error: 'NotAppealable' })
 
-    await callAppeal({ subject: subject('convo-a') }, account.did)
+    const { data: appeal } = await callAppeal(
+      { subject: subject('convo-a') },
+      account.did,
+    )
+    expect(appeal.enforcement).toEqual({ state: 'none' })
+    expect(appeal.latestAction).toMatchObject({
+      id: action.id,
+      type: 'actionTaken',
+    })
+    expect(appeal.latestAction).not.toHaveProperty('scope')
+    expect(appeal.appeal.state).toBe('pending')
     await expect(
       callAppeal({ subject: subject('convo-b') }, account.did),
     ).resolves.toBeDefined()

@@ -798,6 +798,10 @@ msgstr "호스트"
 msgid "HTTP"
 msgstr "HTTP"
 
+#: src/components/consent-form.tsx
+msgid "I agree to the {links}"
+msgstr ""
+
 #: src/components/utils/scope-description.tsx
 msgid "I understand this app can access all of my private space data"
 msgstr ""
