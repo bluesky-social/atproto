@@ -12,7 +12,7 @@ export default function (server: Server, ctx: AppContext) {
       const labelers = ctx.reqLabelers(req)
       const [partialRepos, accountInfo] = await Promise.all([
         ctx.modService(db).views.repoDetails(dids, labelers),
-        getPdsAccountInfos(ctx, dids),
+        getPdsAccountInfos(ctx, dids, params.includeInviteHistory),
       ])
 
       const repos = dids.map((did) => {
@@ -22,13 +22,16 @@ export default function (server: Server, ctx: AppContext) {
             did,
           })
         }
-        return tools.ozone.moderation.defs.repoViewDetail.$build(
-          addAccountInfoToRepoViewDetail(
-            partialRepo,
-            accountInfo.get(did) || null,
-            auth.credentials.isModerator,
-          ),
+        const repo = addAccountInfoToRepoViewDetail(
+          partialRepo,
+          accountInfo.get(did) || null,
+          auth.credentials.isModerator,
         )
+        if (params.includeInviteHistory === false) {
+          delete repo.invites
+          delete repo.invitedBy
+        }
+        return tools.ozone.moderation.defs.repoViewDetail.$build(repo)
       })
 
       return {
