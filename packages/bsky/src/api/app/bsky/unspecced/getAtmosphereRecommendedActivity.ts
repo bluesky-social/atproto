@@ -1,4 +1,5 @@
 import { mapDefined, noUndefinedVals } from '@atproto/common'
+import type { AtUriString } from '@atproto/lex-schema'
 import {
   ForbiddenError,
   MethodNotImplementedError,
@@ -33,27 +34,61 @@ export default function (server: Server, ctx: AppContext) {
         labelers: ctx.reqLabelers(req),
         xrpcEndpoint: app.bsky.unspecced.getAtmosphereRecommendedActivity.$lxm,
       })
-      const recommendations = await ctx.irisClient.call(
-        app.bsky.unspecced.getAtmosphereActivityRecommendations,
-        { viewer: viewer ?? undefined, limit: params.limit },
-        {
-          headers: noUndefinedVals({
-            'accept-language': params.langs?.length
-              ? params.langs.join(',')
-              : req.headers['accept-language'],
-            ...getAtprotoPassthroughHeaders(req),
-          }),
-          signal,
-          validateResponse: true,
-        },
-      )
+      const irisParams = { viewer: viewer ?? undefined, limit: params.limit }
+      const options = {
+        headers: noUndefinedVals({
+          'accept-language': params.langs?.length
+            ? params.langs.join(',')
+            : req.headers['accept-language'],
+          ...getAtprotoPassthroughHeaders(req),
+        }),
+        signal,
+        validateResponse: true,
+      }
+      let recommendations: { items: { uri: AtUriString }[]; recIdStr: string }
+      if (params.kind === 'article') {
+        const result = await ctx.irisClient.call(
+          app.bsky.unspecced.getAtmosphereExploreArticleRecommendations,
+          irisParams,
+          options,
+        )
+        recommendations = {
+          items: result.articles,
+          recIdStr: result.recIdStr,
+        }
+      } else if (params.kind === 'gallery') {
+        const result = await ctx.irisClient.call(
+          app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations,
+          irisParams,
+          options,
+        )
+        recommendations = {
+          items: result.galleries,
+          recIdStr: result.recIdStr,
+        }
+      } else {
+        recommendations = await ctx.irisClient.call(
+          app.bsky.unspecced.getAtmosphereActivityRecommendations,
+          irisParams,
+          options,
+        )
+      }
       const uris = [
         ...new Set(
           mapDefined(
             recommendations.items.slice(0, params.limit),
-            ({ uri }) =>
-              recordUriOf(uri, site.standard.document.$type) ??
-              recordUriOf(uri, social.grain.gallery.$type),
+            ({ uri }) => {
+              const article =
+                params.kind !== 'gallery'
+                  ? recordUriOf(uri, site.standard.document.$type)
+                  : undefined
+              return (
+                article ??
+                (params.kind !== 'article'
+                  ? recordUriOf(uri, social.grain.gallery.$type)
+                  : undefined)
+              )
+            },
           ),
         ),
       ]
@@ -65,10 +100,14 @@ export default function (server: Server, ctx: AppContext) {
       const items = mapDefined(uris, (uri) => {
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
-        if (app.bsky.embed.external.viewGallery.$isTypeOf(view)) {
+        if (
+          params.kind !== 'article' &&
+          app.bsky.embed.external.viewGallery.$isTypeOf(view)
+        ) {
           return view.items.length ? { view } : undefined
         }
-        return app.bsky.embed.external.viewArticle.$isTypeOf(view)
+        return params.kind !== 'gallery' &&
+          app.bsky.embed.external.viewArticle.$isTypeOf(view)
           ? { view }
           : undefined
       })
