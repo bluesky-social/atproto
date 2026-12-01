@@ -1,5 +1,12 @@
 # @atproto/pds
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`77395dc`](https://github.com/bluesky-social/atproto/commit/77395dc155ea14226fc4391e42bbea0f145ee400)]:
+  - @atproto/oauth-provider@0.28.1
+
 ## 0.6.0
 
 ### Minor Changes

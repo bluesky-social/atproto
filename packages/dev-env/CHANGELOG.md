@@ -1,5 +1,12 @@
 # @atproto/dev-env
 
+## 0.7.29
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/pds@0.6.1
+
 ## 0.7.28
 
 ### Patch Changes
