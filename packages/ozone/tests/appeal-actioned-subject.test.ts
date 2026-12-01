@@ -1783,7 +1783,17 @@ describe('appealActionedSubject', () => {
       ),
     ).rejects.toMatchObject({ error: 'NotAppealable' })
 
-    await callAppeal({ subject: subject('convo-a') }, account.did)
+    const { data: appeal } = await callAppeal(
+      { subject: subject('convo-a') },
+      account.did,
+    )
+    expect(appeal.enforcement).toEqual({ state: 'none' })
+    expect(appeal.latestAction).toMatchObject({
+      id: action.id,
+      type: 'actionTaken',
+    })
+    expect(appeal.latestAction).not.toHaveProperty('scope')
+    expect(appeal.appeal.state).toBe('pending')
     await expect(
       callAppeal({ subject: subject('convo-b') }, account.did),
     ).resolves.toBeDefined()
