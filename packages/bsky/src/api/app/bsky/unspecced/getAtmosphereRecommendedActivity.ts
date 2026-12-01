@@ -1,4 +1,5 @@
 import { mapDefined, noUndefinedVals } from '@atproto/common'
+import type { AtUriString } from '@atproto/lex-schema'
 import {
   ForbiddenError,
   MethodNotImplementedError,
@@ -47,16 +48,19 @@ export default function (server: Server, ctx: AppContext) {
           validateResponse: true,
         },
       )
-      const uris = [
-        ...new Set(
-          mapDefined(
-            recommendations.items.slice(0, params.limit),
-            ({ uri }) =>
-              recordUriOf(uri, site.standard.document.$type) ??
-              recordUriOf(uri, social.grain.gallery.$type),
-          ),
-        ),
-      ]
+      const feedContexts = new Map<AtUriString, string | undefined>()
+      for (const { uri, feedContext } of recommendations.items.slice(
+        0,
+        params.limit,
+      )) {
+        const recordUri =
+          recordUriOf(uri, site.standard.document.$type) ??
+          recordUriOf(uri, social.grain.gallery.$type)
+        if (recordUri && !feedContexts.has(recordUri)) {
+          feedContexts.set(recordUri, feedContext)
+        }
+      }
+      const uris = [...feedContexts.keys()]
       const state = await ctx.hydrator.hydrateEmbedExternalViewFromUris(
         uris,
         hydrateCtx,
@@ -65,11 +69,12 @@ export default function (server: Server, ctx: AppContext) {
       const items = mapDefined(uris, (uri) => {
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
+        const feedContext = feedContexts.get(uri)
         if (app.bsky.embed.external.viewGallery.$isTypeOf(view)) {
-          return view.items.length ? { view } : undefined
+          return view.items.length ? { view, feedContext } : undefined
         }
         return app.bsky.embed.external.viewArticle.$isTypeOf(view)
-          ? { view }
+          ? { view, feedContext }
           : undefined
       })
       return {

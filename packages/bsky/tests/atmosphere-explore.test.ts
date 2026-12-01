@@ -4588,6 +4588,24 @@ describe('Atmosphere recommended activity', () => {
     expect(body.items).toMatchObject([{ view: { title: 'Gallery' } }])
   })
 
+  it('passes feedContext through from Iris', async () => {
+    await using f = await setup()
+    f.iris.activityResponse = {
+      items: [
+        { uri: galleryUri, feedContext: 'atmosphere_friends' },
+        { uri: docUri },
+      ],
+      recIdStr: 'context',
+    }
+    const { status, body } = await f.queryRecommendedActivity()
+    expect(status).toBe(200)
+    expect(body.items).toMatchObject([
+      { view: { title: 'Gallery' }, feedContext: 'atmosphere_friends' },
+      { view: { title: 'Article' } },
+    ])
+    expect(body.items[1]).not.toHaveProperty('feedContext')
+  })
+
   test.each([0, 101])('rejects an invalid limit: %s', async (limit) => {
     await using f = await setup()
     expect((await f.queryRecommendedActivity(false, { limit })).status).toBe(
