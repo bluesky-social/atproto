@@ -54,6 +54,7 @@ import type { Account, AuthorizedClients } from '../oauth-store.js'
 import { type RequestUri, requestUriSchema } from '../request/request-uri.js'
 import type { AuthorizationRedirectParameters } from '../result/authorization-redirect-parameters.js'
 import { tokenIdSchema } from '../token/token-id.js'
+import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { emailOtpSchema } from '../types/email-otp.js'
 import { emailSchema, newEmailSchema } from '../types/email.js'
 import { handleSchema } from '../types/handle.js'
@@ -721,9 +722,43 @@ export function createApiMiddleware<
   router.use(
     apiRoute({
       method: 'POST',
+      endpoint: '/consent-terms',
+      schema: z.object({ did: didSchema }).strict(),
+      async handler(req, res) {
+        if (!this.requestUri) {
+          throw new InvalidRequestError(
+            'This endpoint can only be used in the context of an OAuth request',
+          )
+        }
+
+        const { clientId, parameters } = await server.requestManager.get(
+          this.requestUri,
+          this.deviceId,
+        )
+        const { account } = await authenticate.call(this, req, res)
+        const client = await server.clientManager.getClient(clientId)
+
+        const terms = await server.getAuthorizationTerms(
+          client,
+          account,
+          parameters,
+        )
+
+        return { json: { terms } }
+      },
+    }),
+  )
+
+  router.use(
+    apiRoute({
+      method: 'POST',
       endpoint: '/consent',
       schema: z
-        .object({ did: didSchema, scope: oauthScopeSchema.optional() })
+        .object({
+          did: didSchema,
+          scope: oauthScopeSchema.optional(),
+          acceptedTerms: z.array(z.string()).optional(),
+        })
         .strict(),
       async handler(req, res) {
         if (!this.requestUri) {
@@ -751,7 +786,12 @@ export function createApiMiddleware<
 
             const client = await server.clientManager.getClient(clientId)
 
-            const { code, parameters } =
+            const acceptedTerms = await checkAcceptedTerms(
+              server.getAuthorizationTerms(client, account, parameters),
+              this.input.acceptedTerms,
+            )
+
+            const { code, parameters: authorizedParameters } =
               await server.requestManager.setAuthorized(
                 this.requestUri,
                 client,
@@ -759,6 +799,7 @@ export function createApiMiddleware<
                 this.deviceId,
                 this.deviceMetadata,
                 this.input.scope,
+                acceptedTerms,
               )
 
             // If the user approved new scopes, update the authorized client
@@ -766,7 +807,7 @@ export function createApiMiddleware<
             const clientData = authorizedClients.get(clientId)
             const oldAuthorizedScopes = new Set(clientData?.authorizedScopes)
             const newAuthorizedScopes = oldAuthorizedScopes.union(
-              new Set(parameters.scope?.split(' ') ?? []),
+              new Set(authorizedParameters.scope?.split(' ') ?? []),
             )
             if (
               clientData == null ||
@@ -783,15 +824,26 @@ export function createApiMiddleware<
                 })
             }
 
-            const url = buildRedirectUrl(server.issuer, parameters, { code })
+            const url = buildRedirectUrl(server.issuer, authorizedParameters, {
+              code,
+            })
 
             return { json: { url } }
           } catch (err) {
+            if (err instanceof TermsNotAcceptedError) throw err
+
             // Since we have access to the parameters, we can re-throw an
             // AuthorizationError with the redirect_uri parameter.
             throw AuthorizationError.from(parameters, err)
           }
         } catch (err) {
+          // Unaccepted terms only mean the consent screen is out of date (or
+          // was tampered with): the user stays on it, the request remains
+          // usable, and the client is not told.
+          if (err instanceof TermsNotAcceptedError) {
+            return buildErrorJsonResponse(res, err)
+          }
+
           onError?.(req, res, err, 'Failed to consent authorization request')
 
           // If any error happened (unauthenticated, invalid request, etc.),
@@ -1111,6 +1163,25 @@ export function createApiMiddleware<
       }
     })
   }
+}
+
+class TermsNotAcceptedError extends InvalidRequestError {}
+
+/**
+ * The consent screen cannot be submitted until every terms the account must
+ * agree to is ticked; this is the check a client-side bypass cannot skip.
+ *
+ * @returns the terms the user accepted
+ */
+async function checkAcceptedTerms(
+  required: Promise<AuthorizationTerms[]>,
+  acceptedIds: readonly string[] = [],
+): Promise<AuthorizationTerms[]> {
+  const terms = await required
+  if (terms.some((t) => !acceptedIds.includes(t.id))) {
+    throw new TermsNotAcceptedError('All the terms must be accepted')
+  }
+  return terms
 }
 
 function buildErrorJsonResponse(res: ServerResponse, err: unknown) {

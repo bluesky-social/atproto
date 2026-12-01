@@ -7,6 +7,7 @@ import type {
 } from '@atproto/syntax'
 import type {
   Account,
+  AuthorizationTerms,
   DeviceMetadata,
   EmailString,
   IdentifierString,
@@ -168,6 +169,15 @@ export type ApiEndpoints = {
     method: 'POST'
     input: ConfirmAccountDeletionInput
     output: { success: true }
+  }
+  /**
+   * The terms the account must agree to before consenting to the current
+   * authorization request. Empty when there are none.
+   */
+  '/consent-terms': {
+    method: 'POST'
+    input: ConsentTermsInput
+    output: { terms: AuthorizationTerms[] }
   }
   '/consent': {
     method: 'POST'
@@ -356,6 +366,15 @@ export type RevokeOAuthSessionInput = {
 export type ConsentInput = {
   did: DidString
   scope?: string
+  /**
+   * The ids of the terms the user agreed to, out of those listed by
+   * `/consent-terms`. Every listed terms must be accepted.
+   */
+  acceptedTerms?: string[]
+}
+
+export type ConsentTermsInput = {
+  did: DidString
 }
 
 export type RejectInput = Record<string, never>

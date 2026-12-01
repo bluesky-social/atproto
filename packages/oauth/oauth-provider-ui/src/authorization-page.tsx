@@ -1,10 +1,21 @@
 import './style.css'
 
 import { msg } from '@lingui/core/macro'
-import { type ReactNode, StrictMode, useCallback, useState } from 'react'
+import {
+  type ReactNode,
+  StrictMode,
+  useCallback,
+  useEffect,
+  useState,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 import { ErrorBoundary } from 'react-error-boundary'
-import { ConsentView } from '#/components/consent-view.tsx'
+import type { AuthorizationTerms } from '@atproto/oauth-provider-api'
+import type { ConsentData } from '#/components/consent-form.tsx'
+import {
+  ConsentView,
+  type ConsentViewProps,
+} from '#/components/consent-view.tsx'
 import { ErrorView } from '#/components/error-view.tsx'
 import { ReactivateAccountView } from '#/components/reactivate-account-view'
 import { RedirectingView } from '#/components/redirecting-view'
@@ -141,9 +152,13 @@ function App() {
   )
 
   const doConsentAndRedirect = useCallback(
-    async ({ scope }: { scope?: string }) => {
+    async ({ scope, acceptedTerms }: ConsentData) => {
       try {
-        const { url } = await api.consent(session!.account.did, scope)
+        const { url } = await api.consent({
+          did: session!.account.did,
+          scope,
+          acceptedTerms,
+        })
         await initiateRedirect(url, false)
       } catch (err) {
         notifyError(err)
@@ -196,7 +211,7 @@ function App() {
           // Note that the AuthenticationProvider acts as a gate that will
           // ensure that a "session" is available when its children are
           // rendered.
-          <ConsentView
+          <ConsentStep
             clientId={authorizeData.clientId}
             clientMetadata={authorizeData.clientMetadata}
             clientTrusted={authorizeData.clientTrusted}
@@ -213,6 +228,38 @@ function App() {
         )}
       </ActivatedAccountGate>
     </AuthenticationProvider>
+  )
+}
+
+/**
+ * The consent screen, with the terms the authenticated account must agree to.
+ */
+function ConsentStep(props: Omit<ConsentViewProps, 'terms'>) {
+  const { notifyError } = useNotificationsContext()
+  const { session, api } = useAuthenticationContext()
+  const { did } = session.account
+
+  const [loaded, setLoaded] = useState<{
+    did: string
+    terms: AuthorizationTerms[]
+  }>()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.consentTerms({ did }, { signal: controller.signal }).then(
+      ({ terms }) => setLoaded({ did, terms }),
+      (err) => {
+        if (!controller.signal.aborted) notifyError(err)
+      },
+    )
+    return () => controller.abort()
+  }, [api, did, notifyError])
+
+  return (
+    <ConsentView
+      {...props}
+      terms={loaded?.did === did ? loaded.terms : undefined}
+    />
   )
 }
 

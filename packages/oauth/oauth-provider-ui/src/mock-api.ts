@@ -1,6 +1,7 @@
 import {
   API_ENDPOINT_PREFIX,
   type Account,
+  type AuthorizationTerms,
   type CustomizationData,
   type DeviceMetadata,
   type DidString,
@@ -74,6 +75,23 @@ const otpEnabledAccounts = new Set([
 // Simulates the sign-in rate limits: a captcha is required after 3 failed
 // attempts, and the client is blocked (once) after 6.
 let failedSignIns = 0
+
+const mockTerms: AuthorizationTerms = {
+  id: 'example-terms:1',
+  links: [
+    {
+      title: { en: 'Example Terms of Service' },
+      href: 'https://example.com/terms',
+      rel: 'terms-of-service',
+    },
+    {
+      title: { en: 'Example Privacy Policy' },
+      href: 'https://example.com/privacy',
+      rel: 'privacy-policy',
+    },
+  ],
+}
+const acceptedTermsBy = new Set<string>()
 
 export const customizationData: CustomizationData = {
   availableUserDomains: ['.bsky.social', '.bsky.team'],
@@ -442,13 +460,23 @@ export function buildMockFetch(origFetch = window.fetch): typeof window.fetch {
         )
         return Response.json({ success: true })
       }
+      // Each account is asked for the example terms until it accepts them.
+      case `POST ${API_ENDPOINT_PREFIX}/consent-terms`: {
+        const { did } = await request.json()
+        return Response.json({
+          terms: acceptedTermsBy.has(did) ? [] : [mockTerms],
+        })
+      }
       // Consent and rejection both answer with the client's redirect URL. The
       // mock points at a placeholder so the "redirecting" state can be seen;
       // the page will then try to navigate there.
-      case `POST ${API_ENDPOINT_PREFIX}/consent`:
+      case `POST ${API_ENDPOINT_PREFIX}/consent`: {
+        const { did, acceptedTerms } = await request.json()
+        if (acceptedTerms?.includes(mockTerms.id)) acceptedTermsBy.add(did)
         return Response.json({
           url: 'https://example.com/callback?code=mock-code&state=mock-state',
         })
+      }
       case `POST ${API_ENDPOINT_PREFIX}/reject`:
         return Response.json({
           url: 'https://example.com/callback?error=access_denied&state=mock-state',

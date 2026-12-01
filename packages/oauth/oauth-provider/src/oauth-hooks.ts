@@ -5,6 +5,7 @@ import type {
   SignInInput,
   SignUpInput,
 } from '@atproto/oauth-provider-api'
+import type { LexiconPermissionSet } from '@atproto/oauth-scopes'
 import type {
   OAuthAccessToken,
   OAuthAuthorizationDetails,
@@ -41,11 +42,17 @@ import type { Awaitable, OmitKey } from './lib/util/type.js'
 import type { RequestId } from './request/request-id.js'
 import type { AccessTokenPayload } from './signer/access-token-payload.js'
 import type { TokenClaims } from './token/token-claims.js'
+import type {
+  AuthorizationTerms,
+  AuthorizationTermsInput,
+} from './types/authorization-terms.js'
 
 // Make sure all types needed to implement the OAuthHooks are exported
 export type {
   AccessTokenPayload,
   Account,
+  AuthorizationTerms,
+  AuthorizationTermsInput,
   Awaitable,
   Client,
   ClientAuth,
@@ -59,6 +66,7 @@ export type {
   HcaptchaVerifyData,
   HcaptchaVerifyResult,
   Jwks,
+  LexiconPermissionSet,
   OAuthAccessToken,
   OAuthAuthorizationDetails,
   OAuthAuthorizationRequestParameters,
@@ -506,6 +514,29 @@ export type OAuthHooks = {
   }) => Awaitable<void>
 
   /**
+   * Lists the terms (e.g. a terms of service and a privacy policy) `account`
+   * must agree to before authorizing this request, on top of the service's own
+   * terms. The consent screen shows a checkbox for each, and cannot be
+   * submitted until all of them are ticked. Requests authorized without the
+   * consent screen (e.g. `prompt=none` for a client already authorized for
+   * these scopes) are not asked.
+   *
+   * It is called again when the user consents, to check that every listed
+   * terms was accepted, then {@link OAuthHooks.onAuthorized} receives the
+   * accepted terms. To ask only once, stop listing terms the account already
+   * accepted.
+   *
+   * @param data.permissionSets - The permission sets the request's `include:`
+   * scopes refer to, for interpreting its scope.
+   */
+  getAuthorizationTerms?: (data: {
+    client: Client
+    account: Account
+    parameters: Readonly<OAuthAuthorizationRequestParameters>
+    permissionSets: ReadonlyMap<string, LexiconPermissionSet>
+  }) => Awaitable<undefined | readonly AuthorizationTermsInput[]>
+
+  /**
    * This hook is called when a client is authorized.
    *
    * @throws {AuthorizationError} to deny the authorization request and redirect
@@ -523,6 +554,13 @@ export type OAuthHooks = {
     deviceId: DeviceId
     deviceMetadata: RequestMetadata
     requestId: RequestId
+    /**
+     * The terms (from {@link OAuthHooks.getAuthorizationTerms}) the user agreed
+     * to on the consent screen for this request. Empty when none were asked
+     * for, including when the request was authorized without the consent
+     * screen.
+     */
+    acceptedTerms: readonly AuthorizationTerms[]
   }) => Awaitable<void>
 
   /**
