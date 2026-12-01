@@ -19,6 +19,7 @@ import {
   oauthScopeSchema,
 } from '@atproto/oauth-types'
 import type { ISODatetimeString } from '@atproto/syntax'
+import type { Client } from '../client/client.js'
 import { type DeviceId, deviceIdSchema } from '../device/device-id.js'
 import { AuthorizationError } from '../errors/authorization-error.js'
 import {
@@ -738,7 +739,9 @@ export function createApiMiddleware<
         const { account } = await authenticate.call(this, req, res)
         const client = await server.clientManager.getClient(clientId)
 
-        const terms = await server.getAuthorizationTerms(
+        const terms = await getAuthorizationTerms(
+          req,
+          res,
           client,
           account,
           parameters,
@@ -786,9 +789,19 @@ export function createApiMiddleware<
 
             const client = await server.clientManager.getClient(clientId)
 
-            const acceptedTerms = await checkAcceptedTerms(
-              server.getAuthorizationTerms(client, account, parameters),
-              this.input.acceptedTerms,
+            // Only report the terms the user was asked for and ticked. A
+            // consent missing some (e.g. the terms changed while the consent
+            // screen was open) still goes through, and they will be asked for
+            // again next time.
+            const terms = await getAuthorizationTerms(
+              req,
+              res,
+              client,
+              account,
+              parameters,
+            )
+            const acceptedTerms = terms.filter((t) =>
+              this.input.acceptedTerms?.includes(t.id),
             )
 
             const { code, parameters: authorizedParameters } =
@@ -830,20 +843,11 @@ export function createApiMiddleware<
 
             return { json: { url } }
           } catch (err) {
-            if (err instanceof TermsNotAcceptedError) throw err
-
             // Since we have access to the parameters, we can re-throw an
             // AuthorizationError with the redirect_uri parameter.
             throw AuthorizationError.from(parameters, err)
           }
         } catch (err) {
-          // Unaccepted terms only mean the consent screen is out of date (or
-          // was tampered with): the user stays on it, the request remains
-          // usable, and the client is not told.
-          if (err instanceof TermsNotAcceptedError) {
-            return buildErrorJsonResponse(res, err)
-          }
-
           onError?.(req, res, err, 'Failed to consent authorization request')
 
           // If any error happened (unauthenticated, invalid request, etc.),
@@ -943,6 +947,25 @@ export function createApiMiddleware<
   )
 
   return router.buildMiddleware()
+
+  /**
+   * Fails open: if the `getAuthorizationTerms` hook fails, the error is
+   * logged and no terms are asked for.
+   */
+  async function getAuthorizationTerms(
+    req: Req,
+    res: Res,
+    client: Client,
+    account: Account,
+    parameters: Readonly<OAuthAuthorizationRequestParameters>,
+  ): Promise<AuthorizationTerms[]> {
+    try {
+      return await server.getAuthorizationTerms(client, account, parameters)
+    } catch (err) {
+      onError?.(req, res, err, 'Failed to get authorization terms')
+      return []
+    }
+  }
 
   async function authenticate(
     this: ApiContext<void, { did: Did }>,
@@ -1163,25 +1186,6 @@ export function createApiMiddleware<
       }
     })
   }
-}
-
-class TermsNotAcceptedError extends InvalidRequestError {}
-
-/**
- * The consent screen cannot be submitted until every terms the account must
- * agree to is ticked; this is the check a client-side bypass cannot skip.
- *
- * @returns the terms the user accepted
- */
-async function checkAcceptedTerms(
-  required: Promise<AuthorizationTerms[]>,
-  acceptedIds: readonly string[] = [],
-): Promise<AuthorizationTerms[]> {
-  const terms = await required
-  if (terms.some((t) => !acceptedIds.includes(t.id))) {
-    throw new TermsNotAcceptedError('All the terms must be accepted')
-  }
-  return terms
 }
 
 function buildErrorJsonResponse(res: ServerResponse, err: unknown) {

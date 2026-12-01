@@ -368,7 +368,7 @@ export type ConsentInput = {
   scope?: string
   /**
    * The ids of the terms the user agreed to, out of those listed by
-   * `/consent-terms`. Every listed terms must be accepted.
+   * `/consent-terms`.
    */
   acceptedTerms?: string[]
 }

@@ -521,10 +521,12 @@ export type OAuthHooks = {
    * consent screen (e.g. `prompt=none` for a client already authorized for
    * these scopes) are not asked.
    *
-   * It is called again when the user consents, to check that every listed
-   * terms was accepted, then {@link OAuthHooks.onAuthorized} receives the
-   * accepted terms. To ask only once, stop listing terms the account already
-   * accepted.
+   * It is called again when the user consents, and
+   * {@link OAuthHooks.onAuthorized} receives the listed terms the user ticked.
+   * This is not enforced: a consent missing some (e.g. because the terms
+   * changed while the consent screen was open) still goes through, so keep
+   * listing terms until they are accepted, and stop listing them then to ask
+   * only once. If this hook throws, the error is logged and nothing is asked.
    *
    * @param data.permissionSets - The permission sets the request's `include:`
    * scopes refer to, for interpreting its scope.
@@ -557,8 +559,8 @@ export type OAuthHooks = {
     /**
      * The terms (from {@link OAuthHooks.getAuthorizationTerms}) the user agreed
      * to on the consent screen for this request. Empty when none were asked
-     * for, including when the request was authorized without the consent
-     * screen.
+     * for or ticked, including when the request was authorized without the
+     * consent screen.
      */
     acceptedTerms: readonly AuthorizationTerms[]
   }) => Awaitable<void>

@@ -235,7 +235,6 @@ function App() {
  * The consent screen, with the terms the authenticated account must agree to.
  */
 function ConsentStep(props: Omit<ConsentViewProps, 'terms'>) {
-  const { notifyError } = useNotificationsContext()
   const { session, api } = useAuthenticationContext()
   const { did } = session.account
 
@@ -246,14 +245,16 @@ function ConsentStep(props: Omit<ConsentViewProps, 'terms'>) {
 
   useEffect(() => {
     const controller = new AbortController()
+    // Fails open: if the terms cannot be loaded (the api client logs why),
+    // none are asked for.
     api.consentTerms({ did }, { signal: controller.signal }).then(
       ({ terms }) => setLoaded({ did, terms }),
-      (err) => {
-        if (!controller.signal.aborted) notifyError(err)
+      () => {
+        if (!controller.signal.aborted) setLoaded({ did, terms: [] })
       },
     )
     return () => controller.abort()
-  }, [api, did, notifyError])
+  }, [api, did])
 
   return (
     <ConsentView

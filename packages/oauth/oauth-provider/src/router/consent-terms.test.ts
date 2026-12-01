@@ -20,9 +20,10 @@ import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { createApiMiddleware } from './create-api-middleware.js'
 
 /**
- * Terms listed by the `getAuthorizationTerms` hook must be accepted on the
- * consent screen. `/consent` refuses a consent missing one without ending the
- * request or telling the client. Driven over HTTP, like the consent screen.
+ * Terms listed by the `getAuthorizationTerms` hook are shown on the consent
+ * screen, and `onAuthorized` receives those the user ticked. Nothing is
+ * enforced: a consent missing some goes through, and a failing hook asks for
+ * nothing. Driven over HTTP, like the consent screen.
  */
 
 const ISSUER = 'https://bsky.social'
@@ -87,11 +88,12 @@ type ListTerms = Parameters<NonNullable<OAuthHooks['getAuthorizationTerms']>>[0]
 
 /**
  * A provider whose hook lists {@link TERMS} until the account accepts them,
- * as a service asking only once per account would.
+ * as a service asking only once per account would, or always fails.
  */
-async function startServer({ withTerms }: { withTerms: boolean }) {
+async function startServer({ hook }: { hook: 'terms' | 'failing' | 'none' }) {
   const authorized: Authorized[] = []
   const termsCalls: ListTerms[] = []
+  const errors: string[] = []
   const acceptedBy = new Set<string>()
   const authorizedClients = new Map<
     string,
@@ -187,12 +189,17 @@ async function startServer({ withTerms }: { withTerms: boolean }) {
     keyset,
     safeFetch: globalThis.fetch,
     accessTokenMode: AccessTokenMode.stateless,
-    getAuthorizationTerms: withTerms
-      ? (data) => {
-          termsCalls.push(data)
-          return acceptedBy.has(data.account.did) ? [] : [TERMS]
-        }
-      : undefined,
+    getAuthorizationTerms:
+      hook === 'terms'
+        ? (data) => {
+            termsCalls.push(data)
+            return acceptedBy.has(data.account.did) ? [] : [TERMS]
+          }
+        : hook === 'failing'
+          ? () => {
+              throw new Error('hook failed')
+            }
+          : undefined,
     onAuthorized: (data) => {
       authorized.push(data)
       for (const terms of data.acceptedTerms) {
@@ -209,7 +216,13 @@ async function startServer({ withTerms }: { withTerms: boolean }) {
       isTrusted: false,
     })
 
-  const server = createServer(asHandler(createApiMiddleware(provider, {})))
+  const server = createServer(
+    asHandler(
+      createApiMiddleware(provider, {
+        onError: (_req, _res, _err, message) => errors.push(message),
+      }),
+    ),
+  )
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
 
@@ -272,6 +285,7 @@ async function startServer({ withTerms }: { withTerms: boolean }) {
   return {
     authorized,
     termsCalls,
+    errors,
     createRequest,
     post,
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -280,7 +294,7 @@ async function startServer({ withTerms }: { withTerms: boolean }) {
 
 describe('/consent and the terms listed by getAuthorizationTerms', () => {
   let current: Awaited<ReturnType<typeof startServer>> | undefined
-  const start = async (options: { withTerms: boolean }) =>
+  const start = async (options: { hook: 'terms' | 'failing' | 'none' }) =>
     (current = await startServer(options))
 
   afterEach(async () => {
@@ -289,9 +303,7 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
   })
 
   it('lists the terms the account must accept', async () => {
-    const { createRequest, post, termsCalls } = await start({
-      withTerms: true,
-    })
+    const { createRequest, post, termsCalls } = await start({ hook: 'terms' })
     const requestUri = await createRequest()
 
     const { status, json } = await post('/consent-terms', requestUri, {})
@@ -305,40 +317,30 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
     expect(call?.permissionSets).toBeInstanceOf(Map)
   })
 
-  it('keeps the user on the consent screen until the terms are accepted', async () => {
-    const { createRequest, post, authorized } = await start({
-      withTerms: true,
-    })
-    const requestUri = await createRequest()
+  it('lets a consent missing the terms through, and asks again next time', async () => {
+    const { createRequest, post, authorized } = await start({ hook: 'terms' })
 
     for (const acceptedTerms of [undefined, [], ['other-terms']]) {
-      const { status, json } = await post('/consent', requestUri, {
+      const { status, json } = await post('/consent', await createRequest(), {
         acceptedTerms,
       })
-      // An error for the consent screen, not a redirect to the client
-      expect(status).toBe(400)
-      expect(json.url).toBeUndefined()
-      expect(json.error).toBe('invalid_request')
+      assert(status === 200, `unexpected response: ${status}`)
+      expect(new URL(json.url).searchParams.get('code')).toBeTruthy()
     }
-    expect(authorized).toHaveLength(0)
+    // Neither missing nor unknown terms are reported as accepted
+    expect(authorized.map((a) => a.acceptedTerms)).toEqual([[], [], []])
 
-    // The request is still usable
-    const { status, json } = await post('/consent', requestUri, {
-      acceptedTerms: [TERMS.id],
-    })
-    assert(status === 200, `unexpected response: ${status}`)
-    expect(new URL(json.url).searchParams.get('code')).toBeTruthy()
-
-    expect(authorized).toHaveLength(1)
-    expect(authorized[0]!.acceptedTerms).toEqual([TERMS])
+    const { json } = await post('/consent-terms', await createRequest(), {})
+    expect(json).toEqual({ terms: [TERMS] })
   })
 
   it('stops asking once the account accepted the terms', async () => {
-    const { createRequest, post } = await start({ withTerms: true })
+    const { createRequest, post, authorized } = await start({ hook: 'terms' })
 
     await post('/consent', await createRequest(), {
       acceptedTerms: [TERMS.id],
     })
+    expect(authorized[0]!.acceptedTerms).toEqual([TERMS])
 
     const { json } = await post('/consent-terms', await createRequest(), {})
     expect(json).toEqual({ terms: [] })
@@ -348,9 +350,7 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
   })
 
   it('asks for nothing without the hook', async () => {
-    const { createRequest, post, authorized } = await start({
-      withTerms: false,
-    })
+    const { createRequest, post, authorized } = await start({ hook: 'none' })
 
     const { json } = await post('/consent-terms', await createRequest(), {})
     expect(json).toEqual({ terms: [] })
@@ -358,5 +358,25 @@ describe('/consent and the terms listed by getAuthorizationTerms', () => {
     const { status } = await post('/consent', await createRequest(), {})
     expect(status).toBe(200)
     expect(authorized[0]!.acceptedTerms).toEqual([])
+  })
+
+  it('asks for nothing, and logs why, when the hook fails', async () => {
+    const { createRequest, post, authorized, errors } = await start({
+      hook: 'failing',
+    })
+
+    const { json } = await post('/consent-terms', await createRequest(), {})
+    expect(json).toEqual({ terms: [] })
+
+    const { status } = await post('/consent', await createRequest(), {
+      acceptedTerms: [TERMS.id],
+    })
+    expect(status).toBe(200)
+    expect(authorized[0]!.acceptedTerms).toEqual([])
+
+    expect(errors).toEqual([
+      'Failed to get authorization terms',
+      'Failed to get authorization terms',
+    ])
   })
 })
