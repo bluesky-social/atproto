@@ -4,6 +4,7 @@ import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { parseStrikeSuspensionConfig } from '../src/config/strike-suspension.js'
 import { APPEAL_REASON_TYPE } from '../src/inbox/appeal.js'
+import { chat, tools } from '../src/lexicons/index.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
 import {
   inboxHeaders,
@@ -258,6 +259,45 @@ describe('inbox notification producers', () => {
     ).toMatchObject([
       { standing: 'warning', previousStanding: 'good' },
       { standing: 'atRisk', previousStanding: 'warning' },
+    ])
+  })
+
+  it('notifies only about standing when message strikes change its tier', async () => {
+    const { did } = await sc.createAccount('message-standing', {
+      handle: 'message-standing.test',
+      email: 'message-standing@test.com',
+      password: 'message-standing-password',
+    })
+    const mod = network.ozone.getModClient()
+    const defs = tools.ozone.moderation.defs
+    const message = chat.bsky.convo.defs.messageRef.$build({
+      did,
+      convoId: 'standing-conversation',
+      messageId: 'standing-message',
+    })
+    await mod.emitEvent({
+      event: defs.modEventTakedown.$build({ strikeCount: 6 }),
+      subject: { ...message, messageId: 'earlier-message' },
+    })
+    expect(await notifications(did)).toEqual([])
+
+    await mod.emitEvent({
+      event: defs.modEventTakedown.$build({ strikeCount: 2 }),
+      subject: message,
+    })
+    await mod.emitEvent({
+      event: defs.modEventReverseTakedown.$build({ strikeCount: -2 }),
+      subject: message,
+    })
+    expect(await notifications(did)).toMatchObject([
+      {
+        reason: 'standingChanged',
+        target: { standing: 'good', previousStanding: 'warning' },
+      },
+      {
+        reason: 'standingChanged',
+        target: { standing: 'warning', previousStanding: 'good' },
+      },
     ])
   })
 
