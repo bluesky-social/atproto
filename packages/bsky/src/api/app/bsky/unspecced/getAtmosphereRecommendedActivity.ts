@@ -1,4 +1,5 @@
 import { mapDefined, noUndefinedVals } from '@atproto/common'
+import type { AtUriString } from '@atproto/lex-schema'
 import {
   ForbiddenError,
   MethodNotImplementedError,
@@ -47,7 +48,7 @@ export default function (server: Server, ctx: AppContext) {
           validateResponse: true,
         },
       )
-      const feedContexts = new Map<string, string | undefined>()
+      const feedContexts = new Map<AtUriString, string | undefined>()
       for (const { uri, feedContext } of recommendations.items.slice(
         0,
         params.limit,
