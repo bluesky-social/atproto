@@ -43,6 +43,20 @@ export type LinkDefinition = {
   rel?: string
 }
 
+/**
+ * Terms (e.g. a terms of service and a privacy policy) the service asks the
+ * user to agree to before authorizing a client, on top of its own terms.
+ */
+export type AuthorizationTerms = {
+  /**
+   * Identifies these terms when the user accepts them. Use a new identifier
+   * for a new version of the terms.
+   */
+  id: string
+  /** The documents the user agrees to. */
+  links: LinkDefinition[]
+}
+
 export type DeviceMetadata = {
   userAgent: string | null
   ipAddress: string

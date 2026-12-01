@@ -7,8 +7,9 @@ import type {
   ConfirmEmailUpdateInput,
   ConfirmEmailVerificationInput,
   ConfirmResetPasswordInput,
+  ConsentInput,
+  ConsentTermsInput,
   DeactivateAccountInput,
-  DidString,
   DisableEmailAuthFactorInput,
   EnableEmailAuthFactorInput,
   HandleUnavailableReason,
@@ -295,8 +296,20 @@ export class Api extends JsonClient<ApiEndpoints> {
     return this.fetch('POST', '/sign-out', { did }, options)
   }
 
-  async consent(did: DidString, scope?: string, options?: Options) {
-    return this.fetch('POST', '/consent', { did, scope }, options)
+  async consentTerms({ did }: ConsentTermsInput, options?: Options) {
+    return this.fetch('POST', '/consent-terms', { did }, options)
+  }
+
+  async consent(
+    { did, scope, acceptedTerms }: ConsentInput,
+    options?: Options,
+  ) {
+    return this.fetch(
+      'POST',
+      '/consent',
+      { did, scope, acceptedTerms },
+      options,
+    )
   }
 
   async reject(options?: Options) {

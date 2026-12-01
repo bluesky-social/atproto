@@ -136,6 +136,10 @@ import { refreshTokenSchema } from './token/refresh-token.js'
 import type { TokenData } from './token/token-data.js'
 import { TokenManager } from './token/token-manager.js'
 import { type TokenStore, asTokenStore } from './token/token-store.js'
+import {
+  type AuthorizationTerms,
+  authorizationTermsSchema,
+} from './types/authorization-terms.js'
 import { isPARResponseError } from './types/par-response-error.js'
 
 // Re-export dependencies that are part of the public API of this package, so
@@ -507,6 +511,31 @@ export class OAuthProvider extends OAuthVerifier {
     // Ensure that all requested scopes were previously authorized by the user
     const { authorizedScopes } = clientData
     return !requestedScopes.every((scope) => authorizedScopes.includes(scope))
+  }
+
+  /**
+   * The terms `account` must agree to before authorizing this request, as
+   * listed by the {@link OAuthHooks.getAuthorizationTerms} hook. Without that
+   * hook, there are none.
+   */
+  public async getAuthorizationTerms(
+    client: Client,
+    account: Account,
+    parameters: Readonly<OAuthAuthorizationRequestParameters>,
+  ): Promise<AuthorizationTerms[]> {
+    const { getAuthorizationTerms } = this.hooks
+    if (!getAuthorizationTerms) return []
+
+    const permissionSets = await this.lexiconManager.getPermissionSetsFromScope(
+      parameters.scope,
+    )
+    const terms = await getAuthorizationTerms.call(null, {
+      client,
+      account,
+      parameters,
+      permissionSets,
+    })
+    return authorizationTermsSchema.array().parse(terms ?? [])
   }
 
   public checkLoginRequired(deviceAccount: DeviceAccount) {
