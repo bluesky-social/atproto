@@ -444,6 +444,10 @@ msgid "Copy to clipboard"
 msgstr "Kopiera till urklipp"
 
 #: src/components/utils/scope-description.tsx
+msgid "Could permanently break or steal your account"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "Create"
 msgstr "Skapa"
 
@@ -633,6 +637,10 @@ msgstr "Ange ditt lösenord"
 msgid "Every app currently connected to your account, as well as any \"app passwords\" you've created, will be revoked. You'll need to sign back in when you reactivate."
 msgstr "Alla appar som är kopplade till ditt konto kommer att loggas ut, och alla applösenord du har skapat kommer att sluta gälla. Du måste logga in på nytt om du återaktiverar kontot."
 
+#: src/components/utils/scope-description.tsx
+msgid "Every space and all of your personal data"
+msgstr ""
+
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
 msgstr "exempel-com-xxxxx-xxxxx"
@@ -802,8 +810,8 @@ msgstr "HTTP"
 msgid "I agree to the {links}"
 msgstr ""
 
-#: src/components/utils/scope-description.tsx
-msgid "I understand this app can access all of my private space data"
+#: src/components/consent-form.tsx
+msgid "I trust this app with sensitive access to my account"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1037,10 +1045,6 @@ msgstr "Utföra åtgärder å dina vägnar"
 msgid "Perform authenticated actions towards <0>any service</0> on your behalf"
 msgstr "Utföra autentiserade åtgärder gentemot <0>vilken tjänst som helst</0> å dina vägnar"
 
-#: src/components/utils/scope-description.tsx
-msgid "Permissioned spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
-msgstr ""
-
 #: src/components/authenticate-welcome-view.tsx
 msgid "Please authenticate to continue"
 msgstr "Autentisera för att fortsätta"
@@ -1207,6 +1211,10 @@ msgstr "Skicka verifieringsmejl"
 msgid "Send verification code"
 msgstr "Skicka verifieringskod"
 
+#: src/components/utils/scope-description.tsx
+msgid "Share email"
+msgstr ""
+
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
 msgid "Sign in"
@@ -1262,7 +1270,11 @@ msgid "Spaces"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces can hold private data"
+msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces can hold personal data"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1383,10 +1395,6 @@ msgstr "Den här appen kan entydigt identifiera dig via ditt konto."
 #: src/components/oauth-session-details-dialog.tsx
 msgid "This app has access to your account with the following permissions:"
 msgstr "Den här appen har åtkomst till ditt konto med följande behörigheter:"
-
-#: src/components/utils/scope-description.tsx
-msgid "This app wants every private space you're in"
-msgstr ""
 
 #: src/components/consent-form.tsx
 msgid "This application identifies itself as:"
@@ -1524,10 +1532,6 @@ msgstr "Använd ett användarnamn med standarddomän"
 msgid "Use a domain name I own"
 msgstr "Använd ett domännamn jag äger"
 
-#: src/components/utils/scope-description.tsx
-msgid "Use caution when granting apps access."
-msgstr ""
-
 #: src/components/forms/fields/handle-field.tsx
 #: src/routes/account/u/$accountId/manage.tsx
 msgid "Username"
@@ -1592,10 +1596,6 @@ msgstr "Verifiera att du är människa"
 #: src/components/verify-email-dialog.tsx
 msgid "Verify your email"
 msgstr "Verifiera din e-postadress"
-
-#: src/components/utils/scope-description.tsx
-msgid "Very few apps need this. If you don't know why this one does, deny access."
-msgstr ""
 
 #. placeholder {0}: error.issuer
 #: src/components/reset-password-request-form.tsx

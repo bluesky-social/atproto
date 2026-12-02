@@ -1,7 +1,7 @@
 import { Trans, useLingui } from '@lingui/react/macro'
 import { type ReactNode, useMemo, useState } from 'react'
 import type { AuthorizationTerms } from '@atproto/oauth-provider-api'
-import { AccountPermission, listSpacePermissions } from '@atproto/oauth-scopes'
+import { AccountPermission } from '@atproto/oauth-scopes'
 import type { OAuthClientMetadata } from '@atproto/oauth-types'
 import { ClientAvatar } from '#/components/identity/client-avatar.tsx'
 import { ClientName } from '#/components/identity/client-name.tsx'
@@ -12,10 +12,7 @@ import type {
   SpaceHandles,
   Spaces,
 } from '#/hydration-data.d.ts'
-import {
-  buildSpaceAccessRows,
-  highestSpaceAccessLevel,
-} from '#/lib/space-access.ts'
+import { hasDangerousPermissions } from '#/lib/permission-level.ts'
 import { CheckboxField } from './forms/fields/checkbox-field.tsx'
 import { ActionButton, FormShell } from './forms/form-shell.tsx'
 import { DescriptionCard } from './utils/description-card.tsx'
@@ -56,6 +53,7 @@ export type ConsentData = {
 }
 
 const termsFieldName = (index: number) => `terms-${index}`
+const acknowledgeFieldName = 'acknowledge'
 
 function isTransitionScope(scope: string): scope is `transition:${string}` {
   return scope.startsWith('transition:')
@@ -101,13 +99,13 @@ export function ConsentForm({
 
   const [allowEmail, setAllowEmail] = useState(true)
 
-  // Access to every space on the network turns the submit button destructive,
-  // on top of the warning <ScopeDescription /> renders.
-  const universalSpaceAccess = useMemo(() => {
+  // Any access <ScopeDescription /> marks as dangerous, whatever makes it so,
+  // is acknowledged once, with a box that gates authorizing like the terms.
+  const needsAcknowledgment = useMemo(() => {
     if (!scope) return false
-    const rows = buildSpaceAccessRows(listSpacePermissions(scope))
-    return highestSpaceAccessLevel(rows) === 'universal'
-  }, [scope])
+    return hasDangerousPermissions(scope, { clientTrusted, clientFirstParty })
+  }, [scope, clientTrusted, clientFirstParty])
+  const [acknowledged, setAcknowledged] = useState(false)
 
   // Authorizing stays disabled until the terms are loaded and every one of
   // them is ticked.
@@ -123,11 +121,11 @@ export function ConsentForm({
         setTermsTicked(
           terms?.every((_, i) => values[termsFieldName(i)] != null) ?? false,
         )
+        setAcknowledged(values[acknowledgeFieldName] != null)
       }}
       loading={action.loading}
-      submittable={termsAccepted}
+      submittable={termsAccepted && (!needsAcknowledgment || acknowledged)}
       submitLabel={<Trans context="OAuthConsent">Authorize</Trans>}
-      submitVariant={universalSpaceAccess ? 'destructive' : 'default'}
       handler={(values) => {
         return onConsent({
           scope:
@@ -199,7 +197,6 @@ export function ConsentForm({
       </DescriptionCard>
 
       <ScopeDescription
-        consent
         scope={scope}
         permissionSets={permissionSets}
         spaces={spaces}
@@ -212,6 +209,15 @@ export function ConsentForm({
           canUnsetEmail ? (next: boolean) => setAllowEmail(next) : undefined
         }
       />
+
+      {needsAcknowledgment && (
+        <CheckboxField
+          name={acknowledgeFieldName}
+          label={
+            <Trans>I trust this app with sensitive access to my account</Trans>
+          }
+        />
+      )}
 
       {/* @NOTE A click on a link opens the document without toggling the
         box. */}
