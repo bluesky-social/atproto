@@ -3,6 +3,7 @@ import { type Selectable, sql } from 'kysely'
 import type { DatetimeString } from '@atproto/lex-schema'
 import type { Database } from '../db/index.js'
 import type { InboxNotification } from '../db/schema/inbox_notification.js'
+import { com, tools } from '../lexicons/index.js'
 import { dbLogger } from '../logger.js'
 import { notificationVisibility } from './notification-visibility.js'
 import { getNotificationPreferences } from './preferences.js'
@@ -92,6 +93,26 @@ export async function enqueuePushNotifications(
 const MAX_AGE_MS = 60 * 60 * 1000
 const LEASE_MS = 60 * 1000
 
+function suspensionActionId(
+  notification: Pick<InboxNotification, 'reason' | 'recipientDid' | 'target'>,
+): number | undefined {
+  const { reason, recipientDid, target } = notification
+  if (
+    reason !== 'actionTaken' ||
+    !tools.ozone.inbox.defs.subjectRef.$isTypeOf(target) ||
+    target.actionType !== 'accountSuspended' ||
+    !com.atproto.admin.defs.repoRef.$isTypeOf(target.subject) ||
+    target.subject.did !== recipientDid ||
+    !Number.isInteger(target.actionId) ||
+    !target.actionId ||
+    target.actionId < 1 ||
+    target.actionId > 2_147_483_647
+  ) {
+    return undefined
+  }
+  return target.actionId
+}
+
 /** Claim unprocessed work without relying on transaction commit order. */
 export async function claimPushNotifications(
   db: Database,
@@ -130,6 +151,7 @@ export async function claimPushNotifications(
       target: InboxNotification['target']
       createdAt: DatetimeString
       category: PushCategory
+      suspensionDurationHours?: number
     }> = []
     const prefs = new Map<
       string,
@@ -199,6 +221,43 @@ export async function claimPushNotifications(
         createdAt: row.createdAt,
         category,
       })
+    }
+    const actionIds = [
+      ...new Set(
+        claimed
+          .map(suspensionActionId)
+          .filter((id): id is number => id !== undefined),
+      ),
+    ]
+    if (actionIds.length) {
+      // @NOTE Bound the primary-key lookup to the claimed suspension batch.
+      const events = await txn.db
+        .selectFrom('moderation_event')
+        .select(['id', 'subjectDid', 'durationInHours'])
+        .where('id', 'in', actionIds)
+        .where(
+          'action',
+          '=',
+          tools.ozone.moderation.defs.modEventTakedown.$type,
+        )
+        .where('subjectType', '=', com.atproto.admin.defs.repoRef.$type)
+        .where('durationInHours', '>', 0)
+        .execute()
+      const eventsById = new Map(events.map((event) => [event.id, event]))
+      for (const item of claimed) {
+        const actionId = suspensionActionId(item)
+        const event =
+          actionId === undefined ? undefined : eventsById.get(actionId)
+        if (
+          event &&
+          event.subjectDid === item.recipientDid &&
+          event.durationInHours !== null &&
+          Number.isSafeInteger(event.durationInHours) &&
+          event.durationInHours > 0
+        ) {
+          item.suspensionDurationHours = event.durationInHours
+        }
+      }
     }
     return {
       notifications: claimed,
