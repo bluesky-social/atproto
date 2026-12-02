@@ -1,5 +1,6 @@
 import { Timestamp } from '@bufbuild/protobuf'
 import type { ServiceImpl } from '@connectrpc/connect'
+import { sql } from 'kysely'
 import * as ui8 from 'uint8arrays'
 import { keyBy } from '@atproto/common'
 import { l } from '@atproto/lex-schema'
@@ -7,7 +8,13 @@ import { AtUri } from '@atproto/syntax'
 import { app, chat, com } from '../../../lexicons/index.js'
 import { dataplaneLogger } from '../../../logger.js'
 import type { Service } from '../../../proto/bsky_connect.js'
-import { OpThread, PostRecordMeta, Record } from '../../../proto/bsky_pb.js'
+import {
+  OpThread,
+  PostInteractionCounts,
+  PostRecordMeta,
+  PostVersion,
+  Record,
+} from '../../../proto/bsky_pb.js'
 import type { Database } from '../db/index.js'
 import { resolveCanonicalOpThread } from '../op-thread.js'
 
@@ -94,7 +101,10 @@ function recordFromRow(row?: RecordRow): Record {
 }
 
 export function getPostVersions(db: Database) {
-  return async (req: { uri: string }): Promise<{ versions: Record[] }> => {
+  return async (req: {
+    uri: string
+    includeInteractionCounts?: boolean
+  }): Promise<{ versions: PostVersion[] }> => {
     const current = await db.db
       .selectFrom('record')
       .where('uri', '=', req.uri)
@@ -108,20 +118,74 @@ export function getPostVersions(db: Database) {
       .selectAll()
       .orderBy('editedAt', (ob) => ob.desc().nullsLast())
       .execute()
+    const rows = [
+      current,
+      ...previous.map((version) => ({
+        ...current,
+        cid: version.cid,
+        json: version.json,
+        editedAt: version.editedAt,
+      })),
+    ]
+
+    const countsByCid = req.includeInteractionCounts
+      ? await getPostVersionCounts(
+          db,
+          req.uri,
+          rows.map((row) => row.cid),
+        )
+      : undefined
+
     return {
-      versions: [
-        recordFromRow(current),
-        ...previous.map((version) =>
-          recordFromRow({
-            ...current,
-            cid: version.cid,
-            json: version.json,
-            editedAt: version.editedAt,
-          }),
-        ),
-      ],
+      versions: rows.map((row, index) => {
+        const counts = countsByCid?.get(row.cid)
+        return new PostVersion({
+          record: recordFromRow(row),
+          version: rows.length - index - 1,
+          interactionCounts: counts
+            ? new PostInteractionCounts(counts)
+            : undefined,
+        })
+      }),
     }
   }
+}
+
+async function getPostVersionCounts(db: Database, uri: string, cids: string[]) {
+  const uniqueCids = [...new Set(cids)]
+  const { rows } = await sql<{
+    cid: string
+    likes: number
+    reposts: number
+    replies: number
+    quotes: number
+    bookmarks: number
+  }>`
+    select
+      refs.cid,
+      (
+        select count(*)::int from "like"
+        where "like".subject = ${uri} and "like"."subjectCid" = refs.cid
+      ) as likes,
+      (
+        select count(*)::int from repost
+        where repost.subject = ${uri} and repost."subjectCid" = refs.cid
+      ) as reposts,
+      (
+        select count(*)::int from post
+        where post."replyParent" = ${uri} and post."replyParentCid" = refs.cid
+      ) as replies,
+      (
+        select count(*)::int from quote
+        where quote.subject = ${uri} and quote."subjectCid" = refs.cid
+      ) as quotes,
+      (
+        select count(*)::int from bookmark
+        where bookmark."subjectUri" = ${uri} and bookmark."subjectCid" = refs.cid
+      ) as bookmarks
+    from unnest(${uniqueCids}::varchar[]) as refs(cid)
+  `.execute(db.db)
+  return keyBy(rows, 'cid')
 }
 
 export const getPostRecords = (db: Database) => {

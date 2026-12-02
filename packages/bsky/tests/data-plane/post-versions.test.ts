@@ -1,5 +1,5 @@
 import * as ui8 from 'uint8arrays'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   AppBskyFeedGetPostVersions,
   type AppBskyFeedPost,
@@ -14,6 +14,11 @@ import { WriteOpAction } from '@atproto/repo'
 import { AtUri, type DidString, toDatetimeString } from '@atproto/syntax'
 import type { IndexingService } from '../../src/data-plane/server/indexing/index.js'
 import { app, com } from '../../src/lexicons/index.js'
+import {
+  GetPostVersionsResponse,
+  PostInteractionCounts,
+  PostVersion,
+} from '../../src/proto/bsky_pb.js'
 
 describe('post version data plane', () => {
   let network: TestNetwork
@@ -98,29 +103,48 @@ describe('post version data plane', () => {
       editedAt.toISOString(),
     )
 
-    const { versions } = await network.bsky.ctx.dataplane.getPostVersions({
+    const withoutCounts = await network.bsky.ctx.dataplane.getPostVersions({
       uri: uri.toString(),
     })
-    expect(versions.map((version) => version.cid)).toEqual([
+    const records = withoutCounts.versions.map((version) => version.record)
+    expect(records.map((record) => record?.cid)).toEqual([
       editedCid.toString(),
       originalCid.toString(),
     ])
     expect(
-      versions.map(
-        (version) =>
-          (lexParse(ui8.toString(version.record, 'utf8')) as { text: string })
-            .text,
+      records.map(
+        (record) =>
+          (
+            lexParse(
+              ui8.toString(record?.record ?? new Uint8Array(), 'utf8'),
+            ) as {
+              text: string
+            }
+          ).text,
       ),
     ).toEqual(['edited', 'original'])
-    expect(versions[0].indexedAt?.toDate()).toEqual(indexedAt)
-    expect(versions[1].indexedAt?.toDate()).toEqual(indexedAt)
-    expect(versions[0].editedAt?.toDate()).toEqual(editedAt)
-    expect(versions[1].editedAt).toBeUndefined()
+    expect(records[0]?.indexedAt?.toDate()).toEqual(indexedAt)
+    expect(records[1]?.indexedAt?.toDate()).toEqual(indexedAt)
+    expect(records[0]?.editedAt?.toDate()).toEqual(editedAt)
+    expect(records[1]?.editedAt).toBeUndefined()
     expect(
-      await network.bsky.ctx.dataplane.getPostVersionCounts({
-        refs: [{ uri: uri.toString(), cid: originalCid.toString() }],
-      }),
-    ).toMatchObject({ counts: [{ quotes: 1 }] })
+      withoutCounts.versions.map((version) => version.interactionCounts),
+    ).toEqual([undefined, undefined])
+
+    const withCounts = await network.bsky.ctx.dataplane.getPostVersions({
+      uri: uri.toString(),
+      includeInteractionCounts: true,
+    })
+    expect(
+      withCounts.versions.map(({ record, version, interactionCounts }) => ({
+        cid: record?.cid,
+        version,
+        quotes: interactionCounts?.quotes,
+      })),
+    ).toEqual([
+      { cid: editedCid.toString(), version: 1, quotes: 0 },
+      { cid: originalCid.toString(), version: 0, quotes: 1 },
+    ])
 
     const response = await agent.app.bsky.feed.getPostVersions(
       { uri: uri.toString() },
@@ -211,11 +235,6 @@ describe('post version data plane', () => {
     expect(
       await network.bsky.ctx.dataplane.getPostVersions({ uri: uri.toString() }),
     ).toEqual({ versions: [] })
-    expect(
-      await network.bsky.ctx.dataplane.getPostVersionCounts({
-        refs: [{ uri: uri.toString(), cid: originalCid.toString() }],
-      }),
-    ).toMatchObject({ counts: [{ quotes: 0 }] })
     await expect(
       agent.app.bsky.feed.getPostVersions({ uri: uri.toString() }),
     ).rejects.toBeInstanceOf(AppBskyFeedGetPostVersions.NotFoundError)
@@ -232,16 +251,124 @@ describe('post version data plane', () => {
     const recreatedHistory = await network.bsky.ctx.dataplane.getPostVersions({
       uri: uri.toString(),
     })
-    expect(recreatedHistory.versions.map((version) => version.cid)).toEqual([
-      recreatedCid.toString(),
-    ])
-    expect(recreatedHistory.versions[0].editedAt).toBeUndefined()
+    expect(
+      recreatedHistory.versions.map((version) => version.record?.cid),
+    ).toEqual([recreatedCid.toString()])
+    expect(recreatedHistory.versions[0].record?.editedAt).toBeUndefined()
     const recreatedResponse = await agent.app.bsky.feed.getPostVersions({
       uri: uri.toString(),
     })
     expect(recreatedResponse.data.versions).toHaveLength(1)
     expect(recreatedResponse.data.versions[0].cid).toBe(recreatedCid.toString())
     expect(recreatedResponse.data.versions[0]).not.toHaveProperty('editedAt')
+  })
+
+  it('uses version-aligned counts from one data-plane call', async () => {
+    const indexedAt = new Date('2026-01-01T00:10:00.000Z')
+    const uri = AtUri.make(
+      sc.dids.alice,
+      app.bsky.feed.post.$type,
+      TID.nextStr(),
+    )
+    const original = post('original', indexedAt.toISOString())
+    const originalCid = await cidForCbor(original)
+    await network.bsky.sub.indexingSvc.indexRecord(
+      uri,
+      originalCid,
+      original,
+      WriteOpAction.Create,
+      indexedAt.toISOString(),
+    )
+    const edited = { ...original, text: 'edited' }
+    const editedCid = await cidForCbor(edited)
+    await network.bsky.sub.indexingSvc.indexRecord(
+      uri,
+      editedCid,
+      edited,
+      WriteOpAction.Update,
+      new Date(indexedAt.getTime() + 1000).toISOString(),
+    )
+
+    const actual = await network.bsky.ctx.dataplane.getPostVersions({
+      uri: uri.toString(),
+      includeInteractionCounts: true,
+    })
+    expect(actual.versions).toHaveLength(2)
+    const [current, originalVersion] = actual.versions
+    using versionCall = vi
+      .spyOn(network.bsky.ctx.dataplane, 'getPostVersions')
+      .mockResolvedValue(
+        new GetPostVersionsResponse({
+          versions: [
+            new PostVersion({
+              record: current.record,
+              version: current.version,
+              interactionCounts: new PostInteractionCounts({ likes: 11 }),
+            }),
+            new PostVersion({
+              record: originalVersion.record,
+              version: originalVersion.version,
+              interactionCounts: new PostInteractionCounts({ likes: 22 }),
+            }),
+          ],
+        }),
+      )
+
+    const response = await agent.app.bsky.feed.getPostVersions({
+      uri: uri.toString(),
+    })
+    expect(versionCall).toHaveBeenCalledOnce()
+    expect(versionCall).toHaveBeenCalledWith({
+      uri: uri.toString(),
+      includeInteractionCounts: true,
+    })
+    expect(
+      response.data.versions.map(({ cid, likeCount }) => ({ cid, likeCount })),
+    ).toEqual([
+      { cid: editedCid.toString(), likeCount: 11 },
+      { cid: originalCid.toString(), likeCount: 22 },
+    ])
+  })
+
+  it('rejects a version response with missing interaction counts', async () => {
+    const indexedAt = new Date('2026-01-01T00:20:00.000Z')
+    const uri = AtUri.make(
+      sc.dids.alice,
+      app.bsky.feed.post.$type,
+      TID.nextStr(),
+    )
+    const original = post('original', indexedAt.toISOString())
+    const originalCid = await cidForCbor(original)
+    await network.bsky.sub.indexingSvc.indexRecord(
+      uri,
+      originalCid,
+      original,
+      WriteOpAction.Create,
+      indexedAt.toISOString(),
+    )
+
+    const actual = await network.bsky.ctx.dataplane.getPostVersions({
+      uri: uri.toString(),
+      includeInteractionCounts: true,
+    })
+    expect(actual.versions).toHaveLength(1)
+    using versionCall = vi
+      .spyOn(network.bsky.ctx.dataplane, 'getPostVersions')
+      .mockResolvedValue(
+        new GetPostVersionsResponse({
+          versions: [
+            new PostVersion({
+              record: actual.versions[0].record,
+              version: actual.versions[0].version,
+            }),
+          ],
+        }),
+      )
+
+    await expect(
+      agent.app.bsky.feed.getPostVersions({ uri: uri.toString() }),
+    ).rejects.toMatchObject({ status: 500 })
+    expect(versionCall).toHaveBeenCalledOnce()
   })
 
   it('uses canonical rule metadata when presenting every version', async () => {
@@ -495,7 +622,18 @@ describe('post version data plane', () => {
       await network.bsky.ctx.dataplane.getPostVersions({
         uri: uri.toString(),
       }),
-    ).toMatchObject({ versions: [{ cid: created[1].toString() }] })
+    ).toMatchObject({
+      versions: [{ record: { cid: created[1].toString() } }],
+    })
+
+    const boundary = post('at the boundary', indexedAt.toISOString())
+    await network.bsky.sub.indexingSvc.indexRecord(
+      uri,
+      await cidForCbor(boundary),
+      boundary,
+      WriteOpAction.Update,
+      new Date(indexedAt.getTime() + 5 * 60_000).toISOString(),
+    )
 
     const expired = post('too late', indexedAt.toISOString())
     await expect(
@@ -504,21 +642,61 @@ describe('post version data plane', () => {
         await cidForCbor(expired),
         expired,
         WriteOpAction.Update,
-        new Date(indexedAt.getTime() + 5 * 60_000 + 30_001).toISOString(),
+        new Date(indexedAt.getTime() + 5 * 60_000 + 1).toISOString(),
       ),
     ).rejects.toMatchObject({ name: 'PostEditWindowError' })
     const { versions } = await network.bsky.ctx.dataplane.getPostVersions({
       uri: uri.toString(),
     })
-    expect(versions).toHaveLength(1)
+    expect(versions).toHaveLength(2)
   })
 
-  it('returns exact counts in request order, including duplicate refs', async () => {
+  it('returns current-first version counts, preserving repeated CIDs', async () => {
     const db = network.bsky.db.db
     const subject = `at://${sc.dids.alice}/${app.bsky.feed.post.$type}/${TID.nextStr()}`
     const firstCid = (await cidForCbor({ version: 1 })).toString()
     const secondCid = (await cidForCbor({ version: 2 })).toString()
-    const now = new Date().toISOString()
+    const thirdCid = (await cidForCbor({ version: 3 })).toString()
+    const now = new Date('2026-01-04T00:00:00.000Z')
+    const at = (offset: number) =>
+      new Date(now.getTime() + offset).toISOString()
+
+    await db
+      .insertInto('record')
+      .values({
+        uri: subject,
+        cid: firstCid,
+        did: sc.dids.alice,
+        json: JSON.stringify(post('current', at(0))),
+        indexedAt: at(0),
+        editedAt: at(3),
+        takedownRef: null,
+        tags: null,
+      })
+      .execute()
+    await db
+      .insertInto('post_version')
+      .values([
+        {
+          uri: subject,
+          cid: secondCid,
+          json: JSON.stringify(post('second', at(0))),
+          editedAt: at(2),
+        },
+        {
+          uri: subject,
+          cid: firstCid,
+          json: JSON.stringify(post('first', at(0))),
+          editedAt: at(1),
+        },
+        {
+          uri: subject,
+          cid: thirdCid,
+          json: JSON.stringify(post('original', at(0))),
+          editedAt: null,
+        },
+      ])
+      .execute()
 
     await Promise.all([
       db
@@ -531,8 +709,8 @@ describe('post version data plane', () => {
           subjectCid: firstCid,
           via: null,
           viaCid: null,
-          createdAt: now,
-          indexedAt: now,
+          createdAt: at(0),
+          indexedAt: at(0),
         })
         .execute(),
       db
@@ -545,8 +723,8 @@ describe('post version data plane', () => {
           subjectCid: secondCid,
           via: null,
           viaCid: null,
-          createdAt: now,
-          indexedAt: now,
+          createdAt: at(0),
+          indexedAt: at(0),
         })
         .execute(),
       db
@@ -556,8 +734,8 @@ describe('post version data plane', () => {
           cid: (await cidForCbor({ kind: 'quote' })).toString(),
           subject,
           subjectCid: firstCid,
-          createdAt: now,
-          indexedAt: now,
+          createdAt: at(0),
+          indexedAt: at(0),
         })
         .execute(),
       db
@@ -567,7 +745,7 @@ describe('post version data plane', () => {
           key: TID.nextStr(),
           subjectUri: subject,
           subjectCid: secondCid,
-          indexedAt: now,
+          indexedAt: at(0),
         })
         .execute(),
       db
@@ -583,36 +761,71 @@ describe('post version data plane', () => {
           replyParentCid: firstCid,
           langs: null,
           tags: null,
-          createdAt: now,
-          indexedAt: now,
+          createdAt: at(0),
+          indexedAt: at(0),
         })
         .execute(),
     ])
 
-    const refs = [
-      { uri: subject, cid: firstCid },
-      { uri: subject, cid: secondCid },
-      { uri: subject, cid: firstCid },
-      { uri: subject, cid: (await cidForCbor({ version: 3 })).toString() },
-    ]
-    const { counts } = await network.bsky.ctx.dataplane.getPostVersionCounts({
-      refs,
+    const { versions } = await network.bsky.ctx.dataplane.getPostVersions({
+      uri: subject,
+      includeInteractionCounts: true,
     })
     expect(
-      counts.map(({ likes, reposts, replies, quotes, bookmarks }) => ({
-        likes,
-        reposts,
-        replies,
-        quotes,
-        bookmarks,
+      versions.map(({ record, version, interactionCounts }) => ({
+        cid: record?.cid,
+        version,
+        likes: interactionCounts?.likes,
+        reposts: interactionCounts?.reposts,
+        replies: interactionCounts?.replies,
+        quotes: interactionCounts?.quotes,
+        bookmarks: interactionCounts?.bookmarks,
       })),
     ).toEqual([
-      { likes: 1, reposts: 0, replies: 1, quotes: 1, bookmarks: 0 },
-      { likes: 0, reposts: 1, replies: 0, quotes: 0, bookmarks: 1 },
-      { likes: 1, reposts: 0, replies: 1, quotes: 1, bookmarks: 0 },
-      { likes: 0, reposts: 0, replies: 0, quotes: 0, bookmarks: 0 },
+      {
+        cid: firstCid,
+        version: 3,
+        likes: 1,
+        reposts: 0,
+        replies: 1,
+        quotes: 1,
+        bookmarks: 0,
+      },
+      {
+        cid: secondCid,
+        version: 2,
+        likes: 0,
+        reposts: 1,
+        replies: 0,
+        quotes: 0,
+        bookmarks: 1,
+      },
+      {
+        cid: firstCid,
+        version: 1,
+        likes: 1,
+        reposts: 0,
+        replies: 1,
+        quotes: 1,
+        bookmarks: 0,
+      },
+      {
+        cid: thirdCid,
+        version: 0,
+        likes: 0,
+        reposts: 0,
+        replies: 0,
+        quotes: 0,
+        bookmarks: 0,
+      },
     ])
-    expect(counts.map((count) => count.ref)).toEqual(refs)
+
+    expect(
+      await network.bsky.ctx.dataplane.getPostVersions({
+        uri: `${subject}-missing`,
+        includeInteractionCounts: true,
+      }),
+    ).toEqual({ versions: [] })
   })
 })
 

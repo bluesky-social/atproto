@@ -14,7 +14,10 @@ import {
 } from '../../../../hydration/util.js'
 import { app } from '../../../../lexicons/index.js'
 import { createPipeline } from '../../../../pipeline.js'
-import type { Record } from '../../../../proto/bsky_pb.js'
+import type {
+  PostInteractionCounts,
+  Record,
+} from '../../../../proto/bsky_pb.js'
 import {
   recordUriOf,
   uriToDid as creatorFromUri,
@@ -55,19 +58,27 @@ const skeleton = async ({ ctx, params }: { ctx: Context; params: Params }) => {
   const uri = recordUriOf(params.uri, app.bsky.feed.post.$type)
   if (!uri) throw notFound()
 
-  const response = await ctx.hydrator.dataplane.getPostVersions({ uri })
-  const current = postFromRecord(response.versions[0], params.hydrateCtx)
+  const response = await ctx.hydrator.dataplane.getPostVersions({
+    uri,
+    includeInteractionCounts: true,
+  })
+  const current = postFromRecord(
+    response.versions[0]?.record,
+    params.hydrateCtx,
+  )
   if (!current) throw notFound()
 
   const versions = [current]
-  for (const record of response.versions.slice(1)) {
-    const version = postFromRecord(record, params.hydrateCtx)
+  const counts = [postAggFromCounts(response.versions[0].interactionCounts)]
+  for (const result of response.versions.slice(1)) {
+    const version = postFromRecord(result.record, params.hydrateCtx)
     if (!version) {
       throw new InternalServerError('Stored post version is invalid')
     }
     versions.push(version)
+    counts.push(postAggFromCounts(result.interactionCounts))
   }
-  return { uri, versions } satisfies Skeleton
+  return { uri, versions, counts } satisfies Skeleton
 }
 
 const hydration = async ({
@@ -79,26 +90,7 @@ const hydration = async ({
   params: Params
   skeleton: Skeleton
 }): Promise<HydrationState> => {
-  const [state, response] = await Promise.all([
-    ctx.hydrator.hydratePosts([{ uri: skeleton.uri }], params.hydrateCtx),
-    ctx.hydrator.dataplane.getPostVersionCounts({
-      refs: skeleton.versions.map((version) => ({
-        uri: skeleton.uri,
-        cid: version.cid,
-      })),
-    }),
-  ])
-  if (response.counts.length !== skeleton.versions.length) {
-    throw new InternalServerError('Post version counts are incomplete')
-  }
-  skeleton.counts = response.counts.map((count) => ({
-    likes: count.likes,
-    reposts: count.reposts,
-    replies: count.replies,
-    quotes: count.quotes,
-    bookmarks: count.bookmarks,
-  }))
-  return state
+  return ctx.hydrator.hydratePosts([{ uri: skeleton.uri }], params.hydrateCtx)
 }
 
 const noBlocks = ({
@@ -124,10 +116,6 @@ const presentation = ({
   skeleton: Skeleton
   hydration: HydrationState
 }): app.bsky.feed.getPostVersions.$OutputBody => {
-  if (!skeleton.counts) {
-    throw new InternalServerError('Post version counts are missing')
-  }
-
   const canonical = hydration.posts?.get(skeleton.uri)
   if (!canonical) throw notFound()
 
@@ -140,7 +128,7 @@ const presentation = ({
       editedAt: version.editedAt,
     })
     const postAggs = new HydrationMap(hydration.postAggs)
-    postAggs.set(skeleton.uri, skeleton.counts?.[index] ?? null)
+    postAggs.set(skeleton.uri, skeleton.counts[index])
     const view = ctx.views.post(skeleton.uri, {
       ...hydration,
       posts,
@@ -186,6 +174,19 @@ function postFromRecord(
   }
 }
 
+function postAggFromCounts(counts: PostInteractionCounts | undefined): PostAgg {
+  if (!counts) {
+    throw new InternalServerError('Post version interaction counts are missing')
+  }
+  return {
+    likes: counts.likes,
+    reposts: counts.reposts,
+    replies: counts.replies,
+    quotes: counts.quotes,
+    bookmarks: counts.bookmarks,
+  }
+}
+
 function notFound() {
   return new InvalidRequestError('Post not found', 'NotFound')
 }
@@ -200,5 +201,5 @@ type Params = app.bsky.feed.getPostVersions.$Params & { hydrateCtx: HydrateCtx }
 type Skeleton = {
   uri: ReturnType<typeof recordUriOf> & string
   versions: Post[]
-  counts?: PostAgg[]
+  counts: PostAgg[]
 }

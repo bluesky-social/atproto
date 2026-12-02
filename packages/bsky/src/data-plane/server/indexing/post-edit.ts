@@ -2,7 +2,7 @@ import type { LexValue } from '@atproto/lex-data'
 import { lexStringify } from '@atproto/lex-json'
 
 export const POST_EDIT_LIMIT = 1
-export const POST_EDIT_WINDOW_MS = 5 * 60_000 + 30_000
+export const POST_EDIT_WINDOW_MS = 5 * 60_000
 
 type JsonObject = Record<string, unknown>
 
