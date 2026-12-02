@@ -1,6 +1,7 @@
+import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { scheduler } from 'node:timers/promises'
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { decodeAll } from '@atproto/lex-cbor'
 import { buildAgent, xrpc } from '@atproto/lex-client'
@@ -10,6 +11,7 @@ import { LexError, LexServerAuthError, LexServerError } from './errors.js'
 import {
   type ConnectionInfo,
   type HandlerErrorHook,
+  type HealthCheckErrorHook,
   type HealthCheckHandler,
   LexRouter,
   type LexRouterAuth,
@@ -668,10 +670,24 @@ describe('Routing', () => {
       const request = new Request('https://example.com/xrpc/_health')
       const response = await router.fetch(request)
 
-      expect(healthCheck).toHaveBeenCalledWith(request)
+      expect(healthCheck).toHaveBeenCalledWith(request, undefined)
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({ status: 'ok', version: '1.0.0' })
     })
+
+    it.each(['GET', 'HEAD'])(
+      'responds to %s requests with a cache-control header',
+      async (method) => {
+        const router = new LexRouter()
+        const request = new Request('https://example.com/xrpc/_health', {
+          method,
+        })
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(200)
+        expect(response.headers.get('cache-control')).toBe('max-age=5')
+      },
+    )
 
     it('returns 405 for non-GET requests', async () => {
       const router = new LexRouter()
@@ -711,6 +727,128 @@ describe('Routing', () => {
 
       expect(healthCheck).not.toHaveBeenCalled()
       expect(response.status).toBe(400)
+    })
+
+    it('returns 500 InternalServerError when healthCheck throws', async () => {
+      const router = new LexRouter({
+        healthCheck: () => {
+          throw new Error('database unreachable')
+        },
+      })
+      const request = new Request('https://example.com/xrpc/_health')
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({
+        error: 'InternalServerError',
+        message: 'An internal error occurred',
+      })
+    })
+
+    it('returns the LexServerError thrown by healthCheck', async () => {
+      const router = new LexRouter({
+        healthCheck: () => {
+          throw new LexServerError(503, {
+            error: 'ServiceUnavailable',
+            message: 'Draining',
+          })
+        },
+      })
+      const request = new Request('https://example.com/xrpc/_health')
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(503)
+      expect(await response.json()).toEqual({
+        error: 'ServiceUnavailable',
+        message: 'Draining',
+      })
+    })
+
+    it('onHealthCheckError receives LexServerError', async () => {
+      const cause = new Error('database unreachable')
+      const onHealthCheckError = vi.fn<HealthCheckErrorHook>()
+      const router = new LexRouter({
+        healthCheck: () => {
+          throw cause
+        },
+        onHealthCheckError,
+      })
+
+      const request = new Request('https://example.com/xrpc/_health')
+      const connection: ConnectionInfo = {
+        completed: Promise.resolve(),
+        remoteAddr: { hostname: '127.0.0.1', port: 3000, transport: 'tcp' },
+      }
+      const response = await router.fetch(request, connection)
+
+      expect(response.status).toBe(500)
+      expect(onHealthCheckError).toHaveBeenCalledTimes(1)
+      const ctx = onHealthCheckError.mock.calls[0][0]
+      expect(ctx.error).toBeInstanceOf(LexServerError)
+      expect(ctx.error.status).toBe(500)
+      expect(ctx.error.cause).toBe(cause)
+      expect(ctx.request).toBe(request)
+      expect(ctx.connection).toBe(connection)
+    })
+
+    it.each([400, 404, 429])(
+      'does not call onHealthCheckError for a thrown %i LexServerError',
+      async (status) => {
+        const onHealthCheckError = vi.fn<HealthCheckErrorHook>()
+        const router = new LexRouter({
+          healthCheck: () => {
+            throw new LexServerError(status, { error: 'TestError' })
+          },
+          onHealthCheckError,
+        })
+
+        const request = new Request('https://example.com/xrpc/_health')
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(status)
+        expect(onHealthCheckError).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each([500, 503])(
+      'calls onHealthCheckError for a thrown %i LexServerError',
+      async (status) => {
+        const onHealthCheckError = vi.fn<HealthCheckErrorHook>()
+        const error = new LexServerError(status, { error: 'TestError' })
+        const router = new LexRouter({
+          healthCheck: () => {
+            throw error
+          },
+          onHealthCheckError,
+        })
+
+        const request = new Request('https://example.com/xrpc/_health')
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(status)
+        expect(onHealthCheckError).toHaveBeenCalledTimes(1)
+        expect(onHealthCheckError.mock.calls[0][0].error).toBe(error)
+      },
+    )
+
+    it('does not call onHealthCheckError when the request is aborted', async () => {
+      const onHealthCheckError = vi.fn<HealthCheckErrorHook>()
+      const controller = new AbortController()
+      const request = new Request('https://example.com/xrpc/_health', {
+        signal: controller.signal,
+      })
+      const router = new LexRouter({
+        healthCheck: (req) => {
+          controller.abort()
+          throw req.signal.reason
+        },
+        onHealthCheckError,
+      })
+
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(499)
+      expect(onHealthCheckError).not.toHaveBeenCalled()
     })
   })
 
@@ -899,6 +1037,81 @@ describe('Routing', () => {
       expect(ctx.request).toBe(request)
     })
 
+    it.each([400, 401, 404, 429, 499])(
+      'does not call onHandlerError for a thrown %i LexServerError',
+      async (status) => {
+        const onHandlerError = vi.fn<HandlerErrorHook>()
+        const router = new LexRouter({ onHandlerError })
+
+        router.add(io.example.status, async () => {
+          throw new LexServerError(status, { error: 'TestError' })
+        })
+
+        const request = new Request(
+          'https://example.com/xrpc/io.example.status',
+        )
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(status)
+        expect(onHandlerError).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each([500, 502, 503])(
+      'calls onHandlerError for a thrown %i LexServerError',
+      async (status) => {
+        const onHandlerError = vi.fn<HandlerErrorHook>()
+        const router = new LexRouter({ onHandlerError })
+
+        const error = new LexServerError(status, { error: 'TestError' })
+        router.add(io.example.status, async () => {
+          throw error
+        })
+
+        const request = new Request(
+          'https://example.com/xrpc/io.example.status',
+        )
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(status)
+        expect(onHandlerError).toHaveBeenCalledTimes(1)
+        expect(onHandlerError.mock.calls[0][0].error).toBe(error)
+      },
+    )
+
+    it('does not call onHandlerError for auth errors', async () => {
+      const onHandlerError = vi.fn<HandlerErrorHook>()
+      const router = new LexRouter({ onHandlerError })
+
+      router.add(io.example.status, {
+        auth: () => {
+          throw new LexServerAuthError('AuthenticationRequired', 'nope')
+        },
+        handler: handlers.status,
+      })
+
+      const request = new Request('https://example.com/xrpc/io.example.status')
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(401)
+      expect(onHandlerError).not.toHaveBeenCalled()
+    })
+
+    it('does not call onHandlerError for invalid params', async () => {
+      const onHandlerError = vi.fn<HandlerErrorHook>()
+      const router = new LexRouter({ onHandlerError })
+
+      router.add(io.example.paramsToBody, handlers.paramsToBody)
+
+      const request = new Request(
+        'https://example.com/xrpc/io.example.paramsToBody',
+      )
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(400)
+      expect(onHandlerError).not.toHaveBeenCalled()
+    })
+
     it('does not call onHandlerError for aborted requests', async () => {
       const onHandlerError = vi.fn<HandlerErrorHook>()
       const router = new LexRouter({ onHandlerError })
@@ -948,6 +1161,72 @@ describe('Routing', () => {
       expect(response.status).toBe(499)
       const data = await response.json()
       expect(data.error).toBe('RequestAborted')
+    })
+
+    it.each(['Client disconnected', { code: 'ECONNRESET' }])(
+      'returns 499 for a non-Error abort reason (%j)',
+      async (reason) => {
+        const onHandlerError = vi.fn<HandlerErrorHook>()
+        const controller = new AbortController()
+        controller.abort(reason)
+
+        const router = new LexRouter({ onHandlerError })
+        router.add(io.example.status, async ({ signal }) => {
+          throw signal.reason
+        })
+
+        const request = new Request(
+          'https://example.com/xrpc/io.example.status',
+          { signal: controller.signal },
+        )
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(499)
+        expect(onHandlerError).not.toHaveBeenCalled()
+      },
+    )
+
+    it('returns 499 when the abort reason is deeper in the cause chain', async () => {
+      const onHandlerError = vi.fn<HandlerErrorHook>()
+      const controller = new AbortController()
+      const reason = new Error('Client disconnected')
+      controller.abort(reason)
+
+      const router = new LexRouter({ onHandlerError })
+      router.add(io.example.status, async () => {
+        throw new Error('outer', {
+          cause: new Error('inner', { cause: reason }),
+        })
+      })
+
+      const request = new Request(
+        'https://example.com/xrpc/io.example.status',
+        { signal: controller.signal },
+      )
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(499)
+      expect(onHandlerError).not.toHaveBeenCalled()
+    })
+
+    it('does not treat a null abort reason as an abort', async () => {
+      const onHandlerError = vi.fn<HandlerErrorHook>()
+      const controller = new AbortController()
+      controller.abort(null)
+
+      const router = new LexRouter({ onHandlerError })
+      router.add(io.example.status, async ({ signal }) => {
+        throw signal.reason
+      })
+
+      const request = new Request(
+        'https://example.com/xrpc/io.example.status',
+        { signal: controller.signal },
+      )
+      const response = await router.fetch(request)
+
+      expect(response.status).toBe(500)
+      expect(onHandlerError).toHaveBeenCalledTimes(1)
     })
   })
 })
@@ -1915,6 +2194,135 @@ describe('Subscription', () => {
     expect(messages.length).toBeGreaterThanOrEqual(3)
     expect(sentCount).toBeGreaterThanOrEqual(3)
     expect(sentCount).toBeLessThan(maxMessages)
+  })
+
+  it.each([
+    { perMessageDeflate: undefined, extensions: '' },
+    { perMessageDeflate: false, extensions: '' },
+    { perMessageDeflate: true, extensions: 'permessage-deflate' },
+    {
+      perMessageDeflate: { serverNoContextTakeover: true, threshold: 0 },
+      extensions: 'permessage-deflate',
+    },
+  ])(
+    'negotiates "$extensions" with perMessageDeflate: $perMessageDeflate',
+    async ({ perMessageDeflate, extensions }) => {
+      const router = new LexRouter({ upgradeWebSocket }).add(
+        io.example.subscribe,
+        async function* ({ params: { message } }) {
+          for (let count = 1; count <= 3; count++) yield { message, count }
+        },
+      )
+
+      await using server = await serve(router, { port: 0, perMessageDeflate })
+
+      const { port } = server.address() as AddressInfo
+      // ws clients offer permessage-deflate by default
+      const ws = new WebSocket(
+        `ws://localhost:${port}/xrpc/io.example.subscribe?message=ping`,
+      )
+      ws.binaryType = 'arraybuffer'
+
+      const messages: unknown[] = []
+      ws.addEventListener('message', (event) => {
+        const bytes = new Uint8Array(event.data as ArrayBuffer)
+        messages.push([...decodeAll(bytes)])
+      })
+
+      const code = await new Promise<number>((resolve) => {
+        ws.addEventListener('close', (event) => resolve(event.code), {
+          once: true,
+        })
+      })
+
+      expect(ws.extensions).toBe(extensions)
+      expect(code).toBe(1000)
+      expect(messages).toStrictEqual([
+        [{ op: 1 }, { message: 'ping', count: 1 }],
+        [{ op: 1 }, { message: 'ping', count: 2 }],
+        [{ op: 1 }, { message: 'ping', count: 3 }],
+      ])
+    },
+  )
+
+  it('closes subscriptions with 1001 when the server terminates', async () => {
+    let handlerSignal: AbortSignal | undefined
+    const handlerDone = defer()
+
+    const serverSockets: WebSocket[] = []
+    const router = new LexRouter({
+      upgradeWebSocket: (request) => {
+        const result = upgradeWebSocket(request)
+        serverSockets.push(result.socket as unknown as WebSocket)
+        return result
+      },
+    }).add(io.example.subscribe, async function* ({ signal }) {
+      handlerSignal = signal
+      try {
+        yield { message: 'ping', count: 1 }
+        await scheduler.wait(60_000, { signal })
+      } finally {
+        handlerDone.resolve()
+      }
+    })
+
+    const gracefulTerminationTimeout = 2_000
+    const server = await serve(router, { port: 0, gracefulTerminationTimeout })
+
+    const { port } = server.address() as AddressInfo
+    const ws = new WebSocket(`ws://localhost:${port}/xrpc/io.example.subscribe`)
+    await once(ws, 'message')
+
+    const clientClose = once(ws, 'close')
+    const serverClose = once(serverSockets[0], 'close')
+
+    const start = performance.now()
+    await server.terminate()
+    expect(performance.now() - start).toBeLessThan(gracefulTerminationTimeout)
+
+    // Client was sent a 1001 close frame
+    expect((await clientClose)[0]).toBe(1001)
+    // Server received the client's close frame (1006 if it was destroyed first)
+    expect((await serverClose)[0]).toBe(1001)
+
+    await handlerDone.promise
+    expect(handlerSignal?.aborted).toBe(true)
+  })
+
+  it('finalizes all subscriptions when the server terminates', async () => {
+    const subscriberCount = 3
+    let finalized = 0
+
+    const router = new LexRouter({ upgradeWebSocket }).add(
+      io.example.subscribe,
+      async function* ({ signal, params: { message } }) {
+        let count = 0
+        try {
+          while (true) {
+            yield { message, count: ++count }
+          }
+        } finally {
+          assert(signal.aborted)
+          finalized++
+        }
+      },
+    )
+
+    const server = await serve(router, { port: 0 })
+
+    const { port } = server.address() as AddressInfo
+    const sockets = Array.from(
+      { length: subscriberCount },
+      () => new WebSocket(`ws://localhost:${port}/xrpc/io.example.subscribe`),
+    )
+
+    // Make sure every subscription is running
+    await Promise.all(sockets.map((ws) => once(ws, 'message')))
+    expect(finalized).toBe(0)
+
+    await server.terminate()
+
+    expect(finalized).toBe(subscriberCount)
   })
 
   it('returns 405 for non-GET request', async () => {

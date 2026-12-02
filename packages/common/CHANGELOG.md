@@ -1,5 +1,32 @@
 # @atproto/common
 
+## 0.8.15
+
+### Patch Changes
+
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/common-web@0.5.21
+
+## 0.8.14
+
+### Patch Changes
+
+- [#6065](https://github.com/bluesky-social/atproto/pull/6065) [`3b56112`](https://github.com/bluesky-social/atproto/commit/3b56112c75f97e9c188acb3c5ccdc3fe8c6a4fc8) Thanks [@matthieusieben](https://github.com/matthieusieben)! - No longer ship compiled test files in `dist`.
+
+## 0.8.13
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common-web@0.5.20
+
+## 0.8.12
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common-web@0.5.19
+
 ## 0.8.11
 
 ### Patch Changes

@@ -1,5 +1,27 @@
 # @atproto-labs/identity-resolver
 
+## 0.5.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Strongly type the `handle` of `IdentityInfo` as `NormalizedHandle | typeof HANDLE_INVALID` instead of `string`. The new branded `NormalizedHandle` type is exported. `HANDLE_INVALID`, `asNormalizedHandle()`, `extractNormalizedHandle()` and `normalizeHandle()` now return branded types, and `isValidHandle()` is now a type guard. Custom `IdentityResolver` implementations must return a `NormalizedHandle` (e.g. via `asNormalizedHandle(handle) ?? HANDLE_INVALID`) instead of a plain `string`.
+  
+  Handles are now validated before being lowercased, so input that only becomes a valid ASCII handle after lowercasing (e.g. one containing U+212A KELVIN SIGN) is now rejected.
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `resolveFromDids()` method to `AtprotoIdentityResolver`, resolving several DIDs (deduplicated, a few at a time) into a `Map<AtprotoDid, IdentityInfo>`. By default it rejects with an `IdentityResolverError` if any DID fails to resolve; pass an `onError(did, err)` callback to skip failed DIDs instead.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto-labs/did-resolver@0.4.0
+  - @atproto-labs/handle-resolver@0.4.12
+
+## 0.4.15
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto-labs/did-resolver@0.3.15
+
 ## 0.4.14
 
 ### Patch Changes

@@ -40,7 +40,10 @@ export type FirehoseOptions = {
 
   service?: string
   subscriptionReconnectDelay?: number
-  /** Exponential-backoff ceiling for reconnects, in seconds. */
+  /**
+   * Ceiling of the exponential backoff's base for reconnects, in seconds. Each
+   * delay is jittered by ±50% around its base.
+   */
   maxReconnectSeconds?: number
   /** Heartbeat interval; omit to use the default. */
   heartbeatIntervalMs?: number
@@ -380,19 +383,25 @@ const verifyHandle = async (
 export const parseAccount = (
   evt: com.atproto.sync.subscribeRepos.Account,
 ): AccountEvt | undefined => {
-  if (evt.status && !isValidStatus(evt.status)) return
+  if (evt.status !== undefined && !isValidStatus(evt.status)) return
   return {
     event: 'account',
     seq: evt.seq,
     time: evt.time,
     did: evt.did,
     active: evt.active,
-    status: evt.status as AccountStatus | undefined,
+    status: evt.status,
   }
 }
 
+const validStatuses = new Set([
+  'takendown',
+  'suspended',
+  'deleted',
+  'deactivated',
+] as const)
 const isValidStatus = (str: string): str is AccountStatus => {
-  return ['takendown', 'suspended', 'deleted', 'deactivated'].includes(str)
+  return (validStatuses as Set<string>).has(str)
 }
 
 export class FirehoseValidationError extends Error {

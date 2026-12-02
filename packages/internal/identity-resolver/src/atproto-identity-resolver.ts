@@ -10,14 +10,17 @@ import type {
   HandleResolver,
   ResolveHandleOptions,
 } from '@atproto-labs/handle-resolver'
-import { HANDLE_INVALID } from './constants.js'
+import {
+  HANDLE_INVALID,
+  asNormalizedHandle,
+  extractNormalizedHandle,
+} from './handle.js'
 import { IdentityResolverError } from './identity-resolver-error.js'
 import type {
   IdentityInfo,
   IdentityResolver,
   ResolveIdentityOptions,
 } from './identity-resolver.js'
-import { asNormalizedHandle, extractNormalizedHandle } from './util.js'
 
 // @TODO Move this to its own package as soon as we have a distinct
 // implementation based on XRPC calls to the
@@ -66,6 +69,41 @@ export class AtprotoIdentityResolver implements IdentityResolver {
       didDoc: document,
       handle: handle && resolvedDid === did ? handle : HANDLE_INVALID,
     }
+  }
+
+  public async resolveFromDids(
+    input: Iterable<AtprotoDid>,
+    {
+      onError = (did, cause) => {
+        throw new IdentityResolverError(`Failed to resolve DID "${did}"`, {
+          cause,
+        })
+      },
+      ...options
+    }: ResolveDidOptions & {
+      onError?: (did: AtprotoDid, err: unknown) => void
+    } = {},
+  ): Promise<Map<AtprotoDid, IdentityInfo>> {
+    const results: Map<AtprotoDid, IdentityInfo> = new Map()
+    const dids = new Set(input)
+    if (dids.size === 0) return results
+
+    const CHUNK_SIZE = 5
+    const didArray = Array.from(dids)
+    for (let i = 0; i < didArray.length; i += CHUNK_SIZE) {
+      await Promise.all(
+        didArray.slice(i, i + CHUNK_SIZE).map(async (did) => {
+          try {
+            const info = await this.resolveFromDid(did, options)
+            results.set(did, info)
+          } catch (err) {
+            onError(did, err)
+          }
+        }),
+      )
+    }
+
+    return results
   }
 
   public async resolveFromHandle(

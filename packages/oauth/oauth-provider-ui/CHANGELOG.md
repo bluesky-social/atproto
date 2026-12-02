@@ -1,5 +1,33 @@
 # @atproto/oauth-provider-ui
 
+## 0.11.4
+
+### Patch Changes
+
+- [#6090](https://github.com/bluesky-social/atproto/pull/6090) [`77395dc`](https://github.com/bluesky-social/atproto/commit/77395dc155ea14226fc4391e42bbea0f145ee400) Thanks [@dholms](https://github.com/dholms)! - Add the optional `getAuthorizationTerms` hook, which lists terms (e.g. a terms of service and a privacy policy) an account must agree to before authorizing a request. The consent screen loads them through the new `/consent-terms` endpoint and shows a checkbox for each, keeping "Authorize" disabled until all are ticked. `/consent` takes the ids of the accepted terms in `acceptedTerms`, and `onAuthorized` receives those of the listed terms the user ticked as `acceptedTerms`. Acceptance is not enforced: a consent missing some terms still goes through, and a failing hook is logged and asks for nothing. Without the hook, nothing changes.
+- Updated dependencies [[`77395dc`](https://github.com/bluesky-social/atproto/commit/77395dc155ea14226fc4391e42bbea0f145ee400)]:
+  - @atproto/oauth-provider-api@0.12.3
+
+## 0.11.3
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Describe `space:` scopes on the consent screen (including those granted through `include:` permission sets) and in the account page's app details:
+  
+  - Each space type is named by its declaration's `title` (or its NSID), and each authority by its verified handle (shown as `handle.invalid` when it could not be verified, and by DID on the account page), along with the read, write and manage (create, update, delete spaces) access requested.
+  - The consent screen rates space access by how far it reaches. Spaces of one named authority are informational. Spaces of one type under any authority, or owned by the user (including a grant naming the user's own DID), get a cautionary notice. Every space on the network warns loudly and must be acknowledged before authorizing. Space access carried by an `include:` permission set is described in the set's card and does not warn.
+  - The `AuthorizeData` hydration data carries `spaces` and `spaceHandles` (new `Space`, `Spaces` and `SpaceHandles` types).
+- Updated dependencies []:
+  - @atproto/oauth-provider-api@0.12.2
+
+## 0.11.2
+
+### Patch Changes
+
+- [#5970](https://github.com/bluesky-social/atproto/pull/5970) [`6569065`](https://github.com/bluesky-social/atproto/commit/65690650c877cca4aa5c0b88136c865e64d60f56) Thanks [@Spotchi](https://github.com/Spotchi)! - Keep the 2FA field on the sign-in form when the identifier was normalized (domain appended on blur or Enter) or filled without an input event. The submitted credentials are now the reference for detecting a credential change, so the first keystroke in the code field no longer clears the second factor
+- Updated dependencies []:
+  - @atproto/oauth-provider-api@0.12.1
+
 ## 0.11.1
 
 ### Patch Changes

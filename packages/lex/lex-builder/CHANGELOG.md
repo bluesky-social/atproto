@@ -1,5 +1,33 @@
 # @atproto/lex-builder
 
+## 0.1.24
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Type `space-ref` strings as `l.SpaceRefString`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Generate `l.space()` schemas for `space` definitions, whose collections are `l.typedRef()`s to the generated record schemas, and export their NSID as `$spaceType`. Building a space fails if one of its collections is not a record.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/lex-document@0.2.0
+  - @atproto/lex-schema@0.4.0
+
+## 0.1.23
+
+### Patch Changes
+
+- Updated dependencies [[`2ed73cc`](https://github.com/bluesky-social/atproto/commit/2ed73cc657769447d2617f1c3642b06f69b69dc5)]:
+  - @atproto/lex-schema@0.3.2
+  - @atproto/lex-document@0.1.19
+
+## 0.1.22
+
+### Patch Changes
+
+- [#5962](https://github.com/bluesky-social/atproto/pull/5962) [`603f55b`](https://github.com/bluesky-social/atproto/commit/603f55b801b2bab56972ce18b71ad75236e7a613) Thanks [@Till3005](https://github.com/Till3005)! - Fix generated import specifiers for refs to a parent namespace. A lexicon like `com.example.foo.child` referencing `com.example.foo` previously produced `./.defs.js` (or `./...defs` for deeper nesting) because the `.defs` suffix was appended after computing the relative path; the suffix now participates in the path resolution, yielding `../foo.defs.js`.
+- Updated dependencies [[`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec)]:
+  - @atproto/lex-schema@0.3.1
+  - @atproto/lex-document@0.1.18
+
 ## 0.1.21
 
 ### Patch Changes

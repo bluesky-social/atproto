@@ -1,5 +1,17 @@
 # @atproto-labs/opentelemetry-node
 
+## 0.7.0
+
+### Minor Changes
+
+- [#6051](https://github.com/bluesky-social/atproto/pull/6051) [`88bf64a`](https://github.com/bluesky-social/atproto/commit/88bf64a4372741a93f894afd06915eb504e6931e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Drop the `@opentelemetry/auto-instrumentations-node` dependency. Resource detection now only uses `@opentelemetry/sdk-node`'s local detectors plus the `container` one, so the cloud provider detectors (`alibaba`, `aws`, `azure`, `gcp`) no longer probe metadata endpoints at startup, and `OTEL_NODE_RESOURCE_DETECTORS` ignores their names with a warning.
+
+## 0.6.0
+
+### Minor Changes
+
+- [#5952](https://github.com/bluesky-social/atproto/pull/5952) [`67fc7db`](https://github.com/bluesky-social/atproto/commit/67fc7db6e644fe32880335c404195b31d3840acf) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Register the import-in-the-middle ESM loader hook in-thread with `module.registerHooks()` instead of the deprecated `module.register()` (DEP0205), and update `@opentelemetry/*` dependencies. `@atproto-labs/opentelemetry-node`, and the services that load it, now require Node.js `^22.22.3 || ^24.11.1 || >=25.1.0`.
+
 ## 0.5.1
 
 ### Patch Changes

@@ -1,8 +1,22 @@
 import { createHash } from 'node:crypto'
 import { Timestamp } from '@bufbuild/protobuf'
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  assert,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  test,
+  vi,
+} from 'vitest'
 import { DAY, MINUTE } from '@atproto/common'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import {
+  RecordRef,
+  type SeedClient,
+  TestNetwork,
+  usersSeed,
+} from '@atproto/dev-env'
 import {
   type AtUriString,
   type DatetimeString,
@@ -1723,6 +1737,121 @@ describe.each(['algoGravity', 'algoLookback'] as const)(
       const headers = await network.serviceHeaders(recipient, defs.$lxm)
       return { recipient, records, headers }
     }
+
+    test.each(['all', 'people-i-follow'] as const)(
+      'omits unsupported subjects without losing supported notifications in %s',
+      async (feed) => {
+        const name = `subject-${fixtureIndex++}`
+        const { did: recipient } = await sc.createAccount(name, {
+          email: `${name}@test.com`,
+          handle: `${name}.test`,
+          password: 'unsupported-subject-pass',
+        })
+        const actor = sc.dids.bob
+        await sc.follow(recipient, actor)
+        const supported = await sc.post(recipient, 'Supported post')
+        const generator = await sc.createFeedGen(
+          recipient,
+          'did:web:feedgen.test',
+          'Supported generator',
+        )
+        const unsupported = new RecordRef(
+          `at://${recipient}/community.blacksky.feed.post/unsupported`,
+          supported.ref.cid,
+        )
+        const postLike = await sc.like(actor, supported.ref)
+        const generatorLike = await sc.like(actor, generator)
+        const unsupportedLike = await sc.like(actor, unsupported)
+        const unsupportedRepost = await sc.repost(actor, unsupported)
+        const via = await sc.repost(recipient, unsupported)
+        const likeVia = await sc.like(actor, unsupported, { via: via.raw })
+        const repostVia = await sc.repost(actor, unsupported, { via: via.raw })
+        await network.processAll()
+
+        const entries = [
+          [postLike.toString(), NOTIFICATION_REASON.LIKE, supported.ref.uriStr],
+          [
+            generatorLike.toString(),
+            NOTIFICATION_REASON.LIKE,
+            generator.uriStr,
+          ],
+          [
+            unsupportedLike.toString(),
+            NOTIFICATION_REASON.LIKE,
+            unsupported.uriStr,
+          ],
+          [
+            unsupportedRepost.uriStr,
+            NOTIFICATION_REASON.REPOST,
+            unsupported.uriStr,
+          ],
+          [likeVia.toString(), NOTIFICATION_REASON.LIKE_VIA_REPOST, via.uriStr],
+          [repostVia.uriStr, NOTIFICATION_REASON.REPOST_VIA_REPOST, via.uriStr],
+        ] as const
+        const raw = entries.map(
+          ([uri, reason, reasonSubject], index) =>
+            new Notification({
+              recipientDid: recipient,
+              uri,
+              reason,
+              reasonSubject,
+              timestamp: Timestamp.fromJson(minutesAgo(index)),
+            }),
+        )
+        const dataplane = network.bsky.ctx.hydrator.dataplane
+        // @NOTE The test dataplane omits notifications for unindexed subjects.
+        using notifications = vi
+          .spyOn(dataplane, 'getNotificationsV2')
+          .mockResolvedValue(
+            new GetNotificationsV2Response({ notifications: raw }),
+          )
+        const getInteractionCounts =
+          dataplane.getInteractionCounts.bind(dataplane)
+        using counts = vi
+          .spyOn(dataplane, 'getInteractionCounts')
+          .mockImplementation(async (req, options) => {
+            // @NOTE Production rejects these URIs; the test dataplane returns zero.
+            if (req.refs?.some((ref) => ref.uri === unsupported.uriStr)) {
+              throw new Error('unsupported subject collection')
+            }
+            return getInteractionCounts(req, options)
+          })
+        const headers = await network.serviceHeaders(recipient, defs.$lxm)
+        const client = network.bsky.getClient()
+
+        const response = await client.call(defs, { feed }, { headers })
+
+        expect(response.groups.map(({ kind }) => kind)).toEqual([
+          defs.likeGroup.$build({
+            post: supported.ref.uriStr,
+            items: [{ actor }],
+          }),
+          defs.generatorLikeGroup.$build({
+            generator: generator.uriStr,
+            items: [{ actor }],
+          }),
+        ])
+        expect(response.relatedViews).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ uri: supported.ref.uriStr }),
+            expect.objectContaining({ uri: generator.uriStr }),
+          ]),
+        )
+        expect(counts).toHaveBeenCalled()
+        expect(
+          counts.mock.calls
+            .flatMap(([req]) => req.refs ?? [])
+            .map((ref) => ref.uri),
+        ).not.toContain(unsupported.uriStr)
+
+        notifications.mockResolvedValue(
+          new GetNotificationsV2Response({ notifications: raw.slice(2) }),
+        )
+        const unsupportedOnly = await client.call(defs, { feed }, { headers })
+        expect(unsupportedOnly.groups).toEqual([])
+        expect(unsupportedOnly.relatedViews).toEqual([])
+      },
+    )
 
     describe.each(spotlightTypes.slice(1))(
       '$reason spotlight',

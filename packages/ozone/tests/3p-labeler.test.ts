@@ -1,3 +1,4 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
 import { Secp256k1Keypair } from '@atproto/crypto'
@@ -30,7 +31,6 @@ describe('labels from 3p labelers', () => {
     const ozoneKey = await Secp256k1Keypair.create({ exportable: true })
     const ozoneDid = await createOzoneDid(network.plc.url, ozoneKey)
     thirdPartyLabeler = await TestOzone.create({
-      port: ozone.port + 10,
       plcUrl: network.plc.url,
       signingKey: ozoneKey,
       serverDid: ozoneDid,

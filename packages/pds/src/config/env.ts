@@ -108,6 +108,18 @@ export function readEnv() {
     bskyAppViewUrl: envStr('PDS_BSKY_APP_VIEW_URL'),
     bskyAppViewDid: envStr('PDS_BSKY_APP_VIEW_DID'),
     bskyAppViewCdnUrlPattern: envStr('PDS_BSKY_APP_VIEW_CDN_URL_PATTERN'),
+    // @NOTE rate and concurrency limits are off by default (0). When enabled,
+    // requests can queue up to 1500 deep for up to 5000 ms; see BksyAppViewConfig.
+    bskyAppViewMaxRequestsPerSecond: envInt(
+      'PDS_BSKY_APP_VIEW_MAX_REQUESTS_PER_SECOND',
+    ),
+    bskyAppViewMaxConcurrentRequests: envInt(
+      'PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS',
+    ),
+    bskyAppViewMaxQueuedRequests: envInt(
+      'PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS',
+    ),
+    bskyAppViewMaxQueueMs: envInt('PDS_BSKY_APP_VIEW_MAX_QUEUE_MS'),
 
     // mod service
     modServiceUrl: envStr('PDS_MOD_SERVICE_URL'),
@@ -159,6 +171,18 @@ export function readEnv() {
 
     // lexicon resolution
     lexiconDidAuthority: envStr('PDS_LEXICON_AUTHORITY_DID'),
+
+    // spaces migration
+    spacesMigration: envStr('PDS_SPACES_MIGRATION'),
+    spacesMigrationPublishIntervalMs: envInt(
+      'PDS_SPACES_MIGRATION_PUBLISH_INTERVAL_MS',
+    ),
+    spacesMigrationJitterWindowMs: envInt(
+      'PDS_SPACES_MIGRATION_JITTER_WINDOW_MS',
+    ),
+    spacesMigrationSweepIntervalMs: envInt(
+      'PDS_SPACES_MIGRATION_SWEEP_INTERVAL_MS',
+    ),
   }
 }
 

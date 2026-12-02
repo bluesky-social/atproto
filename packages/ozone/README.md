@@ -49,6 +49,8 @@ Configure alert thresholds and notification routing in Prometheus, Grafana, or y
 
 For a message event, matching reports must also have the event's conversation ID. This keeps messages with the same ID in different conversations separate.
 
+The inbox uses the public action type `actionTaken` for a message takedown. It appears in `lastActionTaken`, `resolution.actionTaken`, and the appealed subject's `latestAction.type` where applicable. These actions omit `scope`. A message takedown records a moderation decision without removing the message or changing its public enforcement state.
+
 The linked event may predate a report. The resulting action attribution refers to that event, which may no longer be in effect. An event that predates an appeal, or an account event linked to an appeal about another subject, does not determine the appeal's outcome: appeal outcomes require a later event on the appealed subject.
 
 ## Wildcard label queries
@@ -80,6 +82,8 @@ Set `OZONE_INBOX_START_AT` on both the API and daemon to an ISO 8601 timestamp w
 Reports are visible only when their `createdAt` is at or after the date, even if an older report is later resolved or reopened. The same bound applies to report detail and resolution actions. Subjects require a public action created at or after the date; action counts, first-action dates, latest actions, detail history and report summaries exclude earlier history. Older appeal history is hidden, while eligibility still respects earlier appeals. Appeal eligibility ignores the date: inbox appeals can target older actions and subjects, and the appeal response leaves their older history hidden. While the date is set, an appeal must name an existing action or, naming none, a subject with an appealable action, active enforcement, or a visible public action. Moderator previews use the same cutoff.
 
 Account standing and current enforcement remain live: active restrictions, strikes and labels can predate the inbox start. Preferences and seen watermarks do not expose history; they retain their existing behavior. The cutoff is not a read watermark, so an item created exactly at the start date is initially unread.
+
+Set `OZONE_INBOX_APPEALABLE_TAGS` on the API to a comma-separated list to allow subject-only appeals for accounts that currently have any of those tags. It defaults to empty. Tags remain private and do not appear in inbox action history or affect inbox action lists or `availableActions`. Subject-only appeals retain their existing window rules; after a closed appeal, a new eligible tag addition can permit another appeal within the configured appeal window, even if that tag was already present.
 
 ## Moderation inbox push
 

@@ -9,10 +9,13 @@ import type { UriString } from '@atproto/lex-schema'
 import type { DidString } from '@atproto/syntax'
 import { ADMIN_PASSWORD, EXAMPLE_LABELER } from './const.js'
 import getPort from './get-port.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { BskyConfig } from './types.js'
 export * from '@atproto/bsky'
 
-export class TestBsky {
+export class TestBsky implements AsyncDisposable {
+  readonly #disposable: AsyncDisposable
+
   constructor(
     public url: UriString,
     public port: number,
@@ -22,7 +25,18 @@ export class TestBsky {
     public bsyncSub: bsky.BsyncSubscription,
     public sub: bsky.RepoSubscription,
     public serverDid: DidString,
-  ) {}
+    disposable?: AsyncDisposable,
+  ) {
+    this.#disposable =
+      disposable ??
+      disposableStack((stack) => {
+        stack.defer(() => db.close())
+        stack.use(sub)
+        stack.use(dataplane)
+        stack.defer(() => bsyncSub.destroy())
+        stack.use(server)
+      })
+  }
 
   static async create(cfg: BskyConfig): Promise<TestBsky> {
     const serviceKeypair = cfg.privateKey
@@ -54,12 +68,15 @@ export class TestBsky {
       return x
     })
 
+    await using stack = new SetupStack()
+
     // shared across server, ingester, and indexer in order to share pool, avoid too many pg connections.
     const db = new bsky.Database({
       url: cfg.dbPostgresUrl,
       schema: cfg.dbPostgresSchema,
       poolSize: 10,
     })
+    stack.defer(() => db.close())
 
     const dataplanePort = await getPort()
     const dataplane = await bsky.DataPlaneServer.create(
@@ -69,6 +86,25 @@ export class TestBsky {
       // Resolves against an in-process PLC on localhost.
       globalThis.fetch,
     )
+    // @NOTE Registered before the dataplane (disposal runs most recent first),
+    // so that the dataplane is destroyed before the subscription.
+    const sub = new bsky.RepoSubscription({
+      service: cfg.repoProvider,
+      db,
+      idResolver: dataplane.idResolver,
+      // @NOTE After each commit the indexer recounts the counts it touched
+      // (likes, reposts, replies, posts, follows) in a background task, with
+      // one `INSERT … VALUES ((SELECT count(*) …)) ON CONFLICT DO UPDATE` whose
+      // count is read from the statement's start snapshot. Two concurrent
+      // recounts of the same row, for writes from different DIDs or the same
+      // one, can leave the stale count (e.g. replyCount 1 with two replies).
+      // Each recount is queued after its commit, so running them one at a time
+      // makes the last recount of a row see every write, in every seed and
+      // test. The real fix belongs in the indexer (`updateAggregates`).
+      backgroundConcurrency: 1,
+    })
+    stack.use(sub)
+    stack.use(dataplane)
 
     const config = new bsky.ServerConfig({
       version: 'unknown',
@@ -107,33 +143,33 @@ export class TestBsky {
     })
 
     // Separate migration db in case migration changes some connection state that we need in the tests, e.g. "alter database ... set ..."
-    const migrationDb = new bsky.Database({
-      url: cfg.dbPostgresUrl,
-      schema: cfg.dbPostgresSchema,
-    })
-    if (cfg.migration) {
-      await migrationDb.migrateToOrThrow(cfg.migration)
-    } else {
-      await migrationDb.migrateToLatestOrThrow()
+    {
+      // @NOTE closed when this block exits, whether migrating succeeded or not
+      await using migrationStack = new SetupStack()
+      const migrationDb = new bsky.Database({
+        url: cfg.dbPostgresUrl,
+        schema: cfg.dbPostgresSchema,
+      })
+      migrationStack.defer(() => migrationDb.close())
+      if (cfg.migration) {
+        await migrationDb.migrateToOrThrow(cfg.migration)
+      } else {
+        await migrationDb.migrateToLatestOrThrow()
+      }
     }
-    await migrationDb.close()
-
-    // api server
-    const server = bsky.BskyAppView.create({
-      config,
-      signingKey: serviceKeypair,
-    })
 
     const bsyncSub = new bsky.BsyncSubscription({
       config,
       db,
     })
+    stack.defer(() => bsyncSub.destroy())
 
-    const sub = new bsky.RepoSubscription({
-      service: cfg.repoProvider,
-      db,
-      idResolver: dataplane.idResolver,
+    // api server, registered last so that it is the first to stop
+    const server = bsky.BskyAppView.create({
+      config,
+      signingKey: serviceKeypair,
     })
+    stack.use(server)
 
     await server.start()
 
@@ -149,6 +185,7 @@ export class TestBsky {
       bsyncSub,
       sub,
       serverDid,
+      stack.move(),
     )
   }
 
@@ -183,24 +220,7 @@ export class TestBsky {
   }
 
   async close() {
-    // @TODO Use disposable stack when it becomes available (Node24+)
-    try {
-      await this.server.destroy()
-    } finally {
-      try {
-        await this.bsyncSub.destroy()
-      } finally {
-        try {
-          await this.dataplane.destroy()
-        } finally {
-          try {
-            await this.sub.destroy()
-          } finally {
-            await this.db.close()
-          }
-        }
-      }
-    }
+    await this.#disposable[Symbol.asyncDispose]()
   }
 
   async [Symbol.asyncDispose]() {
