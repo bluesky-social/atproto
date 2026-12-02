@@ -68,7 +68,6 @@ main_native() {
 
   if [ -n "${postgres_url}" ]; then
     echo "Using ${postgres_url_env_var} (${postgres_url}) to connect to postgres."
-    pg_init "${postgres_url}"
   else
     echo "Postgres connection string missing did you set ${postgres_url_env_var}?"
     exit 1
@@ -80,6 +79,20 @@ main_native() {
     echo "Redis connection string missing did you set ${redis_host_env_var}?"
     echo "Continuing without Redis..."
   fi
+
+  # @NOTE Wrappers nest: the root `test` script wraps `pnpm --recursive test`,
+  # and each package wraps its own suite again. As with `started_container` in
+  # docker mode, only the outermost wrapper sets up and clears postgres and
+  # redis, so a suite finishing first can't wipe them under the others.
+  if [ -n "${DEV_INFRA_OWNER_PID}" ]; then
+    echo "Nested in dev-infra wrapper ${DEV_INFRA_OWNER_PID}, leaving setup and cleanup to it."
+    DB_POSTGRES_URL="${postgres_url}" \
+    REDIS_HOST="${redis_host}" \
+    exec "$@"
+  fi
+  export DEV_INFRA_OWNER_PID=$$
+
+  pg_init "${postgres_url}"
 
   cleanup() {
     local services=$@
@@ -99,6 +112,9 @@ main_native() {
     cleanup $@
     exit $?
   }
+
+  # do not exit when the command fails, so we can still clean up & propagate its exit code
+  set +e
 
   # Run the arguments as a command
   DB_POSTGRES_URL="${postgres_url}" \
