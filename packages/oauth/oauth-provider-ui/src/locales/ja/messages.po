@@ -807,7 +807,7 @@ msgstr "HTTP"
 
 #: src/components/consent-form.tsx
 msgid "I agree to the {links}"
-msgstr ""
+msgstr "{links}に同意します"
 
 #: src/components/consent-form.tsx
 msgid "I trust this app with sensitive access to my account"
