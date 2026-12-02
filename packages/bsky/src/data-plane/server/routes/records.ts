@@ -174,6 +174,7 @@ async function getPostVersionCounts(db: Database, uri: string, cids: string[]) {
       (
         select count(*)::int from post
         where post."replyParent" = ${uri} and post."replyParentCid" = refs.cid
+          and (post."violatesThreadGate" is null or post."violatesThreadGate" = false)
       ) as replies,
       (
         select count(*)::int from quote

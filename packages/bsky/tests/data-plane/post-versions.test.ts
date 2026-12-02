@@ -765,6 +765,26 @@ describe('post version data plane', () => {
           indexedAt: at(0),
         })
         .execute(),
+      db
+        .insertInto('post')
+        .values({
+          uri: `at://${sc.dids.carol}/${app.bsky.feed.post.$type}/${TID.nextStr()}`,
+          cid: (
+            await cidForCbor({ kind: 'threadgate-violating-reply' })
+          ).toString(),
+          creator: sc.dids.carol,
+          text: 'threadgate-violating reply',
+          replyRoot: subject,
+          replyRootCid: firstCid,
+          replyParent: subject,
+          replyParentCid: firstCid,
+          langs: null,
+          tags: null,
+          violatesThreadGate: true,
+          createdAt: at(0),
+          indexedAt: at(0),
+        })
+        .execute(),
     ])
 
     const { versions } = await network.bsky.ctx.dataplane.getPostVersions({
