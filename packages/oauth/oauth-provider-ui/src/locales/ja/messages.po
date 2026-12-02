@@ -1262,7 +1262,7 @@ msgstr "スペース"
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces can hold private data"
-msgstr "スペースは非公開データを保持できます"
+msgstr "スペースには非公開データが含まれる場合があります"
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces on <0/>"
@@ -1594,7 +1594,7 @@ msgstr "メールアドレスを確認"
 
 #: src/components/utils/scope-description.tsx
 msgid "Very few apps need this. If you don't know why this one does, deny access."
-msgstr "このアクセスを必要とするアプリはほとんどありません。なぜこのアプリが必要としているか分からない場合は、アクセスを拒否してください。"
+msgstr "このアクセスを必要とするアプリはほとんどありません。このアプリがこれを必要とする理由が分からない場合は、アクセスを拒否してください。"
 
 #. placeholder {0}: error.issuer
 #: src/components/reset-password-request-form.tsx
