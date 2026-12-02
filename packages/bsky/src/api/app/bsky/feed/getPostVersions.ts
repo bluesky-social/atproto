@@ -13,9 +13,12 @@ import {
   parseRecord,
 } from '../../../../hydration/util.js'
 import { app } from '../../../../lexicons/index.js'
-import { createPipeline, noRules } from '../../../../pipeline.js'
+import { createPipeline } from '../../../../pipeline.js'
 import type { Record } from '../../../../proto/bsky_pb.js'
-import { recordUriOf } from '../../../../util/uris.js'
+import {
+  recordUriOf,
+  uriToDid as creatorFromUri,
+} from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
 
@@ -23,7 +26,7 @@ export default function (server: Server, ctx: AppContext) {
   const getPostVersions = createPipeline(
     skeleton,
     hydration,
-    noRules,
+    noBlocks,
     presentation,
   )
   server.add(app.bsky.feed.getPostVersions, {
@@ -96,6 +99,20 @@ const hydration = async ({
     bookmarks: count.bookmarks,
   }))
   return state
+}
+
+const noBlocks = ({
+  ctx,
+  skeleton,
+  hydration,
+}: {
+  ctx: Context
+  skeleton: Skeleton
+  hydration: HydrationState
+}) => {
+  const creator = creatorFromUri(skeleton.uri)
+  if (ctx.views.viewerBlockExists(creator, hydration)) throw notFound()
+  return skeleton
 }
 
 const presentation = ({

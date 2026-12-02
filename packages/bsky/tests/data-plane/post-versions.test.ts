@@ -11,7 +11,7 @@ import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type { Cid } from '@atproto/lex'
 import { lexParse } from '@atproto/lex-json'
 import { WriteOpAction } from '@atproto/repo'
-import { AtUri, toDatetimeString } from '@atproto/syntax'
+import { AtUri, type DidString, toDatetimeString } from '@atproto/syntax'
 import type { IndexingService } from '../../src/data-plane/server/indexing/index.js'
 import { app, com } from '../../src/lexicons/index.js'
 
@@ -396,6 +396,84 @@ describe('post version data plane', () => {
       await network.bsky.ctx.dataplane.untakedownRecord({
         recordUri: uri.toString(),
       })
+    }
+  })
+
+  it('hides versions across viewer blocks and lets the moderation service inspect them', async () => {
+    const indexedAt = new Date('2026-01-03T00:00:00.000Z')
+    const [uri, cid, record, action, seenAt] = await preparePost(
+      sc.dids.alice,
+      'blocked post',
+      indexedAt,
+    )
+    await network.bsky.sub.indexingSvc.indexRecord(
+      uri,
+      cid,
+      record,
+      action,
+      seenAt,
+    )
+
+    const createBlock = async (blocker: DidString, subject: DidString) => {
+      const blockUri = AtUri.make(
+        blocker,
+        app.bsky.graph.block.$type,
+        TID.nextStr(),
+      )
+      const block = app.bsky.graph.block.main.$build({
+        subject,
+        createdAt: toDatetimeString(indexedAt),
+      })
+      await network.bsky.sub.indexingSvc.indexRecord(
+        blockUri,
+        await cidForCbor(block),
+        block,
+        WriteOpAction.Create,
+        indexedAt.toISOString(),
+      )
+      return blockUri
+    }
+    const getPostVersionsAs = async (viewer: DidString) =>
+      agent.app.bsky.feed.getPostVersions(
+        { uri: uri.toString() },
+        {
+          headers: await network.serviceHeaders(
+            viewer,
+            ids.AppBskyFeedGetPostVersions,
+          ),
+        },
+      )
+
+    for (const [blocker, subject] of [
+      [sc.dids.alice, sc.dids.bob],
+      [sc.dids.bob, sc.dids.alice],
+    ] as const) {
+      const blockUri = await createBlock(blocker, subject)
+      try {
+        await expect(getPostVersionsAs(sc.dids.bob)).rejects.toBeInstanceOf(
+          AppBskyFeedGetPostVersions.NotFoundError,
+        )
+      } finally {
+        await network.bsky.sub.indexingSvc.deleteRecord(blockUri)
+      }
+    }
+
+    const blockUri = await createBlock(
+      sc.dids.alice,
+      network.bsky.ctx.cfg.modServiceDid,
+    )
+    try {
+      const response = await getPostVersionsAs(
+        network.bsky.ctx.cfg.modServiceDid,
+      )
+      expect(response.data.versions).toHaveLength(1)
+      expect(response.data.versions[0]).toMatchObject({
+        uri: uri.toString(),
+        cid: cid.toString(),
+        record: { text: 'blocked post' },
+      })
+    } finally {
+      await network.bsky.sub.indexingSvc.deleteRecord(blockUri)
     }
   })
 
