@@ -994,8 +994,8 @@
       "cid": "bafyreiam6dyovbegt4oudus25a23m7ss2cca2v5rzdcxxkm4bsew3dr724"
     },
     "app.bsky.unspecced.getAtmosphereRecommendedActivity": {
-      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereRecommendedActivity.json",
-      "cid": "bafyreibt3nmt7e2mwfgnoob7tfbsn4vmmje7ml7jejbiqfxmbvdhxea6w4"
+      "uri": "file://../../lexicons-overrides/app/bsky/unspecced/getAtmosphereRecommendedActivity.json",
+      "cid": "bafyreidehit3uygbonkfjwtqacgswjgevncnjrbf5vbyka4e3lzh3tkuhu"
     },
     "app.bsky.unspecced.getAtmosphereRecordView": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereRecordView.json",
