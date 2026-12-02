@@ -6,7 +6,7 @@ Helpers for working with postgres and redis locally. Previously known as `pg`.
 
 ### `with-test-db.sh`
 
-This script allows you to run any command with a fresh, ephemeral/single-use postgres database available. When the script starts a Dockerized postgres container starts-up, and when the script completes that container is removed.
+This script allows you to run any command with a fresh, ephemeral/single-use postgres database available. When the script starts, a Dockerized postgres container starts up unless one is already running, and when the script completes that container is removed if this invocation started it. Nested invocations (e.g. a package's `test` script under the root one) therefore share the outermost one's container.
 
 The environment variable `DB_POSTGRES_URL` will be set with a connection string that can be used to connect to the database. The [`PG*` environment variables](https://www.postgresql.org/docs/current/libpq-envars.html) that are recognized by libpq (i.e. used by the `psql` client) are also set.
 
@@ -30,11 +30,15 @@ Going to remove pg-db_test-1
  ⠿ Container pg-db_test-1  Removed
 ```
 
-### `with-redis-and-test-db.sh`
+### `with-test-redis-and-db.sh`
 
-This script is similar to `with-test-db.sh`, but in addition to an ephemeral/single-use postgres database it also provides a single-use redis instance. When the script starts, Dockerized postgres and redis containers start-up, and when the script completes the containers are removed.
+This script is similar to `with-test-db.sh`, but in addition to an ephemeral/single-use postgres database it also provides a single-use redis instance. Containers are started and removed the same way: only by the invocation that found them not running.
 
 The environment variables `DB_POSTGRES_URL` and `REDIS_HOST` will be set with a connection strings that can be used to connect to postgres and redis respectively.
+
+### Without Docker
+
+If `docker ps` fails, both scripts use the postgres at `DB_TEST_POSTGRES_URL` (required) and, for `with-test-redis-and-db.sh`, the redis at `REDIS_TEST_HOST` (optional). The command gets them as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. When the command exits or is interrupted, every schema in that database is dropped and redis is flushed, so point these at throwaway instances. A nested invocation leaves setup and cleanup to the outermost one.
 
 ### `docker-compose.yaml`
 
