@@ -6,13 +6,7 @@ export * from '@atproto-labs/fetch'
 export * from './dispatch.js'
 export * from './lookup.js'
 export * from './safe.js'
-export {
-  type UnicastFetchOptions,
-  checkUnicastPolicy,
-  createUnicastFetch,
-  createUnicastLookup,
-  unicastLookup,
-} from './unicast.js'
+export * from './unicast.js'
 
 export {
   /** @deprecated use {@link DispatcherFetchOptions} instead */
