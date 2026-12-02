@@ -1,4 +1,3 @@
-import dns from 'node:dns'
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http'
 import {
   type Duplex,
@@ -29,7 +28,6 @@ import {
 } from '@atproto/xrpc-server'
 import {
   createLimitedLookup,
-  createResolverLookup,
   createUnicastLookup,
   isUnicastIp,
 } from '@atproto-labs/fetch-node'
@@ -50,11 +48,7 @@ import {
  * `PDS_USE_SYSTEM_DNS_LOOKUP`. Shared by `safeFetch` and every proxy agent, so
  * that together they hold one libuv threadpool thread at most.
  */
-export const systemDnsLookup = createLimitedLookup(
-  // @NOTE Resolved on every call, so that instrumentation patching
-  // `dns.lookup` after this module is loaded still applies.
-  (hostname, options, callback) => dns.lookup(hostname, options, callback),
-)
+export const safeSystemDnsLookup = createLimitedLookup()
 
 export function buildProxyAgent(
   cfg: ProxyConfig,
@@ -84,9 +78,9 @@ export function buildProxyAgent(
       // ones off libuv's threadpool.
       lookup: cfg.disableSsrfProtection
         ? undefined
-        : createUnicastLookup(
-            cfg.useSystemDnsLookup ? systemDnsLookup : createResolverLookup(),
-          ),
+        : createUnicastLookup({
+            lookup: cfg.useSystemDnsLookup ? safeSystemDnsLookup : undefined,
+          }),
     },
   })
 

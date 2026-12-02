@@ -1,4 +1,3 @@
-import dns from 'node:dns'
 import { type LookupFunction, isIP } from 'node:net'
 import ipaddr from 'ipaddr.js'
 import {
@@ -10,7 +9,7 @@ import {
   extractUrl,
 } from '@atproto-labs/fetch'
 import { createDispatcherFetch } from './dispatch.js'
-import { createResolverLookup } from './lookup.js'
+import { createResolverLookup, systemDnsLookup } from './lookup.js'
 import { isUnicastIpHostname } from './util.js'
 
 const { IPv4, IPv6 } = ipaddr
@@ -59,7 +58,7 @@ export function createUnicastFetch<C = FetchContext>({
   const dispatchFetch = createDispatcherFetch<C>({
     fetch,
     checkUrl: checkUnicastPolicy,
-    lookup: createUnicastLookup(lookup),
+    lookup: createUnicastLookup({ lookup }),
   })
 
   const wrappedFetch: Fetch<C> = async function (
@@ -96,12 +95,13 @@ export function createUnicastFetch<C = FetchContext>({
  * {@link createUnicastLookup} over the system's `dns.lookup`, which hosts users
  * name are better not resolved with: see {@link createResolverLookup}.
  */
-export const unicastLookup: LookupFunction = createUnicastLookup(
-  // @NOTE Read from the module object on every call, so that instrumentation
-  // patching `dns.lookup` after this module is loaded still applies (a named
-  // import of a builtin is only updated by `syncBuiltinESMExports()`).
-  (hostname, options, callback) => dns.lookup(hostname, options, callback),
-)
+export const unicastLookup: LookupFunction = createUnicastLookup({
+  lookup: systemDnsLookup,
+})
+
+export type CreateUnicastLookupOptions = {
+  lookup?: LookupFunction
+}
 
 /**
  * Applies the unicast check to the addresses returned by {@link lookup}
@@ -112,9 +112,9 @@ export const unicastLookup: LookupFunction = createUnicastLookup(
  * escape as an uncaught exception from an asynchronous callback), and the
  * family is derived from the address rather than taken from the lookup.
  */
-export function createUnicastLookup(
-  lookup: LookupFunction = createResolverLookup(),
-): LookupFunction {
+export function createUnicastLookup({
+  lookup = createResolverLookup(),
+}: CreateUnicastLookupOptions = {}): LookupFunction {
   return (hostname, options, callback) => {
     if (isLocalHostname(hostname)) {
       callback(new Error('Hostname is not a public domain'), [])

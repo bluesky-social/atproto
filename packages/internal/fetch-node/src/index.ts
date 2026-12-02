@@ -1,3 +1,6 @@
+import type { LookupFunction } from 'node:net'
+import { createUnicastLookup } from './unicast.js'
+
 export * from '@atproto-labs/fetch'
 
 export * from './dispatch.js'
@@ -28,9 +31,12 @@ export {
   type UnicastFetchOptions as UnicastFetchWrapOptions,
   /** @deprecated use {@link createUnicastFetch} instead */
   createUnicastFetch as unicastFetchWrap,
-  /** @deprecated use {@link createUnicastLookup} instead */
-  createUnicastLookup as unicastLookupWrap,
 } from './unicast.js'
+
+/** @deprecated use {@link createUnicastLookup} instead */
+export function unicastLookupWrap(lookup: LookupFunction): LookupFunction {
+  return createUnicastLookup({ lookup })
+}
 
 export {
   isUnicastIpHostname,

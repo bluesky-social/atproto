@@ -201,7 +201,7 @@ describe(createUnicastFetch, () => {
         using lookup = staticLookup('1.2.3.4', 6)
 
         const result = await new Promise((resolve, reject) => {
-          createUnicastLookup(lookup)(
+          createUnicastLookup({ lookup })(
             'valid.com',
             { all },
             (err, address, family) => {

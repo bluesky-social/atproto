@@ -53,7 +53,7 @@ import { ImageUrlBuilder } from './image/image-url-builder.js'
 import { fetchLogger, lexiconResolverLogger, oauthLogger } from './logger.js'
 import { ServerMailer } from './mailer/index.js'
 import { ModerationMailer } from './mailer/moderation.js'
-import { buildProxyAgent, systemDnsLookup } from './pipethrough.js'
+import { buildProxyAgent, safeSystemDnsLookup } from './pipethrough.js'
 import { ProxyLimiter, limiterFetch } from './proxy-limiter.js'
 import { buildOAuthRateLimiterFactory } from './rate-limits.js'
 import {
@@ -267,7 +267,7 @@ export class AppContext implements AsyncDisposable {
       // SSRF protection
       lookup:
         cfg.fetch.useSystemDnsLookup && !cfg.fetch.disableSsrfProtection
-          ? systemDnsLookup
+          ? safeSystemDnsLookup
           : undefined,
 
       fetch: function (input, init) {

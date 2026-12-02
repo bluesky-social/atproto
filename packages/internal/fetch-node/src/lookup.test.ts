@@ -254,7 +254,7 @@ function heldLookup() {
 describe(createLimitedLookup, () => {
   it('runs one lookup at a time by default', async () => {
     using held = heldLookup()
-    const lookup = createLimitedLookup(held.lookup)
+    const lookup = createLimitedLookup({ lookup: held.lookup })
 
     const first = lookupAsync(lookup, 'a.com', { all: true })
     const second = lookupAsync(lookup, 'b.com', { all: true })
@@ -274,7 +274,7 @@ describe(createLimitedLookup, () => {
 
   it('runs up to `concurrency` lookups at once', async () => {
     using held = heldLookup()
-    const lookup = createLimitedLookup(held.lookup, { concurrency: 2 })
+    const lookup = createLimitedLookup({ lookup: held.lookup, concurrency: 2 })
 
     const results = ['a.com', 'b.com', 'c.com'].map((hostname) =>
       lookupAsync(lookup, hostname, {}),
@@ -295,7 +295,7 @@ describe(createLimitedLookup, () => {
 
   it('fails lookups that take too long, and keeps the slot of a running one until it completes', async () => {
     using held = heldLookup()
-    const lookup = createLimitedLookup(held.lookup, { timeout: 50 })
+    const lookup = createLimitedLookup({ lookup: held.lookup, timeout: 50 })
 
     const running = vi.fn()
     lookup('a.com', {}, running)
@@ -319,9 +319,11 @@ describe(createLimitedLookup, () => {
   })
 
   it('frees the slot of a lookup that throws', async () => {
-    const lookup = createLimitedLookup((hostname, _options, callback) => {
-      if (hostname === 'bad') throw new TypeError('Invalid hostname')
-      callback(null, '192.0.2.1', 4)
+    const lookup = createLimitedLookup({
+      lookup: (hostname, _options, callback) => {
+        if (hostname === 'bad') throw new TypeError('Invalid hostname')
+        callback(null, '192.0.2.1', 4)
+      },
     })
 
     await expect(lookupAsync(lookup, 'bad', {})).rejects.toThrow(
@@ -335,7 +337,7 @@ describe(createLimitedLookup, () => {
 
   it('frees the slot of a lookup whose callback throws', async () => {
     using held = heldLookup()
-    const lookup = createLimitedLookup(held.lookup)
+    const lookup = createLimitedLookup({ lookup: held.lookup })
 
     lookup('a.com', {}, () => {
       throw new Error('Callback failed')
@@ -350,8 +352,10 @@ describe(createLimitedLookup, () => {
   })
 
   it('calls back after the tick of a lookup that answers synchronously', async () => {
-    const lookup = createLimitedLookup((_hostname, _options, callback) => {
-      callback(null, '192.0.2.1', 4)
+    const lookup = createLimitedLookup({
+      lookup: (_hostname, _options, callback) => {
+        callback(null, '192.0.2.1', 4)
+      },
     })
 
     // As with `dns.lookup`: an exception thrown by the callback must not reach
@@ -366,9 +370,11 @@ describe(createLimitedLookup, () => {
 
   it('drains lookups that answer synchronously without nesting calls', async () => {
     using held = heldLookup()
-    const lookup = createLimitedLookup((hostname, options, callback) => {
-      if (hostname === 'slow.com') held.lookup(hostname, options, callback)
-      else callback(null, '192.0.2.1', 4)
+    const lookup = createLimitedLookup({
+      lookup: (hostname, options, callback) => {
+        if (hostname === 'slow.com') held.lookup(hostname, options, callback)
+        else callback(null, '192.0.2.1', 4)
+      },
     })
 
     lookup('slow.com', {}, () => {})
@@ -391,7 +397,7 @@ describe(createLimitedLookup, () => {
     { timeout: Infinity },
     { timeout: 2 ** 31 },
   ])('rejects the options %j', (options) => {
-    expect(() => createLimitedLookup(undefined, options)).toThrow(RangeError)
+    expect(() => createLimitedLookup(options)).toThrow(RangeError)
   })
 
   it('uses dns.lookup as patched after it was created', async () => {

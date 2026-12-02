@@ -16,7 +16,6 @@ import {
 } from '@atproto-labs/fetch'
 import { pipe } from '@atproto-labs/pipe'
 import { createDispatcherFetch } from './dispatch.js'
-import { createResolverLookup } from './lookup.js'
 import {
   type UnicastFetchOptions,
   checkUnicastPolicy,
@@ -135,9 +134,7 @@ export function createSafeFetch<C>({
   const innerFetch = createDispatcherFetch({
     fetch,
     checkUrl,
-    lookup: allowPrivateIps
-      ? lookup
-      : createUnicastLookup(lookup ?? createResolverLookup()),
+    lookup: allowPrivateIps ? lookup : createUnicastLookup({ lookup }),
   })
 
   const composedFetch = pipe(

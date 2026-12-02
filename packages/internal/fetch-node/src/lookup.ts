@@ -114,6 +114,12 @@ function notFoundError(hostname: string) {
 
 export type LimitedLookupOptions = {
   /**
+   * Custom lookup function to use instead of the default
+   * {@link systemDnsLookup} (`dns.lookup`).
+   */
+  lookup?: LookupFunction
+
+  /**
    * How many lookups may run at once.
    *
    * @default 1
@@ -131,6 +137,17 @@ export type LimitedLookupOptions = {
 }
 
 /**
+ * Alias for Node.js's `dns.lookup`. Avoid using this to resolve user provided
+ * hostnames, as it may result in denial-of-service if the hostname is slow or
+ * unresponsive.
+ */
+export const systemDnsLookup: LookupFunction =
+  // @NOTE Read from the module object on every call, so that instrumentation
+  // patching `dns.lookup` after this module is loaded still applies (a named
+  // import of a builtin is only updated by `syncBuiltinESMExports()`).
+  (hostname, options, callback) => dns.lookup(hostname, options, callback)
+
+/**
  * Bounds how many calls to {@link lookup} (`dns.lookup` by default) run at
  * once, queueing the others.
  *
@@ -146,14 +163,12 @@ export type LimitedLookupOptions = {
  * @note The limit only holds among the lookups going through the returned
  * function: share it rather than creating one per agent.
  */
-export function createLimitedLookup(
-  // @NOTE Read from the module object on every call, so that instrumentation
-  // patching `dns.lookup` after this module is loaded still applies (a named
-  // import of a builtin is only updated by `syncBuiltinESMExports()`).
-  lookup: LookupFunction = (hostname, options, callback) =>
-    dns.lookup(hostname, options, callback),
-  { concurrency = 1, timeout = 5_000 }: LimitedLookupOptions = {},
-): LookupFunction {
+export function createLimitedLookup({
+  lookup = systemDnsLookup,
+  // @TODO make this default based on the system's available threadpool size ?
+  concurrency = 1,
+  timeout = 5_000,
+}: LimitedLookupOptions = {}): LookupFunction {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
     throw new RangeError(`Invalid lookup concurrency: ${concurrency}`)
   }
