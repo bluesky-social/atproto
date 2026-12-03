@@ -122,6 +122,28 @@ describe('indexing', () => {
     // Create
     await network.bsky.sub.indexingSvc.indexRecord(...createRecord)
 
+    const repostUri = AtUri.make(
+      sc.dids.bob,
+      ids.AppBskyFeedRepost,
+      TID.nextStr(),
+    )
+    const repostCid = await cidForCbor({
+      $type: ids.AppBskyFeedRepost,
+      subject: { uri: uri.toString(), cid: createRecord[1].toString() },
+      createdAt,
+    })
+    await db.db
+      .insertInto('feed_item')
+      .values({
+        type: 'repost',
+        uri: repostUri.toString(),
+        cid: repostCid.toString(),
+        postUri: uri.toString(),
+        originatorDid: sc.dids.bob,
+        sortAt: createdAt,
+      })
+      .execute()
+
     const getAfterCreate = await agent.api.app.bsky.feed.getPostThread(
       { uri: uri.toString() },
       {
@@ -148,6 +170,25 @@ describe('indexing', () => {
     )
     expect(forSnapshot(getAfterUpdate.data)).toMatchSnapshot()
     const updateNotifications = await getNotifications(db, uri)
+    expect(
+      await db.db
+        .selectFrom('feed_item')
+        .where('postUri', '=', uri.toString())
+        .select(['type', 'uri', 'cid'])
+        .orderBy('type')
+        .execute(),
+    ).toEqual([
+      {
+        type: 'post',
+        uri: uri.toString(),
+        cid: updateRecord[1].toString(),
+      },
+      {
+        type: 'repost',
+        uri: repostUri.toString(),
+        cid: repostCid.toString(),
+      },
+    ])
 
     // Delete
     await network.bsky.sub.indexingSvc.deleteRecord(...deleteRecord)
@@ -163,6 +204,13 @@ describe('indexing', () => {
     )
     await expect(getAfterDelete).rejects.toThrow(/Post not found:/)
     const deleteNotifications = await getNotifications(db, uri)
+    expect(
+      await db.db
+        .selectFrom('feed_item')
+        .where('postUri', '=', uri.toString())
+        .select('uri')
+        .execute(),
+    ).toEqual([])
 
     expect(
       forSnapshot({

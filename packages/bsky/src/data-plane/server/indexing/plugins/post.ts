@@ -431,7 +431,7 @@ const deleteFn = async (
       .where('uri', '=', uriStr)
       .returningAll()
       .executeTakeFirst(),
-    db.deleteFrom('feed_item').where('postUri', '=', uriStr).executeTakeFirst(),
+    db.deleteFrom('feed_item').where('uri', '=', uriStr).executeTakeFirst(),
     // Soft delete rather than remove, mirroring the production dataplane: the
     // OP thread walk can still route through a deleted reply to replies that
     // outlive it.
@@ -580,10 +580,14 @@ export class PostRecordProcessor extends RecordProcessor<
 > {
   override async deleteRecord(uri: AtUri, cascading = false) {
     await super.deleteRecord(uri, cascading)
-    await this.db
-      .deleteFrom('quote')
-      .where('subject', '=', uri.toString())
-      .execute()
+    const uriString = uri.toString()
+    await Promise.all([
+      this.db
+        .deleteFrom('feed_item')
+        .where('postUri', '=', uriString)
+        .execute(),
+      this.db.deleteFrom('quote').where('subject', '=', uriString).execute(),
+    ])
   }
 
   override async updateRecord(
