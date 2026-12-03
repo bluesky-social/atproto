@@ -182,7 +182,7 @@ export default [
     rules: {
       'n/no-extraneous-import': [
         'error',
-        { allowModules: ['@atproto/dev-env'] },
+        { allowModules: ['@atproto/dev-env', '@atproto/dev-infra'] },
       ],
       '@typescript-eslint/no-unused-vars': [
         'error',
@@ -196,23 +196,23 @@ export default [
     },
   },
   {
-    // @atproto/dev-env resolves from the repo root in every package, so these
-    // two blocks are what keep it in the service packages' integration tests.
-    // They use typescript-eslint's copy of `no-restricted-imports`, so that
-    // their options don't replace the @atproto/lex restriction above.
+    // @atproto/dev-env, and the dev-infra fixtures built on it, resolve from
+    // the repo root in every package, so these two blocks are what keep them
+    // in the service packages' integration tests. They use typescript-eslint's
+    // copy of `no-restricted-imports`, so that their options don't replace the
+    // @atproto/lex restriction above.
     files: ['**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
-    ignores: ['packages/{bsky,bsync,ozone,pds,dev-env}/**'],
+    ignores: ['packages/{bsky,bsync,ozone,pds,dev-env,dev-infra}/**'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: '@atproto/dev-env',
-              message:
-                'Only the service packages (bsky, bsync, ozone, pds) test with @atproto/dev-env: stub the server instead, and test PDS behavior in packages/pds.',
-            },
-          ],
+          paths: ['@atproto/dev-env', '@atproto/dev-infra/fixtures'].map(
+            (name) => ({
+              name,
+              message: `Only the service packages (bsky, bsync, ozone, pds) test with ${name}: stub the server instead, and test PDS behavior in packages/pds.`,
+            }),
+          ),
         },
       ],
     },
@@ -221,18 +221,20 @@ export default [
     // Only services packages's integration tests use `@atproto/dev-env`. Unit
     // tests and other packages (libraries) should mock or stub what they need.
     files: ['packages/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
-    ignores: ['packages/{bsky,bsync,ozone,pds}/tests/**'],
+    ignores: [
+      'packages/{bsky,bsync,ozone,pds}/tests/**',
+      'packages/dev-infra/src/fixtures.ts',
+    ],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: '@atproto/dev-env',
-              message:
-                'Only ./tests suites use @atproto/dev-env: production code never does, and a colocated test stubs what it needs or moves to ./tests.',
-            },
-          ],
+          paths: ['@atproto/dev-env', '@atproto/dev-infra/fixtures'].map(
+            (name) => ({
+              name,
+              message: `Only ./tests suites use ${name}: production code never does, and a colocated test stubs what it needs or moves to ./tests.`,
+            }),
+          ),
         },
       ],
     },

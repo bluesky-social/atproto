@@ -136,6 +136,7 @@ export default defineConfig({
       'packages/common-web',
       'packages/crypto',
       'packages/dev-env',
+      'packages/dev-infra',
       'packages/did',
       'packages/identity',
       'packages/internal/*',

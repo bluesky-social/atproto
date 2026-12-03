@@ -754,9 +754,6 @@ importers:
         specifier: ^8.12.2
         version: 8.12.3
     devDependencies:
-      '@atproto/dev-infra':
-        specifier: workspace:^
-        version: link:../dev-infra
       '@types/express':
         specifier: ^4.17.13
         version: 4.17.21
@@ -766,6 +763,9 @@ importers:
 
   packages/dev-infra:
     dependencies:
+      '@atproto/dev-env':
+        specifier: workspace:^
+        version: link:../dev-env
       pg:
         specifier: ^8.10.0
         version: 8.10.0
@@ -773,6 +773,9 @@ importers:
       '@types/pg':
         specifier: ^8.15.5
         version: 8.20.0
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/did:
     dependencies:

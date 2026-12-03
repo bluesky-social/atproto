@@ -48,11 +48,11 @@ Boot the full stack only when you need real backend behavior: token issuance, em
 
 ## Booting the real stack
 
-`packages/dev-env` wraps startup in [`with-dev-infra`](../../../packages/dev-infra/README.md), which needs **docker** (it falls back to a native postgres/redis if docker is unavailable). Build first — it runs the compiled `dist/bin.js`, not the sources:
+Start it with [`with-dev-infra`](../../../packages/dev-infra/README.md), which needs **docker** (it falls back to a native postgres/redis if docker is unavailable). Build first — it runs the compiled `dist/bin.js`, not the sources:
 
 ```sh
-pnpm install && pnpm build       # once, from the repo root
-cd packages/dev-env && pnpm dev  # PDS on :2583, PLC on :2582, appview on :2584
+pnpm install && pnpm build                                # once, from the repo root
+pnpm exec with-dev-infra pnpm --dir packages/dev-env dev  # PDS on :2583, PLC on :2582, appview on :2584
 ```
 
 Run `pnpm dev:ts` from the root in another terminal if you're editing TypeScript alongside.

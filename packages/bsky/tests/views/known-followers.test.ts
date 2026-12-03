@@ -1,71 +1,56 @@
 import { setImmediate } from 'node:timers/promises'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect, vi } from 'vitest'
+import { ids } from '@atproto/api'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { knownFollowersSeed } from '../seed/known-followers.js'
 
+const it = seedTest(async (sc) => {
+  await knownFollowersSeed(sc)
+  const pdsAgent = sc.network.pds.getAgent()
+  const { dids } = sc
+
+  /*
+   * First-party block
+   */
+  await pdsAgent.api.app.bsky.graph.block.create(
+    { repo: dids.fp_block_view },
+    { createdAt: new Date().toISOString(), subject: dids.fp_block_res_1 },
+    sc.getHeaders(dids.fp_block_view),
+  )
+
+  /*
+   * Second-party block
+   */
+  await pdsAgent.api.app.bsky.graph.block.create(
+    { repo: dids.sp_block_sub },
+    { createdAt: new Date().toISOString(), subject: dids.sp_block_res_1 },
+    sc.getHeaders(dids.sp_block_sub),
+  )
+
+  /*
+   * Mix of blocks and non
+   */
+  await pdsAgent.api.app.bsky.graph.block.create(
+    { repo: dids.mix_view },
+    { createdAt: new Date().toISOString(), subject: dids.mix_fp_block_res },
+    sc.getHeaders(dids.mix_view),
+  )
+  await pdsAgent.api.app.bsky.graph.block.create(
+    { repo: dids.mix_sub_1 },
+    { createdAt: new Date().toISOString(), subject: dids.mix_sp_block_res },
+    sc.getHeaders(dids.mix_sub_1),
+  )
+})
+
 describe('known followers (social proof)', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let seedClient: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  let dids: Record<string, DidString>
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_known_followers',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    seedClient = network.getSeedClient()
-
-    await knownFollowersSeed(seedClient)
-
-    dids = seedClient.dids
-
-    /*
-     * First-party block
-     */
-    await pdsAgent.api.app.bsky.graph.block.create(
-      { repo: dids.fp_block_view },
-      { createdAt: new Date().toISOString(), subject: dids.fp_block_res_1 },
-      seedClient.getHeaders(dids.fp_block_view),
-    )
-
-    /*
-     * Second-party block
-     */
-    await pdsAgent.api.app.bsky.graph.block.create(
-      { repo: dids.sp_block_sub },
-      { createdAt: new Date().toISOString(), subject: dids.sp_block_res_1 },
-      seedClient.getHeaders(dids.sp_block_sub),
-    )
-
-    /*
-     * Mix of blocks and non
-     */
-    await pdsAgent.api.app.bsky.graph.block.create(
-      { repo: dids.mix_view },
-      { createdAt: new Date().toISOString(), subject: dids.mix_fp_block_res },
-      seedClient.getHeaders(dids.mix_view),
-    )
-    await pdsAgent.api.app.bsky.graph.block.create(
-      { repo: dids.mix_sub_1 },
-      { createdAt: new Date().toISOString(), subject: dids.mix_sp_block_res },
-      seedClient.getHeaders(dids.mix_sub_1),
-    )
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  it('getFollows omits knownFollowers when social proof is not hydrated', async () => {
+  it('getFollows omits knownFollowers when social proof is not hydrated', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const { data } = await agent.api.app.bsky.graph.getFollows(
       { actor: dids.base_res_1 },
       {
@@ -80,7 +65,9 @@ describe('known followers (social proof)', () => {
     expect(follow.viewer?.knownFollowers).toBeFalsy()
   })
 
-  it('getKnownFollowers: returns data', async () => {
+  it('getKnownFollowers: returns data', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const { data } = await agent.api.app.bsky.graph.getKnownFollowers(
       { actor: dids.base_sub },
       {
@@ -96,7 +83,9 @@ describe('known followers (social proof)', () => {
     expect(data.followers[0].did).toBe(dids.base_res_1)
   })
 
-  it('getProfile: returns knownFollowers', async () => {
+  it('getProfile: returns knownFollowers', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const { data } = await agent.api.app.bsky.actor.getProfile(
       { actor: dids.base_sub },
       {
@@ -113,7 +102,12 @@ describe('known followers (social proof)', () => {
     expect(knownFollowers?.followers[0].did).toBe(dids.base_res_1)
   })
 
-  it('getProfile: handles count failures while known followers are pending', async () => {
+  it('getProfile: handles count failures while known followers are pending', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const dataplane = network.bsky.ctx.hydrator.dataplane
     const sampleFollowsFollowing =
       dataplane.sampleFollowsFollowing.bind(dataplane)
@@ -140,7 +134,9 @@ describe('known followers (social proof)', () => {
     ).rejects.toMatchObject({ status: 500 })
   })
 
-  it('getProfile: filters 1st-party blocks', async () => {
+  it('getProfile: filters 1st-party blocks', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const { data } = await agent.api.app.bsky.actor.getProfile(
       { actor: dids.fp_block_sub },
       {
@@ -156,7 +152,9 @@ describe('known followers (social proof)', () => {
     expect(knownFollowers?.followers).toHaveLength(0)
   })
 
-  it('getProfile: filters second-party blocks', async () => {
+  it('getProfile: filters second-party blocks', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const result = await agent.api.app.bsky.actor.getProfile(
       { actor: dids.sp_block_sub },
       {
@@ -172,7 +170,9 @@ describe('known followers (social proof)', () => {
     expect(knownFollowers?.followers).toHaveLength(0)
   })
 
-  it('getProfiles: filters second-party blocks', async () => {
+  it('getProfiles: filters second-party blocks', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const result = await agent.api.app.bsky.actor.getProfiles(
       { actors: [dids.sp_block_sub] },
       {
@@ -190,7 +190,9 @@ describe('known followers (social proof)', () => {
     expect(knownFollowers?.followers).toHaveLength(0)
   })
 
-  it('getProfiles: mix of results', async () => {
+  it('getProfiles: mix of results', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const result = await agent.api.app.bsky.actor.getProfiles(
       { actors: [dids.mix_sub_1, dids.mix_sub_2, dids.mix_sub_3] },
       {
@@ -218,7 +220,12 @@ describe('known followers (social proof)', () => {
     expect(sub_3_kf?.followers).toHaveLength(2)
   })
 
-  it('getKnownFollowers: filters viewer-blocked followers', async () => {
+  it('getKnownFollowers: filters viewer-blocked followers', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
     const headers = await network.serviceHeaders(
       dids.mix_view,
       ids.AppBskyGraphGetKnownFollowers,
@@ -233,25 +240,27 @@ describe('known followers (social proof)', () => {
     expect(followerDids).toContain(dids.mix_sp_block_res)
   })
 
-  it('getKnownFollowers: paginates', async () => {
-    await seedClient.createAccount('pagination_sub', {
+  it('getKnownFollowers: paginates', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dids } = sc
+    await sc.createAccount('pagination_sub', {
       handle: 'pagination-sub.test',
       email: 'pagination-sub@test.com',
       password: 'pagination-sub-pass',
     })
-    await seedClient.createAccount('pagination_view', {
+    await sc.createAccount('pagination_view', {
       handle: 'pagination-view.test',
       email: 'pagination-view@test.com',
       password: 'pagination-view-pass',
     })
     for (let i = 1; i <= 11; i++) {
-      await seedClient.createAccount(`pagination_res_${i}`, {
+      await sc.createAccount(`pagination_res_${i}`, {
         handle: `pagination-res-${i}.test`,
         email: `pagination-res-${i}@test.com`,
         password: `pagination-res-${i}-pass`,
       })
-      await seedClient.follow(dids[`pagination_res_${i}`], dids.pagination_sub)
-      await seedClient.follow(dids.pagination_view, dids[`pagination_res_${i}`])
+      await sc.follow(dids[`pagination_res_${i}`], dids.pagination_sub)
+      await sc.follow(dids.pagination_view, dids[`pagination_res_${i}`])
     }
     await network.processAll()
 

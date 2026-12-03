@@ -21,5 +21,6 @@
     "noEmit": true,
     "composite": false,
   },
-  "include": ["./src", "./bin"],
+  "include": ["./src", "./bin", "./tests", "./*.ts"],
+  "references": [{ "path": "../dev-env/tsconfig.build.json" }],
 }

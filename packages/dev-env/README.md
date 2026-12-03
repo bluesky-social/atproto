@@ -13,12 +13,12 @@ install dependencies and build the generated schemas, services, and PDS UI:
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-cd packages/dev-env
-pnpm start
+make run-dev-env
 ```
 
-Docker must be running. The startup helper starts disposable PostgreSQL and Redis
-containers, or reuses the existing test containers. Use a fresh database for a
+Docker must be running. `make run-dev-env` starts disposable PostgreSQL and Redis
+containers (with [`with-dev-infra`](../dev-infra/README.md#with-dev-infra)), or
+reuses the existing test containers. Use a fresh database for a
 fresh fixture set; the seed is intended to run once per environment. Stopping the
 helper removes containers it created. Do not reset shared test containers while
 another test or development environment is using them.

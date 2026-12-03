@@ -21,7 +21,47 @@ setupFiles: ['@atproto/dev-infra/vitest-setup'],
 
 Vitest only runs the global setup when that project has test files to run. Every project of a run that lists it shares one dev-infra, which the last of them tears down.
 
-The setup file points each test worker at a postgres database of its own (created on first use, dropped with the dev-infra), and drops the schemas the worker's previous test file left before the next one runs. Kysely's migration lock is database-wide, and its migrator introspects every schema of the database: in one shared database, every file's migrations would wait for the other workers' and slow down as schemas pile up.
+The setup file points each test worker at a postgres database of its own (created on first use, dropped with the dev-infra), and drops the schemas the worker's previous test file left before the next one runs. Kysely's migration lock is database-wide, and its migrator introspects every schema of the database: in one shared database, every file's migrations would wait for the other workers' and slow down as schemas pile up. It is only needed by the files that don't use the [fixtures](#test-fixtures) yet, and goes away once every file does.
+
+### Test fixtures
+
+`@atproto/dev-infra/fixtures` exports [vitest fixtures](https://vitest.dev/guide/test-context.html) for the service packages' integration tests (in a project that lists the global setup). Each layer extends the one above it:
+
+| Test                                  | Fixture                                                                     | Scope  |
+| ------------------------------------- | --------------------------------------------------------------------------- | ------ |
+| `dbTest`                              | `dbTemplate`: a database with every service of a `TestNetwork` migrated     | worker |
+|                                       | `dbUrl`: the file's own copy of it (`CREATE DATABASE … TEMPLATE`)           | file   |
+| `networkTest`                         | `networkOptions`: what `network` is created with, `{}` by default           | file   |
+|                                       | `network`: a `TestNetwork` on `dbUrl`                                       | file   |
+|                                       | `createNetwork(options?)`: another network, on another copy of the template | file   |
+| `usersTest`, `postsTest`, `basicTest` | `sc`: the seed client of `network`, seeded and processed                    | file   |
+| `seedTest(seed)`                      | the same, with a seed of the file's own                                     | file   |
+
+A fixture is created when a hook or test of the file first uses it, and closed, or dropped, when its scope ends. A worker migrates the template once: a file's copy takes tens of milliseconds, where its own migrations took hundreds.
+
+```ts
+import { describe, expect } from 'vitest'
+import { postsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
+
+const it = seedTest(async (sc) => {
+  await postsSeed(sc)
+  await sc.like(sc.dids.bob, sc.posts[sc.dids.alice][0].ref)
+})
+
+describe('actor likes', () => {
+  it.beforeEach(({ network }) => network.processAll())
+
+  it('returns posts liked by actor', async ({ network, sc }) => {
+    // …
+  })
+})
+```
+
+- Set a file up in its seed, or in a fixture of its own, rather than in a `beforeAll` that fills variables: tests and hooks get their fixtures by destructuring their first argument, and vitest only sets up the fixtures they destructure.
+- Use the hooks of the extended test (`it.beforeEach`): vitest's own have no access to fixtures.
+- To change a file's fixtures, extend them at its top level: `usersTest.extend('networkOptions', { scope: 'file' }, { bsky: { draftsLimit: 10 } })`, or a file fixture of its own. Never `override()` a file fixture: the files of a worker share the imported test object (`isolate: false`), and a top-level override changes it for the worker's later files too.
+- A fixture's setup counts against the timeout of the hook or test that first uses it.
 
 ### `with-dev-infra`
 

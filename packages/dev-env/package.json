@@ -57,15 +57,14 @@
     "undici": "^8.12.2"
   },
   "devDependencies": {
-    "@atproto/dev-infra": "workspace:^",
     "@types/express": "^4.17.13",
     "vitest": "^5.1.1"
   },
   "scripts": {
     "build": "tsc --build tsconfig.build.json",
     "test": "vitest run",
-    "start": "with-dev-infra node --enable-source-maps dist/bin.js",
-    "dev": "with-dev-infra node --enable-source-maps --watch dist/bin.js",
+    "start": "node --enable-source-maps dist/bin.js",
+    "dev": "node --enable-source-maps --watch dist/bin.js",
     "start:multi-pds": "node --enable-source-maps dist/bin-multi-pds.js"
   }
 }
