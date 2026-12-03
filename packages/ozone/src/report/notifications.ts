@@ -30,6 +30,7 @@ export async function notifyReportActivities(
   activities: NotifiableReportActivity[],
   startAt?: DatetimeString,
   pushEnabled = false,
+  currentActionEventId?: number,
 ): Promise<void> {
   if (!inboxHasStarted(startAt)) return
   const transitions = activities.filter(
@@ -107,9 +108,30 @@ export async function notifyReportActivities(
           'e.subjectCid',
         ])
         .select(appealActivityOutcome('r', 'activity').as('appealOutcome'))
+        .select('resolution.id as resolutionId')
         .execute()
       const byId = new Map(reports.map((report) => [report.activityId, report]))
       const notifications: NotificationInput[] = []
+      const suppressPushSourceKeys = new Set<string>()
+      // This lookup only considers the action in this transaction. An earlier
+      // action may already have been delivered before the appeal was closed.
+      const reversal =
+        pushEnabled && currentActionEventId !== undefined
+          ? await runNotificationWork(txn, (work) =>
+              work.db
+                .selectFrom('inbox_notification as n')
+                .innerJoin('inbox_push_outbox as o', 'o.notificationId', 'n.id')
+                .select(['n.recipientDid', 'n.target'])
+                .where(
+                  'n.sourceKey',
+                  '=',
+                  `moderation-event:${currentActionEventId}:action`,
+                )
+                .where('n.reason', '=', 'actionReversed')
+                .where('o.state', '=', 'pending')
+                .executeTakeFirst(),
+            )
+          : undefined
       for (const activity of batch) {
         const report = byId.get(activity.activityId)
         if (!report) continue
@@ -150,8 +172,33 @@ export async function notifyReportActivities(
           sourceKey: `report-activity:${activity.activityId}:${reason}`,
           createdAt: activity.createdAt,
         })
+        if (
+          isAppeal &&
+          report.appealOutcome === 'approved' &&
+          report.resolutionId === currentActionEventId &&
+          reversal?.recipientDid === report.createdBy &&
+          tools.ozone.inbox.defs.subjectRef.$isTypeOf(reversal.target) &&
+          ((com.atproto.repo.strongRef.$isTypeOf(subject) &&
+            com.atproto.repo.strongRef.$isTypeOf(reversal.target.subject) &&
+            subject.uri === reversal.target.subject.uri) ||
+            (com.atproto.admin.defs.repoRef.$isTypeOf(subject) &&
+              com.atproto.admin.defs.repoRef.$isTypeOf(
+                reversal.target.subject,
+              ) &&
+              subject.did === reversal.target.subject.did))
+        ) {
+          suppressPushSourceKeys.add(
+            `report-activity:${activity.activityId}:${reason}`,
+          )
+        }
       }
-      await createInboxNotifications(txn, notifications, startAt, pushEnabled)
+      await createInboxNotifications(
+        txn,
+        notifications,
+        startAt,
+        pushEnabled,
+        suppressPushSourceKeys,
+      )
     }
   })
 }

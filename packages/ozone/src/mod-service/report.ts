@@ -968,6 +968,7 @@ export async function processReportAction(
       })),
       params.inboxStartAt,
       params.inboxPushEnabled,
+      eventId,
     )
   }
 
