@@ -1,6 +1,5 @@
 import { type Browser, launch } from 'puppeteer'
 import { assert, expect, vi } from 'vitest'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import {
   type OAuthProvider,
   type RateLimitsOptions,
@@ -8,6 +7,7 @@ import {
   ipKey,
 } from '@atproto/oauth-provider/provider'
 import { buildOAuthRateLimiterFactory } from '../src/rate-limits.js'
+import { noAppViewTest } from './_fixtures.js'
 import type { PageHelper } from './_puppeteer.js'
 
 // @NOTE Low thresholds, so that both tiers are reached in a few attempts. The

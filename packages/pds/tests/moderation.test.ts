@@ -5,8 +5,8 @@ import {
   ComAtprotoRepoStrongRef,
 } from '@atproto/api'
 import { assetPath } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { BlobNotFoundError } from '@atproto/repo'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
 const it = seedTest(basicSeed, noAppViewTest).extend(

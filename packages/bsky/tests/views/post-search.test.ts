@@ -1,9 +1,9 @@
 import { describe, expect } from 'vitest'
 import { type AppBskyFeedSearchPosts, ids } from '@atproto/api'
 import { type SeedClient, type TestNetwork, usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import type { DatabaseSchema } from '../../src/index.js'
+import { seedTest } from '../_fixtures.js'
 
 const TAG_HIDE = 'hide'
 const TAG_ALWAYS_HIDE = 'always-hide'

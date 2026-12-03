@@ -2,7 +2,6 @@ import { sql } from 'kysely'
 import { describe, expect, vi } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { wait } from '@atproto/common'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/lex'
 import { toDatetimeString } from '@atproto/lex'
 import { EventReverser } from '../src/daemon/event-reverser.js'
@@ -12,6 +11,7 @@ import {
   lockTagSubject,
 } from '../src/mod-service/expiring-tags.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest.extend('tagging', { scope: 'file' }, ({ network }) => {
   const modClient = network.ozone.getModClient()

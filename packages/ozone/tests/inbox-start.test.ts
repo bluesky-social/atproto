@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
+import { postsTest } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
 const startAt = toDatetimeString(Date.now() - 60_000)

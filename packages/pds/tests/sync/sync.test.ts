@@ -2,7 +2,6 @@ import { assert, describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
 import { randomStr } from '@atproto/crypto'
 import type { SeedClient } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { isNsidString, isRecordKeyString } from '@atproto/lex'
 import { cidForLex } from '@atproto/lex-cbor'
 import type { Cid } from '@atproto/lex-data'
@@ -10,6 +9,7 @@ import * as repo from '@atproto/repo'
 import { MemoryBlockstore } from '@atproto/repo'
 import type { AtUri, DidString, NsidString } from '@atproto/syntax'
 import { com } from '../../src/lexicons.js'
+import { noAppViewTest, seedTest } from '../_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await sc.createAccount('alice', {

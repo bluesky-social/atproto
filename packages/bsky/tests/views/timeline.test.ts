@@ -11,10 +11,10 @@ import {
   type TestNetwork,
   basicSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import { Gate } from '../../src/feature-gates/gates.js'
 import type { Database } from '../../src/index.js'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, getOriginator, paginateAll } from '../_util.js'
 
 const REVERSE_CHRON = 'reverse-chronological'

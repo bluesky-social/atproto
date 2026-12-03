@@ -6,7 +6,7 @@ import {
   ToolsOzoneModerationDefs,
 } from '@atproto/api'
 import type { RecordRef } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 const repoSubject = (did: string) => ({
   $type: 'com.atproto.admin.defs#repoRef',

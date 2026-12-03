@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
+import { networkTest } from '../_fixtures.js'
 import { feedHiddenRepliesSeed } from '../seed/feed-hidden-replies.js'
 
 const it = networkTest

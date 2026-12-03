@@ -1,9 +1,9 @@
 import { describe, expect } from 'vitest'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { com, tools } from '../src/lexicons/index.js'
+import { seedTest } from './_fixtures.js'
 import { inboxHeaders, reportForEvent, resetInbox } from './_inbox.js'
 
 const startAt = toDatetimeString(Date.now() - 60_000)

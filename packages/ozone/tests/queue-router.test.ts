@@ -1,9 +1,9 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
+import { seedTest } from './_fixtures.js'
 
 const REASON_SPAM = 'com.atproto.moderation.defs#reasonSpam'
 const REASON_THREAT = 'tools.ozone.report.defs#reasonViolenceThreats'

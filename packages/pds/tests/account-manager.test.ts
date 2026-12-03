@@ -1,6 +1,6 @@
 import { launch } from 'puppeteer'
 import { describe, expect, vi } from 'vitest'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest } from './_fixtures.js'
 import { PageHelper } from './_puppeteer.js'
 
 const it = noAppViewTest

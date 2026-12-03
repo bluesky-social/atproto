@@ -1,7 +1,7 @@
 import { type ToolsOzoneReportDefs, ids } from '@atproto/api'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { type ReportSubject, createReports, pooled } from './_inbox.js'
 
 export type ReportSubjectTypes = NonNullable<

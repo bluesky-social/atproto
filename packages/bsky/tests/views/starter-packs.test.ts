@@ -7,9 +7,9 @@ import {
   ids,
 } from '@atproto/api'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { NOTIFICATION_REASON } from '../../src/api/app/bsky/notification/constants.js'
 import { app } from '../../src/lexicons/index.js'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, paginateAll } from '../_util.js'
 
 const isValidProfile = asPredicate(AppBskyActorProfile.validateRecord)

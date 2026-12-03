@@ -6,8 +6,8 @@ import {
   ids,
 } from '@atproto/api'
 import { type SeedClient, type TestNetwork, usersSeed } from '@atproto/dev-env'
-import { type Seed, seedTest } from '@atproto/dev-infra/fixtures'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { type Seed, seedTest } from './_fixtures.js'
 import {
   type ReportSubject,
   createReports,

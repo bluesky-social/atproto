@@ -1,9 +1,9 @@
 import { Readable } from 'node:stream'
 import { describe, expect } from 'vitest'
 import { cidForCbor } from '@atproto/common'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { getInfo } from '../../src/image/sharp.js'
 import { ImageUriBuilder } from '../../src/image/uri.js'
+import { postsTest } from '../_fixtures.js'
 
 const it = postsTest
 

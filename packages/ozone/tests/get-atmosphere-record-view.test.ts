@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, expect, vi } from 'vitest'
 import { ADMIN_PASSWORD } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { Client } from '@atproto/lex-client'
 import { verifyJwt } from '@atproto/xrpc-server'
 import { app } from '../src/lexicons/index.js'
 import { LABELER_HEADER_NAME } from '../src/util.js'
+import { networkTest } from './_fixtures.js'
 
 const schema = app.bsky.unspecced.getAtmosphereRecordView
 const uri = 'at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/site.standard.document/test'

@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import { knownFollowersSeed } from '../seed/known-followers.js'
 
 const it = seedTest(async (sc) => {

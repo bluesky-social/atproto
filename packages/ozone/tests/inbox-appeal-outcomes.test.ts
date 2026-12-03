@@ -1,7 +1,7 @@
 import type { CompiledQuery } from 'kysely'
 import { describe, expect, vi } from 'vitest'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { inboxHeaders } from './_inbox.js'
 
 const it = usersTest.extend(

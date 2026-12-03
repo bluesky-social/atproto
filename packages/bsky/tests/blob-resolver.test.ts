@@ -2,7 +2,7 @@ import { request } from 'undici'
 import { describe, expect } from 'vitest'
 import { cidForCbor, verifyCidForBytes } from '@atproto/common'
 import { randomBytes } from '@atproto/crypto'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
 

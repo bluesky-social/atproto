@@ -2,8 +2,8 @@ import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { SECOND } from '@atproto/common'
 import { type TestNetwork, postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { SeverityLevelSettingKey } from '../src/setting/constants.js'
+import { seedTest } from './_fixtures.js'
 
 const strikeConfig = {
   'sev-1': {

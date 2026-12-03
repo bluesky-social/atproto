@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { quotesSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
 const it = seedTest(quotesSeed)

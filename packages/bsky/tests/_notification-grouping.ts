@@ -3,7 +3,6 @@ import { Timestamp } from '@bufbuild/protobuf'
 import { assert, describe, expect, vi } from 'vitest'
 import { DAY, MINUTE } from '@atproto/common'
 import { RecordRef, type SeedClient } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import {
   type AtUriString,
   type DatetimeString,
@@ -24,6 +23,7 @@ import {
   GetNotificationsV2Response,
   Notification,
 } from '../src/proto/bsky_pb.js'
+import { usersTest } from './_fixtures.js'
 
 /**
  * Registers the spotlight endpoint suite against a network running the given

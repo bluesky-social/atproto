@@ -2,9 +2,9 @@ import dns from 'node:dns/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { describe, expect, vi } from 'vitest'
 import type { SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { IdResolver } from '@atproto/identity'
 import type { AtIdentifierString } from '@atproto/syntax'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
 const it = seedTest(basicSeed, noAppViewTest)

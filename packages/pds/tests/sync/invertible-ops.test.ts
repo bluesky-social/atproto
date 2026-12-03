@@ -1,10 +1,10 @@
 import { assert, describe, expect } from 'vitest'
 import type { AtUri } from '@atproto/api'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import * as repo from '@atproto/repo'
 import { isValidDid } from '@atproto/syntax'
 import { Subscription } from '@atproto/xrpc-server'
 import { com } from '../../src/lexicons.js'
+import { noAppViewTest } from '../_fixtures.js'
 import basicSeed from '../seeds/basic.js'
 
 // The test inverts the commits these writes put on the firehose, without

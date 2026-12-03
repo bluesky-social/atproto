@@ -2,7 +2,7 @@ import assert from 'node:assert'
 import { describe, expect } from 'vitest'
 import { AppBskyEmbedRecord, AppBskyFeedDefs, AtUri, ids } from '@atproto/api'
 import { basicSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import { assertIsThreadViewPost, forSnapshot } from '../_util.js'
 
 const it = seedTest(async (sc) => {

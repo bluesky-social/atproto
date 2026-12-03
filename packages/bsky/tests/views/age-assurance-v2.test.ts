@@ -11,7 +11,6 @@ import {
   ids,
 } from '@atproto/api'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { AGE_ASSURANCE_CONFIG } from '../../dist/api/age-assurance/const.js'
 import { KWS_V2_COUNTRIES } from '../../dist/api/age-assurance/kws/const.js'
 import { app } from '../../dist/lexicons/index.js'
@@ -25,6 +24,7 @@ import {
   serializeKWSExternalPayloadV2,
 } from '../../src/api/age-assurance/kws/external-payload.js'
 import type { KwsWebhookBody } from '../../src/api/kws/types.js'
+import { usersTest } from '../_fixtures.js'
 
 type Database = TestNetwork['bsky']['db']
 

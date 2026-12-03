@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type { TestNetwork } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest
 

@@ -2,9 +2,9 @@ import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { TID, cidForCbor } from '@atproto/common'
 import type { TestNetwork } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { WriteOpAction } from '@atproto/repo'
 import { AtUri } from '@atproto/syntax'
+import { networkTest } from '../_fixtures.js'
 
 type Database = TestNetwork['bsky']['db']
 

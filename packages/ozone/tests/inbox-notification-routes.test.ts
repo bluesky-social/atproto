@@ -1,7 +1,6 @@
 import { type Kysely, sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import {
   down,
@@ -13,6 +12,7 @@ import {
   putNotificationPreferences,
 } from '../src/inbox/preferences.js'
 import { tools } from '../src/lexicons/index.js'
+import { seedTest } from './_fixtures.js'
 import { inboxHeaders, resetInbox } from './_inbox.js'
 
 const it = seedTest(async (sc) => {

@@ -9,8 +9,8 @@ import {
   ids,
 } from '@atproto/api'
 import type { SeedClient } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { DidString, HandleString } from '@atproto/syntax'
+import { networkTest } from '../_fixtures.js'
 
 type User = {
   id: string

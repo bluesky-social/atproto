@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { finished } from 'node:stream/promises'
 import { request } from 'undici'
 import { describe, expect, onTestFinished } from 'vitest'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
 

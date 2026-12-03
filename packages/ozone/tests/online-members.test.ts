@@ -1,13 +1,13 @@
 import type { CompiledQuery, Kysely } from 'kysely'
 import { sql } from 'kysely'
 import { describe, expect, vi } from 'vitest'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import {
   down,
   up,
 } from '../src/db/migrations/20261026T154047943Z-add-report-activity-member-created-index.js'
 import { com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest.extend(
   'team',

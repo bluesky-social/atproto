@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await sc.createAccount('threadop', {

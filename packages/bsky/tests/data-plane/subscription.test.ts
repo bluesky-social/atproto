@@ -2,10 +2,10 @@ import { describe, expect, vitest } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { cborDecode, cborEncode } from '@atproto/common'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { basicTest } from '@atproto/dev-infra/fixtures'
 import { sequencer } from '@atproto/pds'
 import type { DidString } from '@atproto/syntax'
 import type { DatabaseSchemaType } from '../../src/data-plane/server/db/database-schema.js'
+import { basicTest } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
 type Database = TestNetwork['bsky']['db']

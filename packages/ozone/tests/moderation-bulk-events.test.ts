@@ -4,9 +4,9 @@ import {
   type ToolsOzoneModerationDefs,
 } from '@atproto/api'
 import type { SeedClient } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { app, chat, com, tools } from '../src/lexicons/index.js'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
+import { postsTest } from './_fixtures.js'
 import { createReports, pooled } from './_inbox.js'
 
 const it = postsTest.extend(

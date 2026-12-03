@@ -2,9 +2,9 @@ import assert from 'node:assert'
 import { describe, expect } from 'vitest'
 import { AppBskyFeedDefs, AtpAgent, ids } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { NOTIFICATION_REASON } from '../../src/api/app/bsky/notification/constants.js'
 import { GetTagsForSubjectsResponse, Tag } from '../../src/proto/bsky_pb.js'
+import { seedTest } from '../_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await postsSeed(sc)

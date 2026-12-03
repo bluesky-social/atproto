@@ -2,13 +2,13 @@ import { sql } from 'kysely'
 import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { currentDatetimeString, toDatetimeString } from '@atproto/lex'
 import type { DatetimeString, DidString } from '@atproto/lex'
 import type { DateString } from '../src/db/schema/report_stat.js'
 import { jsonb } from '../src/db/types.js'
 import { com, tools } from '../src/lexicons/index.js'
 import { REPORT_TYPE_GROUPS, ReportStatsService } from '../src/report/stats.js'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest
   .extend('reportStats', { scope: 'file' }, ({ network }) => {

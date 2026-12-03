@@ -3,7 +3,7 @@ import { describe, expect } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
 import { type TestNetwork, usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await usersSeed(sc)

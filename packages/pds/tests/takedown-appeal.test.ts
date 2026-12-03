@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from './_fixtures.js'
 import { forSubjectStatusSnapshot } from './_util.js'
 
 const it = seedTest(async (sc) => {

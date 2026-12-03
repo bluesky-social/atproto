@@ -9,8 +9,8 @@ import {
   ids,
 } from '@atproto/api'
 import { type RecordRef, assetPath } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { app } from '../../src/lexicons/index.js'
+import { seedTest } from '../_fixtures.js'
 import basicSeed from '../seeds/basic.js'
 
 const it = seedTest(async (sc) => {

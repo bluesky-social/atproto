@@ -1,7 +1,6 @@
 import { describe, expect } from 'vitest'
 import { createDeferrable } from '@atproto/common'
 import { mockResolvers } from '@atproto/dev-env'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { IdResolver } from '@atproto/identity'
 import {
   type Create,
@@ -11,6 +10,7 @@ import {
   MemoryRunner,
 } from '@atproto/sync'
 import type { DidString } from '@atproto/syntax'
+import { noAppViewTest } from '../_fixtures.js'
 
 const it = noAppViewTest
   .extend('sc', { scope: 'file' }, ({ network }) => network.getSeedClient())

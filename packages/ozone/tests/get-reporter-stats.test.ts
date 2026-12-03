@@ -5,9 +5,9 @@ import {
   type ToolsOzoneModerationDefs,
 } from '@atproto/api'
 import { DAY } from '@atproto/common'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
   .extend(

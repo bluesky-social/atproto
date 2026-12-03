@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from '../_fixtures.js'
 
 const viewer = 'did:plc:viewer'
 const subjectA = 'at://did:plc:author/app.bsky.feed.post/a'

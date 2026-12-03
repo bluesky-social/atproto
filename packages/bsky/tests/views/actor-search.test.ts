@@ -2,7 +2,7 @@ import { describe, expect } from 'vitest'
 import { type AppBskyActorSearchActors, ids } from '@atproto/api'
 import { wait } from '@atproto/common'
 import { usersBulkSeed } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
+import { usersTest } from '../_fixtures.js'
 import { forSnapshot, paginateAll, stripViewer } from '../_util.js'
 
 const it = usersTest.extend(

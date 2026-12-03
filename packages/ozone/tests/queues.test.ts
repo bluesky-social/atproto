@@ -1,9 +1,9 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type { ModeratorClient } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { currentDatetimeString } from '@atproto/lex'
 import { jsonb } from '../src/db/types.js'
+import { usersTest } from './_fixtures.js'
 
 const reportAccount = async (
   modClient: ModeratorClient,

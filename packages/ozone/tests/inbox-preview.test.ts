@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
+import { seedTest } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
 const it = seedTest(async (sc) => {

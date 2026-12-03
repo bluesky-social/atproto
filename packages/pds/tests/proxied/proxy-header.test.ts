@@ -7,8 +7,8 @@ import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { assert, describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
 import { usersSeed } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { verifyJwt } from '@atproto/xrpc-server'
+import { noAppViewTest, seedTest } from '../_fixtures.js'
 
 const it = seedTest(usersSeed, noAppViewTest).extend(
   'proxyServer',

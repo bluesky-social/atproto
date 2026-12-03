@@ -6,7 +6,7 @@ import {
   RichText,
   type Un$Typed,
 } from '@atproto/api'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
 const it = seedTest(basicSeed, noAppViewTest)

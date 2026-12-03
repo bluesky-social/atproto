@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { createServiceJwt } from '@atproto/xrpc-server'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest
 

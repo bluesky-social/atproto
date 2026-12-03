@@ -4,7 +4,6 @@ import * as uint8arrays from 'uint8arrays'
 import { assert, describe, expect, vi } from 'vitest'
 import { randomBytes } from '@atproto/crypto'
 import { assetPath } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import {
   type TypedBlobRef,
   getBlobCidString,
@@ -12,6 +11,7 @@ import {
 } from '@atproto/lex-data'
 import type { DiskBlobStore } from '../src/disk-blobstore.js'
 import { app } from '../src/lexicons/index.js'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import { users } from './seeds/users.js'
 
 const it = seedTest(async (sc) => {

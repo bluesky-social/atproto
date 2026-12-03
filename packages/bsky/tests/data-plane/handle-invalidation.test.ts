@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { DAY } from '@atproto/common'
-import { usersTest } from '@atproto/dev-infra/fixtures'
+import { usersTest } from '../_fixtures.js'
 
 const it = usersTest
   .extend('mockHandles', { scope: 'file' }, async ({ network }) => {

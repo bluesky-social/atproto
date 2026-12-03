@@ -7,9 +7,9 @@ import {
   ids,
 } from '@atproto/api'
 import { type TestNetwork, postsSeed } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import { AtUri } from '@atproto/syntax'
+import { networkTest } from './_fixtures.js'
 
 const assignReport = async (
   network: TestNetwork,

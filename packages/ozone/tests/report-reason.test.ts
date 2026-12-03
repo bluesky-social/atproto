@@ -1,9 +1,9 @@
 import { Registry } from 'prom-client'
 import { describe, expect, vi } from 'vitest'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { OzoneService } from '@atproto/ozone'
 import { MetricsService } from '../src/index.js'
 import { app, com, tools } from '../src/lexicons/index.js'
+import { postsTest } from './_fixtures.js'
 import { forSnapshot, startServer } from './_util.js'
 
 const metricsRegistry = new Registry()

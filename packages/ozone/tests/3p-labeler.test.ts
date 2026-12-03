@@ -2,8 +2,8 @@ import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestOzone, createOzoneDid } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { LABELER_HEADER_NAME } from '../src/util.js'
+import { postsTest } from './_fixtures.js'
 
 type LabelVals = {
   createLabelVals?: string[]

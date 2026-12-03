@@ -1,12 +1,12 @@
 import { describe, expect } from 'vitest'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { currentDatetimeString } from '@atproto/lex'
 import {
   REPORT_REPORTER_DID_BACKFILL_JOB,
   ReportReporterDidBackfiller,
 } from '../src/daemon/report-reporter-did-backfiller.js'
 import { APPEAL_REASON_TYPE } from '../src/inbox/appeal.js'
+import { seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await sc.network.ozone.daemon.ctx.reportReporterDidBackfiller.destroy()

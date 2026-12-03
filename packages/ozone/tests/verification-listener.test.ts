@@ -7,7 +7,7 @@ import { type WebSocket, WebSocketServer } from 'ws'
 import type { AppBskyGraphVerification } from '@atproto/api'
 import { wait } from '@atproto/common'
 import { usersSeed } from '@atproto/dev-env'
-import { type NetworkOptions, seedTest } from '@atproto/dev-infra/fixtures'
+import { type NetworkOptions, seedTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const it = seedTest(async (sc) => {

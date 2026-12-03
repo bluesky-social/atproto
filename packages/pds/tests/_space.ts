@@ -12,7 +12,6 @@ import {
   type TestNetworkNoAppView,
   type TestPds,
 } from '@atproto/dev-env'
-import { type NetworkOptions, noAppViewTest } from '@atproto/dev-infra/fixtures'
 import type { IdResolver } from '@atproto/identity'
 import { Client, type DidString } from '@atproto/lex'
 import { type LexMap, parseCid } from '@atproto/lex-data'
@@ -41,6 +40,7 @@ import {
 } from '@atproto/syntax'
 import { ClientAttestationVerifier } from '../src/client-attestation-verifier.js'
 import { com } from '../src/lexicons/index.js'
+import { type NetworkOptions, noAppViewTest } from './_fixtures.js'
 
 // The methods whose responses a repo host authenticates with a MAC.
 const MAC_PROFILE_BY_METHOD: Record<string, MacProfile> = {

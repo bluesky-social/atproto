@@ -8,12 +8,12 @@ import {
 } from '@atproto/api'
 import { HOUR } from '@atproto/common'
 import type { RecordRef } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { AtUri, type UriString } from '@atproto/syntax'
 import type { ImageInvalidator } from '../src/image-invalidator.js'
 import { EventReverser } from '../src/index.js'
 import { TAKEDOWN_LABEL } from '../src/mod-service/index.js'
 import type { VideoInvalidator } from '../src/video-invalidator.js'
+import { postsTest } from './_fixtures.js'
 import { forSnapshot, identity } from './_util.js'
 
 const repoSubject = (did: string) => ({

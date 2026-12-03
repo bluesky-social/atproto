@@ -2,8 +2,8 @@ import assert from 'node:assert'
 import { describe, expect } from 'vitest'
 import { AppBskyLabelerDefs, AtpAgent, ids } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
+import { seedTest } from '../_fixtures.js'
 
 const it = seedTest(async (sc) => {
   const { network } = sc

@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { isValidDidDoc } from '@atproto/common'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest } from './_fixtures.js'
 
 const it = noAppViewTest
   .extend(

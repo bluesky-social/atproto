@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { AppBskyEmbedRecord, ids } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from './_fixtures.js'
 import { postgatesSeed } from './seed/postgates.js'
 
 const it = networkTest

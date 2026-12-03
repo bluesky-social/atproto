@@ -2,8 +2,8 @@ import assert from 'node:assert'
 import { describe, expect } from 'vitest'
 import { type AppBskyFeedGetListFeed, ids } from '@atproto/api'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { basicTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
+import { basicTest } from '../_fixtures.js'
 import {
   forSnapshot,
   paginateAll,

@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { inboxHeaders, reportForEvent } from './_inbox.js'
 
 const it = usersTest.extend(

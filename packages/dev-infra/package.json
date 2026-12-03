@@ -26,14 +26,12 @@
   "exports": {
     ".": "./src/dev-infra.ts",
     "./vitest-global-setup": "./src/vitest-global-setup.ts",
-    "./fixtures": "./src/fixtures.ts",
-    "./database-fixtures": "./src/database-fixtures.ts"
+    "./fixtures": "./src/fixtures.ts"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
-    "@atproto/dev-env": "workspace:^",
     "pg": "^8.10.0"
   },
   "peerDependencies": {

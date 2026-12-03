@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { AtpAgent, ids } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { TAKEDOWN_LABEL } from '../src/mod-service/index.js'
+import { usersTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const it = usersTest

@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import type { AtUriString, DidString } from '@atproto/lex'
 import { isDidString } from '@atproto/lex'
+import { usersTest } from './_fixtures.js'
 
 const REASON_SPAM = 'com.atproto.moderation.defs#reasonSpam'
 const REASON_THREAT = 'tools.ozone.report.defs#reasonViolenceThreats'

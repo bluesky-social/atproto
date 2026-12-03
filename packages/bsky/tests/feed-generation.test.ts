@@ -18,11 +18,11 @@ import {
   type TestNetwork,
   basicSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { SkeletonHandler, app } from '@atproto/pds'
 import type { DidString } from '@atproto/syntax'
 import { AuthRequiredError } from '@atproto/xrpc-server'
 import { Gate } from '../src/feature-gates/gates.js'
+import { seedTest } from './_fixtures.js'
 import { forSnapshot, paginateAll } from './_util.js'
 
 const bsgJwtSecret = randomBytes(32).toString('hex')

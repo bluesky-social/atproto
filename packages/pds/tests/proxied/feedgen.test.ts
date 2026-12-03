@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { AtUri } from '@atproto/api'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { InvalidRequestError } from '@atproto/xrpc-server'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 import basicSeed from '../seeds/basic.js'
 

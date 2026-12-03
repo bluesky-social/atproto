@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 // The tests read the reports through the subject statuses only.
 const it = postsTest.extend(

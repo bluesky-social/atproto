@@ -1,9 +1,9 @@
 import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { Database } from '../src/db/index.js'
 import { tools } from '../src/lexicons/index.js'
+import { networkTest } from './_fixtures.js'
 
 const it = networkTest
   .extend(

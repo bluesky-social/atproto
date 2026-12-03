@@ -6,7 +6,6 @@ import {
   wait,
 } from '@atproto/common'
 import { randomStr } from '@atproto/crypto'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { readCarWithRoot } from '@atproto/repo'
 import type { DidString } from '@atproto/syntax'
 import {
@@ -15,6 +14,7 @@ import {
   formatSeqSyncEvt,
 } from '../src/sequencer/index.js'
 import { Outbox } from '../src/sequencer/outbox.js'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import userSeed from './seeds/users.js'
 
 const it = seedTest(userSeed, noAppViewTest)

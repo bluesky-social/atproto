@@ -1,7 +1,7 @@
 import { SignJWT } from 'jose'
 import { describe, expect } from 'vitest'
 import type { AppBskyActorDefs, AppBskyFeedDefs } from '@atproto/api'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import { mixKnownFollowersSeed } from '../seed/known-followers.js'
 
 const chatSecret = 'chat-secret-for-internal-views-tests'

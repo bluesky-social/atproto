@@ -7,11 +7,11 @@ import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
 import { usersSeed } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { ScopePermissions } from '@atproto/oauth-scopes'
 import type { DidString } from '@atproto/syntax'
 import type { AppContext } from '../../src/context.js'
 import { proxyHandler } from '../../src/pipethrough.js'
+import { noAppViewTest, seedTest } from '../_fixtures.js'
 
 // Regression test for the OAuth service-proxying audience fix.
 //

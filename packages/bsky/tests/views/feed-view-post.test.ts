@@ -2,7 +2,7 @@ import assert from 'node:assert'
 import { describe, expect } from 'vitest'
 import { AppBskyFeedDefs, AtUri, ids } from '@atproto/api'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 
 /**
  * The frontend computes feed slices for display using at-most one

@@ -1,10 +1,10 @@
 import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { readCarWithRoot, verifyRepo } from '@atproto/repo'
 import type { DidString } from '@atproto/syntax'
 import type { AppContext } from '../src/context.js'
 import { type PreparedCreate, prepareCreate } from '../src/repo/index.js'
+import { noAppViewTest } from './_fixtures.js'
 
 const it = noAppViewTest.extend(
   'alice',

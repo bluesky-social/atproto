@@ -1,8 +1,8 @@
 import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { com, tools } from '../src/lexicons/index.js'
+import { seedTest } from './_fixtures.js'
 
 const spam = com.atproto.moderation.defs.ReasonSpam
 const threat = tools.ozone.report.defs.ReasonViolenceThreats

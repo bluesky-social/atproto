@@ -10,7 +10,7 @@ import {
   ids,
 } from '@atproto/api'
 import type { RecordRef, TestNetwork } from '@atproto/dev-env'
-import { basicTest } from '@atproto/dev-infra/fixtures'
+import { basicTest } from '../_fixtures.js'
 import { forSnapshot, paginateAll } from '../_util.js'
 
 type Database = TestNetwork['bsky']['db']

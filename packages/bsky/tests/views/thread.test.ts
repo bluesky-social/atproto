@@ -8,7 +8,7 @@ import {
   ids,
 } from '@atproto/api'
 import { basicSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import {
   assertIsThreadViewPost,
   forSnapshot,

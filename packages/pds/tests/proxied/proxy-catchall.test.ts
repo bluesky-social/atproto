@@ -7,8 +7,8 @@ import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import type { LexiconDocument } from '@atproto/lex-document'
+import { noAppViewTest } from '../_fixtures.js'
 
 const lexicons = [
   {

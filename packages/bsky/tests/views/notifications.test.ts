@@ -9,11 +9,11 @@ import {
   ids,
 } from '@atproto/api'
 import { type TestNetwork, basicSeed, seedThreadV2 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import { NOTIFICATION_REASON } from '../../src/api/app/bsky/notification/constants.js'
 import { NotificationFeed } from '../../src/proto/bsky_pb.js'
 import { Namespaces } from '../../src/stash.js'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, paginateAll } from '../_util.js'
 
 type Database = TestNetwork['bsky']['db']

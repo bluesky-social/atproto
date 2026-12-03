@@ -2,12 +2,12 @@ import { describe, expect } from 'vitest'
 import { readFromGenerator, wait } from '@atproto/common'
 import { randomStr } from '@atproto/crypto'
 import { EXAMPLE_LABELER } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/lex'
 import { currentDatetimeString } from '@atproto/lex'
 import type { com } from '../src/lexicons/index.js'
 import type { LabelsEvt } from '../src/sequencer/index.js'
 import { Outbox } from '../src/sequencer/outbox.js'
+import { networkTest } from './_fixtures.js'
 
 const it = networkTest
   .extend('labels', { scope: 'file' }, ({ network }) => {

@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { Unknown$Type } from '@atproto/lex'
 import { app } from '../src/lexicons/index.js'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import usersSeed from './seeds/users.js'
 
 const it = seedTest(usersSeed, noAppViewTest).extend(

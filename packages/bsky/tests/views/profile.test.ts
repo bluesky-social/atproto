@@ -14,9 +14,9 @@ import {
   assetPath,
   basicSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import { com } from '../../src/lexicons/index.js'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, stripViewer } from '../_util.js'
 
 const it = seedTest(async (sc) => {

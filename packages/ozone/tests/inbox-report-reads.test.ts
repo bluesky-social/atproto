@@ -1,10 +1,10 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
 import { parseStrikeSuspensionConfig } from '../src/config/strike-suspension.js'
 import { tools } from '../src/lexicons/index.js'
+import { postsTest } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
 const it = postsTest.extend(

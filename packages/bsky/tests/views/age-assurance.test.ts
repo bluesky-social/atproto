@@ -7,13 +7,13 @@ import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
 import type { SeedClient, TestNetwork } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import type {
   KwsExternalPayload,
   KwsVerificationQuery,
   KwsWebhookBody,
 } from '../../src/api/kws/types.js'
 import { serializeExternalPayload } from '../../src/api/kws/util.js'
+import { usersTest } from '../_fixtures.js'
 
 type Database = TestNetwork['bsky']['db']
 

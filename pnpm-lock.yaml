@@ -763,9 +763,6 @@ importers:
 
   packages/dev-infra:
     dependencies:
-      '@atproto/dev-env':
-        specifier: workspace:^
-        version: link:../dev-env
       pg:
         specifier: ^8.10.0
         version: 8.10.0

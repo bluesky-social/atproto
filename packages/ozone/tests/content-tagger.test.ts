@@ -1,9 +1,9 @@
 import { describe, expect, vi } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { basicTest } from '@atproto/dev-infra/fixtures'
 import type { AtUriString } from '@atproto/lex-schema'
 import { readEnv } from '../src/config/env.js'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { basicTest } from './_fixtures.js'
 
 const it = basicTest
   .extend('networkOptions', { scope: 'file' }, () => {

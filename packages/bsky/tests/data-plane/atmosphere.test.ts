@@ -5,10 +5,10 @@ import {
   type TestNetwork,
   seedAtmosphere,
 } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { lexParseJsonBytes } from '@atproto/lex-json'
 import { app, site, social } from '../../src/lexicons/index.js'
 import { RecordLookupStatus } from '../../src/proto/bsky_pb.js'
+import { networkTest } from '../_fixtures.js'
 
 const endpoint = app.bsky.unspecced.getAtmosphereRecordView
 

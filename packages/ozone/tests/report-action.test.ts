@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { tools } from '../src/lexicons/index.js'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
 

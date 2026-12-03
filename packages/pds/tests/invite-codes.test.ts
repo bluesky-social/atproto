@@ -3,9 +3,9 @@ import { type AtpAgent, ComAtprotoServerCreateAccount } from '@atproto/api'
 import { DAY } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import { genInvCodes } from '../src/api/com/atproto/server/util.js'
+import { noAppViewTest } from './_fixtures.js'
 
 const it = noAppViewTest.extend(
   'networkOptions',

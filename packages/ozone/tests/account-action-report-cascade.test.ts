@@ -5,7 +5,7 @@ import {
   ToolsOzoneModerationDefs,
   ids,
 } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
+import { usersTest } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
 const it = usersTest.extend('cascade', { scope: 'file' }, ({ network, sc }) => {

@@ -1,7 +1,7 @@
 import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { AtUri } from '@atproto/syntax'
+import { usersTest } from '../_fixtures.js'
 
 const it = usersTest.extend(
   'lists',

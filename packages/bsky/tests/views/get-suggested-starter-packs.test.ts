@@ -8,7 +8,7 @@ import {
   type AppBskyUnspeccedGetSuggestedStarterPacksSkeleton,
   ids,
 } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from '../_fixtures.js'
 import { starterPacksSeed } from '../seed/get-suggested-starter-packs.js'
 
 const it = networkTest

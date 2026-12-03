@@ -1,9 +1,9 @@
 import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { Cid } from '@atproto/lex-data'
 import { BlockMap, blocksToCarFile, signCommit } from '@atproto/repo'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await sc.createAccount('alice', {

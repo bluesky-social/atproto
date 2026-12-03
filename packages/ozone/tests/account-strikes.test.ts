@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { SeverityLevelSettingKey } from '../src/setting/constants.js'
+import { seedTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const strikeConfig = {

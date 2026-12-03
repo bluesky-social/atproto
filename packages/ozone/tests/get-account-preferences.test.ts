@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { app, tools } from '../src/lexicons/index.js'
+import { seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await usersSeed(sc)

@@ -8,9 +8,9 @@ import {
 } from '@atproto/api'
 import { TID, cidForCbor, ui8ToArrayBuffer } from '@atproto/common'
 import { assetPath } from '@atproto/dev-env'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { BlobNotFoundError } from '@atproto/repo'
 import { AtUri } from '@atproto/syntax'
+import { noAppViewTest } from './_fixtures.js'
 import { forSnapshot, paginateAll } from './_util.js'
 
 const it = noAppViewTest

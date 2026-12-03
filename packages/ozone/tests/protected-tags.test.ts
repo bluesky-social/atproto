@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ToolsOzoneTeamDefs } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest
 

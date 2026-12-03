@@ -3,11 +3,11 @@ import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import { type ToolsOzoneReportQueryModeratorActivity, ids } from '@atproto/api'
 import { ADMIN_PASSWORD } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { asDatetimeString } from '@atproto/lex-schema'
 import type { ModerationEvent } from '../src/db/schema/moderation_event.js'
 import { tools } from '../src/lexicons/index.js'
 import { queryModeratorActivity } from '../src/report/moderator-activity.js'
+import { usersTest } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
 function deferred<T>() {

@@ -1,8 +1,8 @@
 import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { GetMatchesResponse } from '../../src/proto/rolodex_pb.js'
+import { seedTest } from '../_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await usersSeed(sc)

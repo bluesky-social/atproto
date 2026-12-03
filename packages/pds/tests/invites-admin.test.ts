@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { randomStr } from '@atproto/crypto'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   const { network } = sc

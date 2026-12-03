@@ -5,7 +5,7 @@ import type {
   ToolsOzoneQueueGetAssignments,
   ToolsOzoneQueueUnassignModerator,
 } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest.extend('queue', { scope: 'file' }, async ({ network }) => {
   const agent = network.ozone.getAgent()

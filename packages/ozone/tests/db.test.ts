@@ -1,9 +1,9 @@
 import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/lex'
 import type { Database } from '../src/index.js'
+import { networkTest } from './_fixtures.js'
 
 const it = networkTest
 

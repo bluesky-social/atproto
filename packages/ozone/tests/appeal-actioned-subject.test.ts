@@ -1,7 +1,6 @@
 import { describe, expect } from 'vitest'
 import type { ToolsOzoneQueueCreateQueue } from '@atproto/api'
 import { type ModeratorClient, postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
 import { jsonb } from '../src/db/types.js'
@@ -18,6 +17,7 @@ import {
   RecordSubject,
   RepoSubject,
 } from '../src/mod-service/subject.js'
+import { seedTest } from './_fixtures.js'
 import { reportForEvent, reportsForEvents } from './_inbox.js'
 
 // Match the client's own subject union rather than `object`, so a malformed

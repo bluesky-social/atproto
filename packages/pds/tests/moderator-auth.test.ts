@@ -1,10 +1,10 @@
 import * as plc from '@did-plc/lib'
 import { assert, describe, expect } from 'vitest'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import type { $Typed } from '@atproto/lex'
 import { createServiceAuthHeaders } from '@atproto/xrpc-server'
 import { com } from '../src/lexicons/index.js'
+import { noAppViewTest } from './_fixtures.js'
 import usersSeed from './seeds/users.js'
 
 const opAndDid = async (handle: string, key: Keypair) => {

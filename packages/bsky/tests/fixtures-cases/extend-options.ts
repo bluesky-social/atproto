@@ -1,5 +1,5 @@
 import { expect } from 'vitest'
-import { networkTest } from '../../src/fixtures.ts'
+import { networkTest } from '../_fixtures.js'
 
 const test = networkTest.extend(
   'networkOptions',

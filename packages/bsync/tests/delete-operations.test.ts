@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import type { Database } from '../src/index.js'
 import { Method } from '../src/proto/bsync_pb.js'
-import { bsyncTest as it } from './_bsync.js'
+import { bsyncTest as it } from './_fixtures.js'
 
 describe('operations', () => {
   const validPayload0 = Buffer.from(JSON.stringify({ value: 0 }))

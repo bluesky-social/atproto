@@ -1,12 +1,12 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   PriorityLevelSettingKey,
   ReportPriorityLevelSettingKey,
 } from '../src/setting/constants.js'
+import { usersTest } from './_fixtures.js'
 
 const spam = com.atproto.moderation.defs.ReasonSpam
 const other = com.atproto.moderation.defs.ReasonOther

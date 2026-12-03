@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type { ToolsOzoneSetDefs, ToolsOzoneSetQuerySets } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const it = networkTest.extend('sets', { scope: 'file' }, ({ network }) => {

@@ -6,7 +6,7 @@ import {
   type TestNetwork,
   verificationsSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 
 type Dids = Record<string, string>
 

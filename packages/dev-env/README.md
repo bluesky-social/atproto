@@ -50,6 +50,20 @@ Create a new user.
 
 Get the `ServiceClient` for the given user.
 
+## Test fixtures
+
+`@atproto/dev-env/fixtures` exports networks and seeds as [vitest fixture](https://vitest.dev/guide/test-context.html) functions (without depending on vitest), for test suites to compose with the databases of `@atproto/dev-infra/fixtures`, as the service packages do in their `tests/_fixtures.ts`:
+
+| Function                  | Fixture                                                                                    | Uses                      |
+| ------------------------- | ------------------------------------------------------------------------------------------ | ------------------------- |
+| `migrateNetwork(dbUrl)`   | not a fixture: sets a template database up for the networks, as `dbTemplateFixture`'s init | —                         |
+| `networkFixture`          | a `TestNetwork` on a copy of that template, created with `networkOptions`                  | `dbUrl`, `networkOptions` |
+| `createNetworkFixture`    | a function creating more networks, each on a copy of its own                               | `dbCopies`                |
+| `noAppViewNetworkFixture` | a `TestNetworkNoAppView` (a PDS and its PLC), which needs no database                      | `networkOptions`          |
+| `seededFixture(seed)`     | the seed client of `network`, once `seed` ran and the network processed what it wrote      | `network`                 |
+
+Vitest runs a file fixture that threw again for every test that uses it: `networkFixture` and `seededFixture` keep their first attempt, so that every test reports its error.
+
 ## License
 
 This project is dual-licensed under MIT and Apache 2.0 terms:

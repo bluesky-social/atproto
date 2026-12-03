@@ -1,7 +1,7 @@
 import assert from 'node:assert'
 import { describe, expect } from 'vitest'
 import { ComAtprotoAdminDefs, ComAtprotoModerationDefs } from '@atproto/api'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
 

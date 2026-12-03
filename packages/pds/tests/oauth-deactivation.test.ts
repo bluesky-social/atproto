@@ -3,7 +3,6 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { launch } from 'puppeteer'
 import { describe, expect } from 'vitest'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import {
   Client,
   XrpcAuthenticationError,
@@ -16,6 +15,7 @@ import {
   requestLocalLock,
 } from '@atproto/oauth-client-node'
 import { com } from '../src/lexicons/index.js'
+import { noAppViewTest } from './_fixtures.js'
 import { PageHelper } from './_puppeteer.js'
 
 const languages = ['fr-BE', 'fr', 'en-US', 'en']

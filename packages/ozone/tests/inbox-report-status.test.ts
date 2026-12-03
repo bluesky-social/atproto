@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
 const it = usersTest

@@ -1,7 +1,6 @@
 import type { Selectable } from 'kysely'
 import { describe, expect, vi } from 'vitest'
 import { fileExists } from '@atproto/common'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { BlobNotFoundError } from '@atproto/repo'
 import type {
   Account,
@@ -15,6 +14,7 @@ import type {
 import type { AppContext } from '../src/index.js'
 import type { RepoSeq } from '../src/sequencer/db/index.js'
 import type { SpacesMigrationSummary } from '../src/spaces-migration/progress.js'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
 const it = seedTest(basicSeed, noAppViewTest)

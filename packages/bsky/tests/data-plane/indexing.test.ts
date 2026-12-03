@@ -16,7 +16,6 @@ import {
   basicSeed,
   usersSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { Cid } from '@atproto/lex'
 import { repoPrepare } from '@atproto/pds'
 import { WriteOpAction } from '@atproto/repo'
@@ -24,6 +23,7 @@ import { AtUri } from '@atproto/syntax'
 import type { Database } from '../../src/data-plane/server/db/index.js'
 import type { IndexingService } from '../../src/data-plane/server/indexing/index.js'
 import { Gate } from '../../src/feature-gates/gates.js'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
 const it = seedTest(async (sc) => {

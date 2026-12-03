@@ -8,7 +8,7 @@ import {
 } from '@atproto/api'
 import { TID } from '@atproto/common'
 import type { TestNetwork } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
+import { usersTest } from '../_fixtures.js'
 import { paginateAll } from '../_util.js'
 
 const LIMIT = 10

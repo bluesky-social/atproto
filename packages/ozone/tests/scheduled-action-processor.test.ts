@@ -5,8 +5,8 @@ import type {
   ToolsOzoneModerationListScheduledActions,
 } from '@atproto/api'
 import { HOUR, MINUTE } from '@atproto/common'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
+import { usersTest } from './_fixtures.js'
 
 const it = usersTest.extend('scheduling', { scope: 'file' }, ({ network }) => {
   const adminAgent = network.ozone.getAgent()

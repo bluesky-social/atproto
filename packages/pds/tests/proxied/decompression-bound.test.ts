@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib'
 import { describe, expect } from 'vitest'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest } from '../_fixtures.js'
 import { startServer } from '../_util.js'
 
 // undici's maxResponseSize bounds what the proxy reads off the wire, but the

@@ -1,11 +1,11 @@
 import { assert, describe, expect, vi } from 'vitest'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestNetworkNoAppView, assetPath, basicSeed } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidDocument } from '@atproto/identity'
 import type { DidString } from '@atproto/syntax'
 import { createServiceAuthHeaders } from '@atproto/xrpc-server'
 import { com } from '../src/lexicons/index.js'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest((sc) => basicSeed(sc), noAppViewTest)
   // Alice's avatar exists before the first test deactivates her account.

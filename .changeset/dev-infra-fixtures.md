@@ -6,4 +6,4 @@
 '@atproto/pds': patch
 ---
 
-Add `TestNetwork.migrate()` to `@atproto/dev-env`, used by the new `@atproto/dev-infra/fixtures` to give each integration test file a network on a copy of a database migrated once per worker, and move every integration test's setup into those fixtures. The dev-env `start` and `dev` scripts no longer start postgres and redis themselves: `make run-dev-env` and the root `pnpm dev` do.
+Add `@atproto/dev-env/fixtures`, vitest fixture functions for networks and seeds, and `TestNetwork.migrate()`. With the database fixtures of `@atproto/dev-infra/fixtures`, they give each integration test file a network on a copy of a database migrated once per worker, and every integration test's setup moves into fixtures. The dev-env `start` and `dev` scripts no longer start postgres and redis themselves: `make run-dev-env` and the root `pnpm dev` do.

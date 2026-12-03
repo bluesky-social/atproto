@@ -6,7 +6,7 @@ import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { describe, expect } from 'vitest'
 import { type AppBskyUnspeccedGetTrendsSkeleton, ids } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from '../_fixtures.js'
 import { trendsSeed } from '../seed/get-trends.js'
 
 const it = networkTest

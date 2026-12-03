@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { AtUri } from '@atproto/syntax'
+import { seedTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const it = seedTest(async (sc) => {

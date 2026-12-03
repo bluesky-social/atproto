@@ -8,12 +8,12 @@ import {
 import { cborEncode } from '@atproto/common'
 import { Secp256k1Keypair, verifySignature } from '@atproto/crypto'
 import { EXAMPLE_LABELER } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { currentDatetimeString } from '@atproto/lex'
 import type { AtUriString, DidString } from '@atproto/lex'
 import { Subscription } from '@atproto/xrpc-server'
 import { ModerationService } from '../src/mod-service/index.js'
 import { getSigningKeyId } from '../src/util.js'
+import { networkTest } from './_fixtures.js'
 
 // @NOTE auto: enables wildcards before the first hook, which disables them
 // around the tests of "wildcard queries disabled".

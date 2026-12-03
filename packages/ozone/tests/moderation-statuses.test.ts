@@ -8,7 +8,7 @@ import {
 } from '@atproto/api'
 import type { ToolsOzoneModerationQueryStatuses } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 // @NOTE auto: the first tests count statuses the seed's reports create.

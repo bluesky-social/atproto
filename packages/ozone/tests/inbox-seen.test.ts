@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { asDatetimeString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { resetInbox, seedSeenAt } from './_inbox.js'
 
 const it = usersTest.extend(

@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { AppBskyActorDefs, asPredicate } from '@atproto/api'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const isValidProfile = asPredicate(AppBskyActorDefs.validateProfileViewDetailed)

@@ -24,47 +24,32 @@ Test files get a postgres database of their own from the [fixtures](#test-fixtur
 
 ### Test fixtures
 
-`@atproto/dev-infra/fixtures` exports [vitest fixtures](https://vitest.dev/guide/test-context.html) for the service packages' integration tests (in a project that lists the global setup). Each layer extends the one above it:
+`@atproto/dev-infra/fixtures` exports postgres databases as [vitest fixture](https://vitest.dev/guide/test-context.html) functions, for projects that list the global setup. They load no other package: a test suite composes them with its own fixtures (the service packages compose them with `@atproto/dev-env/fixtures`'s networks, in their `tests/_fixtures.ts`).
 
-| Test                                  | Fixture                                                                     | Scope  |
-| ------------------------------------- | --------------------------------------------------------------------------- | ------ |
-| `dbTest`                              | `dbTemplate`: a database with every service of a `TestNetwork` migrated     | worker |
-|                                       | `dbUrl`: the file's own copy of it (`CREATE DATABASE … TEMPLATE`)           | file   |
-| `networkTest`                         | `networkOptions`: what `network` is created with, `{}` by default           | file   |
-|                                       | `network`: a `TestNetwork` on `dbUrl`                                       | file   |
-|                                       | `createNetwork(options?)`: another network, on another copy of the template | file   |
-| `usersTest`, `postsTest`, `basicTest` | `sc`: the seed client of `network`, seeded and processed                    | file   |
-| `seedTest(seed)`                      | the same, with a seed of the file's own                                     | file   |
-
-Files whose network needs no appview (most of the PDS's) use `noAppViewTest` instead of `networkTest`: its `network` is a `TestNetworkNoAppView`, which needs no database, created with its `networkOptions`. `seedTest(seed, noAppViewTest)` adds the seeded `sc`.
-
-Files whose services migrate what they need themselves (bsync's) use `databaseTest` from `@atproto/dev-infra/database-fixtures`: its `dbUrl` (file) is an empty database of the file's own. That module doesn't load dev-env.
-
-A fixture is created when a hook or test of the file first uses it, and closed, or dropped, when its scope ends. A worker migrates the template once: a file's copy takes tens of milliseconds, where its own migrations took hundreds.
+| Function                       | Fixture                                                                         | Scope  |
+| ------------------------------ | ------------------------------------------------------------------------------- | ------ |
+| `dbTemplateFixture(key, init)` | a template database, created once per worker and `key`, set up by `init(dbUrl)` | worker |
+| `dbFromTemplateFixture`        | a copy of `dbTemplate` (`CREATE DATABASE … TEMPLATE`), dropped with the file    | file   |
+| `dbCopiesFixture`              | a function making more copies of `dbTemplate`, for files that need several      | file   |
+| `emptyDbFixture`               | an empty database, for services that migrate what they need themselves          | file   |
 
 ```ts
-import { describe, expect } from 'vitest'
-import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
-
-const it = seedTest(async (sc) => {
-  await postsSeed(sc)
-  await sc.like(sc.dids.bob, sc.posts[sc.dids.alice][0].ref)
-})
-
-describe('actor likes', () => {
-  it.beforeEach(({ network }) => network.processAll())
-
-  it('returns posts liked by actor', async ({ network, sc }) => {
-    // …
-  })
-})
+const networkTest = test
+  .extend(
+    'dbTemplate',
+    { scope: 'worker' },
+    dbTemplateFixture('network', migrateNetwork),
+  )
+  .extend('dbUrl', { scope: 'file' }, dbFromTemplateFixture)
+  .extend('network', { scope: 'file' }, networkFixture)
 ```
 
-- Set a file up in its seed, or in a fixture of its own, rather than in a `beforeAll` that fills variables: tests and hooks get their fixtures by destructuring their first argument, and vitest only sets up the fixtures they destructure.
+Each copy takes tens of milliseconds, where migrating every file's database took hundreds. `init` must close its connections, and nothing may connect to a template: a database with connections can't be copied. Every database's name starts with the owner's prefix, so the owner drops any that a cleanup missed.
+
+- A fixture is created when a hook or test of the file first uses it (and counts against that hook's or test's timeout), and dropped when its scope ends. Tests and hooks get their fixtures by destructuring their first argument: vitest reads that destructuring from their source, up to the first `)`.
 - Use the hooks of the extended test (`it.beforeEach`): vitest's own have no access to fixtures.
-- To change a file's fixtures, extend them at its top level: `usersTest.extend('networkOptions', { scope: 'file' }, { bsky: { draftsLimit: 10 } })`, or a file fixture of its own. Never `override()` a file fixture: the files of a worker share the imported test object (`isolate: false`), and a top-level override changes it for the worker's later files too.
-- A fixture's setup counts against the timeout of the hook or test that first uses it.
+- To change a file's fixtures, extend them at its top level. Never `override()` a file fixture: the files of a worker share the imported test object (`isolate: false`), and a top-level override changes it for the worker's later files too.
+- A fixture's `onCleanup` doesn't run if its setup throws: a fixture opening several things puts them on an `AsyncDisposableStack`, and moves it into `onCleanup` once set up.
 
 ### `with-dev-infra`
 

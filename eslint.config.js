@@ -197,8 +197,8 @@ export default [
   },
   {
     // Integration tests take their network and other file-level state from
-    // the dev-infra fixtures, which vitest creates on first use and closes
-    // with the file, on a database of the file's own.
+    // the fixtures of their package's tests/_fixtures.ts, which vitest creates
+    // on first use and closes with the file, on a database of the file's own.
     files: ['packages/{bsky,bsync,ozone,pds}/tests/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -209,7 +209,7 @@ export default [
               name: 'vitest',
               importNames: ['beforeAll', 'afterAll'],
               message:
-                "Set the file up in fixtures (@atproto/dev-infra/fixtures), or use the extended test's hooks (it.beforeAll), which see them.",
+                "Set the file up in fixtures (tests/_fixtures.ts), or use the extended test's hooks (it.beforeAll), which see them.",
             },
           ],
         },
@@ -220,7 +220,7 @@ export default [
           selector:
             "CallExpression[callee.object.name='TestNetwork'][callee.property.name='create']",
           message:
-            'Take the network from the @atproto/dev-infra fixtures (networkTest, createNetwork, …), which give it a database of its own.',
+            'Take the network from the fixtures of tests/_fixtures.ts (networkTest, createNetwork, …), which give it a database of its own.',
         },
         {
           selector: "CallExpression[callee.property.name='override']",
@@ -231,7 +231,7 @@ export default [
     },
   },
   {
-    // @atproto/dev-env, and the dev-infra fixtures built on it, resolve from
+    // @atproto/dev-env, and its fixtures, resolve from
     // the repo root in every package, so these two blocks are what keep them
     // in the service packages' integration tests. They use typescript-eslint's
     // copy of `no-restricted-imports`, so that their options don't replace the
@@ -242,7 +242,7 @@ export default [
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: ['@atproto/dev-env', '@atproto/dev-infra/fixtures'].map(
+          paths: ['@atproto/dev-env', '@atproto/dev-env/fixtures'].map(
             (name) => ({
               name,
               message: `Only the service packages (bsky, bsync, ozone, pds) test with ${name}: stub the server instead, and test PDS behavior in packages/pds.`,
@@ -256,15 +256,12 @@ export default [
     // Only services packages's integration tests use `@atproto/dev-env`. Unit
     // tests and other packages (libraries) should mock or stub what they need.
     files: ['packages/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
-    ignores: [
-      'packages/{bsky,bsync,ozone,pds}/tests/**',
-      'packages/dev-infra/src/fixtures.ts',
-    ],
+    ignores: ['packages/{bsky,bsync,ozone,pds}/tests/**'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: ['@atproto/dev-env', '@atproto/dev-infra/fixtures'].map(
+          paths: ['@atproto/dev-env', '@atproto/dev-env/fixtures'].map(
             (name) => ({
               name,
               message: `Only ./tests suites use ${name}: production code never does, and a colocated test stubs what it needs or moves to ./tests.`,

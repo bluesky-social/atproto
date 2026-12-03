@@ -4,8 +4,8 @@ import type { AddressInfo } from 'node:net'
 import { launch } from 'puppeteer'
 import { assert, describe, expect, vi } from 'vitest'
 import { TestPds } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { middleware as oauthClientAssetsMiddleware } from '@atproto/oauth-client-browser-example/server'
+import { networkTest } from './_fixtures.js'
 import { PageHelper } from './_puppeteer.js'
 
 const it = networkTest

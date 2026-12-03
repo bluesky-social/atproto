@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest'
 import { ComAtprotoServerUpdateEmail } from '@atproto/api'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 // Toggling the factor requires a *confirmed* address, so this suite owns an
 // account it can confirm in its seed and then mutate freely.

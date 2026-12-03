@@ -1,6 +1,6 @@
 import { describe, expect, vi } from 'vitest'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { com } from '../src/lexicons/index.js'
+import { noAppViewTest } from './_fixtures.js'
 
 const it = noAppViewTest
 

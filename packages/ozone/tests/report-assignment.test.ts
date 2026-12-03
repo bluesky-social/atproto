@@ -8,8 +8,8 @@ import type {
   ToolsOzoneReportUnassignModerator,
 } from '@atproto/api'
 import { type TestNetwork, usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { tools } from '../src/lexicons/index.js'
+import { seedTest } from './_fixtures.js'
 
 const clearQueues = async (network: TestNetwork) => {
   await network.ozone.ctx.db.db.deleteFrom('report_queue').execute()

@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { type AppBskyFeedGetRepostedBy, ids } from '@atproto/api'
 import { repostsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, paginateAll, stripViewer } from '../_util.js'
 
 const it = seedTest(repostsSeed)

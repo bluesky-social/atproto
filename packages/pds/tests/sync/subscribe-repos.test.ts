@@ -8,7 +8,6 @@ import {
   wait,
 } from '@atproto/common'
 import { randomStr } from '@atproto/crypto'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { type CborCid, type Cid, isCborCid } from '@atproto/lex-data'
 import * as repo from '@atproto/repo'
 import { readCar } from '@atproto/repo'
@@ -21,6 +20,7 @@ import {
 } from '@atproto/xrpc-server'
 import { AccountStatus } from '../../src/account-manager/account-manager.js'
 import type { com } from '../../src/lexicons.js'
+import { noAppViewTest, seedTest } from '../_fixtures.js'
 import basicSeed from '../seeds/basic.js'
 
 const getAllEvents = (userDid: string, frames: Frame[]) => {

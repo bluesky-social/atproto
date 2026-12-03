@@ -1,7 +1,7 @@
 import * as jose from 'jose'
 import { describe, expect } from 'vitest'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { com } from '../src/lexicons/index.js'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   const { network } = sc

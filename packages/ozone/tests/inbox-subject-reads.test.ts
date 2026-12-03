@@ -1,9 +1,9 @@
 import { describe, expect, vi } from 'vitest'
 import type { ModeratorClient } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, jsonToLex, toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
 import { MessageSubject } from '../src/mod-service/subject.js'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest.extend(
   'inbox',

@@ -3,7 +3,7 @@ import { request } from 'undici'
 import { describe, expect } from 'vitest'
 import { AtUri } from '@atproto/api'
 import { randomStr } from '@atproto/crypto'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
 const it = seedTest(basicSeed, noAppViewTest).extend(

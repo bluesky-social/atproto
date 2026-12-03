@@ -17,9 +17,9 @@ import {
   type TestNetwork,
   authorFeedSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { Gate } from '../../src/feature-gates/gates.js'
 import { uriToDid } from '../../src/util/uris.js'
+import { seedTest } from '../_fixtures.js'
 import {
   forSnapshot,
   paginateAll,

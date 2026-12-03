@@ -4,7 +4,6 @@ import type {
   ToolsOzoneSettingListOptions,
   ToolsOzoneSettingUpsertOption,
 } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { SettingScope } from '../dist/db/schema/setting.js'
 import { com, tools } from '../src/lexicons/index.js'
 import {
@@ -12,6 +11,7 @@ import {
   ReportPriorityLevelSettingKey,
   SeverityLevelSettingKey,
 } from '../src/setting/constants.js'
+import { networkTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const it = networkTest.extend('settings', { scope: 'file' }, ({ network }) => {

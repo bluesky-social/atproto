@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import type { SeedClient } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
 

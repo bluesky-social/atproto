@@ -4,7 +4,7 @@ import {
   ToolsOzoneModerationDefs,
 } from '@atproto/api'
 import type { ModeratorClient } from '@atproto/dev-env'
-import { postsTest } from '@atproto/dev-infra/fixtures'
+import { postsTest } from './_fixtures.js'
 
 const it = postsTest
 

@@ -5,8 +5,8 @@ import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { describe, expect, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { Gate } from '../../src/feature-gates/gates.js'
+import { seedTest } from '../_fixtures.js'
 
 const IRIS_API_KEY = 'test-iris-api-key'
 

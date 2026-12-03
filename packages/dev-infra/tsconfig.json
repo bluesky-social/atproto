@@ -22,5 +22,4 @@
     "composite": false,
   },
   "include": ["./src", "./bin", "./tests", "./*.ts"],
-  "references": [{ "path": "../dev-env/tsconfig.build.json" }],
 }

@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { type ToolsOzoneModerationSearchRepos, ids } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from './_fixtures.js'
 import { paginateAll } from './_util.js'
 
 // @NOTE auto: the tests that only read `network` search the accounts this

@@ -4,7 +4,7 @@ import { wait } from '@atproto/common'
 import { createNotifOpChannel } from '../src/db/schema/notif_op.js'
 import type { Database } from '../src/index.js'
 import type { NotifOperation } from '../src/proto/bsync_pb.js'
-import { bsyncTest as it } from './_bsync.js'
+import { bsyncTest as it } from './_fixtures.js'
 
 describe('notifications', () => {
   it.beforeEach(async ({ bsync }) => {

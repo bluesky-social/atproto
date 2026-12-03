@@ -2,8 +2,8 @@ import * as jose from 'jose'
 import { request as undiciRequest } from 'undici'
 import { describe, expect, vi } from 'vitest'
 import { SeedClient } from '@atproto/dev-env'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { createRefreshToken } from '../src/account-manager/helpers/auth.js'
+import { noAppViewTest } from './_fixtures.js'
 
 const it = noAppViewTest
   .extend(

@@ -6,12 +6,12 @@ import {
   basicSeed,
   usersBulkSeed,
 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type {
   AtIdentifierString,
   DidString,
   HandleString,
 } from '@atproto/syntax'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, getOriginator, paginateAll } from '../_util.js'
 
 /** The actors alice mutes. */

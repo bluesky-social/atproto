@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import type { TestNetwork } from '@atproto/dev-env'
-import { networkTest } from '@atproto/dev-infra/fixtures'
 import { lexStringify } from '@atproto/lex'
 import { app } from '../src/lexicons/index.js'
+import { networkTest } from './_fixtures.js'
 
 type Database = TestNetwork['bsky']['db']
 

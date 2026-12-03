@@ -9,7 +9,7 @@ import {
   ids,
 } from '@atproto/api'
 import { assetPath, basicSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot, stripViewerFromPost } from '../_util.js'
 
 const it = seedTest(async (sc) => {

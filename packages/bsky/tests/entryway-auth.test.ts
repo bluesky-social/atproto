@@ -8,7 +8,7 @@ import { AtUri } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
 import { usersSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from './_fixtures.js'
 
 const derivePrivKey = async (
   keypair: crypto.ExportableKeypair,

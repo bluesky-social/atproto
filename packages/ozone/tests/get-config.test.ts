@@ -1,6 +1,6 @@
 import { describe, expect } from 'vitest'
 import { TOOLS_OZONE_TEAM, ids } from '@atproto/api'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from './_fixtures.js'
 
 const it = networkTest.extend('getConfig', { scope: 'file' }, ({ network }) => {
   const agent = network.ozone.getAgent()

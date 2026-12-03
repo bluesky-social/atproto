@@ -1,9 +1,9 @@
 import { assert, describe, expect, vi } from 'vitest'
 import { type AtpAgent, ComAtprotoServerResetPassword } from '@atproto/api'
 import * as crypto from '@atproto/crypto'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { isDidString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
+import { noAppViewTest } from './_fixtures.js'
 
 const email = 'alice@test.com'
 const handle = 'alice.test'

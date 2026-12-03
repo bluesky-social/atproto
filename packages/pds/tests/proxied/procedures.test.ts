@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 import basicSeed from '../seeds/basic.js'
 
 const it = seedTest((sc) => basicSeed(sc, { addModLabels: sc.network.bsky }))

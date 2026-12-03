@@ -2,7 +2,6 @@ import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import { ADMIN_PASSWORD } from '@atproto/dev-env'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { putNotificationPreferences } from '../src/inbox/preferences.js'
@@ -11,6 +10,7 @@ import {
   claimPushNotifications,
 } from '../src/inbox/push-outbox.js'
 import { com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { reportForEvent, resetInbox } from './_inbox.js'
 
 const it = usersTest

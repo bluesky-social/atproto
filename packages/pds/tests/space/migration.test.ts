@@ -1,7 +1,6 @@
 import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
 import { SeedClient, type TestPds } from '@atproto/dev-env'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { encode } from '@atproto/lex-cbor'
 import { cidForCbor, getBlobCidString, ui8Concat } from '@atproto/lex-data'
 import {
@@ -22,6 +21,7 @@ import {
 import { com } from '../../src/lexicons/index.js'
 import { prepareCreate } from '../../src/repo/index.js'
 import { didToRecordKey } from '../../src/util/did-rkey.js'
+import { noAppViewTest } from '../_fixtures.js'
 import {
   type Actor,
   SpaceClient,

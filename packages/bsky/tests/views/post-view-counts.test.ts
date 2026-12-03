@@ -1,10 +1,10 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { describe, expect, vi } from 'vitest'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { Client } from '@atproto/lex-client'
 import type { AtUriString, DidString } from '@atproto/syntax'
 import { app } from '../../src/lexicons/index.js'
 import { FeatureStore, GetFeaturesResponse } from '../../src/proto/bsky_pb.js'
+import { postsTest } from '../_fixtures.js'
 
 const launch = new Date('2020-01-01T00:00:00Z')
 

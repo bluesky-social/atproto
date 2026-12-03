@@ -3,7 +3,7 @@ import {
   ComAtprotoServerConfirmEmail,
   ComAtprotoServerUpdateEmail,
 } from '@atproto/api'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 import userSeed from './seeds/users.js'
 
 const it = seedTest(userSeed, noAppViewTest)

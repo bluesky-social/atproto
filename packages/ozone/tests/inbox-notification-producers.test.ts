@@ -1,12 +1,12 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { parseStrikeSuspensionConfig } from '../src/config/strike-suspension.js'
 import { APPEAL_REASON_TYPE } from '../src/inbox/appeal.js'
 import { chat, tools } from '../src/lexicons/index.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
+import { seedTest } from './_fixtures.js'
 import {
   inboxHeaders,
   reportForEvent,

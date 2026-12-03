@@ -1,8 +1,8 @@
 import { describe, expect } from 'vitest'
 import type { BlobRef } from '@atproto/api'
 import { type SeedClient, assetPath } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await sc.createAccount('alice', {

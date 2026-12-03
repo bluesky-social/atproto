@@ -1,8 +1,8 @@
 import { describe, expect, vi } from 'vitest'
-import { usersTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
 import { REPORT_TYPE_GROUPS } from '../src/report/stats.js'
+import { usersTest } from './_fixtures.js'
 
 const minute = 60_000
 const day = 24 * 60 * minute

@@ -4,8 +4,8 @@ import { assert, describe, expect, vi } from 'vitest'
 import { check } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { basicSeed } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(basicSeed, noAppViewTest)
   .extend('sampleKey', { scope: 'file' }, async () =>

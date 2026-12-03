@@ -5,7 +5,7 @@ import {
   type MuteOperation,
   MuteOperation_Type,
 } from '../src/proto/bsync_pb.js'
-import { bsyncTest as it } from './_bsync.js'
+import { bsyncTest as it } from './_fixtures.js'
 
 describe('mutes', () => {
   it.beforeEach(async ({ bsync }) => {

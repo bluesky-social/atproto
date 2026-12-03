@@ -1,8 +1,8 @@
 import { once } from 'node:events'
 import net from 'node:net'
 import { describe, expect, onTestFinished } from 'vitest'
-import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { REDIS_COMMAND_TIMEOUT_MS, getRedisClient } from '../src/redis.js'
+import { noAppViewTest } from './_fixtures.js'
 
 // A Redis that completes the client's handshake (its INFO ready check) and
 // then never answers another command: the case a timeout has to cover.

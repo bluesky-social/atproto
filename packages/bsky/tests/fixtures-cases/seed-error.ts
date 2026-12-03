@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest'
-import { seedTest } from '../../src/fixtures.ts'
+import { seedTest } from '../_fixtures.js'
 
 let seeds = 0
 const it = seedTest(async () => {

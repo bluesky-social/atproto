@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
 import { AtUri, ids } from '@atproto/api'
 import { postsSeed } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
+import { seedTest } from '../_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await postsSeed(sc)

@@ -1,8 +1,8 @@
 import assert from 'node:assert'
 import { describe, expect, vi } from 'vitest'
 import type { ToolsOzoneModerationDefs } from '@atproto/api'
-import { postsTest } from '@atproto/dev-infra/fixtures'
 import { UpstreamHttpError } from '../src/util.js'
+import { postsTest } from './_fixtures.js'
 import { forSnapshot, identity } from './_util.js'
 
 const it = postsTest

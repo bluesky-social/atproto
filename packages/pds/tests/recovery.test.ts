@@ -3,11 +3,11 @@ import * as ui8 from 'uint8arrays'
 import { assert, describe, expect } from 'vitest'
 import { renameIfExists, rmIfExists } from '@atproto/common'
 import { basicSeed } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 // import package to avoid type errors from circular dep with dev-env
 import { scripts } from '@atproto/pds'
 import { verifyRepoCar } from '@atproto/repo'
 import type { DidString } from '@atproto/syntax'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(basicSeed, noAppViewTest).extend(
   'repos',

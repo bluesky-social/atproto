@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest'
-import { networkTest } from '@atproto/dev-infra/fixtures'
+import { networkTest } from './_fixtures.js'
 
 const it = networkTest
 

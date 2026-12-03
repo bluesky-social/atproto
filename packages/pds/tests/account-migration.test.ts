@@ -7,8 +7,8 @@ import {
   assetPath,
   mockNetworkUtilities,
 } from '@atproto/dev-env'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { readCar } from '@atproto/repo'
+import { noAppViewTest, seedTest } from './_fixtures.js'
 
 const it = seedTest(async (sc) => {
   await sc.createAccount('alice', {

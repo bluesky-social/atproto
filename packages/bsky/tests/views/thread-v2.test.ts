@@ -7,11 +7,11 @@ import {
   ids,
 } from '@atproto/api'
 import { type TestNetwork, seedThreadV2 } from '@atproto/dev-env'
-import { seedTest } from '@atproto/dev-infra/fixtures'
 import type {
   ThreadItemValuePost,
   ThreadOtherItemValuePost,
 } from '../../src/views/threads-v2.js'
+import { seedTest } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
 type PostProps = Pick<

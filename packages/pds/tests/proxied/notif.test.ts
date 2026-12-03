@@ -1,7 +1,7 @@
 import { describe, expect } from 'vitest'
-import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { createServer, verifyJwt } from '@atproto/xrpc-server'
 import { app } from '../../src/lexicons/index.js'
+import { noAppViewTest, seedTest } from '../_fixtures.js'
 import { startServer } from '../_util.js'
 import usersSeed from '../seeds/users.js'
 
