@@ -1,5 +1,11 @@
 # @atproto/api
 
+## 0.33.0
+
+### Minor Changes
+
+- [#6012](https://github.com/bluesky-social/atproto/pull/6012) [`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae) Thanks [@treethought](https://github.com/treethought)! - Add AppView support for accepted post version history.
+
 ## 0.32.11
 
 ### Patch Changes

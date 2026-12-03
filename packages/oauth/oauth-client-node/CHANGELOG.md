@@ -1,5 +1,12 @@
 # @atproto/oauth-client-node
 
+## 0.5.23
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto-labs/handle-resolver-node@0.2.21
+
 ## 0.5.22
 
 ### Patch Changes
