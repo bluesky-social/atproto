@@ -45,7 +45,6 @@
     "dev": "NODE_ENV=development pnpm run --recursive --parallel --stream '/^(dev|dev:.+)$/'",
     "dev:ts": "tsc --build tsconfig.json --preserveWatchOutput --watch",
     "pretest": "pnpm run --recursive --parallel --include-workspace-root '/^(pretest|pretest:.+)$/'",
-    "pretest:build": "pnpm build:ts",
     "test": "vitest run",
     "test:integration": "pnpm run test --project '*integration*'",
     "test:unit": "vitest run --project '!*integration*'",
