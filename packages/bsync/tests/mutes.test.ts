@@ -1,54 +1,19 @@
-import getPort from 'get-port'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import {
-  type BsyncClient,
-  BsyncService,
-  type Database,
-  authWithApiKey,
-  createClient,
-  envToCfg,
-} from '../src/index.js'
+import type { Database } from '../src/index.js'
 import {
   type MuteOperation,
   MuteOperation_Type,
 } from '../src/proto/bsync_pb.js'
+import { bsyncTest as it } from './_bsync.js'
 
 describe('mutes', () => {
-  let bsync: BsyncService
-  let client: BsyncClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    bsync = stack.adopt(
-      await BsyncService.create(
-        envToCfg({
-          port: await getPort(),
-          dbUrl: process.env.DB_POSTGRES_URL,
-          dbSchema: 'bsync_mutes',
-          apiKeys: ['key-1'],
-          longPollTimeoutMs: 500,
-        }),
-      ),
-      (b) => b.destroy(),
-    )
-    await bsync.ctx.db.migrateToLatestOrThrow()
-    await bsync.start()
-    client = createClient({
-      httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      interceptors: [authWithApiKey('key-1')],
-    })
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ bsync }) => {
     await clearMutes(bsync.ctx.db)
   })
 
   describe('addMuteOperation', () => {
-    it('adds mute operations to add mutes.', async () => {
+    it('adds mute operations to add mutes.', async ({ bsync, client }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -82,7 +47,7 @@ describe('mutes', () => {
       })
     })
 
-    it('adds mute operations to remove mutes.', async () => {
+    it('adds mute operations to remove mutes.', async ({ bsync, client }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -115,7 +80,10 @@ describe('mutes', () => {
       })
     })
 
-    it('upserts mute scopes and removes mutes regardless of scope.', async () => {
+    it('upserts mute scopes and removes mutes regardless of scope.', async ({
+      bsync,
+      client,
+    }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -162,7 +130,10 @@ describe('mutes', () => {
       expect(await dumpMuteScopes(bsync.ctx.db)).toEqual({})
     })
 
-    it('defaults a missing mute scope to a full mute.', async () => {
+    it('defaults a missing mute scope to a full mute.', async ({
+      bsync,
+      client,
+    }) => {
       const { operation } = await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -177,7 +148,7 @@ describe('mutes', () => {
       })
     })
 
-    it('adds mute operations to clear mutes.', async () => {
+    it('adds mute operations to clear mutes.', async ({ bsync, client }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -204,7 +175,7 @@ describe('mutes', () => {
   })
 
   describe('scanMuteOperations', () => {
-    it('pages over created mute ops.', async () => {
+    it('pages over created mute ops.', async ({ client }) => {
       // add 100 mute ops
       for (let i = 0; i < 10; ++i) {
         for (let j = 0; j < 8; ++j) {
@@ -243,7 +214,7 @@ describe('mutes', () => {
       ).toBe(true)
     })
 
-    it('supports long-poll, finding an operation.', async () => {
+    it('supports long-poll, finding an operation.', async ({ client }) => {
       const scanPromise = client.scanMuteOperations({})
       await wait(100) // would be complete by now if it wasn't long-polling for an item
       const { operation } = await client.addMuteOperation({
@@ -257,7 +228,7 @@ describe('mutes', () => {
       expect(res.cursor).toEqual(operation?.id)
     })
 
-    it('supports long-poll, not finding an operation.', async () => {
+    it('supports long-poll, not finding an operation.', async ({ client }) => {
       const res = await client.scanMuteOperations({})
       expect(res.cursor).toEqual('')
       expect(res.operations).toEqual([])

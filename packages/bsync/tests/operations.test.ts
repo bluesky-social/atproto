@@ -1,56 +1,21 @@
 import assert from 'node:assert'
-import getPort from 'get-port'
 import { sql } from 'kysely'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import {
-  type BsyncClient,
-  BsyncService,
-  type Database,
-  authWithApiKey,
-  createClient,
-  envToCfg,
-} from '../src/index.js'
+import type { Database } from '../src/index.js'
 import { Method, type Operation } from '../src/proto/bsync_pb.js'
+import { bsyncTest as it } from './_bsync.js'
 
 describe('operations', () => {
-  let bsync: BsyncService
-  let client: BsyncClient
-
   const validPayload0 = Buffer.from(JSON.stringify({ value: 0 }))
   const validPayload1 = Buffer.from(JSON.stringify({ value: 1 }))
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    bsync = stack.adopt(
-      await BsyncService.create(
-        envToCfg({
-          port: await getPort(),
-          dbUrl: process.env.DB_POSTGRES_URL,
-          dbSchema: 'bsync_operations',
-          apiKeys: ['key-1'],
-          longPollTimeoutMs: 500,
-        }),
-      ),
-      (b) => b.destroy(),
-    )
-    await bsync.ctx.db.migrateToLatestOrThrow()
-    await bsync.start()
-    client = createClient({
-      httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      interceptors: [authWithApiKey('key-1')],
-    })
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ bsync }) => {
     await clearOps(bsync.ctx.db)
   })
 
   describe('putOperation', () => {
-    it('puts operations.', async () => {
+    it('puts operations.', async ({ bsync, client }) => {
       const res1 = await client.putOperation({
         actorDid: 'did:example:a',
         namespace: 'app.bsky.some.col',
@@ -90,7 +55,7 @@ describe('operations', () => {
       ])
     })
 
-    it('returns the operations on creation.', async () => {
+    it('returns the operations on creation.', async ({ client }) => {
       const res = await client.putOperation({
         actorDid: 'did:example:a',
         namespace: 'app.bsky.some.col',
@@ -113,7 +78,7 @@ describe('operations', () => {
   })
 
   describe('scanOperations', () => {
-    it('pages over created ops.', async () => {
+    it('pages over created ops.', async ({ client }) => {
       // add 100 ops
       for (let i = 0; i < 100; ++i) {
         await client.putOperation({
@@ -142,7 +107,7 @@ describe('operations', () => {
       expect(operationIds).toEqual([...operationIds].sort(ascending))
     })
 
-    it('supports long-poll, finding an operation.', async () => {
+    it('supports long-poll, finding an operation.', async ({ client }) => {
       const scanPromise = client.scanOperations({})
       await wait(100) // would be complete by now if it wasn't long-polling for an item
       const { operation } = await client.putOperation({
@@ -158,7 +123,7 @@ describe('operations', () => {
       expect(res.cursor).toEqual(operation?.id)
     })
 
-    it('supports long-poll, not finding an operation.', async () => {
+    it('supports long-poll, not finding an operation.', async ({ client }) => {
       const res = await client.scanOperations({})
       expect(res.cursor).toEqual('')
       expect(res.operations).toEqual([])

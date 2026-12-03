@@ -1,53 +1,18 @@
-import getPort from 'get-port'
 import { sql } from 'kysely'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import {
-  type BsyncClient,
-  BsyncService,
-  type Database,
-  authWithApiKey,
-  createClient,
-  envToCfg,
-} from '../src/index.js'
+import { describe, expect } from 'vitest'
+import type { Database } from '../src/index.js'
 import { Method } from '../src/proto/bsync_pb.js'
+import { bsyncTest as it } from './_bsync.js'
 
 describe('operations', () => {
-  let bsync: BsyncService
-  let client: BsyncClient
-
   const validPayload0 = Buffer.from(JSON.stringify({ value: 0 }))
   const validPayload1 = Buffer.from(JSON.stringify({ value: 1 }))
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    bsync = stack.adopt(
-      await BsyncService.create(
-        envToCfg({
-          port: await getPort(),
-          dbUrl: process.env.DB_POSTGRES_URL,
-          dbSchema: 'bsync_delete_operations',
-          apiKeys: ['key-1'],
-          longPollTimeoutMs: 500,
-        }),
-      ),
-      (b) => b.destroy(),
-    )
-    await bsync.ctx.db.migrateToLatestOrThrow()
-    await bsync.start()
-    client = createClient({
-      httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      interceptors: [authWithApiKey('key-1')],
-    })
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ bsync }) => {
     await clearOps(bsync.ctx.db)
   })
 
-  it('deletes', async () => {
+  it('deletes', async ({ bsync, client }) => {
     const res1 = await client.putOperation({
       actorDid: 'did:example:a',
       namespace: 'app.bsky.some.col',

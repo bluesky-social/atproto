@@ -12,7 +12,7 @@ import {
   it,
   onTestFinished,
 } from 'vitest'
-import { BsyncService, Database, envToCfg, readEnv } from '../index.js'
+import { BsyncService, Database, readEnv } from '../index.js'
 import fixture from './_postgres-tls.json' with { type: 'json' }
 import { pgAwsIamAuthConfig, regionFromRdsHostname } from './aws-iam-auth.js'
 
@@ -264,7 +264,7 @@ async function getToken(config: pg.PoolConfig) {
 }
 
 async function createBsync(env: { dbUrl: string; dbAwsIamAuth?: boolean }) {
-  return BsyncService.create(envToCfg({ ...env, apiKeys: ['key-1'] }))
+  return BsyncService.fromEnv({ ...env, apiKeys: ['key-1'] })
 }
 
 function setEnv(vars: Record<string, string | undefined>): Disposable {
