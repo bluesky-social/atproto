@@ -14,18 +14,16 @@ import { type ExternalRecord, genericRecordKey } from '../hydration/external.js'
 import type { HydrationState } from '../hydration/hydrator.js'
 import { app, com, place, site, social } from '../lexicons/index.js'
 import { getRecordProviderId } from '../util/external/provider.js'
-import { buildExternalRecordUrl } from '../util/external/record-url.js'
+import {
+  buildExternalRecordUrl,
+  getLivestreamUrl,
+} from '../util/external/record-url.js'
 import { estimateReadingTimeMinutes } from '../util/external/standard-site.js'
 import { uriToDid } from '../util/uris.js'
 import type { Views } from './index.js'
 import type { ExternalRecordView, Label, ProfileViewBasic } from './types.js'
 
 export const LIVESTREAM_HEARTBEAT_WINDOW_MS = 2 * MINUTE
-
-export type ExternalRecordViewOptions = {
-  /** Compute livestream `active` with {@link isLivestreamLive}. */
-  livestreamCreatedAtHeartbeat?: boolean
-}
 
 /**
  * Live means a heartbeat within the window and no `endedAt` at or before now.
@@ -60,9 +58,8 @@ export function externalRecordView(
   state: HydrationState,
   now: number,
   cid?: string,
-  options: ExternalRecordViewOptions = {},
 ): $Typed<ExternalRecordView> | undefined {
-  return externalRecordViewOrRefs(views, uri, state, now, false, cid, options)
+  return externalRecordViewOrRefs(views, uri, state, now, false, cid)
 }
 
 /** Resolve renderable view dependencies without constructing presentation fields. */
@@ -81,7 +78,6 @@ function externalRecordViewOrRefs(
   now: number,
   refsOnly: false,
   cid?: string,
-  options?: ExternalRecordViewOptions,
 ): $Typed<ExternalRecordView> | undefined
 function externalRecordViewOrRefs(
   views: Views,
@@ -97,7 +93,6 @@ function externalRecordViewOrRefs(
   now: number,
   refsOnly: boolean,
   cid?: string,
-  options: ExternalRecordViewOptions = {},
 ): $Typed<ExternalRecordView> | AtUriString[] | undefined {
   const info =
     cid === undefined
@@ -239,7 +234,7 @@ function externalRecordViewOrRefs(
     return app.bsky.embed.external.viewLivestream.$build({
       ...commonFields(views, [uri], state, info),
       providerId: getRecordProviderId(record),
-      uri: httpUri(record.canonicalUrl) ?? httpUri(record.url) ?? uri,
+      uri: getLivestreamUrl(record) ?? uri,
       title: record.title,
       description: '',
       createdAt: record.createdAt,
@@ -250,9 +245,7 @@ function externalRecordViewOrRefs(
             getBlobCidString(record.thumb),
           )
         : undefined,
-      active: options.livestreamCreatedAtHeartbeat
-        ? isLivestreamLive(record, now)
-        : !record.endedAt && isFreshHeartbeat(record.lastSeenAt, now),
+      active: isLivestreamLive(record, now),
       startedAt: record.createdAt,
       endedAt: record.endedAt,
       lastSeenAt: record.lastSeenAt,

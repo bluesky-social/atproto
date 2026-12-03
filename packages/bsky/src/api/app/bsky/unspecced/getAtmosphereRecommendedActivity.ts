@@ -10,6 +10,7 @@ import { app, site, social } from '../../../../lexicons/index.js'
 import { getAtprotoPassthroughHeaders } from '../../../../util/headers.js'
 import { recordUriOf } from '../../../../util/uris.js'
 import { resHeaders } from '../../../util.js'
+import { isAtmosphereContentVisible } from './atmosphere-visibility.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.unspecced.getAtmosphereRecommendedActivity, {
@@ -101,6 +102,7 @@ export default function (server: Server, ctx: AppContext) {
         { hydration: 'basic', knownInteractors: true },
       )
       const items = mapDefined(uris, (uri) => {
+        if (!isAtmosphereContentVisible(ctx.views, uri, state)) return
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
         const feedContext = feedContexts.get(uri)

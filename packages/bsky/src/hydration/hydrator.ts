@@ -871,7 +871,7 @@ export class Hydrator {
             ),
             ctx,
             {
-              hydration: 'basic',
+              hydration: 'detailed',
               seenRecordKeys: options.externalSeenRecordKeys,
               publicationSubscriptions:
                 options.externalPublicationSubscriptions ??

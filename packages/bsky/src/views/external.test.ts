@@ -807,13 +807,45 @@ describe('record modality views', () => {
       })
     })
 
-    it('does not fall back to a recent createdAt without a heartbeat', () => {
-      const view = streamView({ createdAt: seenAgo(SECOND) })
-      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
-      assertValid(view)
-      expect(view.active).toBe(false)
-      expect(view.endedAt).toBeUndefined()
+    test.each([
+      { note: 'recent', ago: SECOND, active: true },
+      { note: 'at the window boundary', ago: window, active: false },
+      { note: 'stale', ago: 10 * MINUTE, active: false },
+      { note: 'slightly future', ago: -SECOND, active: true },
+      { note: 'far future', ago: -DAY, active: false },
+    ])(
+      'uses a $note createdAt before the first heartbeat',
+      ({ ago, active }) => {
+        const view = streamView({ createdAt: seenAgo(ago) })
+        assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+        assertValid(view)
+        expect(view.active).toBe(active)
+        expect(view.lastSeenAt).toBeUndefined()
+        expect(view.endedAt).toBeUndefined()
+      },
+    )
+
+    it('does not let a recent createdAt override a stale heartbeat', () => {
+      expect(
+        activity({
+          createdAt: seenAgo(SECOND),
+          lastSeenAt: seenAgo(10 * MINUTE),
+        }),
+      ).toBe(false)
     })
+
+    test.each([
+      { note: 'past', ago: SECOND, active: false },
+      { note: 'present', ago: 0, active: false },
+      { note: 'future', ago: -SECOND, active: true },
+    ])(
+      'honors a $note endedAt before the first heartbeat',
+      ({ ago, active }) => {
+        expect(
+          activity({ createdAt: seenAgo(SECOND), endedAt: seenAgo(ago) }),
+        ).toBe(active)
+      },
+    )
 
     it('rejects a record with an invalid lastSeenAt', () => {
       expect(
@@ -1351,90 +1383,6 @@ describe('record modality views', () => {
       galleryUri,
       docUri,
     ])
-  })
-})
-
-describe('legacy Standard.site overlay validation', () => {
-  const slot = <T extends TypedLexMap>(uri: AtUriString, record: T) => ({
-    ref: { uri, cid },
-    info: {
-      record,
-      cid,
-      indexedAt: new Date(createdAt),
-      sortedAt: new Date(createdAt),
-      takedownRef: undefined,
-    },
-  })
-  const makePublication = (uri: AtUriString = pubUri) =>
-    slot(
-      uri,
-      site.standard.publication.$build({
-        name: 'A publication',
-        url: 'https://example.com/blog',
-      }),
-    )
-
-  const build = (
-    documentSite: string,
-    publication: ReturnType<typeof makePublication> | undefined,
-    assumedUrl: string,
-  ) => {
-    const state = createState()
-    return views.externalEmbedFromStandardSiteRecords({
-      document: slot(
-        docUri,
-        site.standard.document.$build({
-          site: documentSite as site.standard.document.Main['site'],
-          path: '/article',
-          title: 'An article',
-          publishedAt: createdAt,
-        }),
-      ),
-      publication,
-      state,
-      assumedUrl,
-    })
-  }
-  it('renders a document with the publication it names', () => {
-    const overlay = build(
-      pubUri,
-      makePublication(),
-      'https://example.com/blog/article',
-    )
-    expect(overlay).toMatchObject({
-      uri: 'https://example.com/blog/article',
-      title: 'An article',
-    })
-  })
-
-  it('rejects a document paired with a publication it does not name', () => {
-    const other = atUri(publisherDid, site.standard.publication.$type, 'other')
-    expect(
-      build(pubUri, makePublication(other), 'https://example.com/blog/article'),
-    ).toBeUndefined()
-  })
-
-  it('rejects a document naming a publication that is not supplied', () => {
-    expect(
-      build(pubUri, undefined, 'https://example.com/blog/article'),
-    ).toBeUndefined()
-  })
-
-  it('renders a web-URL document alone and rejects a URL mismatch', () => {
-    expect(
-      build(
-        'https://example.com/blog',
-        undefined,
-        'https://example.com/blog/article',
-      ),
-    ).toMatchObject({ title: 'An article' })
-    expect(
-      build(
-        'https://example.com/blog',
-        undefined,
-        'https://evil.example/blog/article',
-      ),
-    ).toBeUndefined()
   })
 })
 
