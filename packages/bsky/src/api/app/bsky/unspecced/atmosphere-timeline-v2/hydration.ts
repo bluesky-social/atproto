@@ -168,13 +168,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   private externalView(uri: AtUriString) {
     let view = this.externalViews.get(uri)
     if (!view) {
-      view = this.ctx.views.externalRecordView(
-        uri,
-        this.state,
-        this.now,
-        undefined,
-        { livestreamCreatedAtHeartbeat: true },
-      )
+      view = this.ctx.views.externalRecordView(uri, this.state, this.now)
       if (view) this.externalViews.set(uri, view)
     }
     return view

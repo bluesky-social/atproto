@@ -2971,15 +2971,22 @@ describe('Atmosphere Explore', () => {
   })
 
   test.each([
-    { lastSeenAt: undefined, active: false },
+    { lastSeenAt: undefined, endedAt: undefined, active: true },
     {
       lastSeenAt: toDatetimeString(Date.parse(publishedAt) - 3 * 60_000),
+      endedAt: undefined,
       active: false,
     },
-    { lastSeenAt: publishedAt, active: true },
+    { lastSeenAt: publishedAt, endedAt: undefined, active: true },
+    {
+      lastSeenAt: publishedAt,
+      endedAt: toDatetimeString(Date.parse(publishedAt) + 60_000),
+      active: true,
+    },
+    { lastSeenAt: publishedAt, endedAt: publishedAt, active: false },
   ] as const)(
-    'uses shared livestream heartbeat semantics: $lastSeenAt',
-    async ({ lastSeenAt, active }) => {
+    'uses shared livestream liveness: lastSeenAt=$lastSeenAt, endedAt=$endedAt',
+    async ({ lastSeenAt, endedAt, active }) => {
       using now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(publishedAt))
       await using fixture = await setup({ livestreams: [group(liveUri)] })
       fixture.records.set(
@@ -2988,6 +2995,7 @@ describe('Atmosphere Explore', () => {
           title: 'Stream',
           createdAt: publishedAt,
           lastSeenAt,
+          endedAt,
         }),
       )
       expect(
