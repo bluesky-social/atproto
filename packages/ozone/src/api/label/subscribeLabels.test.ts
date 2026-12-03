@@ -28,9 +28,8 @@ it('disconnects a stalled label socket before its send callback completes', asyn
   } as AppContext)
   const app = express()
   app.use(server.router)
-  const httpServer = app.listen(0)
+  await using httpServer = app.listen(0)
   await once(httpServer, 'listening')
-  await using _listening = httpServer
   const { port } = httpServer.address() as AddressInfo
   const nsid = com.atproto.label.subscribeLabels.$lxm
   const { wss } = server.subscriptions.get(nsid)!

@@ -199,6 +199,9 @@ importers:
       '@tsconfig/node22':
         specifier: ^22.0.6
         version: 22.0.6
+      '@tsconfig/node24':
+        specifier: ^24.0.6
+        version: 24.0.6
       '@types/node':
         specifier: ^22
         version: 22.19.17
@@ -526,9 +529,6 @@ importers:
       '@types/qs':
         specifier: ^6.15.1
         version: 6.15.1
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -732,9 +732,6 @@ importers:
       '@did-plc/server':
         specifier: ^0.0.1
         version: 0.0.1(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       express:
         specifier: ^4.18.2
         version: 4.18.2(supports-color@8.1.1)
@@ -795,9 +792,6 @@ importers:
       '@types/express':
         specifier: ^4.17.21
         version: 4.17.21
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       cors:
         specifier: ^2.8.5
         version: 2.8.5
@@ -863,9 +857,6 @@ importers:
         specifier: npm:undici@^8.12.2
         version: undici@8.12.3
     devDependencies:
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -967,9 +958,6 @@ importers:
       better-sqlite3:
         specifier: ^12.9.0
         version: 12.9.0
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -1299,9 +1287,6 @@ importers:
       '@atproto/lex-server':
         specifier: workspace:^
         version: link:../lex-server
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -1627,9 +1612,6 @@ importers:
       '@atproto/xrpc':
         specifier: workspace:^
         version: link:../../xrpc
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       multiformats:
         specifier: ^13.0.0
         version: 13.4.2
@@ -1667,9 +1649,6 @@ importers:
       '@atproto/oauth-types':
         specifier: workspace:^
         version: link:../oauth-types
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
 
   packages/oauth/oauth-client-browser-example:
     dependencies:
@@ -2189,9 +2168,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -2400,9 +2376,6 @@ importers:
       '@types/qs':
         specifier: ^6.15.1
         version: 6.15.1
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       get-port:
         specifier: ^6.1.2
         version: 6.1.2
@@ -2693,9 +2666,6 @@ importers:
       '@types/ws':
         specifier: ^8.5.4
         version: 8.5.4
-      core-js:
-        specifier: ^3.50.0
-        version: 3.50.0
       get-port:
         specifier: ^6.1.2
         version: 6.1.2
@@ -5319,6 +5289,9 @@ packages:
 
   '@tsconfig/node22@22.0.6':
     resolution: {integrity: sha512-/5thavHAnWDZwH2H6eEn/T8pBEBhtuKaWGMslsj82kJfvzQgOgEMK7X4goBbIUjgVtAzPTtM9Ml64LA0uxO6Iw==}
+
+  '@tsconfig/node24@24.0.6':
+    resolution: {integrity: sha512-/SK4JuydRQLGSCq7+hbiQ8fdAVR4Suv5EcBvkIAG3zo3GbXQvGoSclz4olL12Ar4OpH8gwGYJ67P4wwQqBRxKw==}
 
   '@tybys/wasm-util@0.10.2':
     resolution: {integrity: sha512-RoBvJ2X0wuKlWFIjrwffGw1IqZHKQqzIchKaadZZfnNpsAYp2mM0h36JtPCjNDAHGgYez/15uMBpfGwchhiMgg==}
@@ -12935,6 +12908,8 @@ snapshots:
       tinyglobby: 0.2.17
 
   '@tsconfig/node22@22.0.6': {}
+
+  '@tsconfig/node24@24.0.6': {}
 
   '@tybys/wasm-util@0.10.2':
     dependencies:

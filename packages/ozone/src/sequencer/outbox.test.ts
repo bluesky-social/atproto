@@ -19,9 +19,8 @@ describe('outbox lifecycle', () => {
     const slow = new Outbox(sequencer, { maxBufferSize: 2, onOverflow })
     const healthy = new Outbox(sequencer, { maxBufferSize: 2 })
     {
-      await using streams = new AsyncDisposableStack()
-      const slowStream = streams.adopt(slow.events(), closeStream)
-      const healthyStream = streams.adopt(healthy.events(), closeStream)
+      await using slowStream = slow.events()
+      await using healthyStream = healthy.events()
       const firstSlow = slowStream.next()
       const firstHealthy = healthyStream.next()
       sequencer.emit('events', [event(1)])

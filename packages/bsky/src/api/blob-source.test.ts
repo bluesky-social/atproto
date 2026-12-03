@@ -65,7 +65,7 @@ async function request(ctx: AppContext, path: string, method = 'GET') {
   app.use(createRouter(ctx))
   app.use(createMiddleware(ctx))
   app.use(errorHandler)
-  const server = createServer(app)
+  await using server = createServer(app)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address() as AddressInfo
@@ -80,7 +80,6 @@ async function request(ctx: AppContext, path: string, method = 'GET') {
     }
   } finally {
     server.closeAllConnections()
-    await server[Symbol.asyncDispose]()
   }
 }
 

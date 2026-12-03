@@ -86,8 +86,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           cache: pnpm
-          # @NOTE Same Node version as the "test" job below.
-          node-version: '^22.23.4'
+          node-version: '^24.22.1'
       - run: pnpm install --frozen-lockfile
         env:
           PUPPETEER_SKIP_DOWNLOAD: true
@@ -119,9 +118,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           cache: pnpm
-          # @NOTE Keep tests on Node 22 for compatibility; 22.23.4 is the minimum
-          # release containing the required security fixes.
-          node-version: '^22.23.4'
+          node-version: '^24.22.1'
       - run: echo "CURRENT_MONTH=$(date +'%Y-%m')" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
         name: Cache Puppeteer browser binaries

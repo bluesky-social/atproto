@@ -1,12 +1,8 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    // AsyncDisposableStack, which Node < 24 lacks (installs nothing otherwise)
-    setupFiles: ['core-js/es/async-disposable-stack/index.js'],
-    testTimeout: 60000,
-    hookTimeout: 60000, // booting a PDS and seeding can take a while
-    exclude: ['dist/**', 'node_modules/**', '**/_*.test.ts'],
+    exclude: [...configDefaults.exclude, '**/dist/**', '**/_*.test.ts'],
     server: {
       deps: {
         // @NOTE Workspace packages resolve to `packages/*/dist`, outside
@@ -30,6 +26,8 @@ export default defineConfig({
         test: {
           name: 'integration',
           include: ['tests/**/*.test.ts'],
+          testTimeout: 60000,
+          hookTimeout: 60000, // booting a PDS and seeding can take a while
           // @NOTE Import the dev-env graph once per worker, not once per file.
           // Module state outlives the file: restore anything a test patches.
           isolate: false,

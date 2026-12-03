@@ -13,19 +13,14 @@ disable-model-invocation: false
 
 # Testing in this repo
 
-## UI tests: get the assertion strings right first
+Every tested package runs vitest (currently v5). Working knowledge of vitest itself is assumed — only the things this codebase does differently from the defaults are documented here.
 
-If the test drives a UI (`packages/pds/tests/{oauth,account-manager}.test.ts`, or anything using the `puppeteer` `PageHelper`), the assertion strings are the whole problem — they are **French** and branch-dependent, so they can't be guessed from the JSX. Read the playwright skill before asserting on any of them: the fastest source is the `fr` message catalog, with a browser walkthrough as the fallback when the rendered branch is unclear.
+Also read the reference that matches the test:
 
-Full workflow, `PageHelper` API, and dev-env boot instructions: [playwright skill](../playwright/SKILL.md). Come back here for runner and tsconfig questions.
-
-## Configuring the runner
-
-Every tested package runs vitest. Where its config lives depends on the package's own files:
-
-1. Package has a `vite.config.*` → **Vitest, configured inside that Vite config** (never a separate `vitest.config.ts`). See [Vite-based packages](references/vitest.md#vite-based-packages).
-2. Package has a `vitest.config.ts` → Vitest. See [references/vitest.md](references/vitest.md).
-3. None of the above → the package has no test setup. Adopt vitest: create `vitest.config.ts` and `tsconfig.test.json` first, following [the setup section](references/vitest.md#adopting-vitest-in-a-new-package), then write the test.
+- **UI tests** — the test drives a UI (`packages/pds/tests/{oauth,account-manager}.test.ts`, or anything using the `puppeteer` `PageHelper`): [references/ui.md](references/ui.md), before asserting on any rendered string.
+- **Stubs** — the test stubs a server or `fetch`, or waits on a server or socket: [references/stubs.md](references/stubs.md).
+- **Integration tests** — service packages only (`pds`, `bsky`, `bsync`, `ozone`), booting `@atproto/dev-env` or dev-infra: [references/integration.md](references/integration.md).
+- **Runner and tsconfig setup** — the package has no test setup yet (create `vitest.config.ts` and `tsconfig.test.json` before writing the first test), is Vite-based, or its vitest config or test tsconfig changes: [references/setup.md](references/setup.md).
 
 If the test imports `@atproto/lex` or any `@atproto/lex-*` package, also read the [lex-schema skill](../lex-schema/SKILL.md) — schemas expose `$parse` / `$safeParse` / `$matches`, which make better assertions than hand-rolled shape checks.
 
@@ -35,16 +30,8 @@ A test lives in the package whose behavior it checks, at the smallest scope that
 
 - **Unit tests** sit next to their subject: `foo.ts` + `foo.test.ts`, with collaborators stubbed (`vi.fn`, a fake `fetch`, an in-memory store). This is the default for new tests, in older packages too. Many unit-level tests (no running service, postgres or redis; an in-memory SQLite store is fine) still sit in older packages' `./tests`; move one next to its subject when you change it, rather than adding cases there. A service-package test that imports `@atproto/dev-env`, even for a fixture like `assetPath`, stays in `./tests`.
 - **Broader tests**, exercising several modules together, go in the package's top-level `./tests` folder. They still stub whatever isn't under test; only the service packages' suites (`pds`, `bsky`, `ozone`, `bsync`) boot real services, postgres or redis.
-- **A backend's behavior is tested in the backend.** `@atproto/dev-env` is only for the service packages (`pds`, `bsky`, `bsync`, `ozone`): a client library (`api`, `lex-client`, `lex-space`, …) checks how it builds requests and handles responses, against a stub, and PDS behavior goes in `pds` (driven through the library when it's what the library relies on, as [pds/tests/space/lex-space.test.ts](../../../packages/pds/tests/space/lex-space.test.ts) does). What an AppView answers belongs in `bsky`.
-- **Shared helpers** go in `./tests/_util.ts` (or a `./tests/_util/` directory). The leading underscore keeps them out of glob-based test discovery — see [packages/bsky/tests/\_util.ts](../../../packages/bsky/tests/_util.ts) and [packages/ws-client/tests/\_util/](../../../packages/ws-client/tests/_util). A helper for colocated `src` tests sits next to them as `_<name>.test.ts` (e.g. [packages/sync/src/firehose/\_stub-pds.test.ts](../../../packages/sync/src/firehose/_stub-pds.test.ts)): the `.test.ts` suffix keeps it out of `dist` and under the test tsconfig and lint rules, and the package's vitest config adds `'**/_*.test.ts'` to `exclude` (after `...configDefaults.exclude`) so it isn't collected as a test file.
-
-### Stubbing a server
-
-Prefer stubbing per test, with no server: most clients take a `fetch` or fetch handler, so build one in the test that answers just the calls it makes and records what the client sent, then assert on both. [packages/api/src/\_xrpc-fetch.test.ts](../../../packages/api/src/_xrpc-fetch.test.ts) builds such a `fetch` from a per-test map of XRPC handlers; [packages/lex/lex-client/src/client.test.ts](../../../packages/lex/lex-client/src/client.test.ts) is a minimal one. Keep state out of shared stubs: when a test needs read-after-write, give it its own small store. When a test needs an actual XRPC server (routing, input validation), register handlers on an `@atproto/lex-server` `LexRouter` and hand the client `fetch: (input, init) => router.fetch(new Request(input, init))`: it runs in-process, with no port. Use `serve()` from `@atproto/lex-server/nodejs` only when the code under test opens its own connection (a websocket, a URL handed to another process), as [packages/sync/src/firehose/\_stub-pds.test.ts](../../../packages/sync/src/firehose/_stub-pds.test.ts) does for the firehose.
-
-### Waiting on servers and sockets
-
-Wait for an event with `await once(emitter, 'listening')` from `node:events`, never `new Promise((r) => emitter.once('listening', r))`: `once` rejects on `'error'`, while the hand-rolled promise never settles (a taken port becomes a hook timeout, or a worker that never exits). Give every polling loop a deadline. A close must be awaited and reject on its error: a bare `server.close()` returns before the server has closed, and `server.close(resolve)` drops the error.
+- **A backend's behavior is tested in the backend.** `@atproto/dev-env` is only for the service packages (`pds`, `bsky`, `bsync`, `ozone`): a client library (`api`, `lex-client`, `lex-space`, …) checks how it builds requests and handles responses, against a stub, and PDS behavior goes in `pds` (driven through the library when it's what the library relies on). What an AppView answers belongs in `bsky`.
+- **Shared helpers** go in `./tests/_util.ts` (or a `./tests/_util/` directory). The leading underscore keeps them out of glob-based test discovery. A helper for colocated `src` tests sits next to them as `_<name>.test.ts`: the `.test.ts` suffix keeps it out of `dist` and under the test tsconfig and lint rules, and the package's vitest config adds `'**/_*.test.ts'` to `exclude` (after `...configDefaults.exclude`) so it isn't collected as a test file.
 
 ### Tearing down
 
@@ -71,51 +58,179 @@ Close a Node server with `server[Symbol.asyncDispose]()`, not a hand-rolled clos
 
 Don't spread one suite's teardown over `afterAll` hooks or a run of `await x.close()` calls: vitest runs a suite's `afterAll` hooks and `beforeAll` cleanups one after another and stops at the first that throws, leaking everything after it. Older suites still close a lone fixture with `afterAll(async () => network?.close())`; don't rewrite them just to match.
 
-Two traps:
+One trap:
 
 - vitest runs `onTestFinished` cleanups after `afterEach` hooks and `beforeEach` cleanups: a `beforeEach` server whose close waits on something an `onTestFinished` cleanup releases (an open socket) deadlocks. Put both on one stack, in closing order.
-- On Node 22, core-js doesn't make native async generators `Symbol.asyncDispose`, so `await using stream = gen()` fails there. Adopt one with its `return()`: `stack.adopt(gen(), async (g) => { await g.return(undefined) })` (`adopt` wants a callback resolving to `void`, not the iterator result).
 
-`AsyncDisposableStack` needs no import. Node < 24 lacks it, so a package whose tests use it lists `'core-js/es/async-disposable-stack/index.js'` in the `setupFiles` of its vitest config (`vitest.config.ts`, or the `test` block of `vite.config.*` in a Vite-based package), with `core-js` as a devDependency (as [packages/pds](../../../packages/pds/vitest.config.ts) does); add both when a package starts using it. Its types come from the `ESNext.Disposable` lib in [tsconfig/vitest.tsconfig.json](../../../tsconfig/vitest.tsconfig.json), shared by every package's tests.
+## Imports
 
-## Integration tests use the dev-env fixture
+Import test utilities by name from `vitest`; nothing is ambient:
 
-Integration tests in `pds`, `bsky` and `ozone` that need a real service constellation boot it through `@atproto/dev-env` rather than hand-wiring servers. Reach for it only when a stub can't do: a stub runs without infra and is faster. (`bsync`'s integration tests boot `bsync` directly against postgres, but dev-env is allowed in its `./tests` too.) It resolves from the repo root in every package, so eslint is what keeps it in the four service packages' `./tests` (`pds`, `bsky`, `bsync`, `ozone`), and out of their colocated `src/**/*.test.ts` files.
-
-- `TestNetwork.create({ dbPostgresSchema })` — PDS + AppView + bsync + ozone + PLC. Needs postgres and redis. The schema must be unique per test file: it's the isolation boundary (the AppView and ozone databases are derived from it), so parallel files sharing one corrupt each other's data.
-- `TestNetworkNoAppView.create({ pds, plc })` — PDS + PLC only, on a temp-dir store and a mock PLC database. Lighter; use it when the test doesn't touch the AppView. It forwards only the `pds` and `plc` sub-options, so passing a top-level `dbPostgresSchema` here does nothing.
-- `TestPds.create(config, overrides)` — a lone PDS; pair with `TestPlc.create({})` and set `didPlcUrl: plc.url`. The optional second argument is passed to `PDS.create` as `AppContext` overrides (e.g. `{ plcRotationKey }`); neither network class forwards it.
-- `network.getSeedClient()` plus a seed exported from `@atproto/dev-env` (`basicSeed`, `usersSeed`, `quotesSeed`, …) populates accounts and records.
-- `await network.processAll()` flushes the firehose so the AppView has caught up before you assert.
-
-Every fixture (both networks, `TestPds`, `TestPlc`, `TestBsky`, `TestBsync`, `TestOzone`, `TestFeedGen`) implements `Symbol.asyncDispose`: register it with `stack.use(…)` in `beforeAll`, or `await using` within one test (see [Tearing down](#tearing-down)).
-
-A test that resolves identities (handles, `did:plc`, `did:web`) against localhost must construct its resolver with `fetch: globalThis.fetch` — `@atproto/identity`'s default fetch is SSRF-protected and refuses localhost/private-IP targets silently.
-
-Snapshot assertions go through each package's `forSnapshot()` helper in `tests/_util.ts`, which swaps DIDs, CIDs, and timestamps for stable placeholders so snapshots don't churn on every run. Refresh them with `pnpm test:updateSnapshot` (defined in `bsky`, `pds`, `ozone`, `bsync`).
-
-## TypeScript config for tests
-
-Tested packages split their TS config, each part referenced from the package's `tsconfig.json`:
-
-```json
-{
-  "include": [],
-  "references": [
-    { "path": "./tsconfig.config.json" },
-    { "path": "./tsconfig.build.json" },
-    { "path": "./tsconfig.test.json" }
-  ]
-}
+```ts
+import { assert, describe, expect, it, vi } from 'vitest'
 ```
 
-- `tsconfig.build.json` — `./src`, excludes `**/*.test.ts`, emits to `./dist`.
-- `tsconfig.test.json` — test code, extending `tsconfig/vitest.tsconfig.json` (`noEmit`, `composite: false`). `include` is `["./tests", "./src/**/*.test.ts"]` in nearly every package.
-- `tsconfig.config.json` — root-level config/script files (`vitest.config.ts`, …) that neither of the above covers, extending [tsconfig/config.tsconfig.json](../../../tsconfig/config.tsconfig.json) with `include: ["./*.ts", "./*.js", "./*.cjs", "./*.mjs"]`. `exclude` any root file that imports `./src` or `./tests` (e.g. a `vitest.setup.ts`), or it drags the whole tree into this stricter program. Present whenever the package has such a file — which is nearly all of them.
+Prefer vitest's `assert` over `node:assert` — it narrows types and reports through vitest's error formatting.
 
-The build is a TS project graph, so `references` is what makes imports resolve. `./tsconfig.build.json` alone covers anything the package already depends on at build time — which is most workspace imports. Add a further entry for each package the tests import but `src` doesn't, such as `@atproto/lex-server` for an in-process stub server, or `@atproto/dev-env` in the service packages whose integration tests boot it (`bsky`, `ozone`, `pds`).
+## Labels
 
-Create `tsconfig.test.json` before writing the first test in a package that lacks one. Exact contents: [references/vitest.md](references/vitest.md#adopting-vitest-in-a-new-package).
+`it` and `test` are aliases at runtime, but this repo picks between them by what the label _is_:
+
+- **`it('<description>', …)`** when the label is a sentence describing behavior. Reads as "it rejects invalid request bodies".
+- **`test(case, …)`** when the label identifies a specific case: a function reference, a fixture name, a parameterized row. Reads as "test `parseCid`".
+
+For `describe`, pass the function or class **reference** rather than a string when the suite covers a single named export — the label stays correct through renames:
+
+```ts
+describe(parseCid, () => { … })
+describe(XrpcResponseError, () => { … })
+```
+
+Use a string label for conceptual groups that don't map to one export — an arrow function assigned to a const, a class method, a roundtrip pair (`describe('roundtrip toBase64 <-> fromBase64', …)`). Integration suites under `./tests` span many endpoints and are string-labeled by convention: `describe('pds profile views', …)`.
+
+## Parameterized tests
+
+Prefer `test.each` over a hand-rolled `for` loop. Each row is a case identifier, hence `test` and not `it`:
+
+```ts
+describe(isReconnectableClose, () => {
+  test.each([
+    { note: 'normal shutdown', code: CloseCode.Normal, expected: false },
+    { note: 'internal error', code: CloseCode.InternalError, expected: true },
+  ])('$note', ({ code, expected }) => {
+    expect(isReconnectableClose(code)).toBe(expected)
+  })
+})
+```
+
+The label template is `'$note'` — `$`-prefixed, referring to a property of the row object. `'{note}'` does _not_ interpolate; it renders literally, so every case ends up with the same name.
+
+To run one suite against several implementations of an interface, the implementation is the case identifier, so `describe.each` takes it — but the inner labels still describe behavior, so they stay `it`:
+
+```ts
+describe.each([utf8LenNode, utf8LenCompute])('%o', (utf8Len) => {
+  // some implementations are runtime-optional; assert before the tests read them
+  assert(utf8Len, 'utf8Len implementation should not be null')
+
+  it('computes utf8 string length', () => {
+    expect(utf8Len('a')).toBe(1)
+  })
+})
+```
+
+Fall back to `for (const c of cases) { test(c.name, …) }` only when the body shape genuinely can't be expressed as `test.each` — different nesting or a different number of assertions per case.
+
+### Fixture files
+
+Import JSON fixtures with the import attribute and hand the array straight to `test.each`, keyed on a label property:
+
+```ts
+import fixtures from './data-model-valid.json' with { type: 'json' }
+
+test.each(fixtures)('$note', (fixture) => { … })
+```
+
+For the shared text fixtures in `interop-test-files/`, use the existing [`readInteropFile`](../../../packages/syntax/tests/_utils.ts) helper rather than re-implementing the read-and-filter logic:
+
+```ts
+test.each(readInteropFile('aturi_syntax_valid.txt'))('%s', (value) => { … })
+```
+
+## Assertions
+
+### `assert` for narrowing
+
+`assert()` narrows types; `expect(…).toBe(true)` does not. Preferring it means the rest of the test can read narrowed properties without a second guard or a cast:
+
+```ts
+assert(result.success)
+expect(result.body).toEqual({ value: 'hello' }) // result.body is typed here
+```
+
+The same applies to instance checks before property assertions:
+
+```ts
+assert(err instanceof XrpcFetchError)
+expect(err.cause).toBeInstanceOf(TypeError)
+```
+
+`expect(result).toMatchObject({ success: true })` is the worst of the three — no narrowing, and a weaker diagnostic on failure.
+
+### Rejections
+
+- `rejects.toThrow()` — the only assertion is that something threw.
+- `rejects.toThrow(message)` — the only assertion beyond that is the message, as a string or regex.
+- `rejects.toSatisfy(…)` — everything else, including checking exactly one non-message property (`err.cause`, `err instanceof X`, `err.code`).
+
+Inside a `toSatisfy` callback, a failing `expect()` or `assert()` propagates as the test failure, so the assertions read normally and no try/catch is needed. The callback has to `return true` at the end — that line is only reached when everything passed:
+
+```ts
+await expect(someAsyncFn()).rejects.toSatisfy((err) => {
+  assert(err instanceof SomeError)
+  expect(err.cause).toBeInstanceOf(TypeError)
+  return true
+})
+```
+
+### Type-level assertions
+
+Use `expectTypeOf` rather than a hand-rolled `const expectType = <T>(_: T) => {}` helper — it compiles to nothing, so it's free at runtime. This repo uses `toEqualTypeOf` for exact matches and `toMatchObjectType` for partial ones. Avoid `toMatchTypeOf`, which upstream deprecated in favor of those two.
+
+```ts
+expectTypeOf(result.body).toEqualTypeOf<{ blobRef: l.BlobRef }>()
+expectTypeOf(response.body).toMatchObjectType<{ cursor?: string }>()
+```
+
+For deliberately invalid arguments, `// @ts-expect-error` with a reason:
+
+```ts
+// @ts-expect-error intentionally passing invalid params
+params: { limit: 'not-a-number' },
+```
+
+### Custom matchers
+
+Register them with `expect.extend` in a `setupFiles` entry, and type them in that same file with a `declare module 'vitest'` augmentation of `interface Matchers<R>`, each matcher returning `R`. Include the setup file in `tsconfig.test.json` and exclude it from `tsconfig.config.json`. See [packages/api/vitest.setup.ts](../../../packages/api/vitest.setup.ts).
+
+## Mocks and spies
+
+Always use `using` for spies, mocks and any object that implements `Disposable` or `AsyncDisposable`.
+
+Type `vi.fn` with the function type when the test inspects how it was called:
+
+```ts
+const fetchHandler = vi.fn<FetchHandler>(async () =>
+  Response.json({ value: 'ok' }),
+)
+
+await xrpc(fetchHandler, testQuery, { params: { limit: 25 } })
+
+expect(fetchHandler).toHaveBeenCalledOnce()
+const [path] = fetchHandler.mock.calls[0]
+expect(path).toContain('/xrpc/io.example.testQuery')
+```
+
+When calls don't need inspecting, a plain typed function is clearer than a mock: `const fetchHandler: FetchHandler = async () => …`.
+
+### Module mocks
+
+Mocking a node built-in usually needs both the default and the named exports, since callers may use either form ([lexicon-resolver](../../../packages/lexicon-resolver/src/lexicon.test.ts) does this for DNS):
+
+```ts
+vi.mock('node:dns/promises', () => {
+  const mock = { resolveTxt: vi.fn() }
+  return { default: mock, ...mock }
+})
+```
+
+To override only part of a module, spread the actual one:
+
+```ts
+vi.mock('./const.js', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('./const.js')
+  return { ...actual, KWS_V2_COUNTRIES: new Set(['AA']) }
+})
+```
 
 ## Running tests
 
@@ -126,7 +241,7 @@ pnpm test                        # full package suite
 pnpm test path/to/file.test.ts   # single file
 ```
 
-Packages whose tests need docker infra wrap the runner in a dev-infra script — `bsky`, `pds`, and `ozone` use [with-test-redis-and-db.sh](../../../packages/dev-infra/with-test-redis-and-db.sh); `bsync` uses `with-test-db.sh`. Always go through `pnpm test`; invoking `vitest` directly skips the script, so postgres and redis aren't running and the suite dies on connection errors. `pds` also offers `pnpm test:sqlite` for a faster loop that skips the docker infra.
+Don't put `--` before a file path. Service packages wrap the runner in a dev-infra script, so always go through `pnpm test` there: see [references/integration.md](references/integration.md).
 
 From the repo root, `pnpm test` runs every package's suite with infra up. CI splits the same suites into two disjoint sets: `pnpm test:unit` runs the projects registered in [vitest.config.ts](../../../vitest.config.ts) without infra, and `pnpm test:integration` runs the dev-infra packages registered in [vitest.integration.config.ts](../../../vitest.integration.config.ts) in a single vitest process, so each CI shard spreads every package's files over the same workers. A new tested package must join one of the two configs, or CI never runs it.
 
@@ -143,7 +258,3 @@ Pretty print using:
 ```bash
 cat test.log | pnpm exec pino-pretty
 ```
-
-## Code style
-
-- Always use `using` for spies, mocks and any object that implements `Disposable` or `AsyncDisposable`.

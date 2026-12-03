@@ -1,7 +1,3 @@
-// @NOTE Node < 24 has no AsyncDisposableStack. This installs nothing when the
-// runtime provides it.
-import 'core-js/es/async-disposable-stack/index.js'
-
 /**
  * Owns the resources a fixture's `create()` acquires until setup succeeds.
  *

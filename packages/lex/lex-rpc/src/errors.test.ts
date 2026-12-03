@@ -646,12 +646,11 @@ describe(XrpcFetchError, () => {
 
   describe('with the global fetch', () => {
     it('does not retry redirects refused by the redirect mode', async () => {
-      const server = createServer((_req, res) => {
+      await using server = createServer((_req, res) => {
         res.writeHead(302, { location: '/' })
         res.end()
       })
       await once(server.listen(0, '127.0.0.1'), 'listening')
-      await using _listening = server
       const { port } = server.address() as AddressInfo
 
       const fetchHandler = vi.fn<FetchHandler>((path, init) =>

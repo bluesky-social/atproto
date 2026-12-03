@@ -2,8 +2,7 @@ import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    // Colocated test helpers
-    exclude: [...configDefaults.exclude, '**/_*.test.ts'],
+    exclude: [...configDefaults.exclude, '**/dist/**', '**/_*.test.ts'],
     server: {
       deps: {
         // @NOTE Workspace packages resolve to `packages/*/dist`, outside

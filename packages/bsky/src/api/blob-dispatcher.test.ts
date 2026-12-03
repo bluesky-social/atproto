@@ -17,13 +17,12 @@ const createConfig = (proxyMaxRetries: number) =>
 
 async function getRequestCount(statusCode: number, proxyMaxRetries: number) {
   let requestCount = 0
-  const server = createServer((_req, res) => {
+  await using server = createServer((_req, res) => {
     requestCount += 1
     res.writeHead(statusCode).end()
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  await using _listening = server
 
   const address = server.address()
   if (address == null || typeof address === 'string') {

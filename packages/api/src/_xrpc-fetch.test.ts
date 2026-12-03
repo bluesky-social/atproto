@@ -21,6 +21,7 @@ export function xrpcFetch(handlers: Record<string, XrpcHandler>) {
     const url = new URL(request.url)
     const nsid = url.pathname.replace(/^\/xrpc\//, '')
     if (!Object.hasOwn(handlers, nsid)) {
+      await request.body?.cancel?.()
       return xrpcError(501, 'MethodNotImplemented')
     }
     const text = await request.text()
@@ -30,8 +31,13 @@ export function xrpcFetch(handlers: Record<string, XrpcHandler>) {
       headers: request.headers,
       body: text ? JSON.parse(text) : undefined,
     })
-    if (result instanceof Response) return result
-    return result === undefined ? new Response(null) : Response.json(result)
+    const response =
+      result instanceof Response
+        ? result
+        : result === undefined
+          ? new Response(null)
+          : Response.json(result)
+    return response
   })
 }
 
@@ -45,7 +51,7 @@ export const DID = 'did:plc:alice'
  * An {@link Agent} authenticated as {@link DID} that sends its requests to
  * `fetch`.
  */
-export function createAgent(fetch: typeof globalThis.fetch): Agent {
+export function createAgent(fetch = globalThis.fetch): Agent {
   return new Agent({
     did: DID,
     fetchHandler: (url, init) => fetch(new URL(url, 'https://pds.test'), init),

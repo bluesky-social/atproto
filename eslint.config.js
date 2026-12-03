@@ -218,12 +218,9 @@ export default [
     },
   },
   {
-    // Within the service packages, only the ./tests suites use dev-env: its
-    // production code never does, and colocated tests run without infra (a
-    // service test that needs dev-env, even for a fixture, belongs in ./tests).
-    files: [
-      'packages/{bsky,bsync,ozone,pds}/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}',
-    ],
+    // Only services packages's integration tests use `@atproto/dev-env`. Unit
+    // tests and other packages (libraries) should mock or stub what they need.
+    files: ['packages/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
     ignores: ['packages/{bsky,bsync,ozone,pds}/tests/**'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [

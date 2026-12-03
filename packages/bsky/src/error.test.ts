@@ -12,10 +12,10 @@ describe('error handler', () => {
       throw new Error('Oops!')
     })
     app.use(handler)
-    const server = createServer(app)
+    await using server = createServer(app)
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    await using _listening = server
+
     const { port } = server.address() as AddressInfo
 
     const response = await fetch(`http://127.0.0.1:${port}/oops`)

@@ -16,8 +16,8 @@ import {
 describe('Stream', () => {
   const wait = (ms) => new Promise((res) => setTimeout(res, ms))
   it('streams message and info frames.', async () => {
-    const httpServer = http.createServer()
-    const server = new XrpcStreamServer({
+    await using httpServer = http.createServer()
+    await using server = new XrpcStreamServer({
       server: httpServer,
       handler: async function* () {
         await wait(1)
@@ -31,7 +31,6 @@ describe('Stream', () => {
     })
 
     await once(httpServer.listen(), 'listening')
-    await using _listening = httpServer
     const { port } = server.wss.address() as AddressInfo
 
     const ws = new WebSocket(`ws://localhost:${port}`)
@@ -49,8 +48,8 @@ describe('Stream', () => {
 
   it('kills handler and closes on error frame.', async () => {
     let proceededAfterError = false
-    const httpServer = http.createServer()
-    const server = new XrpcStreamServer({
+    await using httpServer = http.createServer()
+    await using server = new XrpcStreamServer({
       server: httpServer,
       handler: async function* () {
         await wait(1)
@@ -67,7 +66,6 @@ describe('Stream', () => {
     })
 
     await once(httpServer.listen(), 'listening')
-    await using _listening = httpServer
     const { port } = server.wss.address() as AddressInfo
 
     const ws = new WebSocket(`ws://localhost:${port}`)
@@ -87,9 +85,9 @@ describe('Stream', () => {
   })
 
   it('kills handler and closes client disconnect.', async () => {
-    const httpServer = http.createServer()
+    await using httpServer = http.createServer()
     let i = 1
-    const server = new XrpcStreamServer({
+    await using server = new XrpcStreamServer({
       server: httpServer,
       handler: async function* () {
         while (true) {
@@ -100,7 +98,6 @@ describe('Stream', () => {
     })
 
     await once(httpServer.listen(), 'listening')
-    await using _listening = httpServer
     const { port } = server.wss.address() as AddressInfo
 
     const ws = new WebSocket(`ws://localhost:${port}`)
@@ -120,8 +117,8 @@ describe('Stream', () => {
 
   describe('byMessage()', () => {
     it('kills handler and closes client disconnect on error frame.', async () => {
-      const httpServer = http.createServer()
-      const server = new XrpcStreamServer({
+      await using httpServer = http.createServer()
+      await using server = new XrpcStreamServer({
         server: httpServer,
         handler: async function* () {
           await wait(1)
@@ -139,7 +136,6 @@ describe('Stream', () => {
         },
       })
       await once(httpServer.listen(), 'listening')
-      await using _listening = httpServer
       const { port } = server.wss.address() as AddressInfo
 
       const ws = new WebSocket(`ws://localhost:${port}`)
