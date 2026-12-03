@@ -15,7 +15,7 @@ import {
   type SeedClient,
   TestNetwork,
   type TestOzone,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { AtUri, type UriString } from '@atproto/syntax'
 import type { ImageInvalidator } from '../src/image-invalidator.js'
@@ -73,7 +73,7 @@ describe('moderation', () => {
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

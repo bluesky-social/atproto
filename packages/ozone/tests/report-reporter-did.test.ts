@@ -3,7 +3,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { currentDatetimeString } from '@atproto/lex'
 import {
@@ -27,7 +27,7 @@ describe('report reporter DID backfill', () => {
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     db = network.ozone.ctx.db
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

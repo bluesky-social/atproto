@@ -1,6 +1,6 @@
 import { type Kysely, sql } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import {
   down,
@@ -23,7 +23,7 @@ describe('viewer notification routes', () => {
       dbPostgresSchema: 'ozone_inbox_notification_routes_body',
     })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await resetInbox(network.ozone.ctx.db)
     await network.ozone.addModeratorDid(sc.dids.alice)
     await network.ozone.addTriageDid(sc.dids.dan)

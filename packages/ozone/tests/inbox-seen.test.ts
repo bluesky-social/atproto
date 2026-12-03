@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { asDatetimeString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { com, tools } from '../src/lexicons/index.js'
@@ -12,7 +12,7 @@ describe('inbox read watermarks', () => {
   beforeAll(async () => {
     network = await TestNetwork.create({ dbPostgresSchema: 'ozone_inbox_seen' })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
   })
   afterAll(async () => network?.close())
 

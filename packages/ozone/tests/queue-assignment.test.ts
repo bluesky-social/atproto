@@ -6,7 +6,7 @@ import type {
   ToolsOzoneQueueUnassignModerator,
 } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 
 describe('queue', () => {
   let network: TestNetwork
@@ -85,7 +85,7 @@ describe('queue', () => {
     })
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
 
     // Clean up any leftover data from previous runs

@@ -19,7 +19,7 @@ import {
   type AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { AGE_ASSURANCE_CONFIG } from '../../dist/api/age-assurance/const.js'
 import { KWS_V2_COUNTRIES } from '../../dist/api/age-assurance/kws/const.js'
 import { app } from '../../dist/lexicons/index.js'
@@ -118,7 +118,7 @@ describe('age assurance v2 views', () => {
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
 
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
 
     actor.did = sc.dids.alice

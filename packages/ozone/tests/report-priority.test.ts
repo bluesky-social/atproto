@@ -4,7 +4,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
@@ -31,7 +31,7 @@ describe('report priority', () => {
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
     const { data } = await agent.tools.ozone.queue.createQueue(
       {

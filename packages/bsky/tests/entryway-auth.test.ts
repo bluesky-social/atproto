@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AtUri, type AtpAgent } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 
 const derivePrivKey = async (
   keypair: crypto.ExportableKeypair,
@@ -50,7 +50,8 @@ describe('entryway auth', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
+    await sc.follow(sc.dids.alice, sc.dids.bob)
 
     alice = sc.dids.alice
   })

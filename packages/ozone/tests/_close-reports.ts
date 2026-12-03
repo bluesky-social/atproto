@@ -6,7 +6,7 @@ import {
   ids,
 } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import {
   type ReportSubject,
@@ -18,8 +18,14 @@ import {
 type ReportInput =
   ReportSubject | { subject: ReportSubject; reasonType: string }
 
-/** Boot a network for a closeReports suite and expose its shared helpers. */
-export function setupCloseReports(dbPostgresSchema: string) {
+/**
+ * Boot a network for a closeReports suite, seeded with `seed`, and expose its
+ * shared helpers.
+ */
+export function setupCloseReports(
+  dbPostgresSchema: string,
+  seed: (sc: SeedClient) => Promise<unknown> = usersSeed,
+) {
   let network: TestNetwork
   let agent: AtpAgent
   let sc: SeedClient
@@ -29,7 +35,7 @@ export function setupCloseReports(dbPostgresSchema: string) {
     network = await TestNetwork.create({ dbPostgresSchema })
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await seed(sc)
     await network.processAll()
   })
 

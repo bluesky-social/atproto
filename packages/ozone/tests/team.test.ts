@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type AtpAgent, ToolsOzoneTeamDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
 
 describe('team management', () => {
@@ -18,7 +18,7 @@ describe('team management', () => {
     })
     adminAgent = network.pds.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
 
     await network.ozone.addAdminDid(sc.dids.alice)
@@ -34,6 +34,7 @@ describe('team management', () => {
       password: sc.accounts[sc.dids.carol].password,
     })
     await network.processAll()
+    await network.ozone.daemon.ctx.teamProfileSynchronizer.run()
   })
 
   afterAll(async () => {

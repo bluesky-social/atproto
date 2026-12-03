@@ -9,7 +9,7 @@ import {
   test,
   vi,
 } from 'vitest'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { Client } from '@atproto/lex-client'
 import type { AtUriString, DidString } from '@atproto/syntax'
 import { app } from '../../src/lexicons/index.js'
@@ -31,7 +31,7 @@ describe('private post view counts', () => {
     })
     client = new Client(network.bsky.url)
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     aliceUri = sc.posts[sc.dids.alice][0].ref.uriStr
     bobUri = sc.posts[sc.dids.bob][0].ref.uriStr
     const backdated = await sc.post(

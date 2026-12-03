@@ -4,7 +4,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import { inboxHeaders, reportForEvent } from './_inbox.js'
@@ -23,7 +23,7 @@ describe('report activity metadata', () => {
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
     agent = network.ozone.getAgent()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
   afterAll(async () => network?.close())

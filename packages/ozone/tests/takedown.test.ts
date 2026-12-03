@@ -9,7 +9,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 
 describe('moderation', () => {
@@ -33,7 +33,7 @@ describe('moderation', () => {
     modClient = network.ozone.getModClient()
     pdsAgent = network.pds.getAgent()
     bskyAgent = network.bsky.getAgent()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

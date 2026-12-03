@@ -8,7 +8,7 @@ import type {
   ToolsOzoneReportUnassignModerator,
 } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { tools } from '../src/lexicons/index.js'
 
 describe('report-assignment', () => {
@@ -122,7 +122,7 @@ describe('report-assignment', () => {
     })
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
     await clearAssignments()
     await clearQueues()

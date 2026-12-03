@@ -5,7 +5,7 @@ import {
   ids,
 } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
 
 describe('safelink management', () => {
@@ -13,7 +13,6 @@ describe('safelink management', () => {
   let adminAgent: AtpAgent
   let modAgent: AtpAgent
   let triageAgent: AtpAgent
-  let sc: SeedClient
 
   const getAdminHeaders = async (route: string) => {
     return {
@@ -28,8 +27,6 @@ describe('safelink management', () => {
     adminAgent = network.ozone.getAgent()
     modAgent = network.ozone.getAgent()
     triageAgent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
     await network.processAll()
   })
 

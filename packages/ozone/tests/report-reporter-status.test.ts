@@ -4,7 +4,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 
 describe('reporter status validation', () => {
@@ -18,7 +18,7 @@ describe('reporter status validation', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

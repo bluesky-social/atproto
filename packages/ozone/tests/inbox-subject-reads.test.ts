@@ -3,7 +3,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { type DidString, jsonToLex, toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
@@ -20,7 +20,7 @@ describe('viewer inbox subjects', () => {
     })
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
   afterAll(async () => network?.close())

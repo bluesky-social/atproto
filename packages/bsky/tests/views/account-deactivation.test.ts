@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 
 describe('bsky account deactivation', () => {
@@ -16,8 +16,16 @@ describe('bsky account deactivation', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     alice = sc.dids.alice
+    await sc.follow(alice, sc.dids.bob)
+    await sc.follow(sc.dids.bob, alice)
+    await sc.reply(
+      alice,
+      sc.posts[sc.dids.bob][0].ref,
+      sc.posts[sc.dids.bob][0].ref,
+      'thanks bob',
+    )
     const pdsAgent = network.pds.getAgent()
     await pdsAgent.com.atproto.server.deactivateAccount(
       {},

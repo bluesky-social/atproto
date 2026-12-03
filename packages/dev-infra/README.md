@@ -12,13 +12,16 @@ It runs on Node 24+, from its TypeScript sources.
 
 ### Vitest global setup
 
-A vitest project whose tests need postgres or redis lists the global setup in its config:
+A vitest project whose tests need postgres or redis lists the global setup and the setup file in its config:
 
 ```ts
 globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
+setupFiles: ['@atproto/dev-infra/vitest-setup'],
 ```
 
-Vitest only runs it when that project has test files to run. Every project of a run that lists it shares one dev-infra, which the last of them tears down.
+Vitest only runs the global setup when that project has test files to run. Every project of a run that lists it shares one dev-infra, which the last of them tears down.
+
+The setup file points each test worker at a postgres database of its own (created on first use, dropped with the dev-infra), and drops the schemas the worker's previous test file left before the next one runs. Kysely's migration lock is database-wide, and its migrator introspects every schema of the database: in one shared database, every file's migrations would wait for the other workers' and slow down as schemas pile up.
 
 ### `with-dev-infra`
 
@@ -32,9 +35,9 @@ $ pnpm exec with-dev-infra psql -c 'select 1;'
 
 `pnpm infra:up` (from the repo root) starts the `db_test` and `redis_test` containers, which test runs and `with-dev-infra` then reuse and leave running. `pnpm infra:down` removes them.
 
-### Without Docker
+### Native postgres
 
-If `docker ps` fails, dev-infra uses the postgres at `DB_TEST_POSTGRES_URL` (required) and the redis at `REDIS_TEST_HOST` (optional), which it hands over as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. On exit, every schema in that database is dropped (with `psql`) and redis is flushed (with `redis-cli`), so point these at throwaway instances.
+With `DEV_INFRA=native`, or if `docker ps` fails, dev-infra uses the postgres at `DB_TEST_POSTGRES_URL` (required) and the redis at `REDIS_TEST_HOST` (optional), which it hands over as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. On exit, every schema in that database and the test workers' databases are dropped (with `psql`) and redis is flushed (with `redis-cli`), so point these at throwaway instances. A postgres on the host avoids the latency of Docker's port forwarding (notably in a VM, as on macOS); for tests, run it with `fsync=off`, `synchronous_commit=off` and `full_page_writes=off`.
 
 ### `docker-compose.yaml`
 
@@ -47,7 +50,7 @@ However, each service uses a different port, documented below, to avoid conflict
 
 #### `db_test` service for single use
 
-The single-use `db_test` service does not have any persistent storage. When the container is removed, data in the database disappears with it.
+The single-use `db_test` service does not have any persistent storage: its data directory is in memory (`tmpfs`), and it runs with `fsync`, `synchronous_commit` and `full_page_writes` off. When the container is removed, data in the database disappears with it.
 
 This service runs on port `5433`.
 

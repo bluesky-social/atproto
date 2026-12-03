@@ -7,7 +7,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 
 describe('moderation-appeals', () => {
@@ -21,7 +21,7 @@ describe('moderation-appeals', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

@@ -4,7 +4,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { com, tools } from '../src/lexicons/index.js'
 import { inboxHeaders } from './_inbox.js'
@@ -20,7 +20,7 @@ describe('viewer appeal outcomes', () => {
     })
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
   afterAll(async () => network?.close())

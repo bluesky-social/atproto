@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AppBskyFeedSearchPosts, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 import type { DatabaseSchema } from '../../src/index.js'
 
@@ -42,7 +42,7 @@ describe('appview search', () => {
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     ozoneAgent = network.ozone.getAgent()
-    await basicSeed(sc)
+    await usersSeed(sc)
 
     alice = sc.dids.alice
     bob = sc.dids.bob

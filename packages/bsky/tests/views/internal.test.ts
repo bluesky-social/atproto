@@ -11,7 +11,7 @@ import {
 import type { AppBskyActorDefs, AppBskyFeedDefs, AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
-import { knownFollowersSeed } from '../seed/known-followers.js'
+import { mixKnownFollowersSeed } from '../seed/known-followers.js'
 
 const chatSecret = 'chat-secret-for-internal-views-tests'
 
@@ -38,7 +38,7 @@ describe('internal views', () => {
     pdsAgent = network.pds.getAgent()
     seedClient = network.getSeedClient()
 
-    await knownFollowersSeed(seedClient)
+    await mixKnownFollowersSeed(seedClient)
 
     dids = seedClient.dids
 

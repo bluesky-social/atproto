@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { parseStrikeSuspensionConfig } from '../src/config/strike-suspension.js'
 import { APPEAL_REASON_TYPE } from '../src/inbox/appeal.js'
@@ -21,7 +21,7 @@ describe('inbox notification producers', () => {
       dbPostgresSchema: 'ozone_inbox_notification_producers_review',
     })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
     Object.assign(
       network.ozone.ctx.cfg.strikeSuspension,

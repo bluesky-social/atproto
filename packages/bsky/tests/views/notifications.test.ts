@@ -875,49 +875,30 @@ describe('notification views', () => {
     })
   })
 
+  // @NOTE Runs on the suite's network, where the tests above leave alice with
+  // 13 notifications.
   describe('notifications delay', () => {
     const notificationsDelayMs = 5_000
 
-    let delayNetwork: TestNetwork
-    let delayAgent: AtpAgent
-    let delaySc: SeedClient
-    let delayAlice: DidString
-
     beforeAll(async () => {
-      delayNetwork = await TestNetwork.create({
-        bsky: {
-          notificationsDelayMs,
-        },
-        dbPostgresSchema: 'bsky_views_notifications_delay',
-      })
-      delayAgent = delayNetwork.bsky.getAgent()
-      delaySc = delayNetwork.getSeedClient()
-      await basicSeed(delaySc)
-      await delayNetwork.processAll()
-      delayAlice = delaySc.dids.alice
-
-      // Add to reply chain, post ancestors: alice -> bob -> alice -> carol.
-      // Should have added one notification for each of alice and bob.
-      await delaySc.reply(
-        delaySc.dids.carol,
-        delaySc.posts[delayAlice][1].ref,
-        delaySc.replies[delayAlice][0].ref,
-        'indeed',
+      await using stack = new AsyncDisposableStack()
+      stack.use(
+        vi
+          .spyOn(network.bsky.ctx.cfg, 'notificationsDelayMs', 'get')
+          .mockReturnValue(notificationsDelayMs),
       )
-      await delayNetwork.processAll()
-
       // @NOTE: Use fake timers after inserting seed data,
       // to avoid inserting all notifications with the same timestamp.
       vi.useFakeTimers({ toFake: ['Date'] })
-    })
-
-    afterAll(async () => {
-      vi.useRealTimers()
-      await delayNetwork.close()
+      stack.defer(() => {
+        vi.useRealTimers()
+      })
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('paginates', async () => {
-      const firstNotification = await delayNetwork.bsky.db.db
+      const firstNotification = await network.bsky.db.db
         .selectFrom('notification')
         .selectAll()
         .limit(1)
@@ -931,16 +912,15 @@ describe('notification views', () => {
         results: AppBskyNotificationListNotifications.OutputSchema[],
       ) => sortNotifs(results.flatMap((res) => res.notifications))
       const paginator = async (cursor?: string) => {
-        const res =
-          await delayAgent.api.app.bsky.notification.listNotifications(
-            { cursor, limit: 6 },
-            {
-              headers: await delayNetwork.serviceHeaders(
-                delayAlice,
-                ids.AppBskyNotificationListNotifications,
-              ),
-            },
-          )
+        const res = await agent.api.app.bsky.notification.listNotifications(
+          { cursor, limit: 6 },
+          {
+            headers: await network.serviceHeaders(
+              alice,
+              ids.AppBskyNotificationListNotifications,
+            ),
+          },
+        )
         return res.data
       }
 
@@ -949,11 +929,11 @@ describe('notification views', () => {
         expect(res.notifications.length).toBe(0),
       )
       const fullBeforeDelay =
-        await delayAgent.api.app.bsky.notification.listNotifications(
+        await agent.api.app.bsky.notification.listNotifications(
           {},
           {
-            headers: await delayNetwork.serviceHeaders(
-              delayAlice,
+            headers: await network.serviceHeaders(
+              alice,
               ids.AppBskyNotificationListNotifications,
             ),
           },
@@ -964,7 +944,7 @@ describe('notification views', () => {
         results([fullBeforeDelay.data]),
       )
 
-      const lastNotification = await delayNetwork.bsky.db.db
+      const lastNotification = await network.bsky.db.db
         .selectFrom('notification')
         .selectAll()
         .limit(1)
@@ -985,11 +965,11 @@ describe('notification views', () => {
         expect(res.notifications.length).toBeLessThanOrEqual(6),
       )
       const fullAfterDelay =
-        await delayAgent.api.app.bsky.notification.listNotifications(
+        await agent.api.app.bsky.notification.listNotifications(
           {},
           {
-            headers: await delayNetwork.serviceHeaders(
-              delayAlice,
+            headers: await network.serviceHeaders(
+              alice,
               ids.AppBskyNotificationListNotifications,
             ),
           },

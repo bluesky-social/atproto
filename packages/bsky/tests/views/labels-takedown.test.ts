@@ -5,7 +5,7 @@ import {
   type RecordRef,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 
 describe('bsky takedown labels', () => {
@@ -29,7 +29,13 @@ describe('bsky takedown labels', () => {
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
+    await sc.reply(
+      sc.dids.alice,
+      sc.posts[sc.dids.bob][0].ref,
+      sc.posts[sc.dids.bob][0].ref,
+      'thanks bob',
+    )
 
     aliceListRef = await sc.createList(sc.dids.alice, 'alice list', 'mod')
     // carol blocks dan via alice's (takendown) list

@@ -9,7 +9,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
@@ -26,7 +26,7 @@ describe('reporter-stats', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

@@ -13,7 +13,7 @@ import {
   ADMIN_PASSWORD,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import { Database } from '../src/db/index.js'
@@ -118,7 +118,7 @@ describe('strict queue access', () => {
     })
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

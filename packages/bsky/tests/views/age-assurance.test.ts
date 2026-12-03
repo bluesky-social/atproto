@@ -14,7 +14,7 @@ import {
   vi,
 } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type {
   KwsExternalPayload,
   KwsVerificationQuery,
@@ -83,7 +83,7 @@ describe('age assurance views', () => {
     db = network.bsky.db
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     actorDid = sc.dids.alice
     const cleanup = stack.move()
     return () => cleanup.disposeAsync()

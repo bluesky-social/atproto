@@ -4,8 +4,8 @@ import { wait } from '@atproto/common'
 import {
   type SeedClient,
   TestNetwork,
-  basicSeed,
   usersBulkSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { forSnapshot, paginateAll, stripViewer } from '../_util.js'
 
@@ -276,7 +276,7 @@ describe('actor search pagination', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
   })
 
   beforeEach(async () => network.processAll())

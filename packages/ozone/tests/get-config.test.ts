@@ -1,20 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TOOLS_OZONE_TEAM, ids } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork } from '@atproto/dev-env'
 
 describe('get-config', () => {
   let network: TestNetwork
   let agent: AtpAgent
-  let sc: SeedClient
 
   beforeAll(async () => {
     network = await TestNetwork.create({
       dbPostgresSchema: 'ozone_server_config',
     })
     agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
     await network.processAll()
   })
 

@@ -5,7 +5,7 @@ import type {
   ToolsOzoneSettingUpsertOption,
 } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork } from '@atproto/dev-env'
 import type { SettingScope } from '../dist/db/schema/setting.js'
 import { com, tools } from '../src/lexicons/index.js'
 import {
@@ -18,7 +18,6 @@ import { forSnapshot } from './_util.js'
 describe('ozone-settings', () => {
   let network: TestNetwork
   let agent: AtpAgent
-  let sc: SeedClient
 
   const upsertOption = async (
     setting: ToolsOzoneSettingUpsertOption.InputSchema,
@@ -70,8 +69,6 @@ describe('ozone-settings', () => {
       dbPostgresSchema: 'ozone_settings',
     })
     agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
     await network.processAll()
   })
 

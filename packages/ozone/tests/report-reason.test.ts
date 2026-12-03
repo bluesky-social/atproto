@@ -1,7 +1,7 @@
 import { Registry } from 'prom-client'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { OzoneService } from '@atproto/ozone'
 import { MetricsService } from '../src/index.js'
 import { app, com, tools } from '../src/lexicons/index.js'
@@ -85,7 +85,7 @@ describe('report reason', () => {
       dbPostgresSchema: 'ozone_report',
     })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
 
     // Login with ozone's service account owner and update the service profile definition
     pdsAgent = network.pds.getAgent()

@@ -5,7 +5,7 @@ import {
   type SeedClient,
   TestNetwork,
   type TestOzone,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { TAKEDOWN_LABEL } from '../src/mod-service/index.js'
 import { forSnapshot } from './_util.js'
@@ -25,7 +25,7 @@ describe('admin get starter pack view', () => {
     AtpAgent.configure({ appLabelers: [ozone.ctx.cfg.service.did] })
     agent = ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

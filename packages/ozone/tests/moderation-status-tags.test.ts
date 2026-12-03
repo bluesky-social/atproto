@@ -5,7 +5,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 
 describe('moderation-status-tags', () => {
@@ -19,7 +19,7 @@ describe('moderation-status-tags', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

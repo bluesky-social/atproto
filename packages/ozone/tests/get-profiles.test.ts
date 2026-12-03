@@ -3,7 +3,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 
 describe('get profiles through ozone', () => {
@@ -22,7 +22,7 @@ describe('get profiles through ozone', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

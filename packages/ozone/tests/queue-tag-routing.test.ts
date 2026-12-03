@@ -18,7 +18,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import { jsonb } from '../src/db/types.js'
@@ -173,7 +173,7 @@ describe('tag-based queue routing', () => {
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

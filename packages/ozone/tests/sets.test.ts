@@ -2,13 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type { ToolsOzoneSetDefs, ToolsOzoneSetQuerySets } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
 
 describe('ozone-sets', () => {
   let network: TestNetwork
   let agent: AtpAgent
-  let sc: SeedClient
 
   const sampleSet1 = {
     name: 'test-set-1',
@@ -90,8 +89,6 @@ describe('ozone-sets', () => {
       dbPostgresSchema: 'ozone_sets',
     })
     agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
     await network.processAll()
   })
 

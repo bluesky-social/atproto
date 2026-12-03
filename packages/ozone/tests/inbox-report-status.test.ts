@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork, usersSeed } from '@atproto/dev-env'
 import { tools } from '../src/lexicons/index.js'
 import { reportForEvent } from './_inbox.js'
 
@@ -12,7 +12,7 @@ describe('moderation inbox report subject status', () => {
     try {
       const sc = network.getSeedClient()
       const mod = network.ozone.getModClient()
-      await basicSeed(sc)
+      await usersSeed(sc)
       const { did } = await sc.createAccount('report-status', {
         handle: 'report-status.test',
         email: 'report-status@test.com',

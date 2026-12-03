@@ -6,7 +6,7 @@ import {
   type SeedClient,
   TestNetwork,
   type TestOzone,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { TAKEDOWN_LABEL } from '../src/mod-service/index.js'
 
@@ -28,7 +28,7 @@ describe('admin get lists', () => {
     appviewAgent = network.bsky.getAgent()
     sc = network.getSeedClient()
     modClient = ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     alicesList = await sc.createList(sc.dids.alice, "Alice's List", 'mod')
     AtpAgent.configure({ appLabelers: [ozone.ctx.cfg.service.did] })
     await network.processAll()

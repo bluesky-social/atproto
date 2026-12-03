@@ -11,7 +11,7 @@ import {
   type RecordRef,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { NOTIFICATION_REASON } from '../../src/api/app/bsky/notification/constants.js'
 import { app } from '../../src/lexicons/index.js'
@@ -35,7 +35,9 @@ describe('starter packs', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
+    await sc.follow(sc.dids.alice, sc.dids.bob)
+    await sc.follow(sc.dids.bob, sc.dids.alice)
     await network.processAll()
 
     feedgen = await sc.createFeedGen(

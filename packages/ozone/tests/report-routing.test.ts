@@ -5,7 +5,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import type { AtUriString, DidString } from '@atproto/lex'
 import { isDidString } from '@atproto/lex'
@@ -141,7 +141,7 @@ describe('queue-router', () => {
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
     await clearQueues()
     const [spamAccountQueue] = await Promise.all([

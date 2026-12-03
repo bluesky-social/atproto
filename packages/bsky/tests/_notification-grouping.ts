@@ -31,15 +31,20 @@ import {
   now,
   spotlightTypes,
 } from '../src/api/app/bsky/notification/grouping/_fixtures.test.js'
+import type { NotificationsV2Algorithm } from '../src/config.js'
 import { app } from '../src/lexicons/index.js'
 import {
   GetNotificationsV2Response,
   Notification,
 } from '../src/proto/bsky_pb.js'
 
-describe.each(['algoGravity', 'algoLookback'] as const)(
-  '%s spotlight endpoint',
-  (algorithm) => {
+/**
+ * Registers the spotlight endpoint suite against a network running the given
+ * grouping algorithm. Each algorithm gets its own test file, so that vitest can
+ * run them on separate workers.
+ */
+export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
+  describe(`${algorithm} spotlight endpoint`, () => {
     let network: TestNetwork
     let sc: SeedClient
     let fixtureIndex = 0
@@ -1141,5 +1146,5 @@ describe.each(['algoGravity', 'algoLookback'] as const)(
         },
       ])
     })
-  },
-)
+  })
+}

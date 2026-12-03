@@ -7,7 +7,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { app, chat, com, tools } from '../src/lexicons/index.js'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
@@ -25,7 +25,7 @@ describe('bulk moderation events', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
   afterAll(async () => network?.close())

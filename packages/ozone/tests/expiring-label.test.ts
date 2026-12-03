@@ -5,7 +5,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import type { DatetimeString } from '@atproto/lex'
 
@@ -22,7 +22,7 @@ describe('expiring label', () => {
     sc = network.getSeedClient()
     agent = network.ozone.getAgent()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

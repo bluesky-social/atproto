@@ -7,8 +7,8 @@ import {
   type SeedClient,
   TestNetwork,
   TestOzone,
-  basicSeed,
   createOzoneDid,
+  postsSeed,
 } from '@atproto/dev-env'
 import { LABELER_HEADER_NAME } from '../src/util.js'
 
@@ -53,7 +53,7 @@ describe('labels from 3p labelers', () => {
     sc = network.getSeedClient()
     modClient = ozone.getModClient()
     thirdPartyModClient = thirdPartyLabeler.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
 
     const cleanup = stack.move()

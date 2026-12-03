@@ -5,7 +5,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
 
@@ -22,7 +22,7 @@ describe('account timeline', () => {
     sc = network.getSeedClient()
     agent = network.ozone.getAgent()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
 
     // Trigger some moderation events
     await Promise.all([

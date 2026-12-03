@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { cidForCbor } from '@atproto/common'
-import { TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork, postsSeed } from '@atproto/dev-env'
 import type { Cid } from '@atproto/lex'
 import { getInfo } from '../../src/image/sharp.js'
 import { ImageUriBuilder } from '../../src/image/uri.js'
@@ -16,7 +16,7 @@ describe('image processing server', () => {
       dbPostgresSchema: 'bsky_image_processing_server',
     })
     const sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
     fileDid = sc.dids.carol
     fileCid = sc.posts[fileDid][0].images[0].image.ref

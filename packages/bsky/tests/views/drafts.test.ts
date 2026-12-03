@@ -17,7 +17,7 @@ import {
   ids,
 } from '@atproto/api'
 import { TID } from '@atproto/common'
-import { TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork, postsSeed } from '@atproto/dev-env'
 import { paginateAll } from '../_util.js'
 
 type Database = TestNetwork['bsky']['db']
@@ -41,7 +41,9 @@ describe('appview drafts views', () => {
     })
     agent = network.bsky.getAgent()
     const sc = network.getSeedClient()
-    await basicSeed(sc)
+    // @NOTE The drafts limit reads the count from profile_agg, which only has
+    // rows for actors with posts or follows: without posts, it is never hit.
+    await postsSeed(sc)
 
     alice = sc.dids.alice
     bob = sc.dids.bob

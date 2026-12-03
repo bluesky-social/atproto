@@ -11,7 +11,7 @@ import {
   RecordRef,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 import { forSnapshot, stripViewerFromLabeler } from '../_util.js'
@@ -36,10 +36,13 @@ describe('labeler service views', () => {
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     alice = sc.dids.alice
     bob = sc.dids.bob
     carol = sc.dids.carol
+    await sc.follow(alice, bob)
+    await sc.follow(bob, alice)
+    await sc.follow(bob, carol)
 
     const aliceRes = await pdsAgent.api.com.atproto.repo.createRecord(
       {

@@ -25,9 +25,16 @@
   },
   "exports": {
     ".": "./src/dev-infra.ts",
-    "./vitest-global-setup": "./src/vitest-global-setup.ts"
+    "./vitest-global-setup": "./src/vitest-global-setup.ts",
+    "./vitest-setup": "./src/vitest-setup.ts"
   },
   "engines": {
     "node": ">=24"
+  },
+  "dependencies": {
+    "pg": "^8.10.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.5"
   }
 }

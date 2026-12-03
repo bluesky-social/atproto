@@ -5,7 +5,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
@@ -136,7 +136,7 @@ describe('queue-router', () => {
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

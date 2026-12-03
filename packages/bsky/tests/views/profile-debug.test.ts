@@ -8,7 +8,7 @@ import {
   it,
 } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 
 describe('profile views w/ debug field', () => {
   let network: TestNetwork
@@ -21,7 +21,7 @@ describe('profile views w/ debug field', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
   })
 
   beforeEach(async () => network.processAll())

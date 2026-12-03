@@ -1,7 +1,7 @@
 import assert from 'node:assert'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AppBskyFeedDefs, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot } from '../_util.js'
 
 describe('views with thread gating', () => {
@@ -17,7 +17,10 @@ describe('views with thread gating', () => {
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
+    await sc.follow(sc.dids.carol, sc.dids.alice)
+    await sc.follow(sc.dids.alice, sc.dids.carol)
+    await sc.follow(sc.dids.bob, sc.dids.carol)
     await sc.createAccount('eve', {
       handle: 'eve.test',
       email: 'eve@eve.com',

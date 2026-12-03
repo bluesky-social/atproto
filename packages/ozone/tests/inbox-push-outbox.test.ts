@@ -5,7 +5,7 @@ import {
   ADMIN_PASSWORD,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
@@ -27,7 +27,7 @@ describe('inbox push outbox', () => {
       ozone: { inboxPushEnabled: true },
     })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
   })
   beforeEach(async () => resetInbox(network.ozone.ctx.db))
   afterAll(async () => network?.close())

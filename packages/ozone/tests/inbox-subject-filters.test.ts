@@ -3,7 +3,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import type { DatetimeString, DidString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
@@ -41,7 +41,7 @@ describe('viewer inbox subject filters', () => {
     })
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     did = sc.dids.alice
     for (let i = 0; i < 6; i++) await sc.post(did, `Filter fixture ${i}`)
     await network.processAll()

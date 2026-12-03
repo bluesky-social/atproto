@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type WebSocket, WebSocketServer } from 'ws'
 import type { AppBskyGraphVerification, AtpAgent } from '@atproto/api'
 import { wait } from '@atproto/common'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
 
 describe('verification-listener', () => {
@@ -60,7 +60,7 @@ describe('verification-listener', () => {
       }),
     )
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
 
     adminAgent = network.pds.getAgent()
     await adminAgent.login({

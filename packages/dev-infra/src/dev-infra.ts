@@ -31,6 +31,12 @@ const DOCKER_ENV = {
  */
 const OWNER_ENV = 'DEV_INFRA_OWNER_PID'
 
+/**
+ * Set, in the same environment, to the prefix of the databases that test
+ * workers create for themselves (see vitest-setup.ts). The owner drops them.
+ */
+export const DB_PREFIX_ENV = 'DEV_INFRA_DB_PREFIX'
+
 const DROP_SCHEMAS = `DO $$
 DECLARE s name;
 BEGIN
@@ -49,12 +55,14 @@ export interface DevInfra extends Disposable {
 
 /**
  * Provides an ephemeral postgres and redis: the `db_test` and `redis_test`
- * docker compose services or, when docker is unavailable, the postgres at
- * `DB_TEST_POSTGRES_URL` and the redis at `REDIS_TEST_HOST` (optional).
+ * docker compose services or, with `DEV_INFRA=native` or when docker is
+ * unavailable, the postgres at `DB_TEST_POSTGRES_URL` and the redis at
+ * `REDIS_TEST_HOST` (optional).
  *
  * Disposing it, or exiting the process, removes the containers it started
  * (containers that were already running are left to whoever started them), or
- * drops every schema of that postgres database and flushes that redis.
+ * drops every schema of that postgres database and flushes that redis. Either
+ * way, the databases of the test workers are dropped.
  *
  * With `DEV_INFRA=off`, it provides nothing and the environment is used as is.
  */
@@ -72,11 +80,17 @@ export async function startDevInfra(): Promise<DevInfra> {
   stack.defer(() => process.off('exit', onExit))
 
   try {
-    const env = (await isDockerAvailable())
-      ? await startDocker(stack)
-      : await startNative(stack)
+    const dbPrefix = `devinfra_${process.pid}`
+    const env =
+      process.env.DEV_INFRA === 'native' || !(await isDockerAvailable())
+        ? await startNative(stack, dbPrefix)
+        : await startDocker(stack, dbPrefix)
     return {
-      env: { ...env, [OWNER_ENV]: String(process.pid) },
+      env: {
+        ...env,
+        [OWNER_ENV]: String(process.pid),
+        [DB_PREFIX_ENV]: dbPrefix,
+      },
       [Symbol.dispose]: () => stack.dispose(),
     }
   } catch (err) {
@@ -85,11 +99,18 @@ export async function startDevInfra(): Promise<DevInfra> {
   }
 }
 
-async function startDocker(stack: DisposableStack) {
+async function startDocker(stack: DisposableStack, dbPrefix: string) {
   const running = await runningServices()
   if (SERVICES.every((service) => running.has(service))) {
     log(
       `${SERVICES.join(' and ')} already running, leaving them to their owner`,
+    )
+    stack.defer(() =>
+      dropDatabases(
+        'docker',
+        composeArgs('exec', '--no-TTY', 'db_test', 'psql', '--username=pg'),
+        dbPrefix,
+      ),
     )
   } else {
     // registered first, to remove them even if starting them fails halfway
@@ -101,23 +122,24 @@ async function startDocker(stack: DisposableStack) {
   return DOCKER_ENV
 }
 
-async function startNative(stack: DisposableStack) {
+async function startNative(stack: DisposableStack, dbPrefix: string) {
   // Every schema of this database gets dropped, so it is never taken from
   // DB_POSTGRES_URL, which may point at a database worth keeping.
   const postgresUrl = process.env.DB_TEST_POSTGRES_URL
   if (!postgresUrl) {
     throw new Error(
-      'Docker is unavailable and DB_TEST_POSTGRES_URL is not set: point it at a throwaway postgres database.',
+      'DB_TEST_POSTGRES_URL is not set (and DEV_INFRA=native or docker is unavailable): point it at a throwaway postgres database.',
     )
   }
   const redisHost = process.env.REDIS_TEST_HOST
   log(
     redisHost
-      ? 'docker unavailable, using DB_TEST_POSTGRES_URL and REDIS_TEST_HOST'
-      : 'docker unavailable, using DB_TEST_POSTGRES_URL (REDIS_TEST_HOST is not set, continuing without redis)',
+      ? 'using DB_TEST_POSTGRES_URL and REDIS_TEST_HOST'
+      : 'using DB_TEST_POSTGRES_URL (REDIS_TEST_HOST is not set, continuing without redis)',
   )
 
   stack.defer(() => runSync('psql', psqlArgs(postgresUrl, DROP_SCHEMAS)))
+  stack.defer(() => dropDatabases('psql', [postgresUrl], dbPrefix))
   if (redisHost) {
     stack.defer(() =>
       runSync('redis-cli', ['-u', `redis://${redisHost}`, 'flushall']),
@@ -184,10 +206,29 @@ async function run(command: string, args: string[], name = command) {
   }
 }
 
+/** Drops the databases of the test workers, with `psql` run as `command`. */
+function dropDatabases(command: string, args: string[], dbPrefix: string) {
+  // DROP DATABASE can't run in a transaction, so not in a DO block either.
+  const sql = `SELECT format('DROP DATABASE %I WITH (FORCE)', datname)
+    FROM pg_database WHERE starts_with(datname, '${dbPrefix}_') \\gexec`
+  runSync(
+    command,
+    [...args, '--quiet', '--no-psqlrc', '--set=ON_ERROR_STOP=1'],
+    'dropping the test databases',
+    sql,
+  )
+}
+
 /** Runs a command synchronously with its output on stderr, logging if it fails. */
-function runSync(command: string, args: string[], name = command) {
+function runSync(
+  command: string,
+  args: string[],
+  name = command,
+  input?: string,
+) {
   const { status, signal, error } = spawnSync(command, args, {
-    stdio: ['ignore', 2, 2],
+    input,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 2, 2],
   })
   if (error || status !== 0) {
     log(`${name} failed (${error?.message ?? signal ?? `exit code ${status}`})`)

@@ -11,7 +11,7 @@ import {
   ADMIN_PASSWORD,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { asDatetimeString } from '@atproto/lex-schema'
 import type { ModerationEvent } from '../src/db/schema/moderation_event.js'
@@ -93,7 +93,7 @@ describe('moderator activity history', () => {
     })
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     const reported = await sc.createReport({
       subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.bob },
       reportedBy: sc.dids.alice,

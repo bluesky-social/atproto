@@ -9,7 +9,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { reportForEvent } from './_inbox.js'
 
@@ -100,7 +100,7 @@ describe('account action report cascade', () => {
     })
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

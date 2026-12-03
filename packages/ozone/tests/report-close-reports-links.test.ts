@@ -1,6 +1,7 @@
 import { sql } from 'kysely'
 import { describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
+import { postsSeed } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import {
   CHAT_CONVO_COLLECTION,
@@ -11,7 +12,7 @@ import { setupCloseReports } from './_close-reports.js'
 const DEFS = 'tools.ozone.report.defs'
 
 describe('report-close-reports links', () => {
-  const t = setupCloseReports('ozone_report_close_reports_links')
+  const t = setupCloseReports('ozone_report_close_reports_links', postsSeed)
   const {
     closeReports,
     listActivities,

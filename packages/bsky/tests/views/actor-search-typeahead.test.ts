@@ -5,7 +5,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { connectNodeAdapter } from '@connectrpc/connect-node'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { Gate } from '../../src/feature-gates/gates.js'
 import { Service } from '../../src/proto/bsky_connect.js'
 import type { SearchTypeaheadParams } from '../../src/proto/bsky_pb.js'
@@ -57,7 +57,7 @@ describe('actor typeahead from a typeahead service', () => {
     )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
 
     const cleanup = stack.move()

@@ -6,7 +6,7 @@ import {
   type SeedClient,
   TestNetwork,
   type TestOzone,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { AtUri } from '@atproto/syntax'
 import { forSnapshot } from './_util.js'
@@ -26,7 +26,7 @@ describe('admin get record view', () => {
     agent = ozone.getAgent()
     sc = network.getSeedClient()
     modClient = ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

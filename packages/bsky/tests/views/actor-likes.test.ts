@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AtUri, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 
 describe('bsky actor likes feed views', () => {
@@ -21,10 +21,13 @@ describe('bsky actor likes feed views', () => {
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     alice = sc.dids.alice
     bob = sc.dids.bob
     carol = sc.dids.carol
+    await sc.like(bob, sc.posts[alice][1].ref)
+    await sc.like(bob, sc.posts[alice][2].ref)
+    await sc.like(bob, sc.posts[carol][0].ref)
   })
 
   beforeEach(async () => network.processAll())

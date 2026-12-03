@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { com, tools } from '../src/lexicons/index.js'
 
 const spam = com.atproto.moderation.defs.ReasonSpam
@@ -22,7 +22,7 @@ describe('report stat details', () => {
     })
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
     // @NOTE Fixture queue assignments must remain stable between requests.
     await network.ozone.daemon.ctx.queueRouter.destroy()

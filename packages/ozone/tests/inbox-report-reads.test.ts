@@ -4,7 +4,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
@@ -25,7 +25,7 @@ describe('viewer inbox reports', () => {
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

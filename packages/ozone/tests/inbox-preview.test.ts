@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { reportForEvent } from './_inbox.js'
 
@@ -15,7 +15,7 @@ describe('moderator inbox preview', () => {
       dbPostgresSchema: 'ozone_inbox_preview',
     })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
     await network.ozone.addModeratorDid(sc.dids.bob)
     await network.ozone.addTriageDid(sc.dids.carol)

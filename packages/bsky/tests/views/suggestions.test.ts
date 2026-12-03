@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { stripViewer } from '../_util.js'
 
 describe('pds user search views', () => {
@@ -14,7 +14,11 @@ describe('pds user search views', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
+    await sc.follow(sc.dids.alice, sc.dids.bob)
+    await sc.follow(sc.dids.alice, sc.dids.carol)
+    await sc.follow(sc.dids.alice, sc.dids.dan)
+    await sc.follow(sc.dids.carol, sc.dids.alice)
 
     await network.bsky.db.db
       .insertInto('suggested_follow')

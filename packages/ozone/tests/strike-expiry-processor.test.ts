@@ -6,7 +6,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 import { SeverityLevelSettingKey } from '../src/setting/constants.js'
 
@@ -63,7 +63,7 @@ describe('strike expiry processor', () => {
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
     await configureSeverityLevels()
   })

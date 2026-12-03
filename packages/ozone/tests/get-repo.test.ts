@@ -6,7 +6,7 @@ import {
   type SeedClient,
   TestNetwork,
   type TestOzone,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
 
@@ -27,7 +27,7 @@ describe('admin get repo view', () => {
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
     modClient = ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await pdsAgent.com.atproto.server.deactivateAccount(
       {},
       { encoding: 'application/json', headers: sc.getHeaders(sc.dids.dan) },

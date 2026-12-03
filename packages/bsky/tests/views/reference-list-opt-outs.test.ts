@@ -4,7 +4,7 @@ import {
   type RecordRef,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { AtUri } from '@atproto/syntax'
 
@@ -26,7 +26,7 @@ describe('reference-list opt-outs', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
 
     referenceList = await sc.createList(
       sc.dids.alice,

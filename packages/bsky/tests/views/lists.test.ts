@@ -5,7 +5,7 @@ import {
   type AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot, paginateAll } from '../_util.js'
 
 describe('bsky actor likes feed views', () => {
@@ -32,7 +32,7 @@ describe('bsky actor likes feed views', () => {
     })
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await sc.createAccount('eve', {
       handle: 'eve.test',
       email: 'eve@eve.com',

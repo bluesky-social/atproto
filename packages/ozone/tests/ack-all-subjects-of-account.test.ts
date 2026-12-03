@@ -10,7 +10,7 @@ import {
   type RecordRef,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 
 describe('acknowledge all subjects of account', () => {
@@ -101,7 +101,7 @@ describe('acknowledge all subjects of account', () => {
     })
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
   })
 

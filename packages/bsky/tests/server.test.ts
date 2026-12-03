@@ -11,7 +11,7 @@ import {
   it,
   onTestFinished,
 } from 'vitest'
-import { TestNetwork, basicSeed } from '@atproto/dev-env'
+import { TestNetwork, postsSeed } from '@atproto/dev-env'
 
 describe('server', () => {
   let network: TestNetwork
@@ -22,7 +22,7 @@ describe('server', () => {
       dbPostgresSchema: 'bsky_server',
     })
     const sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     alice = sc.dids.alice
   })
 

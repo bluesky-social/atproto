@@ -10,7 +10,7 @@ import {
   type ImageRef,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  postsSeed,
 } from '@atproto/dev-env'
 
 describe('moderation', () => {
@@ -30,7 +30,7 @@ describe('moderation', () => {
 
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
     repoSubject = {
       $type: 'com.atproto.admin.defs#repoRef',

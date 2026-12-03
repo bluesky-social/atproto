@@ -13,7 +13,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { currentDatetimeString } from '@atproto/lex'
 import { jsonb } from '../src/db/types.js'
@@ -121,7 +121,7 @@ describe('ozone-queues', () => {
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 

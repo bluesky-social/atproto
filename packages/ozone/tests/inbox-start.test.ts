@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
 import { reportForEvent } from './_inbox.js'
@@ -19,7 +19,7 @@ describe('inbox history cutoff', () => {
       dbPostgresSchema: 'ozone_inbox_start',
     })
     sc = network.getSeedClient()
-    await basicSeed(sc)
+    await postsSeed(sc)
     await network.processAll()
     const mod = network.ozone.getModClient()
     const subject = com.atproto.admin.defs.repoRef.$build({

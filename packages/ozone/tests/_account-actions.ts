@@ -4,7 +4,7 @@ import {
   type ModeratorClient,
   type SeedClient,
   TestNetwork,
-  basicSeed,
+  usersSeed,
 } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import { type ReportSubject, createReports, pooled } from './_inbox.js'
@@ -33,7 +33,7 @@ export function setupAccountActions(dbPostgresSchema: string) {
     network = await TestNetwork.create({ dbPostgresSchema })
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
-    await basicSeed(sc)
+    await usersSeed(sc)
     await network.processAll()
   })
 
