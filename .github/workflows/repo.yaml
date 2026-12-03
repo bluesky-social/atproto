@@ -74,8 +74,9 @@ jobs:
             packages/api/src/client
             packages/api/src/moderation/const/labels.ts
 
-  # Packages whose tests don't need dev-infra. They run once here, instead of
-  # in every shard of the "test" matrix below.
+  # Tests that don't need dev-infra (every vitest project but the "integration"
+  # ones). They run once here, instead of in every shard of the "test" matrix
+  # below.
   test-unit:
     name: Test (unit)
     needs: build
@@ -96,7 +97,8 @@ jobs:
           path: packages
       - run: pnpm test:unit
 
-  # Packages whose tests need dev-infra (postgres & redis).
+  # The service packages' integration tests, which need dev-infra (postgres &
+  # redis, started by their vitest global setup).
   test:
     name: Test
     needs: build
@@ -130,7 +132,7 @@ jobs:
         with:
           name: build-artifacts
           path: packages
-      # @NOTE A single vitest process runs every dev-infra package, so the
+      # @NOTE A single vitest process runs every integration project, so the
       # shard's files share the workers (one per vCPU, minus one for postgres
       # & redis).
       - run: pnpm test:integration --maxWorkers=3 --shard=${{ matrix.shard }}

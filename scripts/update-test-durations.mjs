@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-// Refreshes vitest.integration.durations.json, which vitest.integration.config.ts
-// uses to balance the CI shards of "pnpm test:integration", from the per-file
+// Refreshes vitest.integration.durations.json, which vitest.config.ts uses to
+// balance the CI shards of "pnpm test:integration", from the per-file
 // durations that a "Repository CI" run uploads (one file per "Test (k/8)" job):
 //
 //   node scripts/update-test-durations.mjs <run-id>

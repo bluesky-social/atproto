@@ -65,8 +65,8 @@
     "prebuild": "pnpm run '/^(codegen:.+)$/'",
     "build": "tsc --build tsconfig.build.json",
     "start": "node --enable-source-maps dist/bin.js",
-    "test": "../dev-infra/with-test-db.sh vitest run",
-    "test:updateSnapshot": "../dev-infra/with-test-db.sh vitest run --update=all",
+    "test": "vitest run",
+    "test:updateSnapshot": "vitest run --update=all",
     "migration:create": "node ./bin/migration-create.ts",
     "buf:gen": ">&2 echo 'DEPRECATED: run `pnpm run codegen:buf` instead ' && pnpm run codegen:buf"
   }

@@ -48,7 +48,7 @@ Boot the full stack only when you need real backend behavior: token issuance, em
 
 ## Booting the real stack
 
-`packages/dev-env` wraps startup in [`with-test-redis-and-db.sh`](../../../packages/dev-infra/with-test-redis-and-db.sh), which needs **docker** and **jq** (it falls back to a native postgres/redis if docker is unavailable). Build first — it runs the compiled `dist/bin.js`, not the sources:
+`packages/dev-env` wraps startup in [`with-dev-infra`](../../../packages/dev-infra/README.md), which needs **docker** (it falls back to a native postgres/redis if docker is unavailable). Build first — it runs the compiled `dist/bin.js`, not the sources:
 
 ```sh
 pnpm install && pnpm build       # once, from the repo root

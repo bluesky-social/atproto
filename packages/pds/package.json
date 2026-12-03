@@ -122,10 +122,10 @@
     "verify:import": "node --input-type=module -e \"import '@atproto/pds'\"",
     "dev": "node ./scripts/build.templates.js --watch",
     "pretest": "puppeteer browsers install chrome",
-    "test": "../dev-infra/with-test-redis-and-db.sh vitest run",
-    "test:sqlite": "vitest run",
-    "test:sqlite-only": "vitest run --exclude 'tests/proxied/**'",
-    "test:updateSnapshot": "../dev-infra/with-test-redis-and-db.sh vitest run --update=all",
+    "test": "vitest run",
+    "test:sqlite": "DEV_INFRA=off vitest run",
+    "test:sqlite-only": "DEV_INFRA=off vitest run --exclude 'tests/proxied/**'",
+    "test:updateSnapshot": "vitest run --update=all",
     "migration:create": "node ./bin/migration-create.ts"
   }
 }

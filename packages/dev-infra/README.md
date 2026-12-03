@@ -4,45 +4,37 @@ Helpers for working with postgres and redis locally. Previously known as `pg`.
 
 ## Usage
 
-### `with-test-db.sh`
+`@atproto/dev-infra` provides an ephemeral postgres and redis: the `db_test` and `redis_test` services of [`docker-compose.yaml`](#docker-composeyaml), started unless they are already running, and removed on exit by the invocation that started them. Nested and concurrent invocations therefore share the containers of the one that started them.
 
-This script allows you to run any command with a fresh, ephemeral/single-use postgres database available. When the script starts, a Dockerized postgres container starts up unless one is already running, and when the script completes that container is removed if this invocation started it. Nested invocations (e.g. a package's `test` script under the root one) therefore share the outermost one's container.
+Whatever runs with it gets `DB_POSTGRES_URL` and `REDIS_HOST`, plus the [`PG*` environment variables](https://www.postgresql.org/docs/current/libpq-envars.html) recognized by libpq (e.g. by `psql`). `DEV_INFRA=off` starts nothing and leaves the environment as it is.
 
-The environment variable `DB_POSTGRES_URL` will be set with a connection string that can be used to connect to the database. The [`PG*` environment variables](https://www.postgresql.org/docs/current/libpq-envars.html) that are recognized by libpq (i.e. used by the `psql` client) are also set.
+It runs on Node 24+, from its TypeScript sources.
 
-**Example**
+### Vitest global setup
 
-```
-$ ./with-test-db.sh psql -c 'select 1;'
-[+] Running 1/1
- ⠿ Container pg-db_test-1  Healthy                                                           1.8s
+A vitest project whose tests need postgres or redis lists the global setup in its config:
 
- ?column?
-----------
-        1
-(1 row)
-
-
-[+] Running 1/1
- ⠿ Container pg-db_test-1  Stopped                                                           0.1s
-Going to remove pg-db_test-1
-[+] Running 1/0
- ⠿ Container pg-db_test-1  Removed
+```ts
+globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
 ```
 
-### `with-test-redis-and-db.sh`
+Vitest only runs it when that project has test files to run. Every project of a run that lists it shares one dev-infra, which the last of them tears down.
 
-This script is similar to `with-test-db.sh`, but in addition to an ephemeral/single-use postgres database it also provides a single-use redis instance. Containers are started and removed the same way: only by the invocation that found them not running.
+### `with-dev-infra`
 
-The environment variables `DB_POSTGRES_URL` and `REDIS_HOST` will be set with a connection strings that can be used to connect to postgres and redis respectively.
+Runs a command with dev-infra, and exits with its exit code:
+
+```
+$ pnpm exec with-dev-infra psql -c 'select 1;'
+```
 
 ### Without Docker
 
-If `docker ps` fails, both scripts use the postgres at `DB_TEST_POSTGRES_URL` (required) and, for `with-test-redis-and-db.sh`, the redis at `REDIS_TEST_HOST` (optional). The command gets them as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. When the command exits or is interrupted, every schema in that database is dropped and redis is flushed, so point these at throwaway instances. A nested invocation leaves setup and cleanup to the outermost one.
+If `docker ps` fails, dev-infra uses the postgres at `DB_TEST_POSTGRES_URL` (required) and the redis at `REDIS_TEST_HOST` (optional), which it hands over as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. On exit, every schema in that database is dropped (with `psql`) and redis is flushed (with `redis-cli`), so point these at throwaway instances.
 
 ### `docker-compose.yaml`
 
-The Docker compose file can be used to run containerized versions of postgres either for single use (as is used by `with-test-db.sh`), or for longer-term use. These are setup as separate services named `db_test` and `db` respectively. In both cases the database is available on the host machine's `localhost` and credentials are:
+The Docker compose file can be used to run containerized versions of postgres either for single use (as dev-infra does), or for longer-term use. These are setup as separate services named `db_test` and `db` respectively. In both cases the database is available on the host machine's `localhost` and credentials are:
 
 - Username: pg
 - Password: password

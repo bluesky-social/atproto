@@ -241,9 +241,9 @@ pnpm test                        # full package suite
 pnpm test path/to/file.test.ts   # single file
 ```
 
-Don't put `--` before a file path. Service packages wrap the runner in a dev-infra script, so always go through `pnpm test` there: see [references/integration.md](references/integration.md).
+Don't put `--` before a file path. Running `vitest` directly works too, in service packages as well: their integration projects start postgres and redis themselves (see [references/integration.md](references/integration.md)).
 
-From the repo root, `pnpm test` runs every package's suite with infra up. CI splits the same suites into two disjoint sets: `pnpm test:unit` runs the projects registered in [vitest.config.ts](../../../vitest.config.ts) without infra, and `pnpm test:integration` runs the dev-infra packages registered in [vitest.integration.config.ts](../../../vitest.integration.config.ts) in a single vitest process, so each CI shard spreads every package's files over the same workers. A new tested package must join one of the two configs, or CI never runs it.
+From the repo root, every package registered in [vitest.config.ts](../../../vitest.config.ts) runs in a single vitest process, which a new tested package must join or CI never runs it. `pnpm test` runs them all. CI splits them into two disjoint sets by project name: `pnpm test:integration` (`--project '*integration*'`) runs the service packages' `integration` projects, sharded so that each shard spreads every package's files over the same workers, and `pnpm test:unit` (`--project '!*integration*'`) runs every other project, without infra.
 
 ## Logs
 

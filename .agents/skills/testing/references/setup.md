@@ -29,9 +29,9 @@ Every tested package runs vitest. Where its config lives depends on the package'
 
    **Exception:** if the package already has a `vite.config.*`, don't create `vitest.config.ts` — see [Vite-based packages](#vite-based-packages).
 
-3. Register the package in the root [vitest.config.ts](../../../../vitest.config.ts) under `test.projects` so `pnpm test:unit` and the VSCode Vitest extension pick it up. Several entries are globs (`packages/lex/*`, `packages/oauth/*`, `packages/internal/*`), so a package placed under one of those directories needs no edit.
+3. Register the package in the root [vitest.config.ts](../../../../vitest.config.ts) under `test.projects` so the root `pnpm test`, CI and the VSCode Vitest extension pick it up. Several entries are globs (`packages/lex/*`, `packages/oauth/*`, `packages/internal/*`), so a package placed under one of those directories needs no edit.
 
-   **If the tests need dev-infra** (the postgres + redis docker stack), register the package in the root [vitest.integration.config.ts](../../../../vitest.integration.config.ts) instead. `pnpm test:unit` doesn't start dev-infra, so those tests would fail there; `pnpm test:integration` runs them inside [with-test-redis-and-db.sh](../../../../packages/dev-infra/with-test-redis-and-db.sh), and the package's own `pnpm test` runs them inside its dev-infra wrapper (`with-test-db.sh` for `bsync`, which needs no redis).
+   **If the tests need dev-infra** (postgres and redis), put them in a project named `integration` whose `globalSetup` lists `@atproto/dev-infra/vitest-global-setup`, as the service packages do: see [integration.md](integration.md#running-tests).
 
 4. Create `tsconfig.test.json` extending the shared vitest config:
 

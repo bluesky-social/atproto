@@ -27,7 +27,6 @@ Makefile
 prettier.config.js
 scripts
 vitest.config.ts
-vitest.integration.config.ts
 vitest.integration.durations.json
 
 # buf
