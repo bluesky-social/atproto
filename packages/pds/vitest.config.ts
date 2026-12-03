@@ -28,7 +28,6 @@ export default defineConfig({
           include: ['tests/**/*.test.ts'],
           // Starts postgres and redis when integration files run.
           globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
-          // Gives each worker a database of its own.
           testTimeout: 60000,
           hookTimeout: 60000, // booting a PDS and seeding can take a while
           // @NOTE Import the dev-env graph once per worker, not once per file.

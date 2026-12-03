@@ -23,7 +23,6 @@ export default defineConfig({
           include: ['tests/**/*.test.ts'],
           // Starts postgres and redis when integration files run.
           globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
-          // Gives each worker a database of its own.
           // @NOTE Import the module graph once per worker, not once per file.
           // Module state outlives the file: restore anything a test patches.
           isolate: false,

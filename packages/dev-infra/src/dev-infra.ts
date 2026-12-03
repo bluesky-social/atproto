@@ -32,8 +32,8 @@ const DOCKER_ENV = {
 const OWNER_ENV = 'DEV_INFRA_OWNER_PID'
 
 /**
- * Set, in the same environment, to the prefix of the databases that test
- * workers create for themselves (see vitest-setup.ts). The owner drops them.
+ * Set, in the same environment, to the prefix of the databases that the test
+ * fixtures create (see database.ts). The owner drops them.
  */
 export const DB_PREFIX_ENV = 'DEV_INFRA_DB_PREFIX'
 
