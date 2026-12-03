@@ -1,5 +1,30 @@
 # @atproto/bsky
 
+## 0.5.28
+
+### Patch Changes
+
+- [#6110](https://github.com/bluesky-social/atproto/pull/6110) [`b8aa453`](https://github.com/bluesky-social/atproto/commit/b8aa453fe0ee7dfd93dbdc6ce62fa9224ed3983e) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Exclude foreign-authored gallery membership items and their photos from record-view and embed persistence associations.
+
+- [#6012](https://github.com/bluesky-social/atproto/pull/6012) [`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae) Thanks [@treethought](https://github.com/treethought)! - Add AppView support for accepted post version history.
+
+- [#6111](https://github.com/bluesky-social/atproto/pull/6111) [`bc47cf3`](https://github.com/bluesky-social/atproto/commit/bc47cf352627508423ce25528ce5ad646d7ebb80) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Align Atmosphere discovery mute filtering with Timeline V2 and limit Explore content hydration to publications and featured apps.
+
+- [#6088](https://github.com/bluesky-social/atproto/pull/6088) [`675396f`](https://github.com/bluesky-social/atproto/commit/675396f349891c9a153a0046d35c86ec7032bc82) Thanks [@blackmichael](https://github.com/blackmichael)! - Return up to three newest distinct hydrated subjects in Atmosphere V2 actor groups while preserving all activity references.
+
+- [#6095](https://github.com/bluesky-social/atproto/pull/6095) [`494f852`](https://github.com/bluesky-social/atproto/commit/494f8525ea3de891ee9274aa707a31a048e8fdc4) Thanks [@blackmichael](https://github.com/blackmichael)! - Add optional article and gallery filtering to getAtmosphereRecommendedActivity. Preserve mixed recommendations when kind is omitted and keep recommendation request IDs required.
+
+- [#6099](https://github.com/bluesky-social/atproto/pull/6099) [`f80d3e3`](https://github.com/bluesky-social/atproto/commit/f80d3e37d6b1ece0e3229687d821dc114470fb1c) Thanks [@cuducos](https://github.com/cuducos)! - Remove AppView's Iris rollout gates and allowlist for production custom feeds so those feeds use their published generator DID.
+
+- [#6109](https://github.com/bluesky-social/atproto/pull/6109) [`bd67b90`](https://github.com/bluesky-social/atproto/commit/bd67b90374a5f5b3b07bd3e9d011214d1547bb99) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Use consistent livestream liveness across modality views, including the initial createdAt heartbeat and future end times.
+
+- [#5819](https://github.com/bluesky-social/atproto/pull/5819) [`3e80e2d`](https://github.com/bluesky-social/atproto/commit/3e80e2d7be98aab4239b5c54cd0f05b33975b9d0) Thanks [@blackmichael](https://github.com/blackmichael)! - Populate external embed `data` in feed responses with article, publication, gallery, and livestream modality views, including engagement counts, publication subscriber previews, and viewer like/subscription state. Preserve legacy cards, exact root record pins, and latest publication dependencies. Share feed and compose URL-association validation, including configured safe domains for non-Standard.site embeds and Grain and Streamplace URL checks.
+- Updated dependencies [[`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto/api@0.33.0
+  - @atproto-labs/fetch-node@0.6.0
+  - @atproto/identity@0.5.29
+  - @atproto/sync@0.4.35
+
 ## 0.5.27
 
 ### Patch Changes

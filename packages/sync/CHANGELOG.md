@@ -1,5 +1,12 @@
 # @atproto/sync
 
+## 0.4.35
+
+### Patch Changes
+
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto/identity@0.5.29
+
 ## 0.4.34
 
 ### Patch Changes

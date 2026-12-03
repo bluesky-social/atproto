@@ -1,5 +1,17 @@
 # @atproto/ozone
 
+## 0.16.11
+
+### Patch Changes
+
+- [#6033](https://github.com/bluesky-social/atproto/pull/6033) [`024939f`](https://github.com/bluesky-social/atproto/commit/024939fb69eefab328686f61bdd275f31c8583aa) Thanks [@mozzius](https://github.com/mozzius)! - Proxy `app.bsky.feed.getPostVersions` to the AppView, and resolve `tools.ozone.moderation.getRecord` for an earlier version of an edited post by its CID
+
+- [#6049](https://github.com/bluesky-social/atproto/pull/6049) [`62331a5`](https://github.com/bluesky-social/atproto/commit/62331a5da19d7f89334540e7196e4a6f84c6ca83) Thanks [@foysalit](https://github.com/foysalit)! - Restore message takedown and reversal events with report closure and strikes.
+  Notify users when those strikes change their account standing.
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto-labs/fetch-node@0.6.0
+  - @atproto/identity@0.5.29
+
 ## 0.16.10
 
 ### Patch Changes
