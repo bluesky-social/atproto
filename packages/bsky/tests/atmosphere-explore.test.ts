@@ -457,16 +457,6 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
     iris,
     featureGatesClient,
     gateScope,
-    /** Turns the Iris article gate on (or off) for this fixture's requests. */
-    setIrisGate(enabled = true) {
-      if (enabled) enabledGates.add(Gate.AtmosphereExploreArticlesIrisEnable)
-      else enabledGates.delete(Gate.AtmosphereExploreArticlesIrisEnable)
-      return gateScope
-    },
-    setGalleryIrisGate(enabled = true) {
-      if (enabled) enabledGates.add(Gate.AtmosphereExploreGalleriesIrisEnable)
-      else enabledGates.delete(Gate.AtmosphereExploreGalleriesIrisEnable)
-    },
     query: async (
       authenticated = false,
       params: app.bsky.unspecced.getAtmosphereExploreTab.$Params = {},
@@ -565,7 +555,6 @@ describe('Atmosphere Explore access gate', () => {
     'returns 403 when disabled (authenticated: %s)',
     async (authenticated) => {
       await using fixture = await setup(curated, false)
-      fixture.setIrisGate()
       using hydrate = vi.spyOn(fixture.hydrator, 'createContext')
       expect(await fixture.query(authenticated)).toEqual({
         status: 403,
@@ -608,8 +597,6 @@ describe('Atmosphere Explore', () => {
         publications: [group(pubUri), group(docUri), group(galleryUri)],
         apps: [{ ...curated.apps[0], did: author }],
       })
-      f.setIrisGate()
-      f.setGalleryIrisGate()
       f.ctx.irisClient = undefined
       using external = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
       using records = vi.spyOn(f.dataplane, 'getRecordsByURI')
@@ -895,9 +882,8 @@ describe('Atmosphere Explore', () => {
       did: `did:plc:app${i}`,
     }))
 
-    it('returns all apps in worker order, independently of article recommendations', async () => {
+    it('returns all apps in worker order without an Iris client', async () => {
       await using fixture = await setup({ apps })
-      fixture.setIrisGate()
       fixture.ctx.irisClient = undefined
       using external = vi.spyOn(
         fixture.hydrator,
