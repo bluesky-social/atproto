@@ -243,7 +243,7 @@ pnpm test path/to/file.test.ts   # single file
 
 Don't put `--` before a file path. Running `vitest` directly works too, in service packages as well: their integration projects start postgres and redis themselves (see [references/integration.md](references/integration.md)).
 
-From the repo root, every package registered in [vitest.config.ts](../../../vitest.config.ts) runs in a single vitest process, which a new tested package must join or CI never runs it. `pnpm test` runs them all. CI splits them into two disjoint sets by project name: `pnpm test:integration` (`--project '*integration*'`) runs the service packages' `integration` projects, sharded so that each shard spreads every package's files over the same workers, and `pnpm test:unit` (`--project '!*integration*'`) runs every other project, without infra.
+From the repo root, every package registered in [vitest.config.ts](../../../vitest.config.ts) runs in a single vitest process, which a new tested package must join or CI never runs it. `pnpm test` runs them all, after building the TypeScript projects and running each package's `pretest`. CI splits them into two disjoint sets by project name: `pnpm test:integration` (`--project '*integration*'`) runs the service packages' `integration` projects, sharded so that each shard spreads every package's files over the same workers, and `pnpm test:unit` (`--project '!*integration*'`) runs every other project, without infra.
 
 ## Logs
 

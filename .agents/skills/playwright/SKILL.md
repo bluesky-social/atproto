@@ -123,7 +123,7 @@ cd packages/pds
 pnpm test tests/oauth.test.ts
 ```
 
-Go through `pnpm test`: it wraps vitest in the postgres/redis script, and `pretest` installs the Chrome build puppeteer needs.
+Go through `pnpm test`: its `pretest` installs the Chrome build puppeteer needs.
 
 ## Related skills
 

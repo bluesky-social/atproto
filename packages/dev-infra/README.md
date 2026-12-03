@@ -28,6 +28,10 @@ Runs a command with dev-infra, and exits with its exit code:
 $ pnpm exec with-dev-infra psql -c 'select 1;'
 ```
 
+### Keeping it up
+
+`pnpm infra:up` (from the repo root) starts the `db_test` and `redis_test` containers, which test runs and `with-dev-infra` then reuse and leave running. `pnpm infra:down` removes them.
+
 ### Without Docker
 
 If `docker ps` fails, dev-infra uses the postgres at `DB_TEST_POSTGRES_URL` (required) and the redis at `REDIS_TEST_HOST` (optional), which it hands over as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. On exit, every schema in that database is dropped (with `psql`) and redis is flushed (with `redis-cli`), so point these at throwaway instances.
