@@ -1,10 +1,10 @@
-import { once } from 'node:events'
-import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createHttpTerminator } from 'http-terminator'
+import express from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ServerConfig } from './config.js'
+import type { AppContext } from './context.js'
+import { BskyAppView } from './index.js'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -27,25 +27,33 @@ describe('HTTP draining', () => {
     const requestStarted = deferred()
     const finishRequest = deferred()
     const config = readConfig('2000')
-    const server = createServer(async (_req, res) => {
+    const app = express()
+    app.get('/slow', async (_req, res) => {
       requestStarted.resolve()
       await finishRequest.promise
-      res.end('complete')
+      res.send('complete')
     })
-    const terminator = createHttpTerminator({
-      server,
-      gracefulTerminationTimeout: config.httpDrainTimeoutMs,
-    })
-    await once(server.listen(0), 'listening')
+    const ctx = {
+      cfg: config,
+      dataplaneHostList: undefined,
+      featureGatesClient: {
+        start: vi.fn(),
+        destroy: vi.fn(),
+      },
+      typeaheadProhibitedTerms: undefined,
+      etcd: undefined,
+    } as unknown as AppContext
+    const bsky = new BskyAppView({ ctx, app })
+    const server = await bsky.start()
     const { port } = server.address() as AddressInfo
     const responsePromise = fetch(`http://127.0.0.1:${port}/slow`)
     await requestStarted.promise
-    const terminatePromise = terminator.terminate()
+    const destroyPromise = bsky.destroy()
 
     try {
       expect(
         await Promise.race([
-          terminatePromise.then(() => 'terminated'),
+          destroyPromise.then(() => 'destroyed'),
           wait(1_100, 'draining'),
         ]),
       ).toBe('draining')
@@ -54,10 +62,10 @@ describe('HTTP draining', () => {
       const response = await responsePromise
       expect(response.status).toBe(200)
       expect(await response.text()).toBe('complete')
-      await terminatePromise
+      await destroyPromise
     } finally {
       finishRequest.resolve()
-      await terminatePromise
+      await destroyPromise
     }
   })
 })
@@ -66,7 +74,10 @@ function readConfig(httpDrainTimeoutMs: string) {
   vi.stubEnv('BSKY_BSYNC_URL', 'http://localhost')
   vi.stubEnv('MOD_SERVICE_DID', 'did:example:labeler')
   vi.stubEnv('BSKY_HTTP_DRAIN_TIMEOUT_MS', httpDrainTimeoutMs)
-  return ServerConfig.readEnv({ dataplaneUrls: ['http://localhost'] })
+  return ServerConfig.readEnv({
+    dataplaneUrls: ['http://localhost'],
+    port: 0,
+  })
 }
 
 function deferred() {
