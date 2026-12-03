@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import {
@@ -7,6 +7,7 @@ import {
   TestNetwork,
   basicSeed,
 } from '@atproto/dev-env'
+import { tools } from '../src/lexicons/index.js'
 import { forSnapshot } from './_util.js'
 
 describe('account timeline', () => {
@@ -76,10 +77,65 @@ describe('account timeline', () => {
         },
       )
 
+    using forwarded = vi.spyOn(network.ozone.ctx.pdsClient!, 'call')
     const {
       data: { timeline },
     } = await getAccountTimeline(sc.dids.alice)
 
     expect(forSnapshot(timeline[0].summary)).toMatchSnapshot()
+    expect(forwarded).toHaveBeenCalledWith(
+      tools.ozone.hosting.getAccountHistory,
+      { did: sc.dids.alice, cursor: undefined },
+      expect.anything(),
+    )
+  })
+
+  it('skips trusted account-history reads for triage and verifier', async () => {
+    using forwarded = vi.spyOn(network.ozone.ctx.pdsClient!, 'call')
+    const getTimeline = async () =>
+      agent.tools.ozone.moderation.getAccountTimeline(
+        { did: sc.dids.alice },
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneModerationGetAccountTimeline,
+            'triage',
+          ),
+        },
+      )
+
+    expect((await getTimeline()).success).toBe(true)
+    expect(forwarded).not.toHaveBeenCalled()
+
+    await network.ozone.getClient().call(
+      tools.ozone.team.updateMember,
+      {
+        did: network.ozone.triageAccnt.did,
+        role: tools.ozone.team.defs.RoleVerifier,
+      },
+      {
+        headers: await network.ozone.modHeaders(
+          tools.ozone.team.updateMember.$lxm,
+          'admin',
+        ),
+      },
+    )
+    try {
+      expect((await getTimeline()).success).toBe(true)
+      expect(forwarded).not.toHaveBeenCalled()
+    } finally {
+      await network.ozone.getClient().call(
+        tools.ozone.team.updateMember,
+        {
+          did: network.ozone.triageAccnt.did,
+          role: tools.ozone.team.defs.RoleTriage,
+        },
+        {
+          headers: await network.ozone.modHeaders(
+            tools.ozone.team.updateMember.$lxm,
+            'admin',
+          ),
+        },
+      )
+    }
   })
 })

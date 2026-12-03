@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type { Client } from '@atproto/lex'
 import { app, tools } from '../src/lexicons/index.js'
@@ -35,6 +35,66 @@ describe('account preferences', () => {
 
   afterAll(async () => {
     await network?.close()
+  })
+
+  it('rejects triage and verifier before resolving the account PDS', async () => {
+    using resolve = vi.spyOn(
+      network.ozone.ctx.idResolver.did,
+      'resolveAtprotoData',
+    )
+
+    const request = async () =>
+      client.call(
+        tools.ozone.moderation.getAccountPreferences,
+        { did: sc.dids.alice },
+        {
+          headers: await network.ozone.modHeaders(
+            tools.ozone.moderation.getAccountPreferences.$lxm,
+            'triage',
+          ),
+        },
+      )
+
+    await expect(request()).rejects.toThrow(
+      'Must be a full moderator to read account preferences',
+    )
+    expect(resolve.mock.calls.map(([did]) => did)).not.toContain(sc.dids.alice)
+
+    await client.call(
+      tools.ozone.team.updateMember,
+      {
+        did: network.ozone.triageAccnt.did,
+        role: tools.ozone.team.defs.RoleVerifier,
+      },
+      {
+        headers: await network.ozone.modHeaders(
+          tools.ozone.team.updateMember.$lxm,
+          'admin',
+        ),
+      },
+    )
+    try {
+      await expect(request()).rejects.toThrow(
+        'Must be a full moderator to read account preferences',
+      )
+      expect(resolve.mock.calls.map(([did]) => did)).not.toContain(
+        sc.dids.alice,
+      )
+    } finally {
+      await client.call(
+        tools.ozone.team.updateMember,
+        {
+          did: network.ozone.triageAccnt.did,
+          role: tools.ozone.team.defs.RoleTriage,
+        },
+        {
+          headers: await network.ozone.modHeaders(
+            tools.ozone.team.updateMember.$lxm,
+            'admin',
+          ),
+        },
+      )
+    }
   })
 
   it('returns preferences from the PDS', async () => {
