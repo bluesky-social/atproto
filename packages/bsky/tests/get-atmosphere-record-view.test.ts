@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
 import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import {
   type AtUriString,
   type TypedLexMap,
@@ -129,6 +129,7 @@ async function setup() {
   const versions = new Map<string, TypedLexMap>([
     [`${docUri}@${cidB}`, document('Pinned')],
   ])
+  const viewerActions = new Map<AtUriString, AtUriString>()
   const takenDown = new Set<string>()
   const blocked = new Set<string>()
   const backlinks = new Map<string, AtUriString[]>([
@@ -186,6 +187,22 @@ async function setup() {
           backlinks: (backlinks.get(`${targetUri}|${collection}`) ?? []).map(
             (uri) => ({ uri }),
           ),
+        }),
+        getAtmosphereBacklinksByActor: ({
+          targetUris,
+          actorDid,
+          collection,
+        }) => ({
+          results: targetUris.map((targetUri) => {
+            const action =
+              actorDid === viewer
+                ? viewerActions.get(targetUri as AtUriString)
+                : undefined
+            return {
+              targetUri,
+              uris: action?.includes(`/${collection}/`) ? [action] : [],
+            }
+          }),
         }),
         getActors: ({ dids }) => ({
           actors: dids.map(() => ({ exists: true, handle: 'author.test' })),
@@ -258,6 +275,8 @@ async function setup() {
   return {
     latest,
     versions,
+    backlinks,
+    viewerActions,
     takenDown,
     blocked,
     spies,
@@ -550,6 +569,161 @@ describe('app.bsky.unspecced.getAtmosphereRecordViews', () => {
       [pubUri, otherPub],
     ])
   })
+
+  it('returns viewer recommendations and favorites for latest and exact roots, isolated by account and request', async () => {
+    await using fixture = await setup()
+    const recommend = atUri(
+      viewer,
+      site.standard.graph.recommend.$type,
+      'my-recommend',
+    )
+    const favorite = atUri(viewer, social.grain.favorite.$type, 'my-favorite')
+    fixture.viewerActions.set(docUri, recommend)
+    fixture.viewerActions.set(galleryUri, favorite)
+    const input = {
+      records: [
+        { uri: docUri },
+        { uri: docUri, cid: cidB },
+        { uri: galleryUri },
+      ],
+    }
+    const { status, body } = await fixture.fetchBatch(input)
+    expect(status).toBe(200)
+    expect(body.views.map((result) => result.view)).toMatchObject([
+      { viewer: { like: recommend } },
+      { viewer: { like: recommend } },
+      { viewer: { like: favorite } },
+    ])
+    const associated = body.views.flatMap(
+      (result) => uris(result.associatedRefs) ?? [],
+    )
+    expect(associated).not.toContain(recommend)
+    expect(associated).not.toContain(favorite)
+    expect((await fixture.query({ uri: docUri })).body.view).toMatchObject({
+      viewer: { like: recommend },
+    })
+    const other = await fixture.fetchBatch(input, 'did:plc:other')
+    expect(other.status).toBe(200)
+    expect(other.body.views.map((result) => result.view)).toMatchObject([
+      { viewer: {} },
+      { viewer: {} },
+      { viewer: {} },
+    ])
+    fixture.viewerActions.clear()
+    expect((await fixture.query({ uri: galleryUri })).body.view).toMatchObject({
+      viewer: {},
+    })
+  })
+
+  it('populates subscriptions for publication roots and article publishers across single, batch, latest and pinned views', async () => {
+    await using fixture = await setup()
+    const subscription = atUri(
+      viewer,
+      site.standard.graph.subscription.$type,
+      'sub',
+    )
+    fixture.viewerActions.set(pubUri, subscription)
+    const records = [
+      { uri: pubUri },
+      { uri: pubUri, cid: cidA },
+      { uri: docUri },
+      { uri: docUri, cid: cidB },
+    ]
+    const expected = (viewer: { subscription?: AtUriString }) => [
+      { view: { viewer } },
+      { view: { viewer } },
+      { view: { publisher: { viewer } } },
+      { view: { publisher: { viewer } } },
+    ]
+
+    const batch = await fixture.fetchBatch({ records })
+    expect(batch.status).toBe(200)
+    expect(batch.body.views).toMatchObject(expected({ subscription }))
+    for (const [i, record] of records.entries()) {
+      const single = await fixture.query(record)
+      expect(single.status).toBe(200)
+      expect(single.body).toMatchObject(expected({ subscription })[i])
+      expect(uris(single.body.associatedRefs)).not.toContain(subscription)
+    }
+    const other = await fixture.fetchBatch({ records }, 'did:plc:other')
+    expect(other.status).toBe(200)
+    expect(other.body.views).toMatchObject(expected({}))
+    fixture.viewerActions.clear()
+    const unsubscribed = await fixture.fetchBatch({ records })
+    expect(unsubscribed.status).toBe(200)
+    expect(unsubscribed.body.views).toMatchObject(expected({}))
+  })
+
+  test.each([undefined, cidA])(
+    'excludes foreign gallery memberships from single and batch associations (cid: %s)',
+    async (cid) => {
+      await using fixture = await setup()
+      const foreignItem = atUri(
+        viewer,
+        social.grain.gallery.item.$type,
+        'foreign',
+      )
+      const foreignPhoto = atUri(viewer, social.grain.photo.$type, 'foreign')
+      fixture.latest.set(foreignItem, {
+        cid: cidB,
+        record: social.grain.gallery.item.$build({
+          gallery: galleryUri,
+          item: foreignPhoto,
+          createdAt: publishedAt,
+        }),
+      })
+      fixture.latest.set(foreignPhoto, {
+        cid: cidC,
+        record: social.grain.photo.$build({
+          photo: blob,
+          alt: 'Foreign photo',
+        }),
+      })
+      fixture.backlinks.set(
+        `${galleryUri}|${social.grain.gallery.item.$type}`,
+        [itemUri, foreignItem],
+      )
+      const ref = { uri: galleryUri, cid }
+      const single = await fixture.query(ref)
+      const batch = await fixture.fetchBatch({ records: [ref] })
+      expect(single.status).toBe(200)
+      expect(batch.status).toBe(200)
+      expect(batch.body.views[0]).toEqual(single.body)
+      expect(single.body.view).toMatchObject({ items: [{ alt: 'A photo' }] })
+      expect(single.body.associatedRefs).toMatchObject([
+        { uri: galleryUri, cid: cidA },
+        { uri: itemUri, cid: cidA },
+        { uri: photoUri, cid: cidA },
+      ])
+      expect(single.body.associatedRecords).toMatchObject([
+        { title: 'Gallery' },
+        { gallery: galleryUri, item: photoUri },
+        { alt: 'A photo' },
+      ])
+      expect(
+        fixture.spies.lookupUris.mock.calls.flatMap(([req]) => req.uris),
+      ).toContain(foreignPhoto)
+
+      // @NOTE Ownership applies to the membership, not to the referenced photo.
+      fixture.latest.set(itemUri, {
+        cid: cidB,
+        record: social.grain.gallery.item.$build({
+          gallery: galleryUri,
+          item: foreignPhoto,
+          createdAt: publishedAt,
+        }),
+      })
+      const allowed = await fixture.query(ref)
+      expect(uris(allowed.body.associatedRefs)).toEqual([
+        galleryUri,
+        itemUri,
+        foreignPhoto,
+      ])
+      expect(allowed.body.view).toMatchObject({
+        items: [{ alt: 'Foreign photo' }],
+      })
+    },
+  )
 
   it('keeps gallery associations separate from unrelated batch roots', async () => {
     await using fixture = await setup()

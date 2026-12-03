@@ -1,5 +1,169 @@
 # @atproto/oauth-provider
 
+## 0.28.1
+
+### Patch Changes
+
+- [#6090](https://github.com/bluesky-social/atproto/pull/6090) [`77395dc`](https://github.com/bluesky-social/atproto/commit/77395dc155ea14226fc4391e42bbea0f145ee400) Thanks [@dholms](https://github.com/dholms)! - Add the optional `getAuthorizationTerms` hook, which lists terms (e.g. a terms of service and a privacy policy) an account must agree to before authorizing a request. The consent screen loads them through the new `/consent-terms` endpoint and shows a checkbox for each, keeping "Authorize" disabled until all are ticked. `/consent` takes the ids of the accepted terms in `acceptedTerms`, and `onAuthorized` receives those of the listed terms the user ticked as `acceptedTerms`. Acceptance is not enforced: a consent missing some terms still goes through, and a failing hook is logged and asks for nothing. Without the hook, nothing changes.
+- Updated dependencies [[`77395dc`](https://github.com/bluesky-social/atproto/commit/77395dc155ea14226fc4391e42bbea0f145ee400)]:
+  - @atproto/oauth-provider-api@0.12.3
+  - @atproto/oauth-provider-ui@0.11.4
+
+## 0.28.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add support for atproto spaces related permissions during oauth flows
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `HandleResolver` type from `@atproto/oauth-provider/provider`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `OAuthProvider#identityResolver`, an `AtprotoIdentityResolver` that shares the DID resolver (and its cache) and the handle resolver used for account resolution.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - The default `lexResolver` resolves `did:plc` lexicon authorities through the configured `plcDirectoryUrl`, rather than always through `https://plc.directory`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Support `space:` scopes in authorization requests.
+  
+  - The consent screen receives the declarations of the requested space types, resolved as lexicons, and the verified handles of the space authorities the scopes name, including those carried by `include:` permission sets (`AuthorizationResultAuthorize` gains `spaces` and `spaceHandles`). Only a bare `space:<spaceType>` grant requires its declaration: one that cannot be resolved fails the request with `invalid_scope`. An authority whose handle cannot be verified is left out of `spaceHandles` and shown as `handle.invalid`.
+  - When a token is issued or refreshed, a bare `space:<spaceType>` grant, including one carried by an `include:` permission set, is expanded to the collections its declaration lists, and an `authority` of `self` is resolved to the user's DID.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/jwk@0.8.0
+  - @atproto/jwk-jose@0.2.5
+  - @atproto/did@0.5.7
+  - @atproto-labs/did-resolver@0.4.0
+  - @atproto-labs/identity-resolver@0.5.0
+  - @atproto-labs/handle-resolver-node@0.2.20
+  - @atproto/lex-document@0.2.0
+  - @atproto/oauth-scopes@0.6.0
+  - @atproto/oauth-provider-ui@0.11.3
+  - @atproto/syntax@0.8.0
+  - @atproto/lex-resolver@0.4.13
+  - @atproto/oauth-provider-api@0.12.2
+  - @atproto/oauth-types@0.8.1
+  - @atproto/oauth-resolver@0.0.6
+  - @atproto/common@0.8.15
+
+## 0.27.6
+
+### Patch Changes
+
+- Updated dependencies [[`3b56112`](https://github.com/bluesky-social/atproto/commit/3b56112c75f97e9c188acb3c5ccdc3fe8c6a4fc8)]:
+  - @atproto/common@0.8.14
+  - @atproto/lex-resolver@0.4.12
+
+## 0.27.5
+
+### Patch Changes
+
+- [#5981](https://github.com/bluesky-social/atproto/pull/5981) [`32e537e`](https://github.com/bluesky-social/atproto/commit/32e537ed8d6d1b1392c69638affc892209b9d492) Thanks [@devinivy](https://github.com/devinivy)! - Provide the permissions granted by a new token to the `onTokenCreated` hook through its `scope` field. This includes permissions granted through `include:` permission sets.
+
+## 0.27.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lex-resolver@0.4.11
+
+## 0.27.3
+
+### Patch Changes
+
+- Updated dependencies [[`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff)]:
+  - @atproto-labs/fetch-node@0.5.0
+  - @atproto/lex-resolver@0.4.10
+  - @atproto-labs/did-resolver@0.3.15
+  - @atproto/oauth-provider-ui@0.11.2
+  - @atproto/oauth-resolver@0.0.5
+  - @atproto-labs/handle-resolver-node@0.2.19
+  - @atproto/lex-document@0.1.19
+
+## 0.27.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common@0.8.13
+  - @atproto/lex-resolver@0.4.9
+
+## 0.27.1
+
+### Patch Changes
+
+- [#5969](https://github.com/bluesky-social/atproto/pull/5969) [`3c869f7`](https://github.com/bluesky-social/atproto/commit/3c869f7431400053555f73628199028058df926e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export rate limit key function context types
+
+- [#5969](https://github.com/bluesky-social/atproto/pull/5969) [`3c869f7`](https://github.com/bluesky-social/atproto/commit/3c869f7431400053555f73628199028058df926e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Rename internal type AuthorizationResultAuthorizePage to AuthorizationResultAuthorize
+- Updated dependencies [[`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec), [`6569065`](https://github.com/bluesky-social/atproto/commit/65690650c877cca4aa5c0b88136c865e64d60f56), [`33d620b`](https://github.com/bluesky-social/atproto/commit/33d620b2ffc4b9a5b4959cbcc1262c5138c8a506)]:
+  - @atproto/syntax@0.7.9
+  - @atproto/oauth-provider-ui@0.11.2
+  - @atproto/lex-resolver@0.4.8
+  - @atproto/oauth-provider-api@0.12.1
+  - @atproto/oauth-scopes@0.5.16
+  - @atproto/lex-document@0.1.18
+  - @atproto/common@0.8.12
+
+## 0.27.0
+
+### Minor Changes
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Only accept pushed authorization requests on the authorization endpoint (RFC 9126 §4), as advertised by `require_pushed_authorization_requests`
+  
+  **Breaking changes**:
+  
+  - `/oauth/authorize` only accepts a `request_uri` obtained from the PAR endpoint. Authorization requests passed by value, as plain parameters or as a request object (`request=`), are refused with `invalid_request`. Clients that skip PAR must push their authorization requests first (request objects remain supported through PAR).
+  - `OAuthProvider.authorize()` only accepts PAR queries (`client_id` and `request_uri`).
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add rate limiting to the OAuth provider, with two tiers on account flows when hCaptcha is configured (captcha required, then blocked)
+  
+  **Breaking changes** in `@atproto/oauth-provider`:
+  
+  - `OAuthProvider.pushedAuthorizationRequest()` requires a new `deviceMetadata` argument (the PAR requests are rate limited).
+  - `AccountManager` no longer verifies hCaptcha tokens: the API routes do, through the rate limits, before calling it. `processHcaptchaToken()` and `buildSignupData()` were removed, and `authenticateAccount()` receives a `SignInInput`.
+  - The `SignInData` and `SignUpData` types were removed. Hooks and stores receive the form inputs instead (`SignInInput`, `SignUpInput`, `InitiatePasswordResetInput` and `ConfirmResetPasswordInput`, from `@atproto/oauth-provider-api`), including the `hcaptchaToken` when one was submitted:
+    - `onSignInAttempt`, `onSignedIn` and `onSignInFailed` receive `input` instead of `data`.
+    - `onSignedUp` receives `input` instead of `data`, the invite code being `input.inviteCode`. It no longer receives the hCaptcha verification result (`data.hcaptchaResult`): use the `onHcaptchaResult` hook (`action: 'sign-up'`) instead.
+    - `AccountStore.createAccount()` receives the `inviteCode` as submitted, even when invite codes are not required (it used to be omitted). The PDS now validates and uses an invite code submitted on an OAuth sign-up whatever its configuration, as `com.atproto.server.createAccount` does.
+    - The password reset hooks (`onResetPasswordRequest`, `onResetPasswordRequested`, `onResetPasswordConfirm` and `onResetPasswordConfirmed`), as well as `AccountStore.resetPasswordRequest()` and `AccountStore.resetPasswordConfirm()`, may receive an `hcaptchaToken`.
+  - The `onSignUpAttempt` hook is now called after the sign-up rate limits and captcha verification.
+  - The `onHcaptchaResult` hook data is a union discriminated on `action` (`sign-up`, `sign-in`, `reset-password-request` or `reset-password-confirm`), each carrying its form `input`, as the hook is now called whenever a captcha is verified.
+  - `HcaptchaClientTokens.hashedHandle` was renamed `hashedIdentifier`, and is only present when the form has an identifier (the handle on sign-up). The identifier is now trimmed, lowercased and stripped of any leading `@` before being hashed, and the sign-up email is hashed as `hashedEmail`. This changes the `client_tokens` sent to hCaptcha, and the `tokens` provided to the `onHcaptchaResult` hook.
+  - A failed hCaptcha verification (including on sign-up, and when hCaptcha can't be reached) is now reported as `captcha_rejected` instead of `invalid_request`.
+  
+  New features in `@atproto/oauth-provider`:
+  
+  - `rateLimits` option: the host provides a `RateLimiterFactory` backend, and may override the `DEFAULT_RATE_LIMIT_POLICIES`. Without it, no rate limiting is performed, though the rules that have no points still apply. Each rule computes its key with a `key` function, from the context its policy provides (see `RateLimitPolicyContexts`); `ipKey`, `identifierKey`, `identifierIpKey`, `authenticatedClientKey` and `publicClientIpKey` are provided. PAR requests are limited per authenticated client (shared by all its users, 3,000 per 5 minutes), and per client and IP address for public clients (which anyone can claim to be, 50 per 5 minutes).
+  - The sign-in, sign-up, password reset request and password reset confirmation policies support a captcha tier. Sign-ups requiring a captcha is now the default captcha tier of the `sign-up` policy: a rule with no points, which every request exceeds. Such rules need no storage, so they apply even without the `rateLimits` option.
+  - `captcha_required` (HTTP 400, no hCaptcha token was provided), `captcha_rejected` (HTTP 400, the hCaptcha token failed verification) and `rate_limit_exceeded` (HTTP 429, with a `Retry-After` header) errors.
+  - `OAuthError.getResponseHeaders()` lists the headers to send along an error response (e.g. `WWW-Authenticate`, `Retry-After`).
+  
+  **Breaking changes** in `@atproto/oauth-provider-api`:
+  
+  - The `EmailString` and `IdentifierString` types are exported, and used to type `SignInInput.identifier`, `InitiatePasswordResetInput.identifier`, `SignUpInput.email` and `Account.email`. `SignUpInput.handle` is a `HandleString`.
+  - `SignInInput`, `InitiatePasswordResetInput` and `ConfirmResetPasswordInput` accept an `hcaptchaToken`.
+  
+  The sign-in and password reset forms (request and confirmation), including the account page's password change dialog, show an hCaptcha challenge when the server requires one, and how long to wait when rate limited. A 429 from a proxy in front of the server (e.g. a rate limiting edge) is reported as a rate limit whatever its body, and other error responses that are not JSON as unexpected server responses rather than as an invalid content type. That dialog no longer has an inline "Resend" button: "Back" returns to the request step, as in the signed-out flow. The PDS enables these rate limits along with its XRPC rate limits (`PDS_RATE_LIMITS_ENABLED`), using the same storage; the bypass settings (`PDS_RATE_LIMIT_BYPASS_IPS`, `PDS_RATE_LIMIT_BYPASS_KEY`) do not apply to them.
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Provide the error page with the HTTP status it is served with (new `__errorStatus` hydration data), allowing it to recognize the errors that depend on it (e.g. rate limits)
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd)]:
+  - @atproto/common@0.8.11
+  - @atproto-labs/fetch-node@0.4.6
+  - @atproto-labs/simple-store@0.5.2
+  - @atproto/lex-document@0.1.17
+  - @atproto/lex-resolver@0.4.7
+  - @atproto/oauth-provider-ui@0.11.1
+  - @atproto/oauth-resolver@0.0.4
+  - @atproto/oauth-scopes@0.5.15
+  - @atproto/syntax@0.7.8
+  - @atproto/oauth-provider-api@0.12.0
+  - @atproto/oauth-types@0.8.0
+  - @atproto-labs/did-resolver@0.3.14
+  - @atproto-labs/handle-resolver-node@0.2.18
+  - @atproto-labs/simple-store-memory@0.2.7
+
 ## 0.26.0
 
 ### Minor Changes

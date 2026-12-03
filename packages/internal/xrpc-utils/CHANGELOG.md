@@ -1,5 +1,59 @@
 # @atproto-labs/xrpc-utils
 
+## 0.1.41
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.20
+  - @atproto/xrpc@0.8.22
+
+## 0.1.40
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.19
+
+## 0.1.39
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.18
+
+## 0.1.38
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.17
+
+## 0.1.37
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.16
+  - @atproto/xrpc@0.8.21
+
+## 0.1.36
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc-server@0.13.15
+  - @atproto/xrpc@0.8.20
+
+## 0.1.35
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+- Updated dependencies [[`8a0e077`](https://github.com/bluesky-social/atproto/commit/8a0e077d4667a59df2aa10dfde0f9c4bc1a9fd1b)]:
+  - @atproto/xrpc-server@0.13.14
+  - @atproto/xrpc@0.8.19
+
 ## 0.1.34
 
 ### Patch Changes

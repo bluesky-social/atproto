@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   type AtUriString,
   type DatetimeString,
@@ -317,17 +317,18 @@ describe('Views.externalEmbed Standard.site roots', () => {
     },
   )
 
-  it('builds data independently of legacy overlay renderability', () => {
-    using overlay = vi
-      .spyOn(views, 'externalEmbedFromStandardSite')
-      .mockReturnValue(undefined)
-    const view = views.externalEmbed(author, embedOf(docRef), stateOf())
-    expect(overlay).toHaveBeenCalledOnce()
-    expect(view.external.title).toBe('Scraped')
-    expect(view.data).toMatchObject({
-      $type: app.bsky.embed.external.viewArticle.$type,
-      title: 'Document',
+  it('does not substitute a latest root when the authored CID is unavailable', () => {
+    const state = stateOf()
+    state.externalRecordsByRef!.delete(genericRecordKey(docRef))
+    state.externalRecords!.set(docUri, info(docRecord, 'doc-v2'))
+    const view = views.externalEmbed(author, embedOf(docRef, pubRef), state)
+    expect(view.external).toMatchObject({
+      title: 'Scraped',
+      description: 'Scraped description',
+      associatedRefs: [docRef, pubRef],
     })
+    expect(view.external.source).toBeUndefined()
+    expect(view.data).toBeUndefined()
   })
 
   it('ignores moderated authored refs that are not the root or its dependency', () => {

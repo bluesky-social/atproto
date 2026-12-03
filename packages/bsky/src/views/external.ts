@@ -12,8 +12,8 @@ import {
 import { AtUri, normalizeDatetimeAlways } from '@atproto/syntax'
 import { type ExternalRecord, genericRecordKey } from '../hydration/external.js'
 import type { HydrationState } from '../hydration/hydrator.js'
-import type { ItemRef } from '../hydration/util.js'
 import { app, com, place, site, social } from '../lexicons/index.js'
+import { getRecordProviderId } from '../util/external/provider.js'
 import {
   buildExternalRecordUrl,
   getLivestreamUrl,
@@ -24,13 +24,6 @@ import type { Views } from './index.js'
 import type { ExternalRecordView, Label, ProfileViewBasic } from './types.js'
 
 export const LIVESTREAM_HEARTBEAT_WINDOW_MS = 2 * MINUTE
-
-export type ExternalRecordViewOptions = {
-  /** Include the viewer's state on publication views, from hydrated subscriptions. */
-  publicationViewer?: boolean
-  /** Compute livestream `active` with {@link isLivestreamLive}. */
-  livestreamCreatedAtHeartbeat?: boolean
-}
 
 /**
  * Live means a heartbeat within the window and no `endedAt` at or before now.
@@ -56,17 +49,17 @@ function isFreshHeartbeat(at: string | undefined, now: number): boolean {
 
 /**
  * Build a modality view from validated, available records in hydration state.
- * With `ref.cid`, the root comes from the exact version in `externalRecordsByRef`
+ * With `cid`, the root comes from the exact version in `externalRecordsByRef`
  * (never falling back to latest); everything else stays URI-based.
  */
 export function externalRecordView(
   views: Views,
-  ref: ItemRef,
+  uri: AtUriString,
   state: HydrationState,
   now: number,
-  options: ExternalRecordViewOptions = {},
+  cid?: string,
 ): $Typed<ExternalRecordView> | undefined {
-  return externalRecordViewOrRefs(views, ref, state, now, false, options)
+  return externalRecordViewOrRefs(views, uri, state, now, false, cid)
 }
 
 /** Resolve renderable view dependencies without constructing presentation fields. */
@@ -75,31 +68,31 @@ export function externalRecordViewRefs(
   uri: AtUriString,
   state: HydrationState,
 ): AtUriString[] | undefined {
-  return externalRecordViewOrRefs(views, { uri }, state, 0, true)
+  return externalRecordViewOrRefs(views, uri, state, 0, true)
 }
 
 function externalRecordViewOrRefs(
   views: Views,
-  ref: ItemRef,
+  uri: AtUriString,
   state: HydrationState,
   now: number,
   refsOnly: false,
-  options?: ExternalRecordViewOptions,
+  cid?: string,
 ): $Typed<ExternalRecordView> | undefined
 function externalRecordViewOrRefs(
   views: Views,
-  ref: ItemRef,
+  uri: AtUriString,
   state: HydrationState,
   now: number,
   refsOnly: true,
 ): AtUriString[] | undefined
 function externalRecordViewOrRefs(
   views: Views,
-  { uri, cid }: ItemRef,
+  uri: AtUriString,
   state: HydrationState,
   now: number,
   refsOnly: boolean,
-  options: ExternalRecordViewOptions = {},
+  cid?: string,
 ): $Typed<ExternalRecordView> | AtUriString[] | undefined {
   const info =
     cid === undefined
@@ -120,13 +113,7 @@ function externalRecordViewOrRefs(
       if (!publication) return
       base = publication.url
       if (!refsOnly) {
-        publisher = publicationView(
-          views,
-          record.site,
-          state,
-          publication,
-          options,
-        )
+        publisher = publicationView(views, record.site, state, publication)
       }
       refs.push(record.site)
     }
@@ -139,6 +126,7 @@ function externalRecordViewOrRefs(
     if (refsOnly) return refs
     return app.bsky.embed.external.viewArticle.$build({
       ...commonFields(views, refs, state, info),
+      providerId: getRecordProviderId(record) ?? publisher?.providerId,
       uri: url,
       title: record.title,
       description: record.description ?? '',
@@ -155,8 +143,8 @@ function externalRecordViewOrRefs(
       readingTime: record.textContent
         ? estimateReadingTimeMinutes(record.textContent)
         : undefined,
+      viewer: likeViewerState(views, uri, state),
       likeCount: backlinkCount(uri, site.standard.graph.recommend.$type, state),
-      likers: backlinkProfiles(views, uri, state, 'recommend'),
     })
   }
 
@@ -164,7 +152,7 @@ function externalRecordViewOrRefs(
     const publication = publicationRecord(info)
     if (!publication) return
     if (refsOnly) return [uri]
-    return publicationView(views, uri, state, publication, options)
+    return publicationView(views, uri, state, publication)
   }
 
   if (social.grain.gallery.$matches(record)) {
@@ -229,14 +217,15 @@ function externalRecordViewOrRefs(
     if (refsOnly) return refs
     return app.bsky.embed.external.viewGallery.$build({
       ...commonFields(views, refs, state, info),
+      providerId: getRecordProviderId(record),
       uri: buildExternalRecordUrl(uri) ?? uri,
       title: record.title,
       description: record.description ?? '',
       createdAt: record.createdAt,
       items,
       photoCount: backlinkCount(uri, social.grain.gallery.item.$type, state),
+      viewer: likeViewerState(views, uri, state),
       likeCount: backlinkCount(uri, social.grain.favorite.$type, state),
-      likers: backlinkProfiles(views, uri, state, 'favorite'),
     })
   }
 
@@ -244,6 +233,7 @@ function externalRecordViewOrRefs(
     if (refsOnly) return [uri]
     return app.bsky.embed.external.viewLivestream.$build({
       ...commonFields(views, [uri], state, info),
+      providerId: getRecordProviderId(record),
       uri: getLivestreamUrl(record) ?? uri,
       title: record.title,
       description: '',
@@ -255,13 +245,28 @@ function externalRecordViewOrRefs(
             getBlobCidString(record.thumb),
           )
         : undefined,
-      active: options.livestreamCreatedAtHeartbeat
-        ? isLivestreamLive(record, now)
-        : !record.endedAt && isFreshHeartbeat(record.lastSeenAt, now),
+      active: isLivestreamLive(record, now),
       startedAt: record.createdAt,
       endedAt: record.endedAt,
       lastSeenAt: record.lastSeenAt,
     })
+  }
+}
+
+function likeViewerState(
+  views: Views,
+  uri: AtUriString,
+  state: HydrationState,
+) {
+  const like = state.ctx?.viewer
+    ? state.externalRecordLikes?.get(uri)
+    : undefined
+  // @NOTE Viewer presence confirms the own-like lookup succeeded, even with social proof.
+  if (like == null) return
+  const known = views.externalKnownInteractors(uri, state)
+  return {
+    like: like || undefined,
+    ...(known && { knownLikers: known.actors, knownLikerCount: known.count }),
   }
 }
 
@@ -270,15 +275,16 @@ function publicationView(
   uri: AtUriString,
   state: HydrationState,
   publication: NonNullable<ReturnType<typeof publicationRecord>>,
-  options: ExternalRecordViewOptions,
 ): $Typed<app.bsky.embed.external.ViewArticlePublication> {
   const { record, url, info } = publication
   // @NOTE Unknown subscription outcomes omit the viewer state rather than guess.
-  const subscription = options.publicationViewer
+  const subscription = state.ctx?.viewer
     ? state.externalPublicationSubscriptions?.get(uri)
     : undefined
+  const known = views.externalKnownInteractors(uri, state)
   return app.bsky.embed.external.viewArticlePublication.$build({
     ...commonFields(views, [uri], state, info),
+    providerId: getRecordProviderId(record),
     uri: url,
     title: record.name,
     description: record.description ?? '',
@@ -302,11 +308,17 @@ function publicationView(
       site.standard.graph.subscription.$type,
       state,
     ),
-    subscribers: backlinkProfiles(views, uri, state, 'subscription'),
+    subscribers: subscriberProfiles(views, uri, state),
     viewer:
       subscription == null
         ? undefined
-        : { subscription: subscription || undefined },
+        : {
+            subscription: subscription || undefined,
+            ...(known && {
+              knownSubscribers: known.actors,
+              knownSubscriberCount: known.count,
+            }),
+          },
   })
 }
 
@@ -407,11 +419,10 @@ function backlinkCount(
   return Number.isSafeInteger(count) && count >= 0 ? count : undefined
 }
 
-function backlinkProfiles(
+function subscriberProfiles(
   views: Views,
   uri: AtUriString,
   state: HydrationState,
-  kind: 'recommend' | 'subscription' | 'favorite',
 ): ProfileViewBasic[] | undefined {
   const backlinks = state.externalRecordBacklinks?.get(uri)
   if (!backlinks) return
@@ -421,15 +432,12 @@ function backlinkProfiles(
     const record = isRecordAvailable(info, backlink, state, views)
       ? info.record
       : undefined
-    const matches =
-      kind === 'recommend'
-        ? site.standard.graph.recommend.$matches(record) &&
-          record.document === uri
-        : kind === 'subscription'
-          ? site.standard.graph.subscription.$matches(record) &&
-            record.publication === uri
-          : social.grain.favorite.$matches(record) && record.subject === uri
-    if (matches) dids.add(uriToDid(backlink))
+    if (
+      site.standard.graph.subscription.$matches(record) &&
+      record.publication === uri
+    ) {
+      dids.add(uriToDid(backlink))
+    }
   }
   const profiles: ProfileViewBasic[] = []
   for (const did of [...dids].sort(compareStrings)) {

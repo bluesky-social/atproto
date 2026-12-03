@@ -1,6 +1,6 @@
 {
   "name": "@atproto/did",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "license": "MIT",
   "description": "DID resolution and verification library",
   "keywords": [

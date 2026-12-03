@@ -36,7 +36,6 @@ import type { Follow, Verification } from '../hydration/graph.js'
 import type { HydrationState } from '../hydration/hydrator.js'
 import type { Label } from '../hydration/label.js'
 import {
-  type ItemRef,
   type RecordInfo,
   getStarterPackUriFromNotification,
   parseString,
@@ -53,10 +52,7 @@ import {
   uriToDid,
   uriToDid as creatorFromUri,
 } from '../util/uris.js'
-import {
-  type ExternalRecordViewOptions,
-  externalRecordView as externalRecordViewBase,
-} from './external.js'
+import { externalRecordView as externalRecordViewBase } from './external.js'
 import {
   MAX_PROFILE_LINKS,
   isAllowedProfileLinkUrl,
@@ -600,6 +596,23 @@ export class Views {
       new AtUri(uri).did,
       knownLikers.count,
       knownLikers.actors,
+      'actors',
+      state,
+    )
+  }
+
+  /** Personalized social proof for an external record, in interaction order. */
+  externalKnownInteractors(
+    uri: AtUriString,
+    state: HydrationState,
+  ): KnownLikers | undefined {
+    const viewer = state.ctx?.viewer
+    const known = viewer ? state.externalKnownInteractors?.get(uri) : undefined
+    if (!known) return
+    return this.knownSubjects(
+      new AtUri(uri).did,
+      known.count,
+      [...new Set(known.actors)].filter((did) => did !== viewer).slice(0, 3),
       'actors',
       state,
     )
@@ -1156,6 +1169,7 @@ export class Views {
       likeCount: aggs?.likes ?? 0,
       quoteCount: aggs?.quotes ?? 0,
       indexedAt: this.indexedAt(post).toISOString() as DatetimeString,
+      editedAt: post.editedAt?.toISOString() as DatetimeString | undefined,
       viewer: viewer
         ? {
             repost: viewer.repost,
@@ -2368,12 +2382,12 @@ export class Views {
 
   /** Build a supported record modality from generic record and backlink hydration. */
   externalRecordView(
-    ref: ItemRef,
+    uri: AtUriString,
     state: HydrationState,
     now = Date.now(),
-    options?: ExternalRecordViewOptions,
+    cid?: string,
   ): $Typed<ExternalRecordView> | undefined {
-    return externalRecordViewBase(this, ref, state, now, options)
+    return externalRecordViewBase(this, uri, state, now, cid)
   }
 
   externalEmbed(
@@ -2403,7 +2417,9 @@ export class Views {
           assumedUrl: embed.external.uri,
         })
       : undefined
-    const data = verified ? this.externalRecordView(root, state) : undefined
+    const data = verified
+      ? this.externalRecordView(root.uri, state, undefined, root.cid)
+      : undefined
     // The author-supplied (scraped) thumbnail always wins when present —
     // it's the per-article OG image. Only when the embed has no thumb do
     // we fall back to whatever the SS overlay provides (the document's
@@ -2654,6 +2670,7 @@ export class Views {
       opThreadPostIndex: postInfo?.opThreadPostIndex,
       opThreadPostCount: postInfo?.opThreadPostCount,
       indexedAt: postView.indexedAt,
+      editedAt: postView.editedAt,
       embeds: depth > 1 ? undefined : postView.embed ? [postView.embed] : [],
     })
   }

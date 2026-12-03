@@ -43,11 +43,19 @@ export class InboxNotificationService {
     subject: ModSubject,
     event: ModEventType,
   ): Promise<Standing | undefined> {
-    if (!(subject.isRepo() || subject.isRecord())) return undefined
     const defs = tools.ozone.moderation.defs
-    const affectsStanding =
+    const isTakedownOrReversal =
       defs.modEventTakedown.$isTypeOf(event) ||
-      defs.modEventReverseTakedown.$isTypeOf(event) ||
+      defs.modEventReverseTakedown.$isTypeOf(event)
+    if (subject.isMessage()) {
+      if (isTakedownOrReversal && event.strikeCount) {
+        return this.captureStanding(subject.did)
+      }
+      return undefined
+    }
+    if (!(subject.isRepo() || subject.isRecord())) return undefined
+    const affectsStanding =
+      isTakedownOrReversal ||
       (defs.modEventEmail.$isTypeOf(event) &&
         event.strikeCount !== undefined) ||
       (subject.isRepo() &&
@@ -63,6 +71,15 @@ export class InboxNotificationService {
     event: ModerationEventRow,
     previousStanding?: Standing,
   ): Promise<void> {
+    // @NOTE A message decision can change account standing without removing content.
+    if (subject.isMessage()) {
+      return this.notifyStandingChange(
+        subject.did,
+        previousStanding,
+        `moderation-event:${event.id}:standing`,
+        event.createdAt,
+      )
+    }
     if (!(subject.isRepo() || subject.isRecord())) return
     if (!inboxHasStarted(this.startAt)) return
     if (this.startAt && event.createdAt < this.startAt) return

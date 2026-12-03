@@ -4,10 +4,15 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Get recommended Standard.site articles and Grain galleries for Atmosphere Activity in recommendation order. Authentication is optional. Unavailable items are omitted, so the response may contain fewer than the requested limit.",
+      "description": "Get recommended Standard.site articles and Grain galleries for Atmosphere Activity in recommendation order. Authentication is optional. Omit kind for mixed article and gallery recommendations. Unavailable items are omitted, so the response may contain fewer than the requested limit.",
       "parameters": {
         "type": "params",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["article", "gallery"],
+            "description": "Select only this kind before applying the limit. Omit for mixed article and gallery recommendations."
+          },
           "limit": {
             "type": "integer",
             "minimum": 1,
@@ -50,7 +55,8 @@
             "app.bsky.embed.external#viewArticle",
             "app.bsky.embed.external#viewGallery"
           ]
-        }
+        },
+        "feedContext": { "type": "string", "maxLength": 2000 }
       }
     }
   }

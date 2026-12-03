@@ -1,6 +1,6 @@
 import assert from 'node:assert'
 import * as uint8arrays from 'uint8arrays'
-import { allFulfilled, wait } from '@atproto/common-web'
+import { wait } from '@atproto/common-web'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import { TestBsky } from './bsky.js'
 import { TestBsync } from './bsync.js'
@@ -13,13 +13,17 @@ import { TestPds } from './pds.js'
 import { TestPlc } from './plc.js'
 import { LexiconAuthorityProfile } from './service-profile-lexicon.js'
 import { OzoneServiceProfile } from './service-profile-ozone.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { TestServerParams } from './types.js'
 import { mockNetworkUtilities } from './util.js'
 
 const ADMIN_USERNAME = 'admin'
 const ADMIN_PASSWORD = 'admin-pass'
 
-export class TestNetwork extends TestNetworkNoAppView {
+export class TestNetwork
+  extends TestNetworkNoAppView
+  implements AsyncDisposable
+{
   constructor(
     public plc: TestPlc,
     public pds: TestPds,
@@ -27,8 +31,23 @@ export class TestNetwork extends TestNetworkNoAppView {
     public bsky: TestBsky,
     public ozone: TestOzone,
     public introspect?: IntrospectServer,
+    disposable?: AsyncDisposable,
   ) {
-    super(plc, pds)
+    super(
+      plc,
+      pds,
+      [],
+      undefined,
+      disposable ??
+        disposableStack((stack) => {
+          stack.use(plc)
+          stack.use(bsync)
+          stack.use(bsky)
+          stack.use(pds)
+          stack.use(ozone)
+          if (introspect) stack.defer(() => introspect.close())
+        }),
+    )
   }
 
   static async create(
@@ -41,7 +60,10 @@ export class TestNetwork extends TestNetworkNoAppView {
     const dbPostgresSchema =
       params.dbPostgresSchema || process.env.DB_POSTGRES_SCHEMA
 
+    await using stack = new SetupStack()
+
     const plc = await TestPlc.create(params.plc ?? {})
+    stack.use(plc)
 
     const bskyPort = params.bsky?.port ?? (await getPort())
     const pdsPort = params.pds?.port ?? (await getPort())
@@ -53,6 +75,11 @@ export class TestNetwork extends TestNetworkNoAppView {
       inviteRequired: false,
       port: await getPort(),
     })
+    // @NOTE Only needed during setup: closed when create() returns or unwinds
+    // (disposing it again through `stack` is a no-op). A SetupStack, so that a
+    // failing close() neither masks a setup error nor rejects a finished setup.
+    await using setupOnlyStack = stack.use(new SetupStack())
+    setupOnlyStack.use(thirdPartyPds)
 
     const ozoneUrl = `http://localhost:${ozonePort}`
 
@@ -71,6 +98,7 @@ export class TestNetwork extends TestNetworkNoAppView {
       dbUrl: dbPostgresUrl,
       dbSchema: `bsync_${dbPostgresSchema}`,
     })
+    stack.use(bsync)
 
     const bsky = await TestBsky.create({
       port: bskyPort,
@@ -91,6 +119,7 @@ export class TestNetwork extends TestNetworkNoAppView {
         '3f916c70dc69e4c5e83877f013325b11ecac31742e6a42f5c4fb240d0703d9d5=',
       ...params.bsky,
     })
+    stack.use(bsky)
     bsync.ctx.dataplaneClients = [bsky.ctx.dataplane]
 
     const pds = await TestPds.create({
@@ -103,6 +132,7 @@ export class TestNetwork extends TestNetworkNoAppView {
       lexiconDidAuthority: lexiconAuthorityProfile.did,
       ...params.pds,
     })
+    stack.use(pds)
 
     // mock before any events start flowing from pds so that we don't miss e.g. any handle resolutions.
     mockNetworkUtilities(pds, bsky)
@@ -124,6 +154,7 @@ export class TestNetwork extends TestNetworkNoAppView {
       verifierPassword: 'temp',
       ...params.ozone,
     })
+    stack.use(ozone)
 
     await ozoneServiceProfile.migrateTo(pds)
     await ozoneServiceProfile.createRecords()
@@ -139,7 +170,6 @@ export class TestNetwork extends TestNetworkNoAppView {
     await ozone.processAll()
     await bsky.sub.processAll()
     await bsky.bsyncSub.processAll(await bsync.getStreamHeads())
-    await thirdPartyPds.close()
 
     // Weird but if we do this before pds.processAll() somehow appview loses this user and tests in different parts fail because appview doesn't return this user in various contexts anymore
     const ozoneVerifierPassword =
@@ -150,7 +180,7 @@ export class TestNetwork extends TestNetworkNoAppView {
 
     let introspect: IntrospectServer | undefined = undefined
     if (params.introspect?.port) {
-      introspect = await IntrospectServer.start(
+      const introspectServer = await IntrospectServer.start(
         params.introspect.port,
         plc,
         pds,
@@ -158,9 +188,19 @@ export class TestNetwork extends TestNetworkNoAppView {
         bsky,
         ozone,
       )
+      stack.defer(() => introspectServer.close())
+      introspect = introspectServer
     }
 
-    return new TestNetwork(plc, pds, bsync, bsky, ozone, introspect)
+    return new TestNetwork(
+      plc,
+      pds,
+      bsync,
+      bsky,
+      ozone,
+      introspect,
+      stack.move(),
+    )
   }
 
   async processFullSubscription(timeout = 5000) {
@@ -227,15 +267,7 @@ export class TestNetwork extends TestNetworkNoAppView {
     try {
       await this.processAll()
     } finally {
-      await allFulfilled([
-        ...this.feedGens.map(async (fg) => fg.close()),
-        this.ozone.close(),
-        this.bsky.close(),
-        this.bsync.close(),
-        this.pds.close(),
-        this.plc.close(),
-        this.introspect?.close(),
-      ])
+      await super.close()
     }
   }
 

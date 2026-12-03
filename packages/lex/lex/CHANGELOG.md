@@ -1,5 +1,115 @@
 # @atproto/lex
 
+## 0.8.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `at-uri` strings (`l.string({ format: 'at-uri' })`, `isAtUriString()`, `AtUriString`) also accept [permissioned space](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) URIs: `at:space/{spaceDid}/{spaceType}/{skey}`, optionally followed by `/{authorDid}/{collection}/{rkey}`. Code that assumes a validated `at-uri` value starts with `at://` must handle them.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `@atproto/lex-space`, to read and write [permissioned spaces](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) with `@atproto/lex`.
+  
+  - `SpaceReader` reads a space with space credentials, obtained and renewed through a `DelegationTokenProvider` (and a `ClientAttestationProvider` for spaces restricted to specific apps). It reads the writer set (`writers()`), records (`records()`, `list()`, `listAll()`, `getRecord()`, `allRecords()`), repos (`getRepo()`, `listRepoOps()`, `syncRepo()`, `pullRepo()`) and blobs, verifying what it reads. Records are flagged `valid` when they match the space type's schema of their collection. On a server, give it an SSRF-protected `fetch`: the hosts it contacts are named by DID documents.
+  - `SpaceClient` extends it for an authenticated agent: `SpaceClient.openSpace()`, `SpaceClient.createSpace()`, typed writes of the space type's collections (`create()`, `put()`, `delete()`, `applyWrites()`), validated against its schemas, and lower level writes (`createRecord()`, …) of any collection.
+  - `SpaceManager` manages a space's lifecycle and policy, with a `SpacePolicyManager` for each baseline policy (`PersonalspacePolicyManager`, `MemberspacePolicyManager`, `ManagedspacePolicyManager`).
+  - `listSpaces()` lists the spaces the user holds a repo in or is the authority of.
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Support `space` lexicon definitions.
+  
+  - `lex build` generates an `l.space()` schema for a `space` definition, whose collections are `l.typedRef()`s to the generated record schemas, and exports its NSID as `$spaceType`. Building a space fails if one of its collections is not a record. `space-ref` strings are typed as `l.SpaceRefString`.
+  - `lex install` installs the collections a `space` definition lists as its dependencies.
+  - Re-export the new `@atproto/lex-schema` API: `l.space()` and `Space`, the `space-ref` string format (`SpaceRefString`, `isSpaceRefString()`), `recordKey()` and `recordKeyLiteral()` (the schemas of a key matching a `LexiconRecordKey`, and of a given `literal:` key), and the `LEXICON_RKEY_ANY`, `LEXICON_RKEY_TID`, `LEXICON_RKEY_NSID` and `LEXICON_RKEY_LITERAL_PREFIX` constants.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/lex-builder@0.1.24
+  - @atproto/lex-schema@0.4.0
+  - @atproto/lex-installer@0.2.16
+  - @atproto/lex-client@0.7.2
+  - @atproto/lex-rpc@0.3.2
+
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lex-installer@0.2.15
+
+## 0.7.1
+
+### Patch Changes
+
+- [#6037](https://github.com/bluesky-social/atproto/pull/6037) [`6a61eaf`](https://github.com/bluesky-social/atproto/commit/6a61eafd85b32fcefa37f327b2a51b7f923692ac) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Re-export the connection errors of `@atproto/ws-client` from `@atproto/lex-rpc/subscription` (and so from `@atproto/lex`): `CloseCode`, `CloseError`, `SocketError`, `IdleTimeoutError`, `HeartbeatTimeoutError`, `UnexpectedResponseError`, `BufferOverflowError`, `DataModeError`, `WebSocketClientError` and `isReconnectableClose`. They are what a `createWebSocketFactory()`'s `shouldReconnect`, `onReconnect` and `onError` receive for a failed connection, and can now be told apart without depending on `@atproto/ws-client` directly.
+- Updated dependencies [[`2fdc0de`](https://github.com/bluesky-social/atproto/commit/2fdc0ded580ff56b7c1c24926234ef98ce7da3d7), [`6a61eaf`](https://github.com/bluesky-social/atproto/commit/6a61eafd85b32fcefa37f327b2a51b7f923692ac)]:
+  - @atproto/lex-rpc@0.3.1
+  - @atproto/lex-client@0.7.1
+  - @atproto/lex-installer@0.2.14
+
+## 0.7.0
+
+### Minor Changes
+
+- [#6020](https://github.com/bluesky-social/atproto/pull/6020) [`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking:** `applyDefaults`, `asUint8ArrayArrayBuffer`, `canParseUrl`, `isAsyncIterable`, `isBlobLike`, `toReadableStream`, `toReadableStreamPonyfill`, `trim`, `wait` and the `WithDefaults` type are no longer exported from `@atproto/lex-rpc`, nor re-exported from `@atproto/lex-client` and `@atproto/lex`.
+
+### Patch Changes
+
+- [#6019](https://github.com/bluesky-social/atproto/pull/6019) [`315aba7`](https://github.com/bluesky-social/atproto/commit/315aba7d157f2e7376b56e927e9bc088a3a622c1) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add a `redirect` option to XRPC requests and to the `Client` constructor, setting the redirect mode passed to `fetch()` (still `"follow"` by default).
+- Updated dependencies [[`315aba7`](https://github.com/bluesky-social/atproto/commit/315aba7d157f2e7376b56e927e9bc088a3a622c1), [`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff), [`315aba7`](https://github.com/bluesky-social/atproto/commit/315aba7d157f2e7376b56e927e9bc088a3a622c1), [`2ed73cc`](https://github.com/bluesky-social/atproto/commit/2ed73cc657769447d2617f1c3642b06f69b69dc5), [`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff)]:
+  - @atproto/lex-rpc@0.3.0
+  - @atproto/lex-client@0.7.0
+  - @atproto/lex-schema@0.3.2
+  - @atproto/lex-installer@0.2.13
+  - @atproto/lex-builder@0.1.23
+
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [[`9901412`](https://github.com/bluesky-social/atproto/commit/9901412468741c11399c130a39aa44bc7dd06cb8)]:
+  - @atproto/lex-json@0.1.11
+  - @atproto/lex-client@0.6.2
+  - @atproto/lex-rpc@0.2.2
+  - @atproto/lex-installer@0.2.12
+
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec), [`603f55b`](https://github.com/bluesky-social/atproto/commit/603f55b801b2bab56972ce18b71ad75236e7a613)]:
+  - @atproto/lex-schema@0.3.1
+  - @atproto/lex-builder@0.1.22
+  - @atproto/lex-installer@0.2.11
+  - @atproto/lex-client@0.6.1
+  - @atproto/lex-rpc@0.2.1
+
+## 0.6.0
+
+### Minor Changes
+
+- [#5885](https://github.com/bluesky-social/atproto/pull/5885) [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking:** `RETRYABLE_HTTP_STATUS_CODES` is now a frozen, literal-typed array instead of a `ReadonlySet<number>`. Replace `RETRYABLE_HTTP_STATUS_CODES.has(status)` with the new `isRetryableHttpStatus(status)` type guard (narrowing to the new `RetryableHttpStatus` type).
+  
+  Also add `RETRYABLE_ERROR_CODES` and its `isRetryableErrorCode()` type guard (the XRPC error codes matching a retryable HTTP status, for classifying an error by code alone), and `getStatusErrorCode()`, mapping an HTTP status to the XRPC error code used for non-XRPC error responses.
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+
+- [#5930](https://github.com/bluesky-social/atproto/pull/5930) [`118a827`](https://github.com/bluesky-social/atproto/commit/118a82770430c01ed47ded26569fffcbd68afcf4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Remove the `encodeOptions` and `decodeOptions` exports from `@atproto/lex-cbor`, and so from `@atproto/lex`, which re-exports it. They were internal cborg configuration, not meant to be public; use `encode`, `decode` and `decodeAll` instead.
+
+- [#5885](https://github.com/bluesky-social/atproto/pull/5885) [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Re-export XRPC subscription support from `@atproto/lex-rpc/subscription`: `xrpcSubscribe()`, `createWebSocketFactory()`, `defaultWebsocket` and `defaultSubscriptionShouldReconnect()`.
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Document per-request `headers` functions.
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Document calling actions whose input is optional without input.
+- Updated dependencies [[`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7), [`118a827`](https://github.com/bluesky-social/atproto/commit/118a82770430c01ed47ded26569fffcbd68afcf4), [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd)]:
+  - @atproto/lex-rpc@0.2.0
+  - @atproto/lex-builder@0.1.21
+  - @atproto/lex-cbor@0.1.11
+  - @atproto/lex-client@0.6.0
+  - @atproto/lex-data@0.1.11
+  - @atproto/lex-installer@0.2.10
+  - @atproto/lex-json@0.1.10
+  - @atproto/lex-schema@0.3.0
+
 ## 0.5.0
 
 ### Minor Changes

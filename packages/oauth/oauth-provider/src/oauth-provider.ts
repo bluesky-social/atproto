@@ -4,6 +4,7 @@ import type { Jwks } from '@atproto/jwk'
 import { LexResolver } from '@atproto/lex-resolver'
 import type { Account } from '@atproto/oauth-provider-api'
 import { createOAuthResolver } from '@atproto/oauth-resolver'
+import { listSpacePermissions } from '@atproto/oauth-scopes'
 import {
   CLIENT_ASSERTION_TYPE_JWT_BEARER,
   type OAuthAccessToken,
@@ -25,12 +26,17 @@ import {
   atprotoLoopbackClientMetadata,
   oauthAuthorizationRequestParametersSchema,
 } from '@atproto/oauth-types'
-import type { CreateDidResolverOptions } from '@atproto-labs/did-resolver'
+import {
+  type CreateDidResolverOptions,
+  createDidResolver,
+} from '@atproto-labs/did-resolver'
 import { safeFetchWrap } from '@atproto-labs/fetch-node'
 import {
   type CreateHandleResolverNodeOptions,
+  type HandleResolver,
   createHandleResolverNode,
 } from '@atproto-labs/handle-resolver-node'
+import { AtprotoIdentityResolver } from '@atproto-labs/identity-resolver'
 import type { SimpleStore } from '@atproto-labs/simple-store'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import { AccessTokenMode } from './access-token/access-token-mode.js'
@@ -71,6 +77,7 @@ import { InvalidGrantError } from './errors/invalid-grant-error.js'
 import { InvalidRequestError } from './errors/invalid-request-error.js'
 import { LoginRequiredError } from './errors/login-required-error.js'
 import { HCaptchaManager } from './hcaptcha/hcaptcha-manager.js'
+import { resolveSpaceHandles } from './identity/space-handles.js'
 import { LexiconManager } from './lexicon/lexicon-manager.js'
 import { type LexiconStore, asLexiconStore } from './lexicon/lexicon-store.js'
 import type { HcaptchaConfig } from './lib/hcaptcha.js'
@@ -94,6 +101,9 @@ import {
 import { RateLimitManager } from './rate-limit/rate-limit-manager.js'
 import {
   DEFAULT_RATE_LIMIT_POLICIES,
+  type RateLimitClientContext,
+  type RateLimitContext,
+  type RateLimitDeviceContext,
   type RateLimitKeyGetter,
   type RateLimitPolicies,
   type RateLimitPolicy,
@@ -118,7 +128,7 @@ import { RequestManager } from './request/request-manager.js'
 import { type RequestStore, asRequestStore } from './request/request-store.js'
 import { parseRequestUri } from './request/request-uri.js'
 import type { AuthorizationRedirectParameters } from './result/authorization-redirect-parameters.js'
-import type { AuthorizationResultAuthorizePage } from './result/authorization-result-authorize-page.js'
+import type { AuthorizationResultAuthorize } from './result/authorization-result-authorize.js'
 import type { AuthorizationResultRedirect } from './result/authorization-result-redirect.js'
 import type { ErrorHandler } from './router/error-handler.js'
 import type { AccessTokenPayload } from './signer/access-token-payload.js'
@@ -126,6 +136,10 @@ import { refreshTokenSchema } from './token/refresh-token.js'
 import type { TokenData } from './token/token-data.js'
 import { TokenManager } from './token/token-manager.js'
 import { type TokenStore, asTokenStore } from './token/token-store.js'
+import {
+  type AuthorizationTerms,
+  authorizationTermsSchema,
+} from './types/authorization-terms.js'
 import { isPARResponseError } from './types/par-response-error.js'
 
 // Re-export dependencies that are part of the public API of this package, so
@@ -150,7 +164,7 @@ export {
 export type {
   AccessTokenPayload,
   AuthorizationRedirectParameters,
-  AuthorizationResultAuthorizePage as AuthorizationResultAuthorize,
+  AuthorizationResultAuthorize,
   AuthorizationResultRedirect,
   Branding,
   BrandingConfig,
@@ -158,10 +172,14 @@ export type {
   Customization,
   CustomizationConfig,
   ErrorHandler,
+  HandleResolver,
   HcaptchaConfig,
   LoopbackMetadataGetter,
   MultiLangString,
   OAuthAuthorizationServerMetadata,
+  RateLimitClientContext,
+  RateLimitContext,
+  RateLimitDeviceContext,
   RateLimitKeyGetter,
   RateLimitPolicies,
   RateLimitPolicy,
@@ -310,6 +328,8 @@ export class OAuthProvider extends OAuthVerifier {
 
   public readonly authenticationMaxAge: number
 
+  public readonly identityResolver: AtprotoIdentityResolver
+
   public readonly hcaptchaManager: HCaptchaManager
   public readonly rateLimitManager: RateLimitManager
   public readonly accountManager: AccountManager
@@ -321,6 +341,7 @@ export class OAuthProvider extends OAuthVerifier {
 
   public constructor({
     // OAuthProviderConfig
+    plcDirectoryUrl,
     authenticationMaxAge = AUTHENTICATION_MAX_AGE,
     tokenMaxAge = TOKEN_MAX_AGE,
     accessTokenMode = AccessTokenMode.stateless,
@@ -332,7 +353,15 @@ export class OAuthProvider extends OAuthVerifier {
     // Services
     fetch: unsafeFetch = globalThis.fetch, // Inherited from options
     safeFetch = safeFetchWrap({ fetch: unsafeFetch }),
-    lexResolver = new LexResolver({ fetch: safeFetch }),
+    lexResolver = new LexResolver({
+      fetch: safeFetch,
+      plcDirectoryUrl,
+      // We let LexResolver create it's own DidResolver instance, so that it can
+      // have a separate cache. This prevents identity DIDs (accounts, space
+      // authorities) from causing lex resolver caches to expire, and vice-versa.
+      didResolver: undefined,
+      didCache: undefined, // Memory cache
+    }),
 
     // compound store implementation
     store,
@@ -399,18 +428,34 @@ export class OAuthProvider extends OAuthVerifier {
       this.hcaptchaManager,
       rateLimits,
     )
+
+    // Shared by the OAuth resolver (account identities) and the identity
+    // manager (space authorities), so that both use the same caches.
+    const allowHttp = rest.allowHttp ?? false
+    const didResolver = createDidResolver({
+      didResolver: rest.didResolver,
+      didCache: rest.didCache,
+      onDidCacheError: rest.onDidCacheError,
+      plcDirectoryUrl,
+      fetch: safeFetch,
+      allowHttp,
+    })
+    const handleResolver = createHandleResolverNode({ ...rest, safeFetch })
+
+    const identityResolver = new AtprotoIdentityResolver(
+      didResolver,
+      handleResolver,
+    )
+
+    this.identityResolver = identityResolver
     this.accountManager = new AccountManager(
       this.issuer,
       accountStore,
       this.hooks,
       createOAuthResolver({
-        handleResolver: createHandleResolverNode({ ...rest, safeFetch }),
-        didResolver: rest.didResolver,
-        didCache: rest.didCache,
-        onDidCacheError: rest.onDidCacheError,
-        plcDirectoryUrl: rest.plcDirectoryUrl,
+        identityResolver,
         fetch: safeFetch,
-        allowHttp: rest.allowHttp,
+        allowHttp,
       }),
       this.customization,
     )
@@ -466,6 +511,31 @@ export class OAuthProvider extends OAuthVerifier {
     // Ensure that all requested scopes were previously authorized by the user
     const { authorizedScopes } = clientData
     return !requestedScopes.every((scope) => authorizedScopes.includes(scope))
+  }
+
+  /**
+   * The terms `account` must agree to before authorizing this request, as
+   * listed by the {@link OAuthHooks.getAuthorizationTerms} hook. Without that
+   * hook, there are none.
+   */
+  public async getAuthorizationTerms(
+    client: Client,
+    account: Account,
+    parameters: Readonly<OAuthAuthorizationRequestParameters>,
+  ): Promise<AuthorizationTerms[]> {
+    const { getAuthorizationTerms } = this.hooks
+    if (!getAuthorizationTerms) return []
+
+    const permissionSets = await this.lexiconManager.getPermissionSetsFromScope(
+      parameters.scope,
+    )
+    const terms = await getAuthorizationTerms.call(null, {
+      client,
+      account,
+      parameters,
+      permissionSets,
+    })
+    return authorizationTermsSchema.array().parse(terms ?? [])
   }
 
   public checkLoginRequired(deviceAccount: DeviceAccount) {
@@ -650,7 +720,7 @@ export class OAuthProvider extends OAuthVerifier {
       OAuthAuthorizationRequestUri
     >,
     { deviceId, deviceMetadata }: DeviceInfo,
-  ): Promise<AuthorizationResultRedirect | AuthorizationResultAuthorizePage> {
+  ): Promise<AuthorizationResultRedirect | AuthorizationResultAuthorize> {
     const { issuer } = this
 
     const client = await this.clientManager.getClient(query.client_id)
@@ -754,6 +824,22 @@ export class OAuthProvider extends OAuthVerifier {
         }
       }
 
+      const permissionSets = await this.lexiconManager
+        .getPermissionSetsFromScope(parameters.scope)
+        .catch((cause) => {
+          throw new AuthorizationError(
+            parameters,
+            'Unable to retrieve permission sets',
+            'invalid_scope',
+            cause,
+          )
+        })
+
+      const spacePermissions = listSpacePermissions(
+        parameters.scope ?? [],
+        (nsid) => permissionSets.get(nsid),
+      )
+
       return {
         issuer,
         client,
@@ -772,16 +858,21 @@ export class OAuthProvider extends OAuthVerifier {
           parameters.login_hint,
           this.accountManager,
         ),
-        permissionSets: await this.lexiconManager
-          .getPermissionSetsFromScope(parameters.scope)
+        permissionSets,
+        spaces: await this.lexiconManager
+          .getSpacesFromPermissions(spacePermissions)
           .catch((cause) => {
             throw new AuthorizationError(
               parameters,
-              'Unable to retrieve permission sets',
+              'Unable to retrieve space declarations',
               'invalid_scope',
               cause,
             )
           }),
+        spaceHandles: await resolveSpaceHandles.call(
+          this.identityResolver,
+          spacePermissions,
+        ),
       }
     } catch (err) {
       try {

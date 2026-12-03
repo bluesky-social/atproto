@@ -1,5 +1,19 @@
 # @atproto/lex-json
 
+## 0.1.11
+
+### Patch Changes
+
+- [#5843](https://github.com/bluesky-social/atproto/pull/5843) [`9901412`](https://github.com/bluesky-social/atproto/commit/9901412468741c11399c130a39aa44bc7dd06cb8) Thanks [@1AbdullahButt](https://github.com/1AbdullahButt)! - Reject `$link` values that are not data-model CIDs (CIDv1, dag-cbor or raw codec, sha-256), such as CIDv0, when parsing JSON in strict mode.
+
+## 0.1.10
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd)]:
+  - @atproto/lex-data@0.1.11
+
 ## 0.1.9
 
 ### Patch Changes

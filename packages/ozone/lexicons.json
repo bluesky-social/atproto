@@ -78,6 +78,7 @@
     "app.bsky.feed.getLikes",
     "app.bsky.feed.getListFeed",
     "app.bsky.feed.getPostThread",
+    "app.bsky.feed.getPostVersions",
     "app.bsky.feed.getPosts",
     "app.bsky.feed.getQuotes",
     "app.bsky.feed.getRepostedBy",
@@ -412,6 +413,7 @@
     "tools.ozone.report.getLatestReport",
     "tools.ozone.report.getLiveStats",
     "tools.ozone.report.getReport",
+    "tools.ozone.report.getStatGroupDetails",
     "tools.ozone.report.listActivities",
     "tools.ozone.report.queryActivities",
     "tools.ozone.report.queryModeratorActivity",
@@ -632,8 +634,8 @@
       "cid": "bafyreibvucawor4ulbdorsclmbqdmknh27smp6xgswnxrfwthpeymebcxu"
     },
     "app.bsky.embed.external": {
-      "uri": "file://../../lexicons-overrides/app/bsky/embed/external.json",
-      "cid": "bafyreigyw3tyufk2f3mus7i37nyflgulqulk34vcyeqd2bk4ibmm6oo5mu"
+      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/embed/external.json",
+      "cid": "bafyreicj23y55jj33krl4bhvgwojnepqmxutkkusnr5pon5cuxjrmoeu5q"
     },
     "app.bsky.embed.gallery": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/embed/gallery.json",
@@ -649,7 +651,7 @@
     },
     "app.bsky.embed.record": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/embed/record.json",
-      "cid": "bafyreig7kqu32lllooaykppcwsrbvyrp2pkuufmjalduv6b3gvf5j26kai"
+      "cid": "bafyreifz7sor4mllq4qr6jurueccc4gnl7hzdyygo3zyv2d4pvxaeifkp4"
     },
     "app.bsky.embed.recordWithMedia": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/embed/recordWithMedia.json",
@@ -661,7 +663,7 @@
     },
     "app.bsky.feed.defs": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/defs.json",
-      "cid": "bafyreihkshyata32ry6z6akz6upbvcogvomocptg5vdigrwswgugt2g7iy"
+      "cid": "bafyreif7uh2dmeaqcatevx726ypeb6nikejz7zxyjupuwtgnjtts5b4ika"
     },
     "app.bsky.feed.describeFeedGenerator": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/describeFeedGenerator.json",
@@ -710,6 +712,10 @@
     "app.bsky.feed.getPostThread": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/getPostThread.json",
       "cid": "bafyreifrbtqzngmes4twwgtfqad4vcolcof3o3oqdmsinhp6wwbt5l23lu"
+    },
+    "app.bsky.feed.getPostVersions": {
+      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/getPostVersions.json",
+      "cid": "bafyreielk5efjlctfpvmlwuoiawpr2nq35iv5bdlmvxulphmcqo7jgv5ym"
     },
     "app.bsky.feed.getPosts": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/getPosts.json",
@@ -976,11 +982,11 @@
       "cid": "bafyreial4vi2raxz7nfbwovdx6m4pdlb5hnpf37teistounxjxe6svbdsi"
     },
     "app.bsky.unspecced.getAtmosphereExploreTab": {
-      "uri": "file://../../lexicons-overrides/app/bsky/unspecced/getAtmosphereExploreTab.json",
-      "cid": "bafyreicztq47cvaj4xyswhr2m7whyuug5z5hxoxx3os6qh4ke5cq5s42ey"
+      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereExploreTab.json",
+      "cid": "bafyreiam6dyovbegt4oudus25a23m7ss2cca2v5rzdcxxkm4bsew3dr724"
     },
     "app.bsky.unspecced.getAtmosphereRecordView": {
-      "uri": "file://../../lexicons-overrides/app/bsky/unspecced/getAtmosphereRecordView.json",
+      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereRecordView.json",
       "cid": "bafyreigc3pdtr77li2zp32br4pvysah6sd67345xlkjuy4finc35asvmc4"
     },
     "app.bsky.unspecced.getConfig": {
@@ -2046,6 +2052,10 @@
     "tools.ozone.report.getReport": {
       "uri": "file://../../lexicons/tools/ozone/report/getReport.json",
       "cid": "bafyreidj4ypkkit6t5gxr7nxxnlhy4agrgblxlr2kwezs4too6vmazpygi"
+    },
+    "tools.ozone.report.getStatGroupDetails": {
+      "uri": "file://../../lexicons/tools/ozone/report/getStatGroupDetails.json",
+      "cid": "bafyreicdol3rhz6r6vmof6wgb4og5ni35adf22i2ocybzohtjgbxzcxtw4"
     },
     "tools.ozone.report.listActivities": {
       "uri": "file://../../lexicons/tools/ozone/report/listActivities.json",

@@ -206,7 +206,27 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
       url: env.bskyAppViewUrl,
       did: env.bskyAppViewDid,
       cdnUrlPattern: env.bskyAppViewCdnUrlPattern,
+      maxRequestsPerSecond: env.bskyAppViewMaxRequestsPerSecond ?? 0,
+      maxConcurrentRequests: env.bskyAppViewMaxConcurrentRequests ?? 0,
+      maxQueuedRequests: env.bskyAppViewMaxQueuedRequests ?? 1500,
+      maxQueueMs: env.bskyAppViewMaxQueueMs ?? 5000,
     }
+    assert(
+      bskyAppViewCfg.maxRequestsPerSecond >= 0,
+      'PDS_BSKY_APP_VIEW_MAX_REQUESTS_PER_SECOND must not be negative (0 means no limit).',
+    )
+    assert(
+      bskyAppViewCfg.maxConcurrentRequests >= 0,
+      'PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS must not be negative (0 means no limit).',
+    )
+    assert(
+      bskyAppViewCfg.maxQueuedRequests >= 0,
+      'PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS must not be negative.',
+    )
+    assert(
+      bskyAppViewCfg.maxQueueMs >= 0,
+      'PDS_BSKY_APP_VIEW_MAX_QUEUE_MS must not be negative (0 means never wait).',
+    )
   }
 
   let modServiceCfg: ServerConfig['modService'] = null
@@ -260,11 +280,13 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
 
   const fetchCfg: ServerConfig['fetch'] = {
     disableSsrfProtection: env.disableSsrfProtection ?? env.devMode ?? false,
+    useSystemDnsLookup: env.useSystemDnsLookup ?? false,
     maxResponseSize: env.fetchMaxResponseSize ?? 512 * 1024, // 512kb
   }
 
   const proxyCfg: ServerConfig['proxy'] = {
     disableSsrfProtection: env.disableSsrfProtection ?? env.devMode ?? false,
+    useSystemDnsLookup: env.useSystemDnsLookup ?? false,
     allowHTTP2: env.proxyAllowHTTP2 ?? false,
     headersTimeout: env.proxyHeadersTimeout ?? 10e3,
     bodyTimeout: env.proxyBodyTimeout ?? 30e3,
@@ -348,6 +370,19 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     lexiconCfg.didAuthority = env.lexiconDidAuthority
   }
 
+  const spacesMigrationState = env.spacesMigration ?? 'enabled'
+  if (!isSpacesMigrationState(spacesMigrationState)) {
+    throw new Error(
+      `PDS_SPACES_MIGRATION must be one of ${SPACES_MIGRATION_STATES.join(', ')}, got "${spacesMigrationState}"`,
+    )
+  }
+  const spacesMigrationCfg: ServerConfig['spacesMigration'] = {
+    state: spacesMigrationState,
+    publishIntervalMs: env.spacesMigrationPublishIntervalMs ?? 4_500,
+    jitterWindowMs: env.spacesMigrationJitterWindowMs ?? DAY,
+    sweepIntervalMs: env.spacesMigrationSweepIntervalMs ?? 25,
+  }
+
   return {
     service: serviceCfg,
     db: dbCfg,
@@ -370,6 +405,7 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     proxy: proxyCfg,
     branding: brandingCfg,
     oauth: oauthCfg,
+    spacesMigration: spacesMigrationCfg,
   }
 }
 
@@ -395,6 +431,7 @@ export type ServerConfig = {
   branding: BrandingConfig
   oauth: OAuthConfig
   lexicon: LexiconResolverConfig
+  spacesMigration: SpacesMigrationConfig
 }
 
 export type ServiceConfig = {
@@ -490,11 +527,23 @@ export type EntrywayConfig = {
 
 export type FetchConfig = {
   disableSsrfProtection: boolean
+  /**
+   * Resolve the hostnames of user provided urls with `dns.lookup` (e.g.
+   * through `/etc/hosts`) instead of querying DNS through a `dns.Resolver`.
+   * As each `dns.lookup` call holds a libuv threadpool thread until the
+   * system resolver gives up, they run one at a time: a host whose nameservers
+   * don't answer then delays the resolution of others rather than stall the
+   * process. Ignored when {@link disableSsrfProtection} is set, as plain
+   * `dns.lookup` is then used.
+   */
+  useSystemDnsLookup: boolean
   maxResponseSize: number
 }
 
 export type ProxyConfig = {
   disableSsrfProtection: boolean
+  /** @see {@link FetchConfig.useSystemDnsLookup} */
+  useSystemDnsLookup: boolean
   allowHTTP2: boolean
   headersTimeout: number
   bodyTimeout: number
@@ -518,6 +567,30 @@ export type OAuthConfig = {
     branding: BrandingConfig
     trustedClients?: string[]
   }
+}
+
+const SPACES_MIGRATION_STATES = ['disabled', 'enabled', 'complete'] as const
+
+/**
+ * - `enabled`: migration workers run.
+ * - `disabled`: they are paused; everything else is as when enabled.
+ * - `complete`: the operator says every account is migrated. Workers don't
+ *   run, and code may assume every account's KEM key is published, as long
+ *   as a wrong `complete` can only refuse requests, never corrupt data.
+ */
+export type SpacesMigrationState = (typeof SPACES_MIGRATION_STATES)[number]
+
+const isSpacesMigrationState = (state: string): state is SpacesMigrationState =>
+  (SPACES_MIGRATION_STATES as readonly string[]).includes(state)
+
+export type SpacesMigrationConfig = {
+  state: SpacesMigrationState
+  /** The pause between publishing one account's KEM key and the next. */
+  publishIntervalMs: number
+  /** The window over which hosts spread the start of publishing. */
+  jitterWindowMs: number
+  /** The pause between sweeping one account's store and the next. */
+  sweepIntervalMs: number
 }
 
 export type LexiconResolverConfig = {
@@ -567,6 +640,40 @@ export type BksyAppViewConfig = {
   url: string
   did: string
   cdnUrlPattern?: string
+  /**
+   * Maximum requests per second to the configured AppView, per PDS process
+   * (PDS_BSKY_APP_VIEW_MAX_REQUESTS_PER_SECOND). Defaults to 0 (no limit).
+   * Requests over the limit wait in a bounded queue.
+   */
+  maxRequestsPerSecond: number
+  /**
+   * Maximum requests in flight to the configured AppView, per PDS process
+   * (PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS). Defaults to 0 (no limit).
+   * Requests over the cap wait in the same queue as requests over the rate.
+   *
+   * A slot is held until response headers arrive. Proxied requests with
+   * streamed bodies release their slot before sending, so slow clients
+   * cannot hold up other requests.
+   */
+  maxConcurrentRequests: number
+  /**
+   * Most requests this PDS process holds waiting for the rate or the
+   * concurrency cap (PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS). Default 1500.
+   * 0 means no queue: a request that cannot be sent at once is answered 429.
+   * The queue is bounded so that a surge is shed with 429 instead of growing
+   * memory and client wait times without limit.
+   */
+  maxQueuedRequests: number
+  /**
+   * Longest time, in milliseconds, a request may wait in the queue before it
+   * is sent (PDS_BSKY_APP_VIEW_MAX_QUEUE_MS); after that it is answered 429.
+   * Defaults to 5000. 0 means never wait: a request that
+   * cannot be sent at once is answered 429. Per PDS process, like the queue.
+   *
+   * This is separate from PDS_PROXY_HEADERS_TIMEOUT, which bounds the wait
+   * for the AppView's response after the request has been sent.
+   */
+  maxQueueMs: number
 }
 
 export type ModServiceConfig = {

@@ -63,6 +63,7 @@ const hydration = async (
   return ctx.hydrator.hydrateEmbedExternalViewFromUris(
     [skeleton.canonicalUri],
     params.hydrateCtx,
+    { knownInteractors: true },
   )
 }
 
@@ -77,7 +78,8 @@ const presentation = (
 
   const { associatedRefs, associatedRecords } = collectAssociations(
     canonicalUri,
-    hydration.externalRecords,
+    hydration,
+    ctx.views,
   )
 
   // @NOTE Trust must not depend on whether the records happen to be renderable.
@@ -95,7 +97,7 @@ const presentation = (
     }
   }
 
-  const data = ctx.views.externalRecordView({ uri: canonicalUri }, hydration)
+  const data = ctx.views.externalRecordView(canonicalUri, hydration)
 
   let view: Output['view']
   if (isStandardSiteUri(canonicalUri)) {

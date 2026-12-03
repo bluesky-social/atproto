@@ -19,6 +19,7 @@ import {
   oauthScopeSchema,
 } from '@atproto/oauth-types'
 import type { ISODatetimeString } from '@atproto/syntax'
+import type { Client } from '../client/client.js'
 import { type DeviceId, deviceIdSchema } from '../device/device-id.js'
 import { AuthorizationError } from '../errors/authorization-error.js'
 import {
@@ -54,6 +55,7 @@ import type { Account, AuthorizedClients } from '../oauth-store.js'
 import { type RequestUri, requestUriSchema } from '../request/request-uri.js'
 import type { AuthorizationRedirectParameters } from '../result/authorization-redirect-parameters.js'
 import { tokenIdSchema } from '../token/token-id.js'
+import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { emailOtpSchema } from '../types/email-otp.js'
 import { emailSchema, newEmailSchema } from '../types/email.js'
 import { handleSchema } from '../types/handle.js'
@@ -721,9 +723,45 @@ export function createApiMiddleware<
   router.use(
     apiRoute({
       method: 'POST',
+      endpoint: '/consent-terms',
+      schema: z.object({ did: didSchema }).strict(),
+      async handler(req, res) {
+        if (!this.requestUri) {
+          throw new InvalidRequestError(
+            'This endpoint can only be used in the context of an OAuth request',
+          )
+        }
+
+        const { clientId, parameters } = await server.requestManager.get(
+          this.requestUri,
+          this.deviceId,
+        )
+        const { account } = await authenticate.call(this, req, res)
+        const client = await server.clientManager.getClient(clientId)
+
+        const terms = await getAuthorizationTerms(
+          req,
+          res,
+          client,
+          account,
+          parameters,
+        )
+
+        return { json: { terms } }
+      },
+    }),
+  )
+
+  router.use(
+    apiRoute({
+      method: 'POST',
       endpoint: '/consent',
       schema: z
-        .object({ did: didSchema, scope: oauthScopeSchema.optional() })
+        .object({
+          did: didSchema,
+          scope: oauthScopeSchema.optional(),
+          acceptedTerms: z.array(z.string()).optional(),
+        })
         .strict(),
       async handler(req, res) {
         if (!this.requestUri) {
@@ -751,7 +789,22 @@ export function createApiMiddleware<
 
             const client = await server.clientManager.getClient(clientId)
 
-            const { code, parameters } =
+            // Only report the terms the user was asked for and ticked. A
+            // consent missing some (e.g. the terms changed while the consent
+            // screen was open) still goes through, and they will be asked for
+            // again next time.
+            const terms = await getAuthorizationTerms(
+              req,
+              res,
+              client,
+              account,
+              parameters,
+            )
+            const acceptedTerms = terms.filter((t) =>
+              this.input.acceptedTerms?.includes(t.id),
+            )
+
+            const { code, parameters: authorizedParameters } =
               await server.requestManager.setAuthorized(
                 this.requestUri,
                 client,
@@ -759,6 +812,7 @@ export function createApiMiddleware<
                 this.deviceId,
                 this.deviceMetadata,
                 this.input.scope,
+                acceptedTerms,
               )
 
             // If the user approved new scopes, update the authorized client
@@ -766,7 +820,7 @@ export function createApiMiddleware<
             const clientData = authorizedClients.get(clientId)
             const oldAuthorizedScopes = new Set(clientData?.authorizedScopes)
             const newAuthorizedScopes = oldAuthorizedScopes.union(
-              new Set(parameters.scope?.split(' ') ?? []),
+              new Set(authorizedParameters.scope?.split(' ') ?? []),
             )
             if (
               clientData == null ||
@@ -783,7 +837,9 @@ export function createApiMiddleware<
                 })
             }
 
-            const url = buildRedirectUrl(server.issuer, parameters, { code })
+            const url = buildRedirectUrl(server.issuer, authorizedParameters, {
+              code,
+            })
 
             return { json: { url } }
           } catch (err) {
@@ -891,6 +947,25 @@ export function createApiMiddleware<
   )
 
   return router.buildMiddleware()
+
+  /**
+   * Fails open: if the `getAuthorizationTerms` hook fails, the error is
+   * logged and no terms are asked for.
+   */
+  async function getAuthorizationTerms(
+    req: Req,
+    res: Res,
+    client: Client,
+    account: Account,
+    parameters: Readonly<OAuthAuthorizationRequestParameters>,
+  ): Promise<AuthorizationTerms[]> {
+    try {
+      return await server.getAuthorizationTerms(client, account, parameters)
+    } catch (err) {
+      onError?.(req, res, err, 'Failed to get authorization terms')
+      return []
+    }
+  }
 
   async function authenticate(
     this: ApiContext<void, { did: Did }>,

@@ -1,5 +1,42 @@
 # @atproto/lex-cli
 
+## 0.10.23
+
+### Patch Changes
+
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/lexicon@0.7.23
+  - @atproto/syntax@0.8.0
+
+## 0.10.22
+
+### Patch Changes
+
+- [#6050](https://github.com/bluesky-social/atproto/pull/6050) [`f6d3902`](https://github.com/bluesky-social/atproto/commit/f6d3902d523f2e35a8b47a57a055936b946ce8e9) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Speed up `gen-api` and `gen-server` (about 15× on the `@atproto/api` lexicons) by building each generated file from ts-morph structures instead of node-by-node manipulations. The generated code is unchanged.
+
+## 0.10.21
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lexicon@0.7.22
+
+## 0.10.20
+
+### Patch Changes
+
+- Updated dependencies [[`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec), [`33d620b`](https://github.com/bluesky-social/atproto/commit/33d620b2ffc4b9a5b4959cbcc1262c5138c8a506)]:
+  - @atproto/syntax@0.7.9
+  - @atproto/lexicon@0.7.21
+
+## 0.10.19
+
+### Patch Changes
+
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7)]:
+  - @atproto/syntax@0.7.8
+  - @atproto/lexicon@0.7.20
+
 ## 0.10.18
 
 ### Patch Changes

@@ -12,16 +12,9 @@ import {
   type ValidationContext,
   type ValidationResult,
   type Validator,
-  isNsidString,
-  isRecordKeyString,
-  isTidString,
 } from '../core.js'
 import { lazyProperty } from '../util/lazy-property.js'
-import { custom } from './custom.js'
-import { literal } from './literal.js'
-import { withDefault } from './with-default.js'
-
-const SELF = 'self'
+import { type RecordKeySchema, recordKey } from './record-key.js'
 
 /**
  * Infers the record key type from a RecordSchema.
@@ -130,50 +123,6 @@ export class RecordSchema<
   get $isTypeOf(): typeof this.isTypeOf {
     return lazyProperty(this, '$isTypeOf', this.isTypeOf.bind(this))
   }
-}
-
-export type RecordKeySchema<Key extends LexiconRecordKey> = Schema<
-  RecordKeyValue<Key>
->
-
-const keySchema: RecordKeySchema<'any'> = custom(
-  isRecordKeyString,
-  'Invalid record-key string format',
-)
-const tidSchema: RecordKeySchema<'tid'> = custom(
-  isTidString,
-  'Invalid TID string format',
-)
-const nsidSchema: RecordKeySchema<'nsid'> = custom(
-  isNsidString,
-  'Invalid NSID string format',
-)
-const selfLiteralSchema: RecordKeySchema<'literal:self'> =
-  recordKeyLiteral(SELF)
-
-function recordKey<Key extends LexiconRecordKey>(
-  key: Key,
-): RecordKeySchema<Key> {
-  // @NOTE Use cached instances for common schemas
-  if (key === 'any') return keySchema as RecordKeySchema<Key>
-  if (key === 'tid') return tidSchema as RecordKeySchema<Key>
-  if (key === 'nsid') return nsidSchema as RecordKeySchema<Key>
-  if (key.startsWith('literal:')) {
-    const value = key.slice(8)
-    if (value === SELF) return selfLiteralSchema as RecordKeySchema<Key>
-    return recordKeyLiteral(value) as RecordKeySchema<Key>
-  }
-
-  throw new TypeError(`Unsupported record key type: ${key}`)
-}
-
-function recordKeyLiteral<T extends string>(
-  rkey: T,
-): RecordKeySchema<`literal:${T}`> {
-  if (!isRecordKeyString(rkey)) {
-    throw new TypeError(`Invalid record key value: ${rkey}`)
-  }
-  return withDefault(literal(rkey), rkey) as any
 }
 
 /**

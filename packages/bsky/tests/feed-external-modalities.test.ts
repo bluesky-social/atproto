@@ -26,6 +26,7 @@ import { VideoUriBuilder } from '../src/views/util.js'
 const author = 'did:plc:author'
 const publisher = 'did:plc:publisher'
 const labeler = 'did:plc:labeler'
+const viewer = 'did:plc:viewer'
 const cid = 'bafyreie5sviu7eeu3vf6n3lrlmqef2vdlwmgzd6zpolov56agdxtshdpda'
 const otherCid = 'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
 const blobCid = 'bafkreigh2akiscaildc5tww2o3w4g5ucuzji75ltsiqg2wfswnns66cinu'
@@ -71,6 +72,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
   const takenDown = new Set<string>()
   const labels: com.atproto.label.defs.Label[] = []
   const backlinks = new Map<string, AtUriString[]>()
+  const viewerInteractions = new Map<AtUriString, AtUriString>()
   const exactLookups: { uri: string; cid: string }[] = []
   const latestLookups: string[] = []
   const feedUris: AtUriString[] = []
@@ -232,6 +234,16 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
           meta: uris.map(() => ({})),
         }),
         getInteractionCounts: () => ({}),
+        getLikesByActorAndSubjects: ({ refs }) => ({
+          uris: refs.map(() => ''),
+        }),
+        getRepostsByActorAndSubjects: ({ refs }) => ({
+          uris: refs.map(() => ''),
+        }),
+        getBookmarksByActorAndSubjects: () => ({}),
+        getThreadMutesOnSubjects: ({ threadRoots }) => ({
+          muted: threadRoots.map(() => false),
+        }),
         getBlockExistence: ({ pairs }) => ({ blocks: pairs.map(() => ({})) }),
         getRecordsByRef: ({ refs }) => {
           exactLookups.push(...refs.map(({ uri, cid }) => ({ uri, cid })))
@@ -270,6 +282,22 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
               .map((uri) => ({ uri })),
           }
         },
+        getAtmosphereBacklinksByActor: ({
+          targetUris,
+          actorDid,
+          collection,
+        }) => ({
+          results: targetUris.map((targetUri) => {
+            const interaction = viewerInteractions.get(targetUri as AtUriString)
+            return {
+              targetUri,
+              uris:
+                actorDid === viewer && interaction?.includes(`/${collection}/`)
+                  ? [interaction]
+                  : [],
+            }
+          }),
+        }),
         getActors: ({ dids }) => ({
           actors: dids.map(() => ({ exists: true, handle: 'reader.test' })),
         }),
@@ -312,7 +340,12 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     featureGatesClient,
     reqLabelers: () => ({ dids: [labeler], redact: new Set([labeler]) }),
     authVerifier: {
-      standardReadOptional: () => anonymous,
+      standardReadOptional:
+        () =>
+        async ({ req }) =>
+          req.headers.authorization === 'Bearer viewer'
+            ? { credentials: { type: 'standard', iss: viewer, aud: author } }
+            : anonymous(),
       standardReadOrRoleOptional: anonymous,
       parseCreds: () => ({
         viewer: null,
@@ -336,10 +369,16 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('Missing listen address')
-  const request = async (method: string, params: [string, string][]) => {
+  const request = async (
+    method: string,
+    params: [string, string][],
+    authenticated = false,
+  ) => {
     const url = new URL(`http://127.0.0.1:${address.port}/xrpc/${method}`)
     for (const [key, value] of params) url.searchParams.append(key, value)
-    const response = await nativeFetch(url)
+    const response = await nativeFetch(url, {
+      headers: authenticated ? { authorization: 'Bearer viewer' } : {},
+    })
     const body = await response.json()
     expect(response.status).toBe(200)
     return body
@@ -349,16 +388,18 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     versions,
     takenDown,
     labels,
+    viewerInteractions,
     put,
     post,
     seedPreviews,
     exactLookups,
     latestLookups,
     feedUris,
-    posts: async (uris: AtUriString[]) => {
+    posts: async (uris: AtUriString[], authenticated = false) => {
       const body = await request(
         app.bsky.feed.getPosts.$lxm,
         uris.map((uri) => ['uris', uri]),
+        authenticated,
       )
       return body as app.bsky.feed.getPosts.$OutputBody
     },
@@ -394,9 +435,9 @@ const authoredCard = {
 }
 
 describe('feed external modality views over HTTP', () => {
-  it('hydrates article metadata, the publisher theme, counts and three real social previews', async () => {
+  it('hydrates article metadata, the publisher theme, counts and three real subscriber previews', async () => {
     await using fixture = await setup()
-    const { recommenders, subscribers } = fixture.seedPreviews()
+    const { subscribers } = fixture.seedPreviews()
     const uri = fixture.post('article', [ref(docUri), ref(pubUri)])
     const { posts } = await fixture.posts([uri])
     expect(posts).toHaveLength(1)
@@ -430,17 +471,77 @@ describe('feed external modality views over HTTP', () => {
         },
       },
     })
-    expect(data.likers?.map((profile) => profile.did)).toEqual(
-      recommenders.slice(0, 3),
-    )
+    expect(data).not.toHaveProperty('likers')
     expect(data.publisher?.subscribers?.map((profile) => profile.did)).toEqual(
       subscribers.slice(0, 3),
     )
     expect(
-      data.likers?.every((profile) => profile.handle === 'reader.test'),
+      data.publisher?.subscribers?.every(
+        (profile) => profile.handle === 'reader.test',
+      ),
     ).toBe(true)
     expect(fixture.latestLookups).toContain(pubUri)
     expect(data.image).not.toBe(embed.external.thumb)
+  })
+
+  it('hydrates authenticated article and gallery likes and publisher subscription without arbitrary likers', async () => {
+    await using fixture = await setup()
+    const { subscribers } = fixture.seedPreviews()
+    const articleLike = atUri(
+      viewer,
+      site.standard.graph.recommend.$type,
+      'like',
+    )
+    const galleryLike = atUri(viewer, social.grain.favorite.$type, 'like')
+    const subscription = atUri(
+      viewer,
+      site.standard.graph.subscription.$type,
+      'subscription',
+    )
+    fixture.viewerInteractions.set(docUri, articleLike)
+    fixture.viewerInteractions.set(galleryUri, galleryLike)
+    fixture.viewerInteractions.set(pubUri, subscription)
+    const uris = [
+      fixture.post('liked-article', [ref(docUri)]),
+      fixture.post('liked-gallery', [ref(galleryUri)], galleryUrl),
+      fixture.post('subscribed-publication', [ref(pubUri)], publicationUrl),
+    ]
+    const { posts } = await fixture.posts(uris, true)
+    const article = app.bsky.embed.external.viewArticle.$validate(
+      externalView(posts[0]).data,
+    )
+    const gallery = app.bsky.embed.external.viewGallery.$validate(
+      externalView(posts[1]).data,
+    )
+    const publication =
+      app.bsky.embed.external.viewArticlePublication.$validate(
+        externalView(posts[2]).data,
+      )
+    expect(article).toMatchObject({
+      likeCount: 17,
+      viewer: { like: articleLike },
+      publisher: { subscriptionCount: 23, viewer: { subscription } },
+    })
+    expect(gallery).toMatchObject({
+      likeCount: 9,
+      viewer: { like: galleryLike },
+    })
+    expect(publication).toMatchObject({
+      subscriptionCount: 23,
+      viewer: { subscription },
+    })
+    expect(publication.subscribers?.map((profile) => profile.did)).toEqual(
+      subscribers.slice(0, 3),
+    )
+    for (const data of [article, gallery]) {
+      expect(data).not.toHaveProperty('likers')
+      expect(data.viewer).not.toHaveProperty('knownLikers')
+      expect(data.viewer).not.toHaveProperty('knownLikerCount')
+    }
+    const { posts: anonymous } = await fixture.posts(uris)
+    for (const post of anonymous) {
+      expect(externalView(post).data).not.toHaveProperty('viewer')
+    }
   })
 
   it('renders a standalone publication with hydrated subscribers and a legacy publication-first article pair', async () => {
@@ -495,6 +596,7 @@ describe('feed external modality views over HTTP', () => {
       ],
     })
     expect(data.items).toHaveLength(1)
+    expect(data).not.toHaveProperty('likers')
     expect(fixture.latestLookups).toEqual(
       expect.arrayContaining([itemUri, photoUri]),
     )
@@ -676,7 +778,7 @@ describe('feed external modality views over HTTP', () => {
 
   it('hydrates external data inside record-with-media on the HTTP author feed path', async () => {
     await using fixture = await setup()
-    const { recommenders } = fixture.seedPreviews()
+    const { subscribers } = fixture.seedPreviews()
     fixture.feedUris.push(
       fixture.post('nested-media', [ref(docUri)], articleUrl, true),
     )
@@ -693,8 +795,9 @@ describe('feed external modality views over HTTP', () => {
     })
     const data = app.bsky.embed.external.viewArticle.$validate(embed.data)
     expect(data.title).toBe('Article')
-    expect(data.likers?.map((profile) => profile.did)).toEqual(
-      recommenders.slice(0, 3),
+    expect(data).not.toHaveProperty('likers')
+    expect(data.publisher?.subscribers?.map((profile) => profile.did)).toEqual(
+      subscribers.slice(0, 3),
     )
   })
 })

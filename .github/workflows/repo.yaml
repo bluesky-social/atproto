@@ -26,13 +26,6 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.sender.login != 'dependabot[bot]'
     steps:
-      # Temporary until fixed runner images roll out:
-      # https://github.com/actions/runner-images/issues/15018
-      - name: Update Ubuntu CA certificates
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --only-upgrade --no-install-recommends -y ca-certificates
-
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # needed for git diff against base branch
@@ -53,13 +46,6 @@ jobs:
     # Ensure a changeset is present before we spend time building and testing.
     needs: changeset
     steps:
-      # Temporary until fixed runner images roll out:
-      # https://github.com/actions/runner-images/issues/15018
-      - name: Update Ubuntu CA certificates
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --only-upgrade --no-install-recommends -y ca-certificates
-
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -69,22 +55,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
         env:
           PUPPETEER_SKIP_DOWNLOAD: true
-
-      # The "api" package generates its client with the legacy, slow `gen-api`.
-      # Its `lex:gen` is mtime-guarded (only re-runs when some lexicon is newer
-      # than ./src/client/index.ts), but on a clean checkout ./src/client is
-      # absent, so it would always run. Cache it keyed on api's lexicon inputs
-      # and, on a hit, bump ./src/client/index.ts past the just-checked-out
-      # lexicon sources so the guard correctly reports nothing newer and skips
-      # `gen-api`. `lex install --ci` does not re-touch the committed/fetched
-      # lexicon files, so the guard stays satisfied through the build.
-      - uses: actions/cache@v6
-        id: gen-api-cache
-        with:
-          path: packages/api/src/client
-          key: gen-api-${{ hashFiles('packages/api/package.json', 'packages/api/lexicons.json', 'packages/lex-cli/src/**/*.ts') }}
-      - if: steps.gen-api-cache.outputs.cache-hit == 'true'
-        run: touch packages/api/src/client/index.ts
 
       - run: pnpm build
 
@@ -107,31 +77,19 @@ jobs:
   test:
     name: Test
     needs: build
-    runs-on: ubuntu-22.04
-    # Puppeteer does not work in recent Ubuntu versions without a workaround due
-    # to sandboxing issues. Using "ubuntu-latest" results in the following
-    # error:
-    #
-    # No usable sandbox! If you are running on Ubuntu 23.10+ or another Linux
-    # distro that has disabled unprivileged user namespaces with AppArmor, see
-    # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md.
-    # Otherwise see
-    # https://chromium.googlesource.com/chromium/src/+/main/docs/linux/suid_sandbox_development.md
-    # for more information on developing with the (older) SUID sandbox. If you
-    # want to live dangerously and need an immediate workaround, you can try
-    # using --no-sandbox.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
     steps:
-      # Temporary until fixed runner images roll out:
-      # https://github.com/actions/runner-images/issues/15018
-      - name: Update Ubuntu CA certificates
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --only-upgrade --no-install-recommends -y ca-certificates
-
+      # Ubuntu 23.10+ restricts unprivileged user namespaces with AppArmor,
+      # which makes Puppeteer's Chrome fail with "No usable sandbox!". Lift the
+      # restriction on this throwaway runner rather than run Chrome without its
+      # sandbox:
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - name: Allow Chrome sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -158,13 +116,6 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      # Temporary until fixed runner images roll out:
-      # https://github.com/actions/runner-images/issues/15018
-      - name: Update Ubuntu CA certificates
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --only-upgrade --no-install-recommends -y ca-certificates
-
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7

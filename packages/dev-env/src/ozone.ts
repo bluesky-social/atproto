@@ -9,10 +9,13 @@ import { createServiceJwt } from '@atproto/xrpc-server'
 import { ADMIN_PASSWORD, EXAMPLE_LABELER } from './const.js'
 import getPort from './get-port.js'
 import { ModeratorClient } from './moderator-client.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { DidAndKey, OzoneConfig } from './types.js'
 import { createDidAndKey } from './util.js'
 
-export class TestOzone {
+export class TestOzone implements AsyncDisposable {
+  readonly #disposable: AsyncDisposable
+
   constructor(
     public url: string,
     public port: number,
@@ -21,7 +24,15 @@ export class TestOzone {
     public adminAccnt: DidAndKey,
     public moderatorAccnt: DidAndKey,
     public triageAccnt: DidAndKey,
-  ) {}
+    disposable?: AsyncDisposable,
+  ) {
+    this.#disposable =
+      disposable ??
+      disposableStack((stack) => {
+        stack.defer(() => daemon.destroy())
+        stack.defer(() => server.destroy())
+      })
+  }
 
   static async create(config: OzoneConfig): Promise<TestOzone> {
     const serviceKeypair =
@@ -73,33 +84,53 @@ export class TestOzone {
     }
 
     // Separate migration db in case migration changes some connection state that we need in the tests, e.g. "alter database ... set ..."
-    const migrationDb = new ozone.Database({
-      schema: config.dbPostgresSchema,
-      url: config.dbPostgresUrl,
-    })
-    if (config.migration) {
-      await migrationDb.migrateToOrThrow(config.migration)
-    } else {
-      await migrationDb.migrateToLatestOrThrow()
+    {
+      // @NOTE closed when this block exits, whether migrating succeeded or not
+      await using migrationStack = new SetupStack()
+      const migrationDb = new ozone.Database({
+        schema: config.dbPostgresSchema,
+        url: config.dbPostgresUrl,
+      })
+      migrationStack.defer(() => migrationDb.close())
+      if (config.migration) {
+        await migrationDb.migrateToOrThrow(config.migration)
+      } else {
+        await migrationDb.migrateToLatestOrThrow()
+      }
     }
-    await migrationDb.close()
 
     const cfg = ozone.envToCfg(env)
     const secrets = ozone.envToSecrets(env)
+
+    await using stack = new SetupStack()
+
+    // @NOTE Created (not started) before the server, so that disposal, most
+    // recent first, destroys the server before the daemon.
+    const daemon = await ozone.OzoneDaemon.create(cfg, secrets)
+    stack.defer(() => daemon.destroy())
 
     // api server
     const server = await ozone.OzoneService.create(cfg, secrets, {
       imgInvalidator: config.imgInvalidator,
       videoInvalidator: config.videoInvalidator,
     })
+    stack.defer(() => server.destroy())
     await server.start()
 
-    const daemon = await ozone.OzoneDaemon.create(cfg, secrets)
     await daemon.start()
     // don't do event reversal in dev-env
     await daemon.ctx.eventReverser.destroy()
 
-    return new TestOzone(url, port, server, daemon, admin, moderator, triage)
+    return new TestOzone(
+      url,
+      port,
+      server,
+      daemon,
+      admin,
+      moderator,
+      triage,
+      stack.move(),
+    )
   }
 
   get ctx(): ozone.AppContext {
@@ -256,11 +287,7 @@ export class TestOzone {
   }
 
   async close() {
-    try {
-      await this.server.destroy()
-    } finally {
-      await this.daemon.destroy()
-    }
+    await this.#disposable[Symbol.asyncDispose]()
   }
 
   async [Symbol.asyncDispose]() {

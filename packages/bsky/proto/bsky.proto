@@ -18,6 +18,7 @@ message Record {
   google.protobuf.Timestamp sorted_at = 7;
   string takedown_ref = 8;
   repeated string tags = 9;
+  google.protobuf.Timestamp edited_at = 10;
 }
 
 message GetBlockRecordsRequest {
@@ -102,6 +103,28 @@ message GetPostRecordsResponse {
   // Complete canonical OP threads for roots represented by the requested
   // posts. AppView derives each post's index and count from these chains.
   repeated OpThread op_threads = 3;
+}
+
+message PostVersion {
+  Record record = 1;
+  // Zero is the original record. Each accepted edit increments the version.
+  int32 version = 2;
+  // Current net interactions whose strong reference uses this version's CID.
+  // Present only when the request includes interaction counts. Repeated CIDs
+  // have identical counts across their version entries.
+  PostInteractionCounts interaction_counts = 3;
+}
+
+message GetPostVersionsRequest {
+  // One app.bsky.feed.post record URI.
+  string uri = 1;
+  bool include_interaction_counts = 2;
+}
+
+message GetPostVersionsResponse {
+  // Accepted versions, newest first. An unedited post has one entry. Empty
+  // means the post is missing or deleted.
+  repeated PostVersion versions = 1;
 }
 
 message OpThread {
@@ -413,6 +436,14 @@ message GetInteractionCountsResponse {
   repeated int32 replies = 3;
   repeated int32 quotes = 4;
   repeated int32 bookmarks = 5;
+}
+
+message PostInteractionCounts {
+  int32 likes = 1;
+  int32 reposts = 2;
+  int32 replies = 3;
+  int32 quotes = 4;
+  int32 bookmarks = 5;
 }
 
 message GetCountsForUsersRequest {
@@ -1857,6 +1888,7 @@ service Service {
   rpc GetListItemRecords(GetListItemRecordsRequest) returns (GetListItemRecordsResponse);
   rpc GetListRecords(GetListRecordsRequest) returns (GetListRecordsResponse);
   rpc GetPostRecords(GetPostRecordsRequest) returns (GetPostRecordsResponse);
+  rpc GetPostVersions(GetPostVersionsRequest) returns (GetPostVersionsResponse);
   rpc GetProfileRecords(GetProfileRecordsRequest) returns (GetProfileRecordsResponse);
   rpc GetActorChatDeclarationRecords(GetActorChatDeclarationRecordsRequest) returns (GetActorChatDeclarationRecordsResponse);
   rpc GetNotificationDeclarationRecords(GetNotificationDeclarationRecordsRequest) returns (GetNotificationDeclarationRecordsResponse);

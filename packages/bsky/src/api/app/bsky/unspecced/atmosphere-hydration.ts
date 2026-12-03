@@ -60,6 +60,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     this.state = {
       ctx: hydrateCtx,
       externalPublicationSubscriptions: new HydrationMap(),
+      externalRecordLikes: new HydrationMap(),
+      externalKnownInteractors: new HydrationMap(),
     }
   }
 
@@ -85,8 +87,11 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         this.hydrateCtx,
         {
           hydration: 'basic',
+          knownInteractors: true,
+          knownInteractorsCache: this.state.externalKnownInteractors,
           seenRecordKeys: this.seen,
           publicationSubscriptions: this.state.externalPublicationSubscriptions,
+          recordLikes: this.state.externalRecordLikes,
         },
       ),
     )
@@ -236,11 +241,11 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   private externalView(uri: AtUriString, state: HydrationState) {
     // @NOTE Pinned shares have restricted records, even for the same root CID.
     if (state !== this.state) {
-      return this.ctx.views.externalRecordView({ uri }, state, this.now)
+      return this.ctx.views.externalRecordView(uri, state, this.now)
     }
     let view = this.externalViews.get(uri)
     if (!view) {
-      view = this.ctx.views.externalRecordView({ uri }, state, this.now)
+      view = this.ctx.views.externalRecordView(uri, state, this.now)
       if (view) this.externalViews.set(uri, view)
     }
     return view

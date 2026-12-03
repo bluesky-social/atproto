@@ -1,5 +1,53 @@
 # @atproto/oauth-client-expo
 
+## 0.2.18
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Implement `deriveJwkThumbprint()` on the native DPoP key (`sha256` only).
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/oauth-client@0.10.0
+  - @atproto/oauth-client-browser@0.5.20
+
+## 0.2.17
+
+### Patch Changes
+
+- [#5978](https://github.com/bluesky-social/atproto/pull/5978) [`665c90c`](https://github.com/bluesky-social/atproto/commit/665c90c82545af323d9334a480074b31eb5d51d7) Thanks [@Till3005](https://github.com/Till3005)! - Fix `ExpoOAuthClient` failing to resolve in Metro by importing `./expo-oauth-client` without an extension so platform-specific builds (`.native.js`/`.web.js`) are used.
+
+## 0.2.16
+
+### Patch Changes
+
+- Updated dependencies [[`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff)]:
+  - @atproto/oauth-client@0.9.8
+  - @atproto/oauth-client-browser@0.5.19
+
+## 0.2.15
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-client@0.9.7
+  - @atproto/oauth-client-browser@0.5.18
+
+## 0.2.14
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-client@0.9.6
+  - @atproto/oauth-client-browser@0.5.17
+
+## 0.2.13
+
+### Patch Changes
+
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7)]:
+  - @atproto-labs/simple-store@0.5.2
+  - @atproto/oauth-client@0.9.5
+  - @atproto/oauth-client-browser@0.5.16
+
 ## 0.2.12
 
 ### Patch Changes

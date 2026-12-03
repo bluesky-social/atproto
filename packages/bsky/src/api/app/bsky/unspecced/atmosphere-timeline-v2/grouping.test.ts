@@ -1,6 +1,11 @@
 import { assert, describe, expect, it, test } from 'vitest'
 import { DAY, MINUTE as minute } from '@atproto/common'
-import { type AtUriString, type DidString, atUri } from '@atproto/lex'
+import {
+  type AtUriString,
+  type DidString,
+  atUri,
+  toDatetimeString,
+} from '@atproto/lex'
 import { app, site, social } from '../../../../../lexicons/index.js'
 import {
   type TimelineActivity,
@@ -155,23 +160,118 @@ describe('groupAtmosphereActivities', () => {
       {
         $type: timeline.activityActorGroup.$type,
         actor: author,
-        subjects: [{ ref: { uri: articles[0].ref.uri } }],
+        subjects: articles.map(({ subject }) => ({ ref: { uri: subject } })),
         activities: articles.map(({ ref }) => ({ ref, subject: ref.uri })),
       },
       {
         $type: timeline.activityActorGroup.$type,
         actor: 'did:plc:reader',
         collection: site.standard.graph.subscription.$type,
-        subjects: [{ ref: { uri: subscriptions[0].subject } }],
+        subjects: subscriptions.map(({ subject }) => ({
+          ref: { uri: subject },
+        })),
         activities: subscriptions.map(({ ref, subject }) => ({ ref, subject })),
       },
       {
         $type: timeline.activityActorGroup.$type,
         collection: site.standard.graph.recommend.$type,
+        subjects: [{ ref: { uri: doc } }],
         activities: recommendations.map(({ ref }) => ({ ref, subject: doc })),
       },
     ])
   })
+
+  test.each(
+    [1, 2, 3, 4].flatMap((count) =>
+      [site.standard.document.$type, site.standard.graph.recommend.$type].map(
+        (collection) => ({ count, collection }),
+      ),
+    ),
+  )(
+    'returns up to three newest subjects for $count $collection activities',
+    ({ count, collection }) => {
+      const input = Array.from({ length: count }, (_, i) =>
+        activity(
+          author,
+          collection,
+          `activity${i}`,
+          i * minute,
+          collection === site.standard.graph.recommend.$type
+            ? atUri('did:plc:other', site.standard.document.$type, `doc${i}`)
+            : undefined,
+        ),
+      )
+      const feed = group(input)
+      expect(feed).toHaveLength(1)
+      const [entry] = feed
+      if (count === 1) {
+        assert(timeline.activityItem.$isTypeOf(entry))
+        expect(entry.subject).toEqual(hydration.subject(input[0]))
+        return
+      }
+      assert(timeline.activityActorGroup.$isTypeOf(entry))
+      expect(entry.subjects).toEqual(input.slice(0, 3).map(hydration.subject))
+      expect(entry.activities).toEqual(
+        input.map((item) =>
+          timeline.activityActorGroupItem.$build({
+            ref: item.ref,
+            indexedAt: toDatetimeString(item.sortedAt),
+            subject: item.subject,
+          }),
+        ),
+      )
+    },
+  )
+
+  it('fills actor groups with distinct subjects without dropping duplicate activities', () => {
+    const documents = ['first', 'second', 'third', 'fourth'].map((rkey) =>
+      atUri(author, site.standard.document.$type, rkey),
+    )
+    const input = [0, 0, 1, 1, 2, 3].map((index, i) =>
+      recommend(author, `rec${i}`, i * minute, documents[index]),
+    )
+    const [entry] = group(input)
+    assert(timeline.activityActorGroup.$isTypeOf(entry))
+    expect(entry.subjects).toEqual(
+      [input[0], input[2], input[4]].map(hydration.subject),
+    )
+    expect(entry.activities.map(({ ref }) => ref)).toEqual(
+      input.map(({ ref }) => ref),
+    )
+  })
+
+  test.each([
+    { unavailable: [0], expected: [1, 2, 3] },
+    { unavailable: [1], expected: [0, 2, 3] },
+    { unavailable: [0, 1, 2, 3], expected: [4] },
+    { unavailable: [0, 1, 2, 3, 4], expected: [] },
+  ])(
+    'skips unavailable subjects at $unavailable when filling actor groups',
+    ({ unavailable, expected }) => {
+      const input = Array.from({ length: 5 }, (_, i) =>
+        activity(author, site.standard.document.$type, `doc${i}`, i * minute),
+      )
+      const missing = new Set(unavailable.map((i) => input[i].subject))
+      const feed = groupAtmosphereActivities(input, now, {
+        subject: (item) =>
+          missing.has(item.subject) ? undefined : hydration.subject(item),
+      })
+      if (!expected.length) {
+        expect(feed).toEqual([])
+        return
+      }
+      expect(feed).toHaveLength(1)
+      const [entry] = feed
+      assert(timeline.activityActorGroup.$isTypeOf(entry))
+      expect(entry.indexedAt).toBe(new Date(input[0].sortedAt).toISOString())
+      expect(entry.subjects).toEqual(
+        expected.map((i) => hydration.subject(input[i])),
+      )
+      expect(entry.activities.map(({ ref }) => ref)).toEqual(
+        input.map(({ ref }) => ref),
+      )
+    },
+  )
 
   test.each(
     [150, 151, 302].flatMap((count) =>
@@ -204,9 +304,9 @@ describe('groupAtmosphereActivities', () => {
         }
         assert(timeline.activityActorGroup.$isTypeOf(entry))
         expect(entry.activities).toHaveLength(members.length)
-        expect(entry.subjects.map(({ ref }) => ref.uri)).toEqual([
-          members[0].subject,
-        ])
+        expect(entry.subjects.map(({ ref }) => ref.uri)).toEqual(
+          members.slice(0, 3).map(({ subject }) => subject),
+        )
         expect(entry.activities.map(({ subject }) => subject)).toEqual(
           members.map(({ subject }) => subject),
         )

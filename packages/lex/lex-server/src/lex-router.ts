@@ -7,6 +7,7 @@ import {
   ui8Concat,
 } from '@atproto/lex-data'
 import { lexParse, lexToJson } from '@atproto/lex-json'
+import { isCausedBySignal } from '@atproto/lex-rpc'
 import {
   type DidString,
   type InferMethodInput,
@@ -26,9 +27,14 @@ import {
 } from '@atproto/lex-schema'
 import { LexServerError } from './errors.js'
 import { drainWebsocket } from './lib/drain-websocket.js'
+import { yieldToEventLoop } from './lib/yield-to-event-loop.js'
 
 const XRPC_PATH_PREFIX = '/xrpc/'
 const XRPC_HEALTH_CHECK_PATH = '/xrpc/_health'
+
+// Maximum time a subscription may send messages without yielding to the event
+// loop
+const EVENT_LOOP_BUDGET_MS = 10
 
 type Awaitable<T> = T | Promise<T>
 
@@ -431,9 +437,25 @@ export type UpgradeWebSocket = (request: Request) => {
   response: Response
 }
 
+export type HealthCheckData = {
+  [x: string]: unknown
+  status: 'ok'
+}
+
 export type HealthCheckHandler = (
   request: Request,
-) => Awaitable<{ [x: string]: unknown; status: 'ok' }>
+  connection?: ConnectionInfo,
+) => Awaitable<HealthCheckData>
+
+export type HealthCheckErrorContext = {
+  request: Request
+  connection?: ConnectionInfo
+  error: LexServerError
+}
+
+export type HealthCheckErrorHook = (
+  ctx: HealthCheckErrorContext,
+) => void | Promise<void>
 
 /**
  * Configuration options for the {@link LexRouter}.
@@ -461,8 +483,9 @@ export type LexRouterOptions = {
   upgradeWebSocket?: UpgradeWebSocket
   /**
    * Callback invoked when an error occurs during request handling. Useful for
-   * logging and error reporting. Not called for client-induced errors (e.g.,
-   * request abortion).
+   * logging and error reporting. Only called for server errors (5xx); not
+   * called for client errors (4xx, e.g. invalid input or a `LexServerError`
+   * with a 4xx status thrown by the handler) or request aborts.
    */
   onHandlerError?: HandlerErrorHook
   /**
@@ -478,6 +501,12 @@ export type LexRouterOptions = {
    * default JSON response of `{ status: 'ok' }`.
    */
   healthCheck?: HealthCheckHandler
+  /**
+   * Callback invoked when the {@link LexRouterOptions.healthCheck} handler
+   * throws. Only called for server errors (5xx); not called for a
+   * `LexServerError` with a 4xx status or for request aborts.
+   */
+  onHealthCheckError?: HealthCheckErrorHook
   /**
    * Optional fallback handler for requests that are not /xrpc/ paths. Can be
    * used to serve static files or other routes. If not provided, non-/xrpc/
@@ -870,6 +899,8 @@ export class LexRouter {
               )
             }
 
+            let yieldedAt = performance.now()
+
             while (!signal.aborted && socket.readyState === 1) {
               const result = await iterator.next()
               if (result.done) break
@@ -883,6 +914,15 @@ export class LexRouter {
               // Apply backpressure by waiting for the buffered data to drain
               // before generating the next message
               await drainWebsocket(socket, signal, this.options)
+
+              // A handler that yields without awaiting (e.g. replaying a
+              // backlog) would otherwise keep this loop in the microtask
+              // queue for as long as the socket accepts writes, starving I/O
+              // and timers, including the server's own termination.
+              if (performance.now() - yieldedAt > EVENT_LOOP_BUDGET_MS) {
+                await yieldToEventLoop()
+                yieldedAt = performance.now()
+              }
             }
 
             if (socket.readyState === 1) {
@@ -910,7 +950,7 @@ export class LexRouter {
               }
             }
 
-            if (onSocketError && !isAbortReason(signal, error)) {
+            if (onSocketError && !isCausedBySignal(error, signal)) {
               await onSocketError({ request, method, error })
             }
           } finally {
@@ -936,14 +976,17 @@ export class LexRouter {
     cause: unknown,
   ) {
     // Only report unexpected processing errors
-    if (isAbortReason(request.signal, cause)) {
+    if (isCausedBySignal(cause, request.signal)) {
       return Response.json({ error: 'RequestAborted' }, { status: 499 })
     }
 
     const error = LexServerError.from(cause)
 
+    // Client errors (4xx) are part of the method's normal operation
     const { onHandlerError } = this.options
-    if (onHandlerError) await onHandlerError({ error, request, method })
+    if (onHandlerError && error.status >= 500) {
+      await onHandlerError({ error, request, method })
+    }
 
     return error.toResponse()
   }
@@ -982,7 +1025,6 @@ export class LexRouter {
     connection?: ConnectionInfo,
   ): Promise<Response> => {
     const { pathname } = new URL(request.url)
-    const atprotoProxy = request.headers.get('atproto-proxy')
 
     if (!pathname.startsWith(XRPC_PATH_PREFIX)) {
       // Handle non XRPC paths
@@ -991,8 +1033,10 @@ export class LexRouter {
       return new Response('Not Found', { status: 404 })
     }
 
+    const atprotoProxy = request.headers.get('atproto-proxy')
+
     if (pathname === XRPC_HEALTH_CHECK_PATH) {
-      if (request.method !== 'GET') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
         return invalidRequestResponse('Method not allowed', 405)
       }
       if (atprotoProxy != null) {
@@ -1001,10 +1045,29 @@ export class LexRouter {
         )
       }
 
-      const { healthCheck } = this.options
-      const data = healthCheck ? await healthCheck(request) : { status: 'ok' }
+      const { healthCheck, onHealthCheckError } = this.options
 
-      return Response.json(data)
+      try {
+        const data: HealthCheckData = healthCheck
+          ? await healthCheck(request, connection)
+          : { status: 'ok' }
+
+        return Response.json(data, {
+          headers: { 'cache-control': 'max-age=5' },
+        })
+      } catch (cause) {
+        if (isCausedBySignal(cause, request.signal)) {
+          return Response.json({ error: 'RequestAborted' }, { status: 499 })
+        }
+
+        const error = LexServerError.from(cause)
+
+        if (onHealthCheckError && error.status >= 500) {
+          await onHealthCheckError({ error, request, connection })
+        }
+
+        return error.toResponse()
+      }
     }
 
     const subPath = pathname.slice(XRPC_PATH_PREFIX.length)
@@ -1146,15 +1209,6 @@ function encodeMessageFrame(
   return ui8Concat([UNKNOWN_MESSAGE_FRAME_HEADER, encode(value)])
 }
 
-function isAbortReason(signal: AbortSignal, error: unknown): boolean {
-  return (
-    signal.aborted &&
-    signal.reason != null &&
-    error instanceof Error &&
-    (error === signal.reason || error.cause === signal.reason)
-  )
-}
-
 export type ServiceProxyInfo = {
   did: DidString
   serviceId: string
@@ -1205,7 +1259,7 @@ function hasUpperCase(str: string, start = 0, end = str.length): boolean {
   return false
 }
 
-function invalidRequestResponse(
+export function invalidRequestResponse(
   message: string,
   status = 400,
   headers?: HeadersInit,
