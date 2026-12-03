@@ -36,12 +36,12 @@ export function formatAccountInfo(
     invites,
   }: {
     managesOwnInvites: boolean
-    invites: Map<string, CodeDetail[]> | CodeDetail[]
-    invitedBy: Record<string, CodeDetail>
+    invites: Map<string, CodeDetail[]> | CodeDetail[] | undefined
+    invitedBy: Record<string, CodeDetail> | undefined
   },
 ): com.atproto.admin.defs.AccountView {
   let invitesResults: CodeDetail[] | undefined
-  if (managesOwnInvites) {
+  if (managesOwnInvites && invites) {
     if (Array.isArray(invites)) {
       invitesResults = invites
     } else {
@@ -55,7 +55,7 @@ export function formatAccountInfo(
     indexedAt: account.createdAt as l.DatetimeString,
     emailConfirmedAt:
       (account.emailConfirmedAt as l.DatetimeString | undefined) ?? undefined,
-    invitedBy: managesOwnInvites ? invitedBy[account.did] : undefined,
+    invitedBy: managesOwnInvites ? invitedBy?.[account.did] : undefined,
     invites: invitesResults,
     invitesDisabled: managesOwnInvites
       ? account.invitesDisabled === 1

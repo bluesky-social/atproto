@@ -1399,7 +1399,7 @@
     },
     "com.atproto.admin.getAccountInfos": {
       "uri": "file://../../lexicons/com/atproto/admin/getAccountInfos.json",
-      "cid": "bafyreicnusy7d4o6kebwhhvx7axe44i3pbnuobgcfpxpory77rfbyigkbm"
+      "cid": "bafyreib5pw5kll42cue7b7uu5clafvqztxoyrmftubx52mc62gu64g3wca"
     },
     "com.atproto.admin.getInviteCodes": {
       "uri": "file://../../lexicons/com/atproto/admin/getInviteCodes.json",
@@ -1955,7 +1955,7 @@
     },
     "tools.ozone.moderation.getRepos": {
       "uri": "file://../../lexicons/tools/ozone/moderation/getRepos.json",
-      "cid": "bafyreid4uwkxs2nqfn37xylozbn34oj4oy7qhpk7sajyi2sq4vzzck57vq"
+      "cid": "bafyreibb3ugveybughgrt7d26uz2wplkinunxk3t7z45iu725mvlgykt4u"
     },
     "tools.ozone.moderation.getSubjects": {
       "uri": "file://../../lexicons/tools/ozone/moderation/getSubjects.json",

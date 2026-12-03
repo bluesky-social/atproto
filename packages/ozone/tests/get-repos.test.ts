@@ -85,4 +85,19 @@ describe('admin get multiple repos', () => {
 
     expect(forSnapshot(data)).toMatchSnapshot()
   })
+
+  it('omits invite history while preserving account and moderation details', async () => {
+    const { data } = await agent.tools.ozone.moderation.getRepos(
+      { dids: [sc.dids.bob], includeInviteHistory: false },
+      { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepos) },
+    )
+    expect(data.repos).toHaveLength(1)
+    expect(data.repos[0]).toMatchObject({
+      did: sc.dids.bob,
+      email: 'bob@test.com',
+      invitesDisabled: false,
+    })
+    expect(data.repos[0]).not.toHaveProperty('invites')
+    expect(data.repos[0]).not.toHaveProperty('invitedBy')
+  })
 })
