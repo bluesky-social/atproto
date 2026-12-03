@@ -81,7 +81,8 @@ const presentation = (
 
   const { associatedRefs, associatedRecords } = collectAssociations(
     canonicalUri,
-    hydration.externalRecords,
+    hydration,
+    ctx.views,
   )
 
   // Validate before building any view: trust must not depend on whether the

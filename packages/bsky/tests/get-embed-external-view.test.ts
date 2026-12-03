@@ -811,6 +811,67 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       ])
     })
 
+    test.each([
+      ['verified', 'https://good.com/gallery/1'],
+      ['unverified', 'https://evil.com/gallery/1'],
+    ])(
+      'excludes foreign gallery memberships from %s associations',
+      async (trust, url) => {
+        await using fixture = await setup()
+        const foreignItem = atUri(viewer, grainGalleryItem.$type, 'foreign')
+        const foreignPhoto = atUri(viewer, grainPhoto.$type, 'foreign')
+        fixture.records.set(
+          foreignItem,
+          grainGalleryItem.$build({
+            gallery: galleryUri,
+            item: foreignPhoto,
+            createdAt: publishedAt,
+          }),
+        )
+        fixture.records.set(
+          foreignPhoto,
+          grainPhoto.$build({ photo: blob, alt: 'Foreign photo' }),
+        )
+        fixture.backlinks.set(backlinkKey(galleryUri, grainGalleryItem.$type), [
+          itemUri,
+          foreignItem,
+        ])
+        const { status, body } = await fixture.query({
+          url,
+          canonicalUri: galleryUri,
+        })
+        expect(status).toBe(200)
+        expect(fixture.lookedUp()).toContain(foreignPhoto)
+        const refs =
+          trust === 'verified'
+            ? body.associatedRefs
+            : body.unverifiedAssociatedRefs
+        const records =
+          trust === 'verified'
+            ? body.associatedRecords
+            : body.unverifiedAssociatedRecords
+        expectPersisted(refs, records, [galleryUri, itemUri, photoUri])
+        expect(refs).toMatchObject([
+          { uri: galleryUri, cid },
+          { uri: itemUri, cid },
+          { uri: photoUri, cid },
+        ])
+        expect(records).toEqual([
+          fixtureRecord(fixture, galleryUri),
+          fixtureRecord(fixture, itemUri),
+          fixtureRecord(fixture, photoUri),
+        ])
+        if (trust === 'verified') {
+          expect(body.data).toMatchObject({ items: [{ alt: 'A photo' }] })
+        } else {
+          expect(body.associatedRefs).toBeUndefined()
+          expect(body.associatedRecords).toBeUndefined()
+          expect(body.data).toBeUndefined()
+          expect(fixture.spies.data).not.toHaveBeenCalled()
+        }
+      },
+    )
+
     it('persists a gallery photo that omits alt exactly as stored', async () => {
       await using fixture = await setup()
       fixture.records.set(
