@@ -24,6 +24,8 @@ import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
   isLivestreamLive,
   isRecordAvailable,
+  matchDocument,
+  matchLivestream,
 } from '../../../../../views/external.js'
 import type { Views } from '../../../../../views/index.js'
 import type { ExternalRecordView } from '../../../../../views/types.js'
@@ -187,6 +189,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const { record } = info
     let target: AtUriString | undefined
     let groupable = true
+    const document = matchDocument(record)
+    const livestream = matchLivestream(record)
 
     if (site.standard.graph.recommend.$matches(record)) {
       target = recordUriOf(record.document, site.standard.document.$type)
@@ -197,9 +201,9 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     } else if (social.grain.favorite.$matches(record)) {
       target = recordUriOf(record.subject, social.grain.gallery.$type)
       if (!target) return
-    } else if (site.standard.document.$matches(record)) {
+    } else if (document) {
       const publication = recordUriOf(
-        record.site,
+        document.site,
         site.standard.publication.$type,
       )
       // @NOTE Articles from subscribed (or unknown) publications stand alone.
@@ -207,9 +211,9 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         ? this.state.externalPublicationSubscriptions?.get(publication) ===
           false
         : true
-    } else if (place.stream.livestream.$matches(record)) {
+    } else if (livestream) {
       // @NOTE Ended livestreams are omitted, and live ones stand alone.
-      if (!isLivestreamLive(record, this.now)) return
+      if (!isLivestreamLive(livestream, this.now)) return
       groupable = false
     } else if (!social.grain.gallery.$matches(record)) {
       return
@@ -267,6 +271,5 @@ function getAtmospherePostView(
 function getAtmospherePostRef(
   record: unknown,
 ): com.atproto.repo.strongRef.Main | undefined {
-  if (site.standard.document.$matches(record)) return record.bskyPostRef
-  if (place.stream.livestream.$matches(record)) return record.post
+  return matchDocument(record)?.bskyPostRef ?? matchLivestream(record)?.post
 }

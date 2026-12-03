@@ -551,6 +551,62 @@ describe('record modality views', () => {
     },
   )
 
+  describe('images that fail their Lexicon constraints', () => {
+    const oversized = { ...blob, size: 1_000_001 }
+    const notAnImage = { ...blob, mimeType: 'application/pdf' }
+
+    it('keeps an oversized article cover image and publication icon', () => {
+      const state = createState()
+      addPublication(state)
+      addArticle(state)
+      state.externalRecords.get(pubUri)!.record.icon = oversized
+      state.externalRecords.get(docUri)!.record.coverImage = oversized
+      const view = views.externalRecordView(docUri, state)
+      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+      assertValid(view)
+      expect(view.image).toContain(blob.ref.toString())
+      expect(view.publisher?.logo).toContain(blob.ref.toString())
+    })
+
+    it('omits a cover image and icon with a non-image MIME type', () => {
+      const state = createState()
+      addPublication(state)
+      addArticle(state)
+      state.externalRecords.get(pubUri)!.record.icon = notAnImage
+      state.externalRecords.get(docUri)!.record.coverImage = notAnImage
+      const view = views.externalRecordView(docUri, state)
+      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+      assertValid(view)
+      expect(view.image).toBeUndefined()
+      expect(view.publisher?.title).toBe('A publication')
+      expect(view.publisher?.logo).toBeUndefined()
+    })
+
+    it('keeps an oversized livestream thumbnail', () => {
+      const state = createState()
+      addRecord(
+        state,
+        streamUri,
+        place.stream.livestream.$build({
+          title: 'A stream',
+          createdAt,
+          thumb: oversized,
+        }),
+      )
+      const view = views.externalRecordView(streamUri, state)
+      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+      expect(view.image).toContain(blob.ref.toString())
+    })
+
+    it('still rejects a record that is invalid apart from its image', () => {
+      const state = createState()
+      addArticle(state, 'https://example.com/blog')
+      state.externalRecords.get(docUri)!.record.coverImage = oversized
+      state.externalRecords.get(docUri)!.record.title = 1
+      expect(views.externalRecordView(docUri, state)).toBeUndefined()
+    })
+  })
+
   it('builds a gallery in position order, defaulting missing positions without mutating records', () => {
     const state = createState()
     addGallery(state)
@@ -1246,18 +1302,6 @@ describe('record modality views', () => {
       const before = lexStringify(state.externalRecords.get(uri)!.record)
       expect(views.externalRecordView(uri, state)).toBeUndefined()
       expect(lexStringify(state.externalRecords.get(uri)!.record)).toBe(before)
-    })
-
-    it('rejects an article whose publisher fails strict blob validation', () => {
-      const state = createState()
-      addPublication(state)
-      addArticle(state)
-      state.externalRecords.get(pubUri)!.record.icon = {
-        ...blob,
-        mimeType: 'application/pdf',
-      }
-      expect(views.externalRecordView(pubUri, state)).toBeUndefined()
-      expect(views.externalRecordView(docUri, state)).toBeUndefined()
     })
 
     it('omits gallery items and photos with timezone-less timestamps', () => {
