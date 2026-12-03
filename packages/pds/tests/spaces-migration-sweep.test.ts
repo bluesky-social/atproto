@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises'
 import SqliteDB from 'better-sqlite3'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { wait } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -10,7 +10,6 @@ import {
   type HandleString,
   currentDatetimeString,
 } from '@atproto/syntax'
-import type { AccountDb } from '../src/account-manager/db/index.js'
 import type { AppContext } from '../src/context.js'
 import { internal } from '../src/lexicons/index.js'
 import {
@@ -34,42 +33,157 @@ const SPACE_TABLES = [
   'space_notify_registration',
 ]
 
-describe('spaces migration sweep', () => {
-  let plcServer: TestPlc
-  let pds: TestPds
-  let ctx: AppContext
-  let db: AccountDb
-  let progress: SpacesMigrationProgress
+const it = test
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('plcServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plcServer = await TestPlc.create({})
+    onCleanup(() => plcServer.close())
+    return plcServer
+  })
+  .extend('pds', { scope: 'file' }, async ({ plcServer }, { onCleanup }) => {
+    const pds = await TestPds.create({
+      didPlcUrl: plcServer.url,
+      // Only the workers under test may run
+      spacesMigration: 'disabled',
+    })
+    onCleanup(() => pds.close())
+    return pds
+  })
+  .extend('sweeping', { scope: 'file' }, ({ pds }) => {
+    const ctx = pds.ctx as unknown as AppContext
+    const db = ctx.accountManager.db
+    const progress = new SpacesMigrationProgress(db)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    plcServer = stack.use(await TestPlc.create({}))
-    pds = stack.use(
-      await TestPds.create({
-        didPlcUrl: plcServer.url,
-        // Only the workers under test may run
-        spacesMigration: 'disabled',
-      }),
-    )
-    ctx = pds.ctx as unknown as AppContext
-    db = ctx.accountManager.db
-    progress = new SpacesMigrationProgress(db)
+    const sweep = (opts: Partial<SpacesMigrationSweepOptions> = {}) => {
+      const sweep = new SpacesMigrationSweep(ctx, progress, {
+        state: 'enabled',
+        sweepIntervalMs: 0,
+        pollIntervalMs: 20,
+        ...opts,
+      })
+      sweep.start()
+      return sweep
+    }
 
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    const row = (did: string) => progress.get(did as DidString)
+    const recorded = (did: string) =>
+      progress.recordedKemKeyState(did as DidString)
+    const isSwept = async (did: string) => {
+      // Settled: its store is migrated, and it has no row
+      const actor = await db.db
+        .selectFrom('actor')
+        .select('kemKeyState')
+        .where('did', '=', did as DidString)
+        .executeTakeFirst()
+      if (actor?.kemKeyState) return true
+      return (await row(did))?.storeMigratedAt != null
+    }
+
+    let counter = 0
+    const createAccount = async () => {
+      const n = counter++
+      const res = await pds.getAgent().com.atproto.server.createAccount({
+        email: `sweep${n}@test.com`,
+        handle: `sweep${n}.test`,
+        password: 'hunter2',
+      })
+      return res.data.did as DidString
+    }
+
+    const withFile = async <T>(
+      did: string,
+      fn: (db: SqliteDB.Database) => T,
+    ) => {
+      const { dbLocation } = await ctx.actorStore.getLocation(did)
+      const file = new SqliteDB(dbLocation)
+      try {
+        return fn(file)
+      } finally {
+        file.close()
+      }
+    }
+
+    const migrations = (did: string) =>
+      withFile(did, (file) =>
+        file
+          .prepare('select name from kysely_migration')
+          .all()
+          .map((r) => (r as { name: string }).name),
+      )
+
+    // An account as left by an older version: neither a settled state nor a
+    // row, until the sweep seeds one.
+    const createUnseededAccount = async () => {
+      const did = await createAccount()
+      await trackStats(db, [did], async (txn) => {
+        await txn.db
+          .updateTable('actor')
+          .set({ kemKeyState: null })
+          .where('did', '=', did)
+          .execute()
+        await txn.db
+          .deleteFrom('spaces_migration')
+          .where('did', '=', did)
+          .execute()
+      })
+      return did
+    }
+
+    // An account as left by the release before spaces: unseeded, with a store
+    // behind the latest migration and no kem key.
+    const createPreSpacesAccount = async () => {
+      const did = await createUnseededAccount()
+      await withFile(did, (file) => {
+        for (const table of SPACE_TABLES) file.exec(`drop table "${table}"`)
+        file.prepare('delete from kysely_migration where name = ?').run('002')
+      })
+      const { kemKeyLocation } = await ctx.actorStore.getLocation(did)
+      await rm(kemKeyLocation, { force: true })
+      return did
+    }
+
+    return {
+      ctx,
+      db,
+      progress,
+      sweep,
+      row,
+      recorded,
+      isSwept,
+      createAccount,
+      migrations,
+      createUnseededAccount,
+      createPreSpacesAccount,
+    }
+  })
+  .extend('authorization', { scope: 'file' }, ({ sweeping }) => {
+    const { ctx, progress, createUnseededAccount } = sweeping
+
+    // The hook the provider calls once it issues a token, with the token's
+    // scope (permission sets expanded)
+    const authorize = async (did: DidString, scope: string) => {
+      const provider = ctx.oauthProvider as unknown as {
+        hooks: { onTokenCreated: (data: unknown) => Promise<void> }
+      }
+      await provider.hooks.onTokenCreated({
+        account: { did },
+        client: { id: 'https://client.example/meta.json' },
+        parameters: { scope: 'atproto include:com.example.perms' },
+        scope,
+      })
+    }
+
+    // An account still migrating: an older version's, seeded
+    const createMigratingAccount = async () => {
+      const did = await createUnseededAccount()
+      await progress.seedBatch([did])
+      return did
+    }
+
+    return { authorize, createMigratingAccount }
   })
 
-  const sweep = (opts: Partial<SpacesMigrationSweepOptions> = {}) => {
-    const sweep = new SpacesMigrationSweep(ctx, progress, {
-      state: 'enabled',
-      sweepIntervalMs: 0,
-      pollIntervalMs: 20,
-      ...opts,
-    })
-    sweep.start()
-    return sweep
-  }
-
+describe('spaces migration sweep', () => {
   const waitFor = async (check: () => Promise<boolean>, timeoutMs = 10_000) => {
     const deadline = Date.now() + timeoutMs
     while (!(await check())) {
@@ -78,81 +192,9 @@ describe('spaces migration sweep', () => {
     }
   }
 
-  const row = (did: string) => progress.get(did as DidString)
-  const recorded = (did: string) =>
-    progress.recordedKemKeyState(did as DidString)
-  const isSwept = async (did: string) => {
-    // Settled: its store is migrated, and it has no row
-    const actor = await db.db
-      .selectFrom('actor')
-      .select('kemKeyState')
-      .where('did', '=', did as DidString)
-      .executeTakeFirst()
-    if (actor?.kemKeyState) return true
-    return (await row(did))?.storeMigratedAt != null
-  }
-
-  let counter = 0
-  const createAccount = async () => {
-    const n = counter++
-    const res = await pds.getAgent().com.atproto.server.createAccount({
-      email: `sweep${n}@test.com`,
-      handle: `sweep${n}.test`,
-      password: 'hunter2',
-    })
-    return res.data.did as DidString
-  }
-
-  const withFile = async <T>(did: string, fn: (db: SqliteDB.Database) => T) => {
-    const { dbLocation } = await ctx.actorStore.getLocation(did)
-    const file = new SqliteDB(dbLocation)
-    try {
-      return fn(file)
-    } finally {
-      file.close()
-    }
-  }
-
-  const migrations = (did: string) =>
-    withFile(did, (file) =>
-      file
-        .prepare('select name from kysely_migration')
-        .all()
-        .map((r) => (r as { name: string }).name),
-    )
-
-  // An account as left by an older version: neither a settled state nor a
-  // row, until the sweep seeds one.
-  const createUnseededAccount = async () => {
-    const did = await createAccount()
-    await trackStats(db, [did], async (txn) => {
-      await txn.db
-        .updateTable('actor')
-        .set({ kemKeyState: null })
-        .where('did', '=', did)
-        .execute()
-      await txn.db
-        .deleteFrom('spaces_migration')
-        .where('did', '=', did)
-        .execute()
-    })
-    return did
-  }
-
-  // An account as left by the release before spaces: unseeded, with a store
-  // behind the latest migration and no kem key.
-  const createPreSpacesAccount = async () => {
-    const did = await createUnseededAccount()
-    await withFile(did, (file) => {
-      for (const table of SPACE_TABLES) file.exec(`drop table "${table}"`)
-      file.prepare('delete from kysely_migration where name = ?').run('002')
-    })
-    const { kemKeyLocation } = await ctx.actorStore.getLocation(did)
-    await rm(kemKeyLocation, { force: true })
-    return did
-  }
-
-  it('migrates every pre-spaces store and creates missing kem keys', async () => {
+  it('migrates every pre-spaces store and creates missing kem keys', async ({
+    sweeping: { ctx, sweep, row, isSwept, migrations, createPreSpacesAccount },
+  }) => {
     const dids = [
       await createPreSpacesAccount(),
       await createPreSpacesAccount(),
@@ -176,7 +218,9 @@ describe('spaces migration sweep', () => {
     }
   })
 
-  it('splits the sweep across two processes', async () => {
+  it('splits the sweep across two processes', async ({
+    sweeping: { ctx, sweep, isSwept, createPreSpacesAccount },
+  }) => {
     const dids = [
       await createPreSpacesAccount(),
       await createPreSpacesAccount(),
@@ -200,7 +244,17 @@ describe('spaces migration sweep', () => {
     expect(a.owner).not.toEqual(b.owner)
   })
 
-  it('seeds rows for accounts that have none', async () => {
+  it('seeds rows for accounts that have none', async ({
+    sweeping: {
+      ctx,
+      progress,
+      row,
+      recorded,
+      isSwept,
+      createAccount,
+      createPreSpacesAccount,
+    },
+  }) => {
     // As left by the release before spaces: no row at all
     const did = await createPreSpacesAccount()
     // Born settled: never seeded
@@ -222,7 +276,9 @@ describe('spaces migration sweep', () => {
     expect(await recorded(settled)).toBe('published')
   })
 
-  it('removes the row of an account whose store is gone', async () => {
+  it('removes the row of an account whose store is gone', async ({
+    sweeping: { ctx, progress, sweep, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await progress.seedBatch([did])
     expect(await row(did)).toBeDefined()
@@ -233,7 +289,9 @@ describe('spaces migration sweep', () => {
     await waitFor(async () => (await row(did)) === undefined)
   })
 
-  it('sweeps deactivated accounts', async () => {
+  it('sweeps deactivated accounts', async ({
+    sweeping: { ctx, db, sweep, isSwept, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await db.db
       .updateTable('actor')
@@ -246,7 +304,9 @@ describe('spaces migration sweep', () => {
     expect(await ctx.actorStore.kemKeypair(did)).toBeDefined()
   })
 
-  it('keeps going after a step throws', async () => {
+  it('keeps going after a step throws', async ({
+    sweeping: { progress, sweep, isSwept, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     using claim = vi
       .spyOn(progress, 'claimUnswept')
@@ -257,7 +317,17 @@ describe('spaces migration sweep', () => {
     expect(claim.mock.calls.length).toBeGreaterThan(1)
   })
 
-  it('records a failed sweep and backs off before retrying it', async () => {
+  it('records a failed sweep and backs off before retrying it', async ({
+    sweeping: {
+      ctx,
+      db,
+      progress,
+      sweep,
+      row,
+      isSwept,
+      createPreSpacesAccount,
+    },
+  }) => {
     const did = await createPreSpacesAccount()
     using ensure = vi
       .spyOn(ctx.actorStore, 'ensureKemKeypair')
@@ -295,7 +365,10 @@ describe('spaces migration sweep', () => {
     expect((await progress.summary()).sweepFailing).toBe(before)
   })
 
-  it('leaves a checked store unrecorded until the sweep gives it a kem key', async () => {
+  it('leaves a checked store unrecorded until the sweep gives it a kem key', async ({
+    pds,
+    sweeping: { ctx, db, sweep, row, recorded, isSwept },
+  }) => {
     const did = 'did:web:sweepweb.test' as DidString
     const signingKey = await Secp256k1Keypair.create({ exportable: true })
     const kemKey = await P256Keypair.create({ exportable: true })
@@ -352,7 +425,7 @@ describe('spaces migration sweep', () => {
     expect(await recorded(did)).toBe('did-web')
   })
 
-  it('stops promptly on destroy', async () => {
+  it('stops promptly on destroy', async ({ sweeping: { sweep } }) => {
     const s = sweep({ pollIntervalMs: 60_000 })
     await wait(50)
     const started = Date.now()
@@ -360,13 +433,15 @@ describe('spaces migration sweep', () => {
     expect(Date.now() - started).toBeLessThan(2_000)
   })
 
-  it('refuses to start once destroyed', async () => {
+  it('refuses to start once destroyed', async ({ sweeping: { sweep } }) => {
     const s = sweep({ pollIntervalMs: 60_000 })
     await s.destroy()
     expect(() => s.start()).toThrow('Destroyed')
   })
 
-  it('bounds shutdown within a 10s stop grace by default', async () => {
+  it('bounds shutdown within a 10s stop grace by default', async ({
+    sweeping: { sweep },
+  }) => {
     const s = sweep({ pollIntervalMs: 60_000 })
     await waitFor(async () => s.state === 'idle')
     using setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
@@ -376,7 +451,9 @@ describe('spaces migration sweep', () => {
     expect(setTimeoutSpy.mock.calls.map(([, ms]) => ms)).toContain(3_000)
   })
 
-  it('does nothing when disabled', async () => {
+  it('does nothing when disabled', async ({
+    sweeping: { db, sweep, row, recorded, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await using s = sweep({ state: 'disabled' })
     await wait(100)
@@ -395,28 +472,10 @@ describe('spaces migration sweep', () => {
   })
 
   describe('space authorization', () => {
-    // The hook the provider calls once it issues a token, with the token's
-    // scope (permission sets expanded)
-    const authorize = async (did: DidString, scope: string) => {
-      const provider = ctx.oauthProvider as unknown as {
-        hooks: { onTokenCreated: (data: unknown) => Promise<void> }
-      }
-      await provider.hooks.onTokenCreated({
-        account: { did },
-        client: { id: 'https://client.example/meta.json' },
-        parameters: { scope: 'atproto include:com.example.perms' },
-        scope,
-      })
-    }
-
-    // An account still migrating: an older version's, seeded
-    const createMigratingAccount = async () => {
-      const did = await createUnseededAccount()
-      await progress.seedBatch([did])
-      return did
-    }
-
-    it('bumps an account that authorizes with space access', async () => {
+    it('bumps an account that authorizes with space access', async ({
+      sweeping: { ctx, row },
+      authorization: { authorize, createMigratingAccount },
+    }) => {
       const did = await createMigratingAccount()
       expect((await row(did))?.priority).toBe(0)
       using bump = vi.spyOn(ctx.spacesMigration.progress, 'bump')
@@ -428,22 +487,34 @@ describe('spaces migration sweep', () => {
       expect(bump).toHaveBeenCalledTimes(1)
     })
 
-    it.each([
+    it.for([
       'atproto',
       'atproto transition:generic',
       'atproto repo:com.example.record',
       'atproto space:not-an-nsid',
-    ])('does not prioritize an authorization with %s', async (scope) => {
-      const did = await createMigratingAccount()
-      using bump = vi.spyOn(ctx.spacesMigration.progress, 'bump')
+    ])(
+      'does not prioritize an authorization with %s',
+      async (
+        scope,
+        {
+          sweeping: { ctx, row },
+          authorization: { authorize, createMigratingAccount },
+        },
+      ) => {
+        const did = await createMigratingAccount()
+        using bump = vi.spyOn(ctx.spacesMigration.progress, 'bump')
 
-      await authorize(did, scope)
+        await authorize(did, scope)
 
-      expect((await row(did))?.priority).toBe(0)
-      expect(bump).not.toHaveBeenCalled()
-    })
+        expect((await row(did))?.priority).toBe(0)
+        expect(bump).not.toHaveBeenCalled()
+      },
+    )
 
-    it('gives a settled account no row when bumping it', async () => {
+    it('gives a settled account no row when bumping it', async ({
+      sweeping: { ctx, progress, row, recorded, createAccount },
+      authorization: { authorize },
+    }) => {
       // Born settled: its key was published by its genesis op
       const did = await createAccount()
       const before = await progress.summary()
@@ -457,7 +528,10 @@ describe('spaces migration sweep', () => {
       expect(await progress.summary()).toEqual(before)
     })
 
-    it('issuing the token succeeds when the bump fails', async () => {
+    it('issuing the token succeeds when the bump fails', async ({
+      sweeping: { ctx, createAccount },
+      authorization: { authorize },
+    }) => {
       const did = await createAccount()
       using bump = vi
         .spyOn(ctx.spacesMigration.progress, 'bump')

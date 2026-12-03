@@ -1,8 +1,9 @@
-import { assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
-import { type Keypair, randomStr } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
-import { type Client, isNsidString, isRecordKeyString } from '@atproto/lex'
+import { randomStr } from '@atproto/crypto'
+import type { SeedClient } from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
+import { isNsidString, isRecordKeyString } from '@atproto/lex'
 import { cidForLex } from '@atproto/lex-cbor'
 import type { Cid } from '@atproto/lex-data'
 import * as repo from '@atproto/repo'
@@ -10,40 +11,35 @@ import { MemoryBlockstore } from '@atproto/repo'
 import type { AtUri, DidString, NsidString } from '@atproto/syntax'
 import { com } from '../../src/lexicons.js'
 
-describe('repo sync', () => {
-  let network: TestNetworkNoAppView
-  let client: Client
-  let sc: SeedClient
-  let did: DidString
-  let signingKey: Keypair
+const it = seedTest(async (sc) => {
+  await sc.createAccount('alice', {
+    email: 'alice@test.com',
+    handle: 'alice.test',
+    password: 'alice-pass',
+  })
+}, noAppViewTest)
+  .extend('signingKey', { scope: 'file' }, ({ network, sc }) =>
+    network.pds.ctx.actorStore.keypair(sc.dids.alice),
+  )
+  // The latest commit synced, which each test hands to the next.
+  .extend('head', { scope: 'file' }, () => ({
+    currRoot: undefined as Cid | undefined,
+    currRev: undefined as string | undefined,
+  }))
 
+describe('repo sync', () => {
   const repoData: repo.RepoContents = {}
   const uris: AtUri[] = []
   const storage = new MemoryBlockstore()
-  let currRoot: Cid | undefined
-  let currRev: string | undefined
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'repo_sync',
-      }),
-    )
-    client = network.pds.getClient()
-    sc = network.getSeedClient()
-    await sc.createAccount('alice', {
-      email: 'alice@test.com',
-      handle: 'alice.test',
-      password: 'alice-pass',
-    })
-    did = sc.dids.alice
-    signingKey = await network.pds.ctx.actorStore.keypair(did)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('creates and syncs some records', async () => {
+  it('creates and syncs some records', async ({
+    network,
+    sc,
+    signingKey,
+    head,
+  }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
     const ADD_COUNT = 10
     for (let i = 0; i < ADD_COUNT; i++) {
       const { obj, uri } = await makePost(sc, did)
@@ -68,11 +64,13 @@ describe('repo sync', () => {
     const contents = await loaded.getContents()
     expect(contents).toEqual(repoData)
 
-    currRoot = car.root
-    currRev = loaded.commit.rev
+    head.currRoot = car.root
+    head.currRev = loaded.commit.rev
   })
 
-  it('syncs creates and deletes', async () => {
+  it('syncs creates and deletes', async ({ network, sc, signingKey, head }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
     const ADD_COUNT = 10
     const DEL_COUNT = 4
     for (let i = 0; i < ADD_COUNT; i++) {
@@ -92,7 +90,7 @@ describe('repo sync', () => {
 
     const carRes = await client.call(com.atproto.sync.getRepo, { did })
     const car = await repo.readCarWithRoot(carRes)
-    const currRepo = await repo.Repo.load(storage, currRoot)
+    const currRepo = await repo.Repo.load(storage, head.currRoot)
     const synced = await repo.verifyDiff(
       currRepo,
       car.blocks,
@@ -106,26 +104,32 @@ describe('repo sync', () => {
     const contents = await loaded.getContents()
     expect(contents).toEqual(repoData)
 
-    currRoot = car.root
-    currRev = loaded.commit.rev
+    head.currRoot = car.root
+    head.currRev = loaded.commit.rev
   })
 
-  it('syncs repo status', async () => {
+  it('syncs repo status', async ({ network, sc, head }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
     const status = await client.call(com.atproto.sync.getRepoStatus, { did })
     expect(status).toEqual({
       did,
       active: true,
-      rev: currRev,
+      rev: head.currRev,
     })
   })
 
-  it('syncs latest repo commit', async () => {
+  it('syncs latest repo commit', async ({ network, sc, head }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
     const commit = await client.call(com.atproto.sync.getLatestCommit, { did })
-    expect(commit.cid).toEqual(currRoot?.toString())
+    expect(commit.cid).toEqual(head.currRoot?.toString())
   })
 
-  it('syncs `since` a given rev', async () => {
-    const repoBefore = await repo.Repo.load(storage, currRoot)
+  it('syncs `since` a given rev', async ({ network, sc, signingKey, head }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
+    const repoBefore = await repo.Repo.load(storage, head.currRoot)
 
     // add a post
     const { obj, uri } = await makePost(sc, did)
@@ -154,10 +158,12 @@ describe('repo sync', () => {
     const contents = await loaded.getContents()
     expect(contents).toEqual(repoData)
 
-    currRoot = car.root
+    head.currRoot = car.root
   })
 
-  it('sync a record proof', async () => {
+  it('sync a record proof', async ({ network, sc, signingKey }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
     const collection = Object.keys(repoData)[0] as NsidString
     const rkey = Object.keys(repoData[collection])[0]
     const car = await client.call(com.atproto.sync.getRecord, {
@@ -187,7 +193,9 @@ describe('repo sync', () => {
     expect(result.unverified.length).toBe(0)
   })
 
-  it('sync a proof of non-existence', async () => {
+  it('sync a proof of non-existence', async ({ network, sc, signingKey }) => {
+    const client = network.pds.getClient()
+    const did = sc.dids.alice
     const collection = Object.keys(repoData)[0]
     assert(isNsidString(collection))
     const rkey = TID.nextStr() // rkey that doesn't exist
@@ -212,7 +220,9 @@ describe('repo sync', () => {
   })
 
   describe('repo takedown', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const setTakedown = (applied: boolean) =>
         client.call(
           com.atproto.admin.updateSubjectStatus,
@@ -231,7 +241,9 @@ describe('repo sync', () => {
       return () => setTakedown(false)
     })
 
-    it('returns takendown status', async () => {
+    it('returns takendown status', async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const res = await client.call(com.atproto.sync.getRepoStatus, { did })
       expect(res).toEqual({
         did,
@@ -240,19 +252,25 @@ describe('repo sync', () => {
       })
     })
 
-    it('lists as takendown in listRepos', async () => {
+    it('lists as takendown in listRepos', async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const res = await client.call(com.atproto.sync.listRepos)
       const found = res.repos.find((r) => r.did === did)
       expect(found?.active).toBe(false)
       expect(found?.status).toBe('takendown')
     })
 
-    it('does not sync repo unauthed', async () => {
+    it('does not sync repo unauthed', async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const tryGetRepo = client.call(com.atproto.sync.getRepo, { did })
       await expect(tryGetRepo).rejects.toThrow(/Repo has been takendown/)
     })
 
-    it('syncs repo to owner or admin', async () => {
+    it('syncs repo to owner or admin', async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const tryGetRepoOwner = client.call(
         com.atproto.sync.getRepo,
         { did },
@@ -267,14 +285,18 @@ describe('repo sync', () => {
       await expect(tryGetRepoAdmin).resolves.toBeDefined()
     })
 
-    it('does not sync latest commit unauthed', async () => {
+    it('does not sync latest commit unauthed', async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const tryGetLatest = client.call(com.atproto.sync.getLatestCommit, {
         did,
       })
       await expect(tryGetLatest).rejects.toThrow(/Repo has been takendown/)
     })
 
-    it('does not sync a record proof unauthed', async () => {
+    it('does not sync a record proof unauthed', async ({ network, sc }) => {
+      const client = network.pds.getClient()
+      const did = sc.dids.alice
       const collection = Object.keys(repoData)[0]
       assert(isNsidString(collection))
       const rkey = Object.keys(repoData[collection])[0]

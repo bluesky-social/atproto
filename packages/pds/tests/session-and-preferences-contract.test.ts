@@ -1,42 +1,39 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
+import { describe, expect } from 'vitest'
 import { isValidDidDoc } from '@atproto/common'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
+
+const it = noAppViewTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      pds: { enableDidDocWithSession: true },
+    },
+  )
+  .extend('createAccount', { scope: 'file' }, ({ network }) => {
+    const agent = network.pds.getAgent()
+    return async (name: string) => {
+      const email = `${name}@test.com`
+      const { data } = await agent.com.atproto.server.createAccount({
+        handle: `${name}.test`,
+        email,
+        password: 'password',
+      })
+      return { ...data, email }
+    }
+  })
 
 // @NOTE behaviors that @atproto/api's session and preference helpers rely on,
 // and which its own tests can only stub
 describe('session and preferences contract', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'session_and_preferences_contract',
-        pds: { enableDidDocWithSession: true },
-      }),
-    )
-    agent = network.pds.getAgent()
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const createAccount = async (name: string) => {
-    const email = `${name}@test.com`
-    const { data } = await agent.com.atproto.server.createAccount({
-      handle: `${name}.test`,
-      email,
-      password: 'password',
-    })
-    return { ...data, email }
-  }
-
   const authHeaders = (jwt: string) => ({ authorization: `Bearer ${jwt}` })
 
   describe('sessions', () => {
-    it('returns the did document with every session when enableDidDocWithSession is set', async () => {
+    it('returns the did document with every session when enableDidDocWithSession is set', async ({
+      network,
+      createAccount,
+    }) => {
+      const agent = network.pds.getAgent()
       const account = await createAccount('diddoc')
       const didDoc = {
         id: account.did,
@@ -79,7 +76,11 @@ describe('session and preferences contract', () => {
       expectDidDoc(refreshed.didDoc)
     })
 
-    it('returns the email and its confirmation status on session creation and refresh', async () => {
+    it('returns the email and its confirmation status on session creation and refresh', async ({
+      network,
+      createAccount,
+    }) => {
+      const agent = network.pds.getAgent()
       const account = await createAccount('emailinfo')
 
       const { data: created } = await agent.com.atproto.server.createSession({
@@ -103,7 +104,10 @@ describe('session and preferences contract', () => {
       })
     })
 
-    it('rejects a malformed refresh token with InvalidToken', async () => {
+    it('rejects a malformed refresh token with InvalidToken', async ({
+      network,
+    }) => {
+      const agent = network.pds.getAgent()
       await expect(
         agent.com.atproto.server.refreshSession(undefined, {
           headers: authHeaders('bad'),
@@ -113,7 +117,11 @@ describe('session and preferences contract', () => {
   })
 
   describe('preferences', () => {
-    it('computes a declaredAgePref with every flag unset for a minor', async () => {
+    it('computes a declaredAgePref with every flag unset for a minor', async ({
+      network,
+      createAccount,
+    }) => {
+      const agent = network.pds.getAgent()
       const account = await createAccount('minor')
       const birthDate = new Date()
       birthDate.setFullYear(birthDate.getFullYear() - 3)
@@ -141,7 +149,11 @@ describe('session and preferences contract', () => {
       })
     })
 
-    it('preserves fields that the lexicon does not define', async () => {
+    it('preserves fields that the lexicon does not define', async ({
+      network,
+      createAccount,
+    }) => {
+      const agent = network.pds.getAgent()
       const account = await createAccount('unspecced')
       const preferences = [
         {

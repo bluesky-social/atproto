@@ -1,81 +1,77 @@
 import * as plc from '@did-plc/lib'
-import { assert, beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
+import { assert, describe, expect } from 'vitest'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import type { $Typed } from '@atproto/lex'
 import { createServiceAuthHeaders } from '@atproto/xrpc-server'
 import { com } from '../src/lexicons/index.js'
 import usersSeed from './seeds/users.js'
 
-describe('moderator auth', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let repoSubject: $Typed<com.atproto.admin.defs.RepoRef>
-
-  let modServiceDid: string
-  let altModDid: string
-  let modServiceKey: Secp256k1Keypair
-  let pdsDid: string
-
-  const opAndDid = async (handle: string, key: Keypair) => {
-    const op = await plc.signOperation(
-      {
-        type: 'plc_operation',
-        alsoKnownAs: [handle],
-        verificationMethods: {
-          atproto: key.did(),
-        },
-        rotationKeys: [key.did()],
-        services: {},
-        prev: null,
+const opAndDid = async (handle: string, key: Keypair) => {
+  const op = await plc.signOperation(
+    {
+      type: 'plc_operation',
+      alsoKnownAs: [handle],
+      verificationMethods: {
+        atproto: key.did(),
       },
-      key,
-    )
-    const did = await plc.didForCreateOp(op)
-    return { op, did }
-  }
+      rotationKeys: [key.did()],
+      services: {},
+      prev: null,
+    },
+    key,
+  )
+  const did = await plc.didForCreateOp(op)
+  return { op, did }
+}
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    // kinda goofy but we need to know the dids before creating the testnet for the PDS's config
-    modServiceKey = await Secp256k1Keypair.create()
+const it = noAppViewTest
+  // kinda goofy but we need to know the dids before creating the testnet for the PDS's config
+  .extend('modService', { scope: 'file' }, async () => {
+    const modServiceKey = await Secp256k1Keypair.create()
     const modServiceInfo = await opAndDid('mod.test', modServiceKey)
     const altModInfo = await opAndDid('alt-mod.test', modServiceKey)
-    modServiceDid = modServiceInfo.did
-    altModDid = altModInfo.did
-
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'pds_moderator_auth',
-        pds: {
-          modServiceDid: modServiceInfo.did,
-          modServiceUrl: 'https://mod.invalid',
-        },
-      }),
-    )
-
-    pdsDid = network.pds.ctx.cfg.service.did
-
+    return {
+      modServiceKey,
+      modServiceDid: modServiceInfo.did,
+      altModDid: altModInfo.did,
+      // Create both DIDs, once the network is up
+      plcOps: [modServiceInfo, altModInfo],
+    }
+  })
+  .extend('networkOptions', { scope: 'file' }, ({ modService }) => ({
+    pds: {
+      modServiceDid: modService.modServiceDid,
+      modServiceUrl: 'https://mod.invalid',
+    },
+  }))
+  .extend('sc', { scope: 'file' }, async ({ network, modService }) => {
     const plcClient = network.plc.getClient()
-    await plcClient.sendOperation(modServiceInfo.did, modServiceInfo.op)
-    await plcClient.sendOperation(altModInfo.did, altModInfo.op)
+    for (const { did, op } of modService.plcOps) {
+      await plcClient.sendOperation(did, op)
+    }
 
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
+    const sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
-    repoSubject = {
+    return sc
+  })
+  .extend('repoSubject', { scope: 'file' }, ({ sc }) => {
+    const repoSubject: $Typed<com.atproto.admin.defs.RepoRef> = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
     }
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  }, 20_000)
+    return repoSubject
+  })
 
-  it('allows service auth requests from the configured appview did', async () => {
+describe('moderator auth', () => {
+  it('allows service auth requests from the configured appview did', async ({
+    network,
+    repoSubject,
+    modService: { modServiceDid, modServiceKey },
+  }) => {
+    const agent = network.pds.getAgent()
+    const pdsDid = network.pds.ctx.cfg.service.did
     const updateHeaders = await createServiceAuthHeaders({
       iss: modServiceDid,
       aud: pdsDid,
@@ -110,7 +106,13 @@ describe('moderator auth', () => {
     expect(res.data.takedown?.applied).toBe(true)
   })
 
-  it('does not allow requests from another did', async () => {
+  it('does not allow requests from another did', async ({
+    network,
+    repoSubject,
+    modService: { altModDid, modServiceKey },
+  }) => {
+    const agent = network.pds.getAgent()
+    const pdsDid = network.pds.ctx.cfg.service.did
     const headers = await createServiceAuthHeaders({
       iss: altModDid,
       aud: pdsDid,
@@ -130,7 +132,13 @@ describe('moderator auth', () => {
     await expect(attempt).rejects.toThrow('Untrusted issuer')
   })
 
-  it('does not allow requests with a bad signature', async () => {
+  it('does not allow requests with a bad signature', async ({
+    network,
+    repoSubject,
+    modService: { modServiceDid },
+  }) => {
+    const agent = network.pds.getAgent()
+    const pdsDid = network.pds.ctx.cfg.service.did
     const badKey = await Secp256k1Keypair.create()
     const headers = await createServiceAuthHeaders({
       iss: modServiceDid,
@@ -153,7 +161,13 @@ describe('moderator auth', () => {
     )
   })
 
-  it('does not allow requests with a bad aud', async () => {
+  it('does not allow requests with a bad aud', async ({
+    network,
+    sc,
+    repoSubject,
+    modService: { modServiceDid, modServiceKey },
+  }) => {
+    const agent = network.pds.getAgent()
     // repo subject is bob, so we set alice as the audience
     const headers = await createServiceAuthHeaders({
       iss: modServiceDid,

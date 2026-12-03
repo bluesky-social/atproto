@@ -1,26 +1,14 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { Unknown$Type } from '@atproto/lex'
 import { app } from '../src/lexicons/index.js'
 import usersSeed from './seeds/users.js'
 
-describe('user preferences', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-  let appPassHeaders: { authorization: string }
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'preferences',
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
+const it = seedTest(usersSeed, noAppViewTest).extend(
+  'appPassHeaders',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const appPass = await network.pds.ctx.accountManager.createAppPassword(
       sc.dids.alice,
       'test app pass',
@@ -30,12 +18,13 @@ describe('user preferences', () => {
       identifier: sc.dids.alice,
       password: appPass.password,
     })
-    appPassHeaders = { authorization: `Bearer ${res.data.accessJwt}` }
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  }, 20_000)
+    return { authorization: `Bearer ${res.data.accessJwt}` }
+  },
+)
 
-  it('requires auth to set or put preferences.', async () => {
+describe('user preferences', () => {
+  it('requires auth to set or put preferences.', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const tryPut = agent.api.app.bsky.actor.putPreferences({
       preferences: [
         { $type: 'app.bsky.actor.defs#adultContentPref', enabled: false },
@@ -46,7 +35,8 @@ describe('user preferences', () => {
     await expect(tryGet).rejects.toThrow('Authentication Required')
   })
 
-  it('gets preferences, before any are set.', async () => {
+  it('gets preferences, before any are set.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const { data } = await agent.api.app.bsky.actor.getPreferences(
       {},
       { headers: sc.getHeaders(sc.dids.alice) },
@@ -56,7 +46,11 @@ describe('user preferences', () => {
     })
   })
 
-  it('only gets preferences in app.bsky namespace.', async () => {
+  it('only gets preferences in app.bsky namespace.', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
     await network.pds.ctx.actorStore.transact(sc.dids.alice, (store) =>
       store.pref.putPreferences(
         [{ $type: 'com.atproto.server.defs#unknown' as Unknown$Type }],
@@ -73,7 +67,8 @@ describe('user preferences', () => {
     expect(data).toEqual({ preferences: [] })
   })
 
-  it('puts preferences, all creates.', async () => {
+  it('puts preferences, all creates.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [
@@ -122,7 +117,8 @@ describe('user preferences', () => {
     expect(otherPrefs).toEqual([{ $type: 'com.atproto.server.defs#unknown' }])
   })
 
-  it('puts preferences, updates and removals.', async () => {
+  it('puts preferences, updates and removals.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [
@@ -152,7 +148,8 @@ describe('user preferences', () => {
     })
   })
 
-  it('puts preferences, clearing them.', async () => {
+  it('puts preferences, clearing them.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.actor.putPreferences(
       { preferences: [] },
       { headers: sc.getHeaders(sc.dids.alice), encoding: 'application/json' },
@@ -164,7 +161,11 @@ describe('user preferences', () => {
     expect(data).toEqual({ preferences: [] })
   })
 
-  it('fails putting preferences outside namespace.', async () => {
+  it('fails putting preferences outside namespace.', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
     const tryPut = agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [
@@ -183,7 +184,8 @@ describe('user preferences', () => {
     )
   })
 
-  it('fails putting preferences without $type.', async () => {
+  it('fails putting preferences without $type.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const tryPut = agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [
@@ -205,7 +207,12 @@ describe('user preferences', () => {
     })
   })
 
-  it('does not read permissioned preferences with an app password', async () => {
+  it('does not read permissioned preferences with an app password', async ({
+    network,
+    sc,
+    appPassHeaders,
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [
@@ -231,7 +238,11 @@ describe('user preferences', () => {
     ])
   })
 
-  it('does not write permissioned preferences with an app password', async () => {
+  it('does not write permissioned preferences with an app password', async ({
+    network,
+    appPassHeaders,
+  }) => {
+    const agent = network.pds.getAgent()
     const tryPut = agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [
@@ -248,7 +259,12 @@ describe('user preferences', () => {
     )
   })
 
-  it('does not remove permissioned preferences with an app password', async () => {
+  it('does not remove permissioned preferences with an app password', async ({
+    network,
+    sc,
+    appPassHeaders,
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.actor.putPreferences(
       {
         preferences: [],
@@ -265,7 +281,11 @@ describe('user preferences', () => {
     expect(scopedPref).toBeDefined()
   })
 
-  it('saves and retrieves preferences with a 300 KiB request body', async () => {
+  it('saves and retrieves preferences with a 300 KiB request body', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
     const preferences = [
       app.bsky.actor.defs.mutedWordsPref.$build({
         items: Array.from({ length: 2000 }, (_, i) => ({
@@ -300,7 +320,11 @@ describe('user preferences', () => {
     expect(data.preferences).toEqual(preferences)
   })
 
-  it('rejects preferences over 300 KiB without changing stored preferences', async () => {
+  it('rejects preferences over 300 KiB without changing stored preferences', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
     const preferences = [
       app.bsky.actor.defs.adultContentPref.$build({ enabled: false }),
     ]
@@ -336,7 +360,11 @@ describe('user preferences', () => {
   describe('personalDetailsPref and declaredAgePref', () => {
     const birthDate = new Date(1970, 0, 1).toISOString()
 
-    it('declaredAgePref is computed and returned for authed user', async () => {
+    it('declaredAgePref is computed and returned for authed user', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.pds.getAgent()
       await agent.api.app.bsky.actor.putPreferences(
         {
           preferences: [
@@ -360,7 +388,12 @@ describe('user preferences', () => {
       })
     })
 
-    it('declaredAgePref is computed and returned for app password', async () => {
+    it('declaredAgePref is computed and returned for app password', async ({
+      network,
+      sc,
+      appPassHeaders,
+    }) => {
+      const agent = network.pds.getAgent()
       await agent.api.app.bsky.actor.putPreferences(
         {
           preferences: [
@@ -384,7 +417,8 @@ describe('user preferences', () => {
       })
     })
 
-    it('user cannot set declaredAgePref', async () => {
+    it('user cannot set declaredAgePref', async ({ network, sc }) => {
+      const agent = network.pds.getAgent()
       await agent.api.app.bsky.actor.putPreferences(
         {
           preferences: [

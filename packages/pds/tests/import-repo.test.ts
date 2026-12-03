@@ -1,11 +1,17 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
+import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import type { Cid } from '@atproto/lex-data'
 import { BlockMap, blocksToCarFile, signCommit } from '@atproto/repo'
-import type { DidString } from '@atproto/syntax'
+
+const it = seedTest(async (sc) => {
+  await sc.createAccount('alice', {
+    email: 'alice@test.com',
+    handle: 'alice.test',
+    password: 'alice-pass',
+  })
+}, noAppViewTest)
 
 // Builds a CAR whose MST has two nodes per level, each referencing both nodes
 // of the level below. These repeated references do not form a valid tree.
@@ -47,31 +53,12 @@ const buildDagCar = async (did: string, depth: number) => {
 }
 
 describe('importRepo', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-  let did: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'import_repo',
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    const account = await sc.createAccount('alice', {
-      email: 'alice@test.com',
-      handle: 'alice.test',
-      password: 'alice-pass',
-    })
-    did = account.did
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('rejects a repo whose MST shares subtrees between parents', async () => {
+  it('rejects a repo whose MST shares subtrees between parents', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const did = sc.dids.alice
     const car = await buildDagCar(did, 40)
     await expect(
       agent.com.atproto.repo.importRepo(car, {

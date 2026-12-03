@@ -1,9 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { wait } from '@atproto/common'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 import { SpacesMigrationProgress as PdsSpacesMigrationProgress } from '../dist/spaces-migration/progress.js'
-import type { AccountDb } from '../src/account-manager/db/index.js'
 import type { AppContext } from '../src/context.js'
 import { events } from '../src/events.js'
 import {
@@ -21,37 +20,33 @@ const waitFor = async (check: () => Promise<boolean>, timeoutMs = 10_000) => {
   }
 }
 
-describe('spaces migration health', () => {
-  let plcServer: TestPlc
-  let pds: TestPds
-  let ctx: AppContext
-  let db: AccountDb
-  let progress: SpacesMigrationProgress
+const health = async (pds: TestPds) => {
+  const res = await fetch(`${pds.url}/xrpc/_health`)
+  expect(res.status).toBe(200)
+  return res.json() as Promise<any>
+}
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    plcServer = stack.use(await TestPlc.create({}))
-    pds = stack.use(
-      await TestPds.create({
-        didPlcUrl: plcServer.url,
-        spacesMigration: 'disabled',
-      }),
-    )
-    ctx = pds.ctx as unknown as AppContext
-    db = ctx.accountManager.db
-    progress = new SpacesMigrationProgress(db)
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+const it = test
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('plcServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plcServer = await TestPlc.create({})
+    onCleanup(() => plcServer.close())
+    return plcServer
+  })
+  .extend('pds', { scope: 'file' }, async ({ plcServer }, { onCleanup }) => {
+    const pds = await TestPds.create({
+      didPlcUrl: plcServer.url,
+      spacesMigration: 'disabled',
+    })
+    onCleanup(() => pds.close())
+    return pds
   })
 
-  const health = async () => {
-    const res = await fetch(`${pds.url}/xrpc/_health`)
-    expect(res.status).toBe(200)
-    return res.json() as Promise<any>
-  }
-
-  it('reports migration progress on the health endpoint', async () => {
+describe('spaces migration health', () => {
+  it('reports migration progress on the health endpoint', async ({ pds }) => {
+    const ctx = pds.ctx as unknown as AppContext
+    const db = ctx.accountManager.db
+    const progress = new SpacesMigrationProgress(db)
     // @NOTE The workers below are built from src, so they report to src's
     // events (the PDS's own workers are disabled)
     using storeMigrated = vi.spyOn(events, 'spacesMigrationStoreMigrated')
@@ -77,10 +72,10 @@ describe('spaces migration health', () => {
         .where('did', 'in', dids)
         .execute()
     })
-    expect((await health()).spacesMigration).toMatchObject({ total: 0 })
+    expect((await health(pds)).spacesMigration).toMatchObject({ total: 0 })
     // Then seeded: nothing migrated or published
     expect(await progress.seed()).toBe(2)
-    const before = await health()
+    const before = await health(pds)
     expect(before.spacesMigration).toMatchObject({
       total: 2,
       storesMigrated: 0,
@@ -101,13 +96,13 @@ describe('spaces migration health', () => {
 
     // Kept up to date by the transitions themselves
     await waitFor(async () => {
-      const { spacesMigration } = await health()
+      const { spacesMigration } = await health(pds)
       return (
         spacesMigration.keysPublished === 2 &&
         spacesMigration.storesMigrated === 2
       )
     })
-    expect(await health()).toEqual({
+    expect(await health(pds)).toEqual({
       version: expect.any(String),
       spacesMigration: {
         // The context's own publisher is disabled in this test

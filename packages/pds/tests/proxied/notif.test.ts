@@ -1,48 +1,50 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { createServer, verifyJwt } from '@atproto/xrpc-server'
 import { app } from '../../src/lexicons/index.js'
 import { startServer } from '../_util.js'
 import usersSeed from '../seeds/users.js'
 
+const it = seedTest(usersSeed, noAppViewTest)
+  // A mock notif service, which records the last request it got in `spy`
+  .extend(
+    'notifServer',
+    { scope: 'file' },
+    // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+    async ({}, { onCleanup }) => {
+      const spy: { current: unknown } = { current: null }
+      const notifServer = await createMockNotifService(spy)
+      onCleanup(() => notifServer[Symbol.asyncDispose]())
+      return { port: notifServer.port, spy }
+    },
+  )
+  .extend(
+    'notifDid',
+    { scope: 'file' },
+    async ({ network, sc, notifServer }) => {
+      const plc = network.plc.getClient()
+      // piggybacking existing plc did, turn it into a notif service
+      const notifDid = sc.dids.dan
+      await plc.updateData(notifDid, network.pds.ctx.plcRotationKey, (x) => {
+        x.services['bsky_notif'] = {
+          type: 'BskyNotificationService',
+          endpoint: `http://localhost:${notifServer.port}`,
+        }
+        return x
+      })
+      await network.pds.ctx.idResolver.did.resolve(notifDid, true)
+      return notifDid
+    },
+  )
+
 describe('notif service proxy', () => {
-  let network: TestNetworkNoAppView
-  let notifServer: AsyncDisposable & { port: number }
-  let notifDid: string
-  let agent: AtpAgent
-  let sc: SeedClient
-  const spy: { current: unknown } = { current: null }
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'proxy_notifs',
-      }),
-    )
-    const plc = network.plc.getClient()
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    // piggybacking existing plc did, turn it into a notif service
-    notifServer = stack.use(await createMockNotifService(spy))
-    notifDid = sc.dids.dan
-    await plc.updateData(notifDid, network.pds.ctx.plcRotationKey, (x) => {
-      x.services['bsky_notif'] = {
-        type: 'BskyNotificationService',
-        endpoint: `http://localhost:${notifServer.port}`,
-      }
-      return x
-    })
-    await network.pds.ctx.idResolver.did.resolve(notifDid, true)
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  }, 20_000) // @NOTE seeding can take a while
-
-  it('proxies registerPush to notif service.', async () => {
+  it('proxies registerPush to notif service.', async ({
+    network,
+    sc,
+    notifServer: { spy },
+    notifDid,
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.notification.registerPush(
       {
         serviceDid: notifDid,
@@ -74,7 +76,13 @@ describe('notif service proxy', () => {
     expect(auth.iss).toEqual(sc.dids.bob)
   })
 
-  it('proxies unregisterPush to notif service.', async () => {
+  it('proxies unregisterPush to notif service.', async ({
+    network,
+    sc,
+    notifServer: { spy },
+    notifDid,
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.app.bsky.notification.unregisterPush(
       {
         serviceDid: notifDid,

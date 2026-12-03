@@ -4,7 +4,7 @@ import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
 import getPort from 'get-port'
 import * as ui8 from 'uint8arrays'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { wait } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -59,23 +59,24 @@ const migrations = (file: string) =>
       .map((row) => (row as { name: string }).name),
   )
 
+const it = test.extend(
+  'plc',
+  { scope: 'file' },
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  async ({}, { onCleanup }) => {
+    const plc = await TestPlc.create({})
+    onCleanup(() => plc.close())
+    return plc
+  },
+)
+
 /**
  * Upgrading a host from the release before spaces: a stock PDS boots on that
  * release's data directory and, through its real wiring, migrates the
  * databases, sweeps every store, and publishes every account's KEM key.
  */
 describe('booting on a pre-spaces data directory', () => {
-  let plc: TestPlc
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    plc = stack.use(await TestPlc.create({}))
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('migrates and publishes every existing account', async () => {
+  it('migrates and publishes every existing account', async ({ plc }) => {
     const dirs = await Promise.all(
       [0, 1].map(() => mkdtemp(path.join(tmpdir(), 'pds-pre-spaces-'))),
     )

@@ -1,81 +1,67 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from '../_util.js'
 import basicSeed from '../seeds/basic.js'
 
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  const agent = network.pds.getAgent()
+  const { data: invite } = await agent.api.com.atproto.server.createInviteCode(
+    { useCount: 10 },
+    {
+      encoding: 'application/json',
+      headers: network.pds.adminAuthHeaders(),
+    },
+  )
+  await basicSeed(sc, {
+    inviteCode: invite.code,
+    addModLabels: network.bsky,
+  })
+  const modAccount = await sc.createAccount('moderator', {
+    handle: 'testmod.test',
+    email: 'testmod@test.com',
+    password: 'testmod-pass',
+    inviteCode: invite.code,
+  })
+  await network.ozone.addModeratorDid(modAccount.did)
+
+  await network.processAll()
+
+  const { data: aliceInvite } =
+    await agent.api.com.atproto.server.createInviteCode(
+      { useCount: 1, forAccount: sc.dids.alice },
+      {
+        headers: network.pds.adminAuthHeaders(),
+        encoding: 'application/json',
+      },
+    )
+  await agent.api.com.atproto.admin.disableAccountInvites(
+    { account: sc.dids.bob },
+    { headers: network.pds.adminAuthHeaders(), encoding: 'application/json' },
+  )
+  await sc.createAccount('eve', {
+    handle: 'eve.test',
+    email: 'eve@test.com',
+    password: 'password',
+    inviteCode: aliceInvite.code,
+  })
+}).extend(
+  'networkOptions',
+  { scope: 'file' },
+  {
+    pds: {
+      inviteRequired: true,
+    },
+  },
+)
+
 describe('proxies admin requests', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let moderator: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'proxy_admin',
-        pds: {
-          inviteRequired: true,
-        },
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    const { data: invite } =
-      await agent.api.com.atproto.server.createInviteCode(
-        { useCount: 10 },
-        {
-          encoding: 'application/json',
-          headers: network.pds.adminAuthHeaders(),
-        },
-      )
-    await basicSeed(sc, {
-      inviteCode: invite.code,
-      addModLabels: network.bsky,
-    })
-    const modAccount = await sc.createAccount('moderator', {
-      handle: 'testmod.test',
-      email: 'testmod@test.com',
-      password: 'testmod-pass',
-      inviteCode: invite.code,
-    })
-    moderator = modAccount.did
-    await network.ozone.addModeratorDid(moderator)
-
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeAll(async () => {
-    const { data: invite } =
-      await agent.api.com.atproto.server.createInviteCode(
-        { useCount: 1, forAccount: sc.dids.alice },
-        {
-          headers: network.pds.adminAuthHeaders(),
-          encoding: 'application/json',
-        },
-      )
-    await agent.api.com.atproto.admin.disableAccountInvites(
-      { account: sc.dids.bob },
-      { headers: network.pds.adminAuthHeaders(), encoding: 'application/json' },
-    )
-    await sc.createAccount('eve', {
-      handle: 'eve.test',
-      email: 'eve@test.com',
-      password: 'password',
-      inviteCode: invite.code,
-    })
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ network }) => {
     await network.processAll()
   })
 
-  it('creates reports of a repo.', async () => {
+  it('creates reports of a repo.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const { data: reportA } =
       await agent.api.com.atproto.moderation.createReport(
         {
@@ -108,7 +94,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot([reportA, reportB])).toMatchSnapshot()
   })
 
-  it('takes actions and resolves reports', async () => {
+  it('takes actions and resolves reports', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const post = sc.posts[sc.dids.bob][1]
     const { data: actionA } = await agent.api.tools.ozone.moderation.emitEvent(
       {
@@ -147,7 +135,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(actionB)).toMatchSnapshot()
   })
 
-  it('fetches moderation events.', async () => {
+  it('fetches moderation events.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const { data: result } = await agent.api.tools.ozone.moderation.queryEvents(
       {
         subject: sc.posts[sc.dids.bob][1].ref.uriStr,
@@ -157,7 +147,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(result.events)).toMatchSnapshot()
   })
 
-  it('fetches repo details.', async () => {
+  it('fetches repo details.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const { data: result } = await agent.api.tools.ozone.moderation.getRepo(
       { did: sc.dids.eve },
       { headers: sc.getHeaders(moderator) },
@@ -165,7 +157,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(result)).toMatchSnapshot()
   })
 
-  it('fetches record details.', async () => {
+  it('fetches record details.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const post = sc.posts[sc.dids.bob][1]
     const { data: result } = await agent.api.tools.ozone.moderation.getRecord(
       { uri: post.ref.uriStr },
@@ -174,7 +168,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(result)).toMatchSnapshot()
   })
 
-  it('fetches event details.', async () => {
+  it('fetches event details.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const { data: result } = await agent.api.tools.ozone.moderation.getEvent(
       { id: 2 },
       { headers: sc.getHeaders(moderator) },
@@ -182,7 +178,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(result)).toMatchSnapshot()
   })
 
-  it('fetches a list of events.', async () => {
+  it('fetches a list of events.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const { data: result } = await agent.api.tools.ozone.moderation.queryEvents(
       { subject: sc.dids.bob },
       { headers: sc.getHeaders(moderator) },
@@ -190,7 +188,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(result.events)).toMatchSnapshot()
   })
 
-  it('searches repos.', async () => {
+  it('searches repos.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const { data: result } = await agent.api.tools.ozone.moderation.searchRepos(
       { term: 'alice' },
       { headers: sc.getHeaders(moderator) },
@@ -198,7 +198,9 @@ describe('proxies admin requests', () => {
     expect(forSnapshot(result.repos)).toMatchSnapshot()
   })
 
-  it('passes through errors.', async () => {
+  it('passes through errors.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const tryGetRepo = agent.api.tools.ozone.moderation.getRepo(
       { did: 'did:does:not:exist' },
       { headers: sc.getHeaders(moderator) },
@@ -211,7 +213,9 @@ describe('proxies admin requests', () => {
     await expect(tryGetRecord).rejects.toThrow('Could not locate record')
   })
 
-  it('takesdown and labels repos, and reverts.', async () => {
+  it('takesdown and labels repos, and reverts.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     // takedown repo
     await agent.api.tools.ozone.moderation.emitEvent(
       {
@@ -274,7 +278,9 @@ describe('proxies admin requests', () => {
     )
   })
 
-  it('takesdown and labels records, and reverts.', async () => {
+  it('takesdown and labels records, and reverts.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const post = sc.posts[sc.dids.alice][0]
     // takedown post
     await agent.api.tools.ozone.moderation.emitEvent(

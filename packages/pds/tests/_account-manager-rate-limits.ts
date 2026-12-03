@@ -1,5 +1,6 @@
 import { type Browser, launch } from 'puppeteer'
-import { expect, vi } from 'vitest'
+import { assert, expect, vi } from 'vitest'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import {
   type OAuthProvider,
   type RateLimitsOptions,
@@ -100,6 +101,32 @@ export function launchBrowser(): Promise<Browser> {
     // slowMo: 25,
   })
 }
+
+/**
+ * A PDS with hCaptcha enabled, alice's account on it, and a browser:
+ *
+ * - `browser` (file): the browser, closed with the file.
+ * - `provider` (file): the PDS's OAuth provider, with the low test thresholds.
+ */
+export const rateLimitsTest = noAppViewTest
+  .extend('networkOptions', { scope: 'file' }, { pds: hcaptchaPdsConfig })
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('browser', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const browser = await launchBrowser()
+    onCleanup(() => browser.close())
+    return browser
+  })
+  .extend('provider', { scope: 'file' }, ({ network }) => {
+    assert(network.pds.ctx.oauthProvider, 'The PDS has no OAuth provider')
+    const provider = network.pds.ctx.oauthProvider
+    setTestRateLimits(provider)
+    return provider
+  })
+  // The tests use alice's account through the browser, rather than through
+  // `sc`, hence `auto`.
+  .extend('accounts', { scope: 'file', auto: true }, async ({ network }) => {
+    await network.getSeedClient().createAccount('alice', alice)
+  })
 
 /**
  * Applies the low test thresholds to the provider's rate limits.

@@ -1,57 +1,39 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import { AtUri, type AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { AtUri } from '@atproto/api'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from '../_util.js'
 import basicSeed from '../seeds/basic.js'
 
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  const agent = network.pds.getAgent()
+  await basicSeed(sc, { addModLabels: network.bsky })
+  const { alice, bob } = sc.dids
+  const listRef = await sc.createList(alice, 'test list', 'curate')
+  await sc.addToList(alice, alice, listRef)
+  await sc.addToList(alice, bob, listRef)
+  await network.processAll()
+
+  await agent.app.bsky.feed.generator.create(
+    { repo: alice, rkey: 'all' },
+    {
+      did: 'did:example:feedgen',
+      displayName: 'All',
+      description: 'Provides all feed candidates',
+      createdAt: new Date().toISOString(),
+    },
+    sc.getHeaders(alice),
+  )
+})
+  // The feed generator that a test creates, for the tests after it.
+  .extend('feeds', { scope: 'file' }, () => ({}) as { feedUri: string })
+  // The list that a test creates, for the tests after it.
+  .extend('lists', { scope: 'file' }, () => ({}) as { listUri: string })
+
 describe('proxies view requests', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'proxy_views',
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc, { addModLabels: network.bsky })
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    const listRef = await sc.createList(alice, 'test list', 'curate')
-    await sc.addToList(alice, alice, listRef)
-    await sc.addToList(alice, bob, listRef)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeAll(async () => {
-    await agent.app.bsky.feed.generator.create(
-      { repo: alice, rkey: 'all' },
-      {
-        did: 'did:example:feedgen',
-        displayName: 'All',
-        description: 'Provides all feed candidates',
-        createdAt: new Date().toISOString(),
-      },
-      sc.getHeaders(alice),
-    )
-    await network.processAll()
-  })
-
-  it('actor.getProfile', async () => {
+  it('actor.getProfile', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.app.bsky.actor.getProfile(
       {
         actor: bob,
@@ -63,7 +45,9 @@ describe('proxies view requests', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('actor.getProfiles', async () => {
+  it('actor.getProfiles', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.app.bsky.actor.getProfiles(
       {
         actors: [alice, bob],
@@ -75,7 +59,9 @@ describe('proxies view requests', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('actor.getSuggestions', async () => {
+  it('actor.getSuggestions', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { carol } = sc.dids
     // mock some suggestions
     const suggestions = [
       { did: sc.dids.bob, order: 1 },
@@ -113,7 +99,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.actors, ...pt2.data.actors]).toEqual(res.data.actors)
   })
 
-  it('actor.searchActor', async () => {
+  it('actor.searchActor', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.app.bsky.actor.searchActors(
       {
         term: '.test',
@@ -151,7 +139,9 @@ describe('proxies view requests', () => {
     expect(sortedPaginated).toEqual(sortedFull)
   })
 
-  it('actor.searchActorTypeahead', async () => {
+  it('actor.searchActorTypeahead', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.app.bsky.actor.searchActorsTypeahead(
       {
         term: '.test',
@@ -166,7 +156,9 @@ describe('proxies view requests', () => {
     expect(forSnapshot(sorted)).toMatchSnapshot()
   })
 
-  it('feed.getAuthorFeed', async () => {
+  it('feed.getAuthorFeed', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.app.bsky.feed.getAuthorFeed(
       {
         actor: bob,
@@ -197,7 +189,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.feed, ...pt2.data.feed]).toEqual(res.data.feed)
   })
 
-  it('feed.getListFeed', async () => {
+  it('feed.getListFeed', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const list = Object.values(sc.lists[alice])[0].ref.uriStr
     const res = await agent.app.bsky.feed.getListFeed(
       {
@@ -229,7 +223,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.feed, ...pt2.data.feed]).toEqual(res.data.feed)
   })
 
-  it('feed.getLikes', async () => {
+  it('feed.getLikes', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, carol } = sc.dids
     const postUri = sc.posts[carol][0].ref.uriStr
     const res = await agent.app.bsky.feed.getLikes(
       {
@@ -261,7 +257,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.likes, ...pt2.data.likes]).toEqual(res.data.likes)
   })
 
-  it('feed.getRepostedBy', async () => {
+  it('feed.getRepostedBy', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, dan } = sc.dids
     const postUri = sc.posts[dan][1].ref.uriStr
     const res = await agent.app.bsky.feed.getRepostedBy(
       {
@@ -285,7 +283,9 @@ describe('proxies view requests', () => {
     expect(pt1.data.cursor).toBeUndefined()
   })
 
-  it('feed.getPosts', async () => {
+  it('feed.getPosts', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     const uris = [sc.posts[bob][0].ref.uriStr, sc.posts[carol][0].ref.uriStr]
     const res = await agent.app.bsky.feed.getPosts(
       {
@@ -298,7 +298,9 @@ describe('proxies view requests', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('feed.getTimeline', async () => {
+  it('feed.getTimeline', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.app.bsky.feed.getTimeline(
       {},
       {
@@ -327,7 +329,9 @@ describe('proxies view requests', () => {
   })
 
   // @TODO disabled during appview v2 buildout
-  it('unspecced.getPopularFeedGenerators', async () => {
+  it('unspecced.getPopularFeedGenerators', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.app.bsky.unspecced.getPopularFeedGenerators(
       {},
       {
@@ -337,13 +341,14 @@ describe('proxies view requests', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  let feedUri: string
-  it('feed.getFeedGenerator', async () => {
-    feedUri = AtUri.make(
+  it('feed.getFeedGenerator', async ({ network, sc, feeds }) => {
+    const agent = network.pds.getAgent()
+    const feedUri = AtUri.make(
       sc.dids.alice,
       'app.bsky.feed.generator',
       'my-feed',
     ).toString()
+    feeds.feedUri = feedUri
     const gen = await network.createFeedGen({
       [feedUri]: async () => {
         return {
@@ -371,7 +376,8 @@ describe('proxies view requests', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('feed.getFeedGenerators', async () => {
+  it('feed.getFeedGenerators', async ({ network, sc, feeds: { feedUri } }) => {
+    const agent = network.pds.getAgent()
     const res = await agent.app.bsky.feed.getFeedGenerators(
       { feeds: [feedUri.toString()] },
       {
@@ -381,7 +387,9 @@ describe('proxies view requests', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('graph.getBlocks', async () => {
+  it('graph.getBlocks', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     await sc.block(alice, bob)
     await sc.block(alice, carol)
     await network.processAll()
@@ -414,7 +422,9 @@ describe('proxies view requests', () => {
     await network.processAll()
   })
 
-  it('graph.getFollows', async () => {
+  it('graph.getFollows', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.app.bsky.graph.getFollows(
       { actor: bob },
       {
@@ -443,7 +453,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.follows, ...pt2.data.follows]).toEqual(res.data.follows)
   })
 
-  it('graph.getFollowers', async () => {
+  it('graph.getFollowers', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.app.bsky.graph.getFollowers(
       { actor: bob },
       {
@@ -474,9 +486,9 @@ describe('proxies view requests', () => {
     )
   })
 
-  let listUri: string
-
-  it('graph.getList', async () => {
+  it('graph.getList', async ({ network, sc, lists }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     const bobList = await agent.app.bsky.graph.list.create(
       { repo: bob },
       {
@@ -487,7 +499,8 @@ describe('proxies view requests', () => {
       },
       sc.getHeaders(bob),
     )
-    listUri = bobList.uri.toString()
+    const listUri = bobList.uri.toString()
+    lists.listUri = listUri
     await agent.app.bsky.graph.list.create(
       { repo: bob },
       {
@@ -546,7 +559,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.items, ...pt2.data.items]).toEqual(res.data.items)
   })
 
-  it('graph.getLists', async () => {
+  it('graph.getLists', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.app.bsky.graph.getLists(
       { actor: bob },
       {
@@ -575,7 +590,9 @@ describe('proxies view requests', () => {
     expect([...pt1.data.lists, ...pt2.data.lists]).toEqual(res.data.lists)
   })
 
-  it('graph.getListBlocks', async () => {
+  it('graph.getListBlocks', async ({ network, sc, lists: { listUri } }) => {
+    const agent = network.pds.getAgent()
+    const { bob } = sc.dids
     await agent.app.bsky.graph.listblock.create(
       { repo: bob },
       {

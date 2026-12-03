@@ -1,42 +1,29 @@
 import { finished } from 'node:stream/promises'
 import { request } from 'undici'
-import { beforeAll, describe, expect, it } from 'vitest'
-import { AtUri, type AtpAgent } from '@atproto/api'
+import { describe, expect } from 'vitest'
+import { AtUri } from '@atproto/api'
 import { randomStr } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import basicSeed from './seeds/basic.js'
 
+const it = seedTest(basicSeed, noAppViewTest).extend(
+  'networkOptions',
+  { scope: 'file' },
+  {
+    pds: {
+      version: '0.0.0',
+    },
+  },
+)
+
 describe('server', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-  let alice: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'server',
-        pds: {
-          version: '0.0.0',
-        },
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('preserves 404s.', async () => {
+  it('preserves 404s.', async ({ network }) => {
     const res = await fetch(`${network.pds.url}/unknown`)
     expect(res.status).toEqual(404)
   })
 
-  it('limits size of json input.', async () => {
+  it('limits size of json input.', async ({ network, sc }) => {
+    const { alice } = sc.dids
     const res = await fetch(
       `${network.pds.url}/xrpc/com.atproto.identity.updateHandle`,
       {
@@ -56,7 +43,9 @@ describe('server', () => {
     })
   })
 
-  it('compresses large json responses', async () => {
+  it('compresses large json responses', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     // first create a large record
     const record = {
       text: 'blahblabh',
@@ -89,7 +78,8 @@ describe('server', () => {
     expect(res.headers['content-encoding']).toEqual('gzip')
   })
 
-  it('compresses large car file responses', async () => {
+  it('compresses large car file responses', async ({ network, sc }) => {
+    const { alice } = sc.dids
     const url = new URL(`/xrpc/com.atproto.sync.getRepo`, network.pds.url)
     url.searchParams.set('did', alice)
 
@@ -102,7 +92,7 @@ describe('server', () => {
     expect(res.headers['content-encoding']).toEqual('gzip')
   })
 
-  it('does not compress small payloads', async () => {
+  it('does not compress small payloads', async ({ network }) => {
     const url = new URL(`/xrpc/_health`, network.pds.url)
     const res = await request(url, {
       headers: { 'accept-encoding': 'gzip' },
@@ -113,7 +103,9 @@ describe('server', () => {
     expect(res.headers['content-encoding']).toBeUndefined()
   })
 
-  it('healthcheck succeeds when database is available.', async () => {
+  it('healthcheck succeeds when database is available.', async ({
+    network,
+  }) => {
     const res = await fetch(`${network.pds.url}/xrpc/_health`)
     expect(res.status).toEqual(200)
     // Temporary spacesMigration field: removed with the spaces migration path
@@ -135,7 +127,9 @@ describe('server', () => {
   })
 
   // @TODO this is hanging for some unknown reason
-  it.skip('healthcheck fails when database is unavailable.', async () => {
+  it.skip('healthcheck fails when database is unavailable.', async ({
+    network,
+  }) => {
     await network.pds.ctx.accountManager.db.close()
 
     const response = await fetch(`${network.pds.url}/xrpc/_health`)

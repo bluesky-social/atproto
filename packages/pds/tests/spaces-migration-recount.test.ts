@@ -1,30 +1,23 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { Client } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
-import type { AccountDb } from '../src/account-manager/db/index.js'
 import type { AppContext } from '../src/context.js'
 import { internal } from '../src/lexicons/index.js'
 
-describe('spaces migration recount', () => {
-  let plcServer: TestPlc
-  let pds: TestPds
-  let ctx: AppContext
-  let db: AccountDb
-  let client: Client
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    plcServer = stack.use(await TestPlc.create({}))
-    pds = stack.use(
-      await TestPds.create({
-        didPlcUrl: plcServer.url,
-        spacesMigration: 'disabled',
-      }),
-    )
-    ctx = pds.ctx as unknown as AppContext
-    db = ctx.accountManager.db
-    client = new Client({ service: pds.url })
+const it = test
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('plcServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plcServer = await TestPlc.create({})
+    onCleanup(() => plcServer.close())
+    return plcServer
+  })
+  .extend('pds', { scope: 'file' }, async ({ plcServer }, { onCleanup }) => {
+    const pds = await TestPds.create({
+      didPlcUrl: plcServer.url,
+      spacesMigration: 'disabled',
+    })
+    onCleanup(() => pds.close())
     for (let n = 0; n < 3; n++) {
       await pds.getAgent().com.atproto.server.createAccount({
         email: `recount${n}@test.com`,
@@ -32,27 +25,37 @@ describe('spaces migration recount', () => {
         password: 'hunter2',
       })
     }
+    return pds
+  })
+  .extend('stats', { scope: 'file' }, ({ pds }) => {
+    const ctx = pds.ctx as unknown as AppContext
+    const db = ctx.accountManager.db
+    const client = new Client({ service: pds.url })
 
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    // Drift as a write around the stats would leave it
+    const drift = () =>
+      db.db
+        .updateTable('spaces_migration_stats')
+        .set((eb) => ({ total: eb('total', '+', 5), failing: 2 }))
+        .where('id', '=', 1)
+        .execute()
+
+    const recount = (fix?: boolean) =>
+      client.call(
+        internal.pds.recountSpacesMigration,
+        { fix },
+        { headers: pds.adminAuthHeaders() },
+      )
+
+    return { drift, recount }
   })
 
-  // Drift as a write around the stats would leave it
-  const drift = () =>
-    db.db
-      .updateTable('spaces_migration_stats')
-      .set((eb) => ({ total: eb('total', '+', 5), failing: 2 }))
-      .where('id', '=', 1)
-      .execute()
-
-  const recount = (fix?: boolean) =>
-    client.call(
-      internal.pds.recountSpacesMigration,
-      { fix },
-      { headers: pds.adminAuthHeaders() },
-    )
-
-  it('reports drift without writing on a dry run', async () => {
+describe('spaces migration recount', () => {
+  it('reports drift without writing on a dry run', async ({
+    pds,
+    stats: { drift, recount },
+  }) => {
+    const ctx = pds.ctx as unknown as AppContext
     await drift()
     const stored = await ctx.spacesMigration.progress.summary()
 
@@ -65,7 +68,11 @@ describe('spaces migration recount', () => {
     expect(await ctx.spacesMigration.progress.summary()).toEqual(stored)
   })
 
-  it('overwrites the stats with the recount when asked', async () => {
+  it('overwrites the stats with the recount when asked', async ({
+    pds,
+    stats: { drift, recount },
+  }) => {
+    const ctx = pds.ctx as unknown as AppContext
     await drift()
 
     const res = await recount(true)
@@ -75,7 +82,11 @@ describe('spaces migration recount', () => {
     expect(await ctx.spacesMigration.progress.summary()).toEqual(res.recounted)
   })
 
-  it('loses no write that races it', async () => {
+  it('loses no write that races it', async ({
+    pds,
+    stats: { drift, recount },
+  }) => {
+    const ctx = pds.ctx as unknown as AppContext
     await drift()
     const fresh = 'did:plc:recountrace0000000000000' as DidString
 
@@ -87,7 +98,8 @@ describe('spaces migration recount', () => {
     )
   })
 
-  it('requires the admin token', async () => {
+  it('requires the admin token', async ({ pds }) => {
+    const client = new Client({ service: pds.url })
     await expect(
       client.call(internal.pds.recountSpacesMigration, {}),
     ).rejects.toMatchObject({ error: 'AuthenticationRequired' })

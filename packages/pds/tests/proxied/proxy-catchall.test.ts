@@ -5,10 +5,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import * as plc from '@did-plc/lib'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { beforeAll, describe, expect, it } from 'vitest'
-import type AtpAgent from '@atproto/api'
+import { describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import type { LexiconDocument } from '@atproto/lex-document'
 
 const lexicons = [
@@ -66,31 +65,24 @@ const lexicons = [
   },
 ] as const satisfies LexiconDocument[]
 
-describe('proxy header', () => {
-  let network: TestNetworkNoAppView
-  let alice: AtpAgent
+const serviceId = 'proxy_test'
 
-  let proxyServer: ProxyServer
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'proxy_catchall',
-      }),
-    )
-
-    const serviceId = 'proxy_test'
-
-    proxyServer = stack.use(
-      await ProxyServer.create(
+const it = noAppViewTest
+  .extend(
+    'proxyServer',
+    { scope: 'file' },
+    async ({ network }, { onCleanup }) => {
+      const proxyServer = await ProxyServer.create(
         network.pds.ctx.plcClient,
         network.pds.ctx.plcRotationKey,
         serviceId,
-      ),
-    )
-
-    alice = network.pds.getAgent().withProxy(serviceId, proxyServer.did)
+      )
+      onCleanup(() => proxyServer.close())
+      return proxyServer
+    },
+  )
+  .extend('alice', { scope: 'file' }, async ({ network, proxyServer }) => {
+    const alice = network.pds.getAgent().withProxy(serviceId, proxyServer.did)
 
     for (const lex of lexicons) alice.lex.add(lex)
 
@@ -100,12 +92,11 @@ describe('proxy header', () => {
       password: 'alice-pass',
     })
     await network.processAll()
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return alice
   })
 
-  it('rejects when upstream unavailable', async () => {
+describe('proxy header', () => {
+  it('rejects when upstream unavailable', async ({ network, alice }) => {
     const serviceId = 'foo_bar'
 
     const proxyServer = await ProxyServer.create(
@@ -125,18 +116,18 @@ describe('proxy header', () => {
     )
   })
 
-  it('successfully proxies requests', async () => {
+  it('successfully proxies requests', async ({ alice }) => {
     await expect(alice.call('com.example.ok')).resolves.toMatchObject({
       data: { foo: 'ok' },
       success: true,
     })
   })
 
-  it('handles cancelled upstream requests', async () => {
+  it('handles cancelled upstream requests', async ({ alice }) => {
     await expect(alice.call('com.example.abort')).rejects.toThrow('terminated')
   })
 
-  it('handles failing upstream requests', async () => {
+  it('handles failing upstream requests', async ({ alice }) => {
     await expect(alice.call('com.example.error')).rejects.toThrow(
       expect.objectContaining({
         status: 502,
@@ -146,7 +137,7 @@ describe('proxy header', () => {
     )
   })
 
-  it('handles cancelled downstream requests', async () => {
+  it('handles cancelled downstream requests', async ({ alice }) => {
     const ac = new AbortController()
 
     setTimeout(() => ac.abort(), 20)

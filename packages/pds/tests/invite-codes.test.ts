@@ -1,53 +1,47 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { type AtpAgent, ComAtprotoServerCreateAccount } from '@atproto/api'
 import { DAY } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
+import type { TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import { genInvCodes } from '../src/api/com/atproto/server/util.js'
-import type { AppContext } from '../src/index.js'
+
+const it = noAppViewTest.extend(
+  'networkOptions',
+  { scope: 'file' },
+  {
+    pds: {
+      inviteRequired: true,
+      inviteInterval: DAY,
+      inviteEpoch: Date.now() - 3 * DAY,
+    },
+  },
+)
 
 describe('account', () => {
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-  let agent: AtpAgent
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'invite_codes',
-        pds: {
-          inviteRequired: true,
-          inviteInterval: DAY,
-          inviteEpoch: Date.now() - 3 * DAY,
-        },
-      }),
-    )
-    ctx = network.pds.ctx
-    agent = network.pds.getAgent()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('describes the fact that invites are required', async () => {
+  it('describes the fact that invites are required', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const res = await agent.api.com.atproto.server.describeServer({})
     expect(res.data.inviteCodeRequired).toBe(true)
   })
 
-  it('succeeds with a valid code', async () => {
+  it('succeeds with a valid code', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const code = await createInviteCode(network, agent, 1)
     await createAccountWithInvite(agent, code)
   })
 
-  it('fails on bad invite code', async () => {
+  it('fails on bad invite code', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const promise = createAccountWithInvite(agent, 'fake-invite')
     await expect(promise).rejects.toThrow(
       ComAtprotoServerCreateAccount.InvalidInviteCodeError,
     )
   })
 
-  it('fails on invite code from takendown account', async () => {
+  it('fails on invite code from takendown account', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const account = await makeLoggedInAccount(network, agent)
     // assign an invite code to the user
     const code = await createInviteCode(network, agent, 1, account.did)
@@ -87,7 +81,8 @@ describe('account', () => {
     await createAccountWithInvite(agent, code)
   })
 
-  it('fails on used up invite code', async () => {
+  it('fails on used up invite code', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const code = await createInviteCode(network, agent, 2)
     await createAccountsWithInvite(agent, code, 2)
     const promise = createAccountWithInvite(agent, code)
@@ -96,7 +91,8 @@ describe('account', () => {
     )
   })
 
-  it('handles racing invite code uses', async () => {
+  it('handles racing invite code uses', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const inviteCode = await createInviteCode(network, agent, 1)
     const COUNT = 10
 
@@ -119,7 +115,9 @@ describe('account', () => {
     expect(failures).toBe(9)
   })
 
-  it('allow users to get available user invites', async () => {
+  it('allow users to get available user invites', async ({ network }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
     const account = await makeLoggedInAccount(network, agent)
 
     // no codes available yet
@@ -145,7 +143,11 @@ describe('account', () => {
     expect(res3.data.codes.length).toBe(2)
   })
 
-  it('admin gifted codes to not impact a users available codes', async () => {
+  it('admin gifted codes to not impact a users available codes', async ({
+    network,
+  }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
     const account = await makeLoggedInAccount(network, agent)
 
     // again, pretend account was made 2 days ago
@@ -174,7 +176,9 @@ describe('account', () => {
     expect(fromSelf.length).toBe(2)
   })
 
-  it('creates invites based on epoch', async () => {
+  it('creates invites based on epoch', async ({ network }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
     const account = await makeLoggedInAccount(network, agent)
 
     // first, pretend account was made 2 days ago & get those two codes
@@ -241,7 +245,8 @@ describe('account', () => {
     expect(res4.data.codes.length).toBe(0)
   })
 
-  it('prevents use of disabled codes', async () => {
+  it('prevents use of disabled codes', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const first = await createInviteCode(network, agent, 1)
     const account = await makeLoggedInAccount(network, agent)
     const second = await createInviteCode(network, agent, 1, account.accountDid)
@@ -266,7 +271,8 @@ describe('account', () => {
     )
   })
 
-  it('does not allow disabling all admin codes', async () => {
+  it('does not allow disabling all admin codes', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const attempt = agent.api.com.atproto.admin.disableInviteCodes(
       {
         accounts: ['admin'],
@@ -279,7 +285,9 @@ describe('account', () => {
     await expect(attempt).rejects.toThrow('cannot disable admin invite codes')
   })
 
-  it('creates many invite codes', async () => {
+  it('creates many invite codes', async ({ network }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
     const accounts = ['did:example:one', 'did:example:two', 'did:example:three']
     const res = await agent.api.com.atproto.server.createInviteCodes(
       {

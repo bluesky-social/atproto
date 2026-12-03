@@ -1,7 +1,7 @@
 import { decodeJwt } from 'jose'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
-import { SeedClient, type TestNetworkNoAppView } from '@atproto/dev-env'
+import { SeedClient } from '@atproto/dev-env'
 import { getBlobCidString } from '@atproto/lex-data'
 import {
   createDelegationToken,
@@ -14,11 +14,11 @@ import { com } from '../../src/lexicons/index.js'
 import {
   type AccountStatus,
   type Actor,
-  type SpaceClient,
+  SPACE_NETWORK_OPTIONS,
   SpaceCredential,
   TEST_COLLECTION,
   TEST_SPACE_TYPE,
-  createSpaceNetwork,
+  spaceTest,
 } from '../_space.js'
 
 // The collections dev-env's lexicon authority declares for TEST_SPACE_TYPE.
@@ -44,25 +44,70 @@ const STATUSES: {
   },
 ]
 
-describe('space auth', () => {
-  let network: TestNetworkNoAppView
-  let sc: SpaceClient
-  let alice: Actor
-  let dan: Actor
-  let bob: Actor
-  let carol: Actor
+const it = spaceTest
+  // The lexicon authority lets the OAuth provider resolve TEST_SPACE_TYPE.
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    { ...SPACE_NETWORK_OPTIONS, lexiconAuthority: true },
+  )
+  // A space alice wrote to, the credential carol holds for it, and a listing of
+  // alice's repo there with the given headers.
+  .extend(
+    'signatures',
+    { scope: 'file' },
+    async ({ sc, actors: { alice, carol } }) => {
+      const space = await sc.createSpace(alice, { members: [carol] })
+      await sc.write(alice, space)
+      const cred = await sc.credentialFor(carol, space)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    // The lexicon authority lets the OAuth provider resolve TEST_SPACE_TYPE.
-    ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork({
-      lexiconAuthority: true,
-    }))
-    stack.use(network)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+      const listRecords = (headers: Record<string, string>) =>
+        alice.client.call(
+          com.atproto.space.listRecords,
+          { space, repo: alice.did },
+          { headers },
+        )
+
+      return { space, cred, listRecords }
+    },
+  )
+  .extend('revocation', { scope: 'file' }, ({ actors: { alice, bob } }) => {
+    // The authority sends revocations to each repo host; here, bob's.
+    const revoke = async (
+      space: SpaceRefString,
+      jtis: string[],
+      opts: { iss?: Actor; aud?: DidString } = {},
+    ) => {
+      const iss = opts.iss ?? alice
+      const { headers } = await createServiceAuthHeaders({
+        iss: iss.did,
+        aud: opts.aud ?? bob.did,
+        lxm: com.atproto.space.notifyCredentialsRevoked.$lxm,
+        keypair: await iss.pds.ctx.actorStore.keypair(iss.did),
+      })
+      return bob.client.call(
+        com.atproto.space.notifyCredentialsRevoked,
+        { space, credentials: jtis },
+        { headers },
+      )
+    }
+
+    const readBob = (cred: SpaceCredential, space: SpaceRefString) =>
+      cred
+        .clientFor(bob.pds)
+        .call(com.atproto.space.listRecords, { space, repo: bob.did })
+
+    return { revoke, readBob }
   })
+  .extend(
+    'grant',
+    { scope: 'file' },
+    ({ actors: { alice } }) =>
+      (params: string, authority = alice.did) =>
+        `atproto space:${TEST_SPACE_TYPE}?authority=${authority}&${params}`,
+  )
 
+describe('space auth', () => {
   const uploadBlob = async (actor: Actor, bytes: Uint8Array) => {
     const { body } = await actor.client.uploadBlob(bytes, {
       headers: actor.headers,
@@ -72,7 +117,10 @@ describe('space auth', () => {
   }
 
   describe('account tokens', () => {
-    it("read only the account's own repo", async () => {
+    it("read only the account's own repo", async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(alice, space, { rkey: 'private' })
 
@@ -95,7 +143,10 @@ describe('space auth', () => {
       }
     })
 
-    it('are refused for an app password, even a privileged one', async () => {
+    it('are refused for an app password, even a privileged one', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice)
       await sc.write(alice, space)
       const { password } = await alice.client.call(
@@ -151,7 +202,10 @@ describe('space auth', () => {
   })
 
   describe('space credentials', () => {
-    it('read member repos on any host', async () => {
+    it('read member repos on any host', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await sc.write(alice, space, { text: 'alice' })
       await sc.write(bob, space, { text: 'bob' })
@@ -165,7 +219,7 @@ describe('space auth', () => {
       }
     })
 
-    it('are scoped to one space', async () => {
+    it('are scoped to one space', async ({ sc, actors: { alice, carol } }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const other = await sc.createSpace(alice)
       await sc.write(alice, other)
@@ -179,7 +233,10 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'InvalidCredential' })
     })
 
-    it('are refused unless issued by the space authority', async () => {
+    it('are refused unless issued by the space authority', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       await sc.write(alice, space)
 
@@ -202,7 +259,10 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'BadJwtIss' })
     })
 
-    it("are refused unless signed by the issuer's key", async () => {
+    it("are refused unless signed by the issuer's key", async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       await sc.write(alice, space)
 
@@ -226,23 +286,10 @@ describe('space auth', () => {
     })
 
     describe('HTTP message signatures', () => {
-      let space: SpaceRefString
-      let cred: SpaceCredential
-
-      beforeAll(async () => {
-        space = await sc.createSpace(alice, { members: [carol] })
-        await sc.write(alice, space)
-        cred = await sc.credentialFor(carol, space)
-      })
-
-      const listRecords = (headers: Record<string, string>) =>
-        alice.client.call(
-          com.atproto.space.listRecords,
-          { space, repo: alice.did },
-          { headers },
-        )
-
-      it('are required to present a credential', async () => {
+      it('are required to present a credential', async ({
+        actors: { alice },
+        signatures: { cred, listRecords },
+      }) => {
         await expect(
           listRecords({ authorization: `Bearer ${cred.credential}` }),
         ).rejects.toMatchObject({ error: 'InvalidToken' })
@@ -257,7 +304,10 @@ describe('space auth', () => {
         })
       })
 
-      it('accept the credential scheme in any case', async () => {
+      it('accept the credential scheme in any case', async ({
+        actors: { alice },
+        signatures: { cred, listRecords },
+      }) => {
         const headers = await cred.signedHeaders(alice.did, {
           scheme: 'atproto-space-credential',
         })
@@ -266,7 +316,10 @@ describe('space auth', () => {
         })
       })
 
-      it('refuse a repeated audience', async () => {
+      it('refuse a repeated audience', async ({
+        actors: { alice },
+        signatures: { cred, listRecords },
+      }) => {
         const headers = await cred.signedHeaders(alice.did)
         headers['atproto-space-audience'] = `${alice.did}, ${alice.did}`
         await expect(listRecords(headers)).rejects.toMatchObject({
@@ -274,7 +327,11 @@ describe('space auth', () => {
         })
       })
 
-      it('must be made with the key the credential binds', async () => {
+      it('must be made with the key the credential binds', async ({
+        sc,
+        actors: { alice },
+        signatures: { cred, listRecords },
+      }) => {
         const rebound = new SpaceCredential(
           cred.credential,
           await P256Keypair.create(),
@@ -285,13 +342,19 @@ describe('space auth', () => {
         ).rejects.toMatchObject({ error: 'BadSpaceSignature' })
       })
 
-      it('must name the repo read as audience', async () => {
+      it('must name the repo read as audience', async ({
+        actors: { dan },
+        signatures: { cred, listRecords },
+      }) => {
         await expect(
           listRecords(await cred.signedHeaders(dan.did)),
         ).rejects.toMatchObject({ error: 'BadSpaceAudience' })
       })
 
-      it('must name the authority as audience for space-host methods', async () => {
+      it('must name the authority as audience for space-host methods', async ({
+        actors: { alice, carol },
+        signatures: { space, cred },
+      }) => {
         await expect(
           alice.client.call(
             com.atproto.space.listWriters,
@@ -301,7 +364,10 @@ describe('space auth', () => {
         ).rejects.toMatchObject({ error: 'BadSpaceAudience' })
       })
 
-      it('can be reused for the same audience', async () => {
+      it('can be reused for the same audience', async ({
+        actors: { alice },
+        signatures: { space, cred, listRecords },
+      }) => {
         const headers = await cred.signedHeaders(alice.did)
         await expect(listRecords(headers)).resolves.toMatchObject({
           records: [expect.anything()],
@@ -318,34 +384,13 @@ describe('space auth', () => {
   })
 
   describe('credential revocation', () => {
-    // The authority sends revocations to each repo host; here, bob's.
-    const revoke = async (
-      space: SpaceRefString,
-      jtis: string[],
-      opts: { iss?: Actor; aud?: DidString } = {},
-    ) => {
-      const iss = opts.iss ?? alice
-      const { headers } = await createServiceAuthHeaders({
-        iss: iss.did,
-        aud: opts.aud ?? bob.did,
-        lxm: com.atproto.space.notifyCredentialsRevoked.$lxm,
-        keypair: await iss.pds.ctx.actorStore.keypair(iss.did),
-      })
-      return bob.client.call(
-        com.atproto.space.notifyCredentialsRevoked,
-        { space, credentials: jtis },
-        { headers },
-      )
-    }
-
     const jti = (cred: SpaceCredential) => decodeJwt(cred.credential).jti!
 
-    const readBob = (cred: SpaceCredential, space: SpaceRefString) =>
-      cred
-        .clientFor(bob.pds)
-        .call(com.atproto.space.listRecords, { space, repo: bob.did })
-
-    it('refuses a revoked credential, and accepts a repeated revocation', async () => {
+    it('refuses a revoked credential, and accepts a repeated revocation', async ({
+      sc,
+      actors: { alice, bob, carol },
+      revocation: { revoke, readBob },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await sc.write(bob, space)
       const revoked = await sc.credentialFor(carol, space)
@@ -362,7 +407,11 @@ describe('space auth', () => {
       })
     })
 
-    it('requires the space authority as issuer', async () => {
+    it('requires the space authority as issuer', async ({
+      sc,
+      actors: { alice, bob, carol },
+      revocation: { revoke },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await expect(
         revoke(space, ['some-jti'], { iss: carol }),
@@ -372,7 +421,11 @@ describe('space auth', () => {
       })
     })
 
-    it('requires a repo hosted here as audience', async () => {
+    it('requires a repo hosted here as audience', async ({
+      sc,
+      actors: { alice, bob, carol },
+      revocation: { revoke },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await expect(
         revoke(space, ['some-jti'], { aud: carol.did }),
@@ -382,7 +435,11 @@ describe('space auth', () => {
       })
     })
 
-    it('is scoped to the space', async () => {
+    it('is scoped to the space', async ({
+      sc,
+      actors: { alice, bob },
+      revocation: { revoke, readBob },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       const other = await sc.createSpace(alice)
       await sc.write(bob, space)
@@ -396,7 +453,10 @@ describe('space auth', () => {
   })
 
   describe('delegation tokens', () => {
-    it('are answered SpaceNotFound by a host that is not the authority', async () => {
+    it('are answered SpaceNotFound by a host that is not the authority', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const token = await sc.delegationTokenFor(carol, space)
       const key = await P256Keypair.create()
@@ -409,7 +469,10 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'SpaceNotFound' })
     })
 
-    it('are refused for a credential key that is not P-256', async () => {
+    it('are refused for a credential key that is not P-256', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const token = await sc.delegationTokenFor(carol, space)
       const key = await Secp256k1Keypair.create()
@@ -422,7 +485,10 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'InvalidRequest' })
     })
 
-    it('are refused when addressed to another authority', async () => {
+    it('are refused when addressed to another authority', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const delegationToken = await createDelegationToken({
         iss: carol.did,
@@ -435,7 +501,7 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'InvalidDelegationToken' })
     })
 
-    it('are single-use', async () => {
+    it('are single-use', async ({ sc, actors: { alice, carol } }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const delegationToken = await sc.delegationTokenFor(carol, space)
 
@@ -445,7 +511,10 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'InvalidDelegationToken' })
     })
 
-    it('are refused for a space other than their subject', async () => {
+    it('are refused for a space other than their subject', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const other = await sc.createSpace(alice, { members: [carol] })
       const delegationToken = await sc.delegationTokenFor(carol, space)
@@ -457,7 +526,10 @@ describe('space auth', () => {
   })
 
   describe('account status', () => {
-    it('stops serving a taken-down repo', async () => {
+    it('stops serving a taken-down repo', async ({
+      sc,
+      actors: { alice, dan, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan, carol] })
       await sc.write(dan, space)
       const cred = await sc.credentialFor(carol, space)
@@ -477,7 +549,10 @@ describe('space auth', () => {
       })
     })
 
-    it('stops writes and delegation tokens for a taken-down account', async () => {
+    it('stops writes and delegation tokens for a taken-down account', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       await using _ = await sc.withStatus(dan, 'takendown')
@@ -489,9 +564,9 @@ describe('space auth', () => {
       })
     })
 
-    it.each(STATUSES)(
+    it.for(STATUSES)(
       'stops minting credentials and listing writers for a $status authority',
-      async ({ status, repoError }) => {
+      async ({ status, repoError }, { sc, actors: { dan } }) => {
         const authority = await sc.createActor(`host-${status.slice(0, 5)}`)
         const space = await sc.createSpace(authority, { members: [dan] })
         const cred = await sc.credentialFor(dan, space)
@@ -511,9 +586,9 @@ describe('space auth', () => {
       },
     )
 
-    it.each(STATUSES)(
+    it.for(STATUSES)(
       'stops a $status authority managing its spaces',
-      async ({ status, accountError }) => {
+      async ({ status, accountError }, { sc, actors: { dan, bob } }) => {
         const authority = await sc.createActor(`mgr-${status.slice(0, 5)}`)
         const space = await sc.createSpace(authority, { members: [dan] })
         const policy = com.atproto.memberspace.policy.$build({})
@@ -544,7 +619,11 @@ describe('space auth', () => {
       },
     )
 
-    it('lets an admin read a taken-down repo', async () => {
+    it('lets an admin read a taken-down repo', async ({
+      network,
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const bytes = new Uint8Array([1, 2, 3])
       const blob = await uploadBlob(dan, bytes)
@@ -589,7 +668,7 @@ describe('space auth', () => {
       ).resolves.toMatchObject({ body: bytes })
     })
 
-    it('lets a taken-down account export its spaces', async () => {
+    it('lets a taken-down account export its spaces', async ({ sc }) => {
       const josie = await sc.createActor('josie')
       const space = await sc.createSpace(josie)
       const bytes = new Uint8Array([4, 5, 6])
@@ -642,7 +721,11 @@ describe('space auth', () => {
       })
     })
 
-    it('refuses a space record as a takedown subject', async () => {
+    it('refuses a space record as a takedown subject', async ({
+      network,
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const { uri, cid } = await sc.write(alice, space)
       await expect(
@@ -660,7 +743,11 @@ describe('space auth', () => {
       })
     })
 
-    it('reports a space record as not taken down', async () => {
+    it('reports a space record as not taken down', async ({
+      network,
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const { uri, cid } = await sc.write(dan, space)
       await expect(
@@ -677,10 +764,11 @@ describe('space auth', () => {
   })
 
   describe('OAuth scopes', () => {
-    const grant = (params: string, authority = alice.did) =>
-      `atproto space:${TEST_SPACE_TYPE}?authority=${authority}&${params}`
-
-    it('enforces the collection a grant names', async () => {
+    it('enforces the collection a grant names', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
       const [allowed, forbidden] = SPACE_TYPE_COLLECTIONS
 
@@ -697,7 +785,11 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'ScopeMissingError' })
     })
 
-    it('enforces the action a grant names', async () => {
+    it('enforces the action a grant names', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
       const [collection] = SPACE_TYPE_COLLECTIONS
       await sc.write(alice, space, { collection, rkey: 'seeded' })
@@ -715,7 +807,11 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'ScopeMissingError' })
     })
 
-    it('requires delete on every collection a clear removes', async () => {
+    it('requires delete on every collection a clear removes', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
       const [first, second] = SPACE_TYPE_COLLECTIONS
       await sc.write(alice, space, { collection: first })
@@ -741,7 +837,11 @@ describe('space auth', () => {
       }
     })
 
-    it('resolves putRecord to update for an existing record', async () => {
+    it('resolves putRecord to update for an existing record', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
       const [collection] = SPACE_TYPE_COLLECTIONS
       await sc.write(alice, space, { collection, rkey: 'self' })
@@ -759,7 +859,11 @@ describe('space auth', () => {
       ).rejects.toMatchObject({ error: 'ScopeMissingError' })
     })
 
-    it('enforces the space type and authority a grant names', async () => {
+    it('enforces the space type and authority a grant names', async ({
+      sc,
+      actors: { alice, dan },
+      grant,
+    }) => {
       const otherType = await sc.createSpace(alice, {
         spaceType: 'com.example.otherGroup' as NsidString,
       })
@@ -779,7 +883,11 @@ describe('space auth', () => {
       }
     })
 
-    it('exchanges only a whole-space read grant for a delegation token', async () => {
+    it('exchanges only a whole-space read grant for a delegation token', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
       await sc.write(alice, space)
       const getDelegationToken = (headers: { authorization: string }) =>
@@ -810,7 +918,11 @@ describe('space auth', () => {
       }
     })
 
-    it('requires a wildcard grant to list spaces unfiltered', async () => {
+    it('requires a wildcard grant to list spaces unfiltered', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
 
       using oauth = sc.asOAuth(alice, grant('action=read_self'))
@@ -826,7 +938,11 @@ describe('space auth', () => {
       expect(spaces.map((s) => s.space)).toContain(space)
     })
 
-    it('enforces the manage operations a grant names', async () => {
+    it('enforces the manage operations a grant names', async ({
+      sc,
+      actors: { alice },
+      grant,
+    }) => {
       const space = await sc.createSpace(alice)
       const update = (headers: { authorization: string }) =>
         alice.client.call(
@@ -847,7 +963,11 @@ describe('space auth', () => {
       }
     })
 
-    it('accepts the collections the provider materializes for a bare grant', async () => {
+    it('accepts the collections the provider materializes for a bare grant', async ({
+      network,
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const scope =
         await network.pds.ctx.oauthProvider!.lexiconManager.buildTokenScope(

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as plc from '@did-plc/lib'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { HOUR, wait } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
@@ -25,32 +25,135 @@ import {
   type SpacesMigrationPublisherOptions,
 } from '../src/spaces-migration/publisher.js'
 
-describe('spaces migration publisher', () => {
-  let plcServer: TestPlc
-  let pds: TestPds
-  let ctx: AppContext
-  let db: AccountDb
-  let progress: SpacesMigrationProgress
+const it = test
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('plcServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plcServer = await TestPlc.create({})
+    onCleanup(() => plcServer.close())
+    return plcServer
+  })
+  .extend('pds', { scope: 'file' }, async ({ plcServer }, { onCleanup }) => {
+    const pds = await TestPds.create({
+      didPlcUrl: plcServer.url,
+      // Only the publishers under test may publish
+      spacesMigration: 'disabled',
+    })
+    onCleanup(() => pds.close())
+    return pds
+  })
+  .extend('publishing', { scope: 'file' }, ({ pds }) => {
+    const ctx = pds.ctx as unknown as AppContext
+    const db = ctx.accountManager.db
+    const progress = new SpacesMigrationProgress(db)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    plcServer = stack.use(await TestPlc.create({}))
-    pds = stack.use(
-      await TestPds.create({
-        didPlcUrl: plcServer.url,
-        // Only the publishers under test may publish
-        spacesMigration: 'disabled',
-      }),
-    )
-    ctx = pds.ctx as unknown as AppContext
-    db = ctx.accountManager.db
-    progress = new SpacesMigrationProgress(db)
+    const publisher = (opts: Partial<SpacesMigrationPublisherOptions> = {}) => {
+      const publisher = new SpacesMigrationPublisher(ctx, progress, {
+        state: 'enabled',
+        publishIntervalMs: 0,
+        jitterWindowMs: 0,
+        ...opts,
+      })
+      publisher.start()
+      return publisher
+    }
 
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    const row = async (did: string) => {
+      return db.db
+        .selectFrom('spaces_migration')
+        .selectAll()
+        .where('did', '=', did as DidString)
+        .executeTakeFirst()
+    }
+
+    // Test writes keep the stats up to date, as the code's writes do
+    const tracked = <T>(
+      dids: DidString[],
+      write: (txn: AccountDb) => Promise<T>,
+    ) => trackStats(db, dids, write)
+
+    const recorded = (did: string) =>
+      progress.recordedKemKeyState(did as DidString)
+
+    const isPublished = async (did: string) =>
+      (await recorded(did)) === 'published'
+
+    const publishedKem = async (did: string) => {
+      const { verificationMethods } = await ctx.plcClient.getDocumentData(did)
+      return verificationMethods.atproto_kem
+    }
+
+    const kemDid = async (did: string) =>
+      (await ctx.actorStore.kemKeypair(did))?.did()
+
+    let counter = 0
+    const createAccount = async () => {
+      const n = counter++
+      const res = await pds.getAgent().com.atproto.server.createAccount({
+        email: `pub${n}@test.com`,
+        handle: `pub${n}.test`,
+        password: 'hunter2',
+      })
+      return res.data.did as DidString
+    }
+
+    const updatePlc = (
+      did: string,
+      fn: (op: plc.UnsignedOperation) => Omit<plc.UnsignedOperation, 'prev'>,
+    ) => ctx.plcClient.updateData(did, ctx.plcRotationKey, fn)
+
+    // An account as left by the release before spaces: no kem key in its DID
+    // doc, and neither a settled state nor a progress row until seeded.
+    const createPreSpacesAccount = async () => {
+      const did = await createAccount()
+      await updatePlc(did, (op) => {
+        const { atproto_kem: _, ...verificationMethods } =
+          op.verificationMethods
+        return { ...op, verificationMethods }
+      })
+      await tracked([did], async (txn) => {
+        await txn.db
+          .updateTable('actor')
+          .set({ kemKeyState: null })
+          .where('did', '=', did)
+          .execute()
+        await txn.db
+          .deleteFrom('spaces_migration')
+          .where('did', '=', did)
+          .execute()
+      })
+      await progress.seed()
+      return did
+    }
+
+    const kemOps = async (did: string) => {
+      const log = await ctx.plcClient.getAuditableLog(did)
+      return log.filter(
+        (entry) =>
+          entry.operation.type === 'plc_operation' &&
+          entry.operation.verificationMethods.atproto_kem !== undefined,
+      )
+    }
+
+    return {
+      ctx,
+      db,
+      progress,
+      publisher,
+      row,
+      tracked,
+      recorded,
+      isPublished,
+      publishedKem,
+      kemDid,
+      createAccount,
+      updatePlc,
+      createPreSpacesAccount,
+      kemOps,
+    }
   })
 
-  beforeEach(async () => {
+describe('spaces migration publisher', () => {
+  it.beforeEach(async ({ publishing: { db, tracked } }) => {
     // Each test sees only its own unpublished accounts: park the others
     const unpublished = await db.db
       .selectFrom('spaces_migration')
@@ -69,17 +172,6 @@ describe('spaces migration publisher', () => {
     await db.db.deleteFrom('spaces_migration_state').execute()
   })
 
-  const publisher = (opts: Partial<SpacesMigrationPublisherOptions> = {}) => {
-    const publisher = new SpacesMigrationPublisher(ctx, progress, {
-      state: 'enabled',
-      publishIntervalMs: 0,
-      jitterWindowMs: 0,
-      ...opts,
-    })
-    publisher.start()
-    return publisher
-  }
-
   const waitFor = async (check: () => Promise<boolean>, timeoutMs = 10_000) => {
     const deadline = Date.now() + timeoutMs
     while (!(await check())) {
@@ -88,87 +180,14 @@ describe('spaces migration publisher', () => {
     }
   }
 
-  const row = async (did: string) => {
-    return db.db
-      .selectFrom('spaces_migration')
-      .selectAll()
-      .where('did', '=', did as DidString)
-      .executeTakeFirst()
-  }
-
   // A datetime at or before now; null is parked, never due
   const isDue = (at: string | null | undefined) =>
     typeof at === 'string' && at <= currentDatetimeString()
 
-  // Test writes keep the stats up to date, as the code's writes do
-  const tracked = <T>(
-    dids: DidString[],
-    write: (txn: AccountDb) => Promise<T>,
-  ) => trackStats(db, dids, write)
-
-  const recorded = (did: string) =>
-    progress.recordedKemKeyState(did as DidString)
-
-  const isPublished = async (did: string) =>
-    (await recorded(did)) === 'published'
-
-  const publishedKem = async (did: string) => {
-    const { verificationMethods } = await ctx.plcClient.getDocumentData(did)
-    return verificationMethods.atproto_kem
-  }
-
-  const kemDid = async (did: string) =>
-    (await ctx.actorStore.kemKeypair(did))?.did()
-
-  let counter = 0
-  const createAccount = async () => {
-    const n = counter++
-    const res = await pds.getAgent().com.atproto.server.createAccount({
-      email: `pub${n}@test.com`,
-      handle: `pub${n}.test`,
-      password: 'hunter2',
-    })
-    return res.data.did as DidString
-  }
-
-  const updatePlc = (
-    did: string,
-    fn: (op: plc.UnsignedOperation) => Omit<plc.UnsignedOperation, 'prev'>,
-  ) => ctx.plcClient.updateData(did, ctx.plcRotationKey, fn)
-
-  // An account as left by the release before spaces: no kem key in its DID
-  // doc, and neither a settled state nor a progress row until seeded.
-  const createPreSpacesAccount = async () => {
-    const did = await createAccount()
-    await updatePlc(did, (op) => {
-      const { atproto_kem: _, ...verificationMethods } = op.verificationMethods
-      return { ...op, verificationMethods }
-    })
-    await tracked([did], async (txn) => {
-      await txn.db
-        .updateTable('actor')
-        .set({ kemKeyState: null })
-        .where('did', '=', did)
-        .execute()
-      await txn.db
-        .deleteFrom('spaces_migration')
-        .where('did', '=', did)
-        .execute()
-    })
-    await progress.seed()
-    return did
-  }
-
-  const kemOps = async (did: string) => {
-    const log = await ctx.plcClient.getAuditableLog(did)
-    return log.filter(
-      (entry) =>
-        entry.operation.type === 'plc_operation' &&
-        entry.operation.verificationMethods.atproto_kem !== undefined,
-    )
-  }
-
-  it('records new accounts as already published', async () => {
+  it('records new accounts as already published', async ({
+    pds,
+    publishing: { ctx, publisher, row, recorded, createAccount },
+  }) => {
     using sequenceIdentity = vi.spyOn(ctx.sequencer, 'sequenceIdentity')
     const did = await createAccount()
     // Born settled: no row for the workers to visit
@@ -192,7 +211,17 @@ describe('spaces migration publisher', () => {
     expect(await ctx.plcClient.getOperationLog(account.did)).toHaveLength(1)
   })
 
-  it('publishes the kem key and sequences an identity event', async () => {
+  it('publishes the kem key and sequences an identity event', async ({
+    publishing: {
+      ctx,
+      publisher,
+      row,
+      isPublished,
+      publishedKem,
+      kemDid,
+      createPreSpacesAccount,
+    },
+  }) => {
     const did = await createPreSpacesAccount()
     expect(await publishedKem(did)).toBeUndefined()
     using sequenceIdentity = vi.spyOn(ctx.sequencer, 'sequenceIdentity')
@@ -210,7 +239,16 @@ describe('spaces migration publisher', () => {
     })
   })
 
-  it('creates a missing kem key before publishing it', async () => {
+  it('creates a missing kem key before publishing it', async ({
+    publishing: {
+      ctx,
+      publisher,
+      isPublished,
+      publishedKem,
+      kemDid,
+      createPreSpacesAccount,
+    },
+  }) => {
     const did = await createPreSpacesAccount()
     const { kemKeyLocation } = await ctx.actorStore.getLocation(did)
     const { rm } = await import('node:fs/promises')
@@ -224,7 +262,9 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(did)).toBe(kem)
   })
 
-  it('marks did:web accounts unpublishable', async () => {
+  it('marks did:web accounts unpublishable', async ({
+    publishing: { ctx, progress, publisher, row, recorded },
+  }) => {
     const did = 'did:web:pubweb.test' as DidString
     const signingKey = await Secp256k1Keypair.create({ exportable: true })
     const kemKey = await P256Keypair.create({ exportable: true })
@@ -263,7 +303,9 @@ describe('spaces migration publisher', () => {
     expect(await row(did)).toBeUndefined()
   })
 
-  it('records did:web accounts that published the key themselves', async () => {
+  it('records did:web accounts that published the key themselves', async ({
+    publishing: { ctx, progress, publisher, row, isPublished },
+  }) => {
     const did = 'did:web:pubwebself.test' as DidString
     const signingKey = await Secp256k1Keypair.create({ exportable: true })
     const kemKey = await P256Keypair.create({ exportable: true })
@@ -301,7 +343,9 @@ describe('spaces migration publisher', () => {
     expect(await row(did)).toBeUndefined()
   })
 
-  it('marks accounts whose rotation key was removed unpublishable', async () => {
+  it('marks accounts whose rotation key was removed unpublishable', async ({
+    publishing: { publisher, row, updatePlc, createPreSpacesAccount, kemOps },
+  }) => {
     const did = await createPreSpacesAccount()
     const otherKey = await Secp256k1Keypair.create()
     await updatePlc(did, (op) => ({ ...op, rotationKeys: [otherKey.did()] }))
@@ -313,7 +357,9 @@ describe('spaces migration publisher', () => {
     expect(await kemOps(did)).toHaveLength(1) // genesis only
   })
 
-  it('marks accounts whose doc names another signing key unpublishable', async () => {
+  it('marks accounts whose doc names another signing key unpublishable', async ({
+    publishing: { publisher, row, updatePlc, createPreSpacesAccount, kemOps },
+  }) => {
     const did = await createPreSpacesAccount()
     const otherKey = await Secp256k1Keypair.create()
     await updatePlc(did, (op) => ({
@@ -331,7 +377,16 @@ describe('spaces migration publisher', () => {
     expect(await kemOps(did)).toHaveLength(1) // genesis only
   })
 
-  it('publishes for accounts whose doc names our signing key at another url', async () => {
+  it('publishes for accounts whose doc names our signing key at another url', async ({
+    publishing: {
+      ctx,
+      publisher,
+      isPublished,
+      publishedKem,
+      updatePlc,
+      createPreSpacesAccount,
+    },
+  }) => {
     const did = await createPreSpacesAccount()
     // e.g. an alias of this host
     await updatePlc(did, (op) => ({
@@ -353,7 +408,9 @@ describe('spaces migration publisher', () => {
     )
   })
 
-  it('marks tombstoned accounts unpublishable', async () => {
+  it('marks tombstoned accounts unpublishable', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await ctx.plcClient.tombstone(did, ctx.plcRotationKey)
 
@@ -363,7 +420,9 @@ describe('spaces migration publisher', () => {
     expect((await row(did))?.unpublishableReason).toBe('tombstoned')
   })
 
-  it('deletes the rows of accounts whose store is gone', async () => {
+  it('deletes the rows of accounts whose store is gone', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await ctx.actorStore.destroy(did)
 
@@ -373,7 +432,19 @@ describe('spaces migration publisher', () => {
     expect(await ctx.actorStore.kemKeypair(did)).toBeUndefined()
   })
 
-  it('only sequences when a crash followed the plc update', async () => {
+  it('only sequences when a crash followed the plc update', async ({
+    publishing: {
+      ctx,
+      publisher,
+      row,
+      tracked,
+      isPublished,
+      publishedKem,
+      kemDid,
+      createPreSpacesAccount,
+      kemOps,
+    },
+  }) => {
     const did = await createPreSpacesAccount()
     using sequenceIdentity = vi
       .spyOn(ctx.sequencer, 'sequenceIdentity')
@@ -404,7 +475,9 @@ describe('spaces migration publisher', () => {
     expect(await kemOps(did)).toHaveLength(2) // genesis and the publish
   })
 
-  it('backs off the whole publisher on plc 429', async () => {
+  it('backs off the whole publisher on plc 429', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     using updateData = vi
       .spyOn(ctx.plcClient, 'updateData')
@@ -429,7 +502,15 @@ describe('spaces migration publisher', () => {
     expect(updateData).toHaveBeenCalledTimes(1)
   })
 
-  it('holds priority accounts while backing off', async () => {
+  it('holds priority accounts while backing off', async ({
+    publishing: {
+      ctx,
+      progress,
+      publisher,
+      isPublished,
+      createPreSpacesAccount,
+    },
+  }) => {
     const first = await createPreSpacesAccount()
     const second = await createPreSpacesAccount()
     using updateData = vi
@@ -462,7 +543,9 @@ describe('spaces migration publisher', () => {
     expect(updateData).toHaveBeenCalledTimes(3)
   })
 
-  it('backs off a single account on other errors', async () => {
+  it('backs off a single account on other errors', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     using _updateData = vi
       .spyOn(ctx.plcClient, 'updateData')
@@ -480,7 +563,9 @@ describe('spaces migration publisher', () => {
     expect(pub.state).not.toBe('backoff')
   })
 
-  it('publishes each account once with two publishers', async () => {
+  it('publishes each account once with two publishers', async ({
+    publishing: { ctx, publisher, isPublished, createPreSpacesAccount, kemOps },
+  }) => {
     const dids = await Promise.all([
       createPreSpacesAccount(),
       createPreSpacesAccount(),
@@ -504,7 +589,15 @@ describe('spaces migration publisher', () => {
     }
   })
 
-  it('publishes priority accounts before the jitter delay ends', async () => {
+  it('publishes priority accounts before the jitter delay ends', async ({
+    publishing: {
+      progress,
+      publisher,
+      isPublished,
+      publishedKem,
+      createPreSpacesAccount,
+    },
+  }) => {
     const waiting = await createPreSpacesAccount()
     const bumped = await createPreSpacesAccount()
     await progress.publishStartAt(HOUR, Date.now() + HOUR)
@@ -530,7 +623,15 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(waiting)).toBeUndefined()
   })
 
-  it('publishes promptly when an OAuth token grants space access', async () => {
+  it('publishes promptly when an OAuth token grants space access', async ({
+    publishing: {
+      ctx,
+      isPublished,
+      publishedKem,
+      kemDid,
+      createPreSpacesAccount,
+    },
+  }) => {
     const waiting = await createPreSpacesAccount()
     const did = await createPreSpacesAccount()
     // @NOTE use the same progress instance as the PDS OAuth hook, including
@@ -588,7 +689,16 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(waiting)).toBeUndefined()
   })
 
-  it('records an account failure and moves on', async () => {
+  it('records an account failure and moves on', async ({
+    publishing: {
+      ctx,
+      progress,
+      publisher,
+      row,
+      isPublished,
+      createPreSpacesAccount,
+    },
+  }) => {
     const failing = await createPreSpacesAccount()
     using _getLastOp = vi
       .spyOn(ctx.plcClient, 'getLastOp')
@@ -604,13 +714,17 @@ describe('spaces migration publisher', () => {
     await waitFor(() => isPublished(next))
   })
 
-  it('refuses to start once destroyed', async () => {
+  it('refuses to start once destroyed', async ({
+    publishing: { publisher },
+  }) => {
     const pub = publisher({ pollIntervalMs: 60_000 })
     await pub.destroy()
     expect(() => pub.start()).toThrow('Destroyed')
   })
 
-  it('never throws out of the loop', async () => {
+  it('never throws out of the loop', async ({
+    publishing: { progress, publisher, isPublished, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     using claimDue = vi
       .spyOn(progress, 'claimDue')
@@ -621,7 +735,9 @@ describe('spaces migration publisher', () => {
     expect(claimDue.mock.calls.length).toBeGreaterThan(1)
   })
 
-  it('backs off the whole publisher when plc does not answer', async () => {
+  it('backs off the whole publisher when plc does not answer', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     using getLastOp = vi
       .spyOn(ctx.plcClient, 'getLastOp')
@@ -640,7 +756,10 @@ describe('spaces migration publisher', () => {
     })
   })
 
-  it('cancels a timed-out PLC update before submitting an operation', async () => {
+  it('cancels a timed-out PLC update before submitting an operation', async ({
+    plcServer,
+    publishing: { ctx, publishedKem, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     let reads = 0
     let updateSignal: AbortSignal | null | undefined
@@ -673,7 +792,9 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(did)).toBeUndefined()
   })
 
-  it('leaves no shutdown timer behind after stopping', async () => {
+  it('leaves no shutdown timer behind after stopping', async ({
+    publishing: { publisher },
+  }) => {
     // A distinctive delay picks out destroy()'s own timer
     const destroyTimeoutMs = 12_345
     const pub = publisher({ destroyTimeoutMs })
@@ -691,7 +812,9 @@ describe('spaces migration publisher', () => {
     expect(cleared).toContain(shutdownTimers[0])
   })
 
-  it('bounds shutdown within a 10s stop grace by default', async () => {
+  it('bounds shutdown within a 10s stop grace by default', async ({
+    publishing: { publisher },
+  }) => {
     const pub = publisher()
     await waitFor(async () => pub.state === 'idle')
     using setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
@@ -701,7 +824,9 @@ describe('spaces migration publisher', () => {
     expect(setTimeoutSpy.mock.calls.map(([, ms]) => ms)).toContain(3_000)
   })
 
-  it('stops promptly even with a step stuck', async () => {
+  it('stops promptly even with a step stuck', async ({
+    publishing: { ctx, publisher, publishedKem, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     using _sequenceIdentity = vi
       .spyOn(ctx.sequencer, 'sequenceIdentity')
@@ -715,7 +840,17 @@ describe('spaces migration publisher', () => {
     expect(Date.now() - started).toBeLessThan(2_000)
   })
 
-  it('records the doc moving elsewhere just before the plc update', async () => {
+  it('records the doc moving elsewhere just before the plc update', async ({
+    publishing: {
+      ctx,
+      publisher,
+      row,
+      publishedKem,
+      updatePlc,
+      createPreSpacesAccount,
+      kemOps,
+    },
+  }) => {
     const did = await createPreSpacesAccount()
     const otherKey = await Secp256k1Keypair.create()
     const getLastOp = ctx.plcClient.getLastOp.bind(ctx.plcClient)
@@ -750,7 +885,9 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(did)).toBeUndefined()
   })
 
-  it('does not publish after losing the lease', async () => {
+  it('does not publish after losing the lease', async ({
+    publishing: { ctx, db, publisher, row, createPreSpacesAccount, kemOps },
+  }) => {
     const did = await createPreSpacesAccount()
     const getLastOp = ctx.plcClient.getLastOp.bind(ctx.plcClient)
     using _getLastOp = vi
@@ -782,7 +919,18 @@ describe('spaces migration publisher', () => {
     })
   })
 
-  it('leaves deactivated accounts until they are activated', async () => {
+  it('leaves deactivated accounts until they are activated', async ({
+    publishing: {
+      ctx,
+      publisher,
+      row,
+      isPublished,
+      publishedKem,
+      kemDid,
+      updatePlc,
+      createPreSpacesAccount,
+    },
+  }) => {
     // As an inbound migration: deactivated here, its DID doc still pointing
     // at the old PDS with the old PDS's rotation key
     const did = await createPreSpacesAccount()
@@ -830,7 +978,9 @@ describe('spaces migration publisher', () => {
     expect(await publishedKem(did)).toBe(await kemDid(did))
   })
 
-  it('parks deactivated accounts until they are activated', async () => {
+  it('parks deactivated accounts until they are activated', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await ctx.accountManager.deactivateAccount(did)
     using updateData = vi.spyOn(ctx.plcClient, 'updateData')
@@ -850,7 +1000,9 @@ describe('spaces migration publisher', () => {
     expect(isDue((await row(did))?.nextAttemptAt)).toBe(true)
   })
 
-  it('does not pace parking', async () => {
+  it('does not pace parking', async ({
+    publishing: { ctx, publisher, row, createPreSpacesAccount },
+  }) => {
     const dids = [
       await createPreSpacesAccount(),
       await createPreSpacesAccount(),
@@ -866,7 +1018,9 @@ describe('spaces migration publisher', () => {
     expect(pub.state).not.toBe('backoff')
   })
 
-  it('leaves seeding to the sweep', async () => {
+  it('leaves seeding to the sweep', async ({
+    publishing: { progress, publisher },
+  }) => {
     // Both start at boot; one seed scan of the actor table is enough
     using seed = vi.spyOn(progress, 'seed')
     await using pub = publisher()
@@ -874,7 +1028,9 @@ describe('spaces migration publisher', () => {
     expect(seed).not.toHaveBeenCalled()
   })
 
-  it('stays out of the way when disabled', async () => {
+  it('stays out of the way when disabled', async ({
+    publishing: { publisher, isPublished, createPreSpacesAccount },
+  }) => {
     const did = await createPreSpacesAccount()
     await using pub = publisher({ state: 'disabled' })
     await wait(100)
@@ -882,7 +1038,9 @@ describe('spaces migration publisher', () => {
     expect(await isPublished(did)).toBe(false)
   })
 
-  it('summarizes progress', async () => {
+  it('summarizes progress', async ({
+    publishing: { db, progress, createPreSpacesAccount },
+  }) => {
     await createPreSpacesAccount()
     const summary = await progress.summary()
     const actors = await db.db
@@ -902,7 +1060,17 @@ describe('spaces migration publisher', () => {
     })
   })
 
-  it('counts parked deactivated accounts apart from failing ones', async () => {
+  it('counts parked deactivated accounts apart from failing ones', async ({
+    publishing: {
+      ctx,
+      db,
+      progress,
+      publisher,
+      row,
+      tracked,
+      createPreSpacesAccount,
+    },
+  }) => {
     // Deactivated after a failed attempt: parked once claimed, until activated
     const did = await createPreSpacesAccount()
     await tracked([did], (txn) =>

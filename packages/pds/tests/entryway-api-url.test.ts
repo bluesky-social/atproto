@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { com } from '../src/lexicons/index.js'
@@ -14,61 +14,61 @@ type RecordedRequest = {
   authorization?: string
 }
 
+const it = test
+  // What the stand-in below received.
+  .extend('received', { scope: 'file' }, () => [] as RecordedRequest[])
+  // Stands in for a local proxy in front of the entryway: answers every
+  // call with an empty success, which suits procedures without output.
+  .extend('apiUrl', { scope: 'file' }, async ({ received }, { onCleanup }) => {
+    const apiServer = http.createServer((req, res) => {
+      received.push({
+        method: req.method,
+        url: req.url,
+        authorization: req.headers.authorization,
+      })
+      req.resume()
+      req.on('end', () => res.writeHead(200).end())
+    })
+    apiServer.listen(0, '127.0.0.1')
+    await once(apiServer, 'listening')
+    onCleanup(async () => {
+      apiServer.closeAllConnections()
+      await apiServer[Symbol.asyncDispose]()
+    })
+    const { port } = apiServer.address() as AddressInfo
+    return `http://127.0.0.1:${port}`
+  })
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plc = await TestPlc.create({})
+    onCleanup(() => plc.close())
+    return plc
+  })
+  .extend('pds', { scope: 'file' }, async ({ apiUrl, plc }, { onCleanup }) => {
+    const jwtSigningKey = await Secp256k1Keypair.create()
+    const plcRotationKey = await Secp256k1Keypair.create()
+    const pds = await TestPds.create({
+      entrywayUrl: ENTRYWAY_URL,
+      entrywayApiUrl: apiUrl,
+      entrywayDid: 'did:example:entryway',
+      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+      entrywayPlcRotationKey: plcRotationKey.did(),
+      bskyAppViewUrl: undefined,
+      bskyAppViewDid: undefined,
+      didPlcUrl: plc.url,
+      serviceDid: 'did:example:pds',
+    })
+    onCleanup(() => pds.close())
+    return pds
+  })
+
 describe('entryway api url', () => {
   describe('clients', () => {
-    let plc: TestPlc
-    let pds: TestPds
-    let apiServer: http.Server
-    let apiUrl: string
-    const received: RecordedRequest[] = []
-
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      // Stands in for a local proxy in front of the entryway: answers every
-      // call with an empty success, which suits procedures without output.
-      apiServer = http.createServer((req, res) => {
-        received.push({
-          method: req.method,
-          url: req.url,
-          authorization: req.headers.authorization,
-        })
-        req.resume()
-        req.on('end', () => res.writeHead(200).end())
-      })
-      apiServer.listen(0, '127.0.0.1')
-      await once(apiServer, 'listening')
-      stack.use(apiServer)
-      stack.defer(() => apiServer.closeAllConnections())
-      const { port } = apiServer.address() as AddressInfo
-      apiUrl = `http://127.0.0.1:${port}`
-
-      const jwtSigningKey = await Secp256k1Keypair.create()
-      const plcRotationKey = await Secp256k1Keypair.create()
-      plc = stack.use(await TestPlc.create({}))
-      pds = stack.use(
-        await TestPds.create({
-          entrywayUrl: ENTRYWAY_URL,
-          entrywayApiUrl: apiUrl,
-          entrywayDid: 'did:example:entryway',
-          entrywayJwtVerifyKeyK256PublicKeyHex:
-            jwtSigningKey.publicKeyStr('hex'),
-          entrywayPlcRotationKey: plcRotationKey.did(),
-          bskyAppViewUrl: undefined,
-          bskyAppViewDid: undefined,
-          didPlcUrl: plc.url,
-          serviceDid: 'did:example:pds',
-        }),
-      )
-
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
-    })
-
-    beforeEach(() => {
+    it.beforeEach(({ received }) => {
       received.length = 0
     })
 
-    it('call the entryway at the api url.', async () => {
+    it('call the entryway at the api url.', async ({ pds, received }) => {
       await pds
         .getAgent()
         .com.atproto.server.requestPasswordReset(
@@ -84,7 +84,10 @@ describe('entryway api url', () => {
       ])
     })
 
-    it('call the entryway as admin at the api url.', async () => {
+    it('call the entryway as admin at the api url.', async ({
+      pds,
+      received,
+    }) => {
       const { entrywayAdminClient } = pds.ctx
       expect(entrywayAdminClient).toBeDefined()
       await entrywayAdminClient!.xrpc(com.atproto.admin.updateAccountEmail, {
@@ -99,7 +102,10 @@ describe('entryway api url', () => {
       ])
     })
 
-    it('advertise the public url as the authorization server.', async () => {
+    it('advertise the public url as the authorization server.', async ({
+      pds,
+      received,
+    }) => {
       const res = await fetch(
         new URL('/.well-known/oauth-protected-resource', pds.url),
       )
@@ -108,7 +114,10 @@ describe('entryway api url', () => {
       expect(received).toEqual([])
     })
 
-    it('redirect password changes to the public url.', async () => {
+    it('redirect password changes to the public url.', async ({
+      pds,
+      received,
+    }) => {
       const res = await fetch(
         new URL('/.well-known/change-password', pds.url),
         {

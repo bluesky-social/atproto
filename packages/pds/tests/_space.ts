@@ -9,9 +9,10 @@ import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import {
   EXAMPLE_LABELER,
   SeedClient,
-  TestNetworkNoAppView,
+  type TestNetworkNoAppView,
   type TestPds,
 } from '@atproto/dev-env'
+import { type NetworkOptions, noAppViewTest } from '@atproto/dev-infra/fixtures'
 import type { IdResolver } from '@atproto/identity'
 import { Client, type DidString } from '@atproto/lex'
 import { type LexMap, parseCid } from '@atproto/lex-data'
@@ -95,33 +96,28 @@ type AuthorizeOptions = {
   key?: P256Keypair
 }
 
+/** What a space suite's network is created with: three PDSes. */
+export const SPACE_NETWORK_OPTIONS: NetworkOptions = { extraPdses: 2 }
+
 /**
- * Three PDSes and four accounts: alice (the space authority) and dan on pds1,
- * bob on pds2, carol on pds3.
+ * The test of a space suite, whose network has three PDSes, plus:
+ *
+ * - `sc` (file): a {@link SpaceClient} on the network.
+ * - `actors` (file): four accounts, alice (the space authority) and dan on
+ *   pds1, bob on pds2, carol on pds3.
  */
-export async function createSpaceNetwork(
-  opts: { lexiconAuthority?: boolean } = {},
-) {
-  // Disposes the network if creating an account fails; on success the caller
-  // owns it.
-  await using stack = new AsyncDisposableStack()
-  const network = stack.use(
-    await TestNetworkNoAppView.create({
-      extraPdses: 2,
-      lexiconAuthority: opts.lexiconAuthority,
-    }),
-  )
-  const sc = new SpaceClient(network)
-  const [pds2, pds3] = network.extraPdses
-  const actors = {
-    alice: await sc.createActor('alice'),
-    dan: await sc.createActor('dan'),
-    bob: await sc.createActor('bob', pds2),
-    carol: await sc.createActor('carol', pds3),
-  }
-  stack.move()
-  return { network, sc, ...actors }
-}
+export const spaceTest = noAppViewTest
+  .extend('networkOptions', { scope: 'file' }, SPACE_NETWORK_OPTIONS)
+  .extend('sc', { scope: 'file' }, ({ network }) => new SpaceClient(network))
+  .extend('actors', { scope: 'file' }, async ({ network, sc }) => {
+    const [pds2, pds3] = network.extraPdses
+    return {
+      alice: await sc.createActor('alice'),
+      dan: await sc.createActor('dan'),
+      bob: await sc.createActor('bob', pds2),
+      carol: await sc.createActor('carol', pds3),
+    }
+  })
 
 /** Test helper for permissioned spaces, in the spirit of `SeedClient`. */
 export class SpaceClient {

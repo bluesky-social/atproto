@@ -4,50 +4,33 @@ import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
-import {
-  type SeedClient,
-  TestNetworkNoAppView,
-  usersSeed,
-} from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { usersSeed } from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { verifyJwt } from '@atproto/xrpc-server'
 
+const it = seedTest(usersSeed, noAppViewTest).extend(
+  'proxyServer',
+  { scope: 'file' },
+  async ({ network }, { onCleanup }) => {
+    const proxyServer = await ProxyServer.create(
+      network.pds.ctx.plcClient,
+      network.pds.ctx.plcRotationKey,
+      'atproto_test',
+    )
+    onCleanup(() => proxyServer.close())
+    return proxyServer
+  },
+)
+
 describe('proxy header', () => {
-  let network: TestNetworkNoAppView
-  let sc: SeedClient
-
-  let alice: DidString
-
-  let proxyServer: ProxyServer
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'proxy_header',
-      }),
-    )
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-
-    proxyServer = stack.use(
-      await ProxyServer.create(
-        network.pds.ctx.plcClient,
-        network.pds.ctx.plcRotationKey,
-        'atproto_test',
-      ),
-    )
-
-    alice = sc.dids.alice
-    await network.processAll()
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  }, 20_000) // @NOTE seeding can take a while
-
-  it('proxies requests based on header', async () => {
+  it('proxies requests based on header', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -69,7 +52,8 @@ describe('proxy header', () => {
     expect(verified.iss).toBe(alice)
   })
 
-  it('fails on a non-existant did', async () => {
+  it('fails on a non-existant did', async ({ network, sc, proxyServer }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     const response = await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -85,7 +69,12 @@ describe('proxy header', () => {
     expect(proxyServer.requests.length).toBe(1)
   })
 
-  it('fails when a service is not specified', async () => {
+  it('fails when a service is not specified', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     const response = await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -101,7 +90,12 @@ describe('proxy header', () => {
     expect(proxyServer.requests.length).toBe(1)
   })
 
-  it('fails on a non-existant service', async () => {
+  it('fails on a non-existant service', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     const response = await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -117,7 +111,12 @@ describe('proxy header', () => {
     expect(proxyServer.requests.length).toBe(1)
   })
 
-  it('handles failing manual pipethroughs', async () => {
+  it('handles failing manual pipethroughs', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     // This is a PDS endpoint which uses a manual pipethrough() in its handler
     const path = '/xrpc/app.bsky.actor.getPreferences'
     const res = await fetch(`${network.pds.url}${path}`, {

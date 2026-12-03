@@ -1,44 +1,30 @@
 import fs from 'node:fs/promises'
-import { assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import {
   AppBskyEmbedImages,
   AppBskyFeedPost,
   type AppBskyFeedPostRecord,
-  type AtpAgent,
   BlobRef,
 } from '@atproto/api'
 import { TID, cidForCbor, ui8ToArrayBuffer } from '@atproto/common'
-import { TestNetworkNoAppView, assetPath } from '@atproto/dev-env'
+import { assetPath } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { BlobNotFoundError } from '@atproto/repo'
 import { AtUri } from '@atproto/syntax'
-import type { AppContext } from '../src/context.js'
 import { forSnapshot, paginateAll } from './_util.js'
 
-describe('crud operations', () => {
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-  let agent: AtpAgent
-  let aliceAgent: AtpAgent
-  let bobAgent: AtpAgent
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'crud',
-      }),
-    )
-    ctx = network.pds.ctx
-    agent = network.pds.getAgent()
-    aliceAgent = network.pds.getAgent()
-    bobAgent = network.pds.getAgent()
-
+const it = noAppViewTest
+  .extend('aliceAgent', { scope: 'file' }, async ({ network }) => {
+    const aliceAgent = network.pds.getAgent()
     await aliceAgent.createAccount({
       email: 'alice@test.com',
       handle: 'alice.test',
       password: 'alice-pass',
     })
-
+    return aliceAgent
+  })
+  .extend('bobAgent', { scope: 'file' }, async ({ network, aliceAgent }) => {
+    const bobAgent = network.pds.getAgent()
     await bobAgent.createAccount({
       email: 'bob@test.com',
       handle: 'bob.test',
@@ -46,11 +32,29 @@ describe('crud operations', () => {
     })
 
     expect(bobAgent.assertDid).not.toBe(aliceAgent.assertDid)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return bobAgent
+  })
+  // The first and last of the posts 'paginates' creates.
+  .extend(
+    'pagination',
+    { scope: 'file' },
+    () => ({}) as { uri1: AtUri; uri5: AtUri },
+  )
+  .extend('casRecords', { scope: 'file' }, () => {
+    let recordCount = 0 // Ensures unique cids
+    const postRecord = () => ({
+      text: `post (${++recordCount})`,
+      createdAt: new Date().toISOString(),
+    })
+    const profileRecord = () => ({
+      displayName: `ali (${++recordCount})`,
+    })
+    return { postRecord, profileRecord }
   })
 
-  it('registers users', async () => {
+describe('crud operations', () => {
+  it('registers users', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const res = await agent.com.atproto.server.createAccount({
       handle: 'user1.test',
       email: 'user1@test.com',
@@ -60,7 +64,8 @@ describe('crud operations', () => {
     expect(res.data.accessJwt).toBeDefined()
   })
 
-  it('describes repo', async () => {
+  it('describes repo', async ({ network, aliceAgent, bobAgent }) => {
+    const agent = network.pds.getAgent()
     const description = await agent.com.atproto.repo.describeRepo({
       repo: aliceAgent.assertDid,
     })
@@ -73,7 +78,8 @@ describe('crud operations', () => {
     expect(description2.data.did).toBe(bobAgent.assertDid)
   })
 
-  it('creates records', async () => {
+  it('creates records', async ({ network, aliceAgent }) => {
+    const agent = network.pds.getAgent()
     const res = await aliceAgent.com.atproto.repo.createRecord({
       repo: aliceAgent.assertDid,
       collection: 'app.bsky.feed.post',
@@ -133,7 +139,11 @@ describe('crud operations', () => {
     expect(res5.data.records.length).toBe(0)
   })
 
-  it('CRUDs records with the semantic sugars', async () => {
+  it('CRUDs records with the semantic sugars', async ({
+    network,
+    aliceAgent,
+  }) => {
+    const agent = network.pds.getAgent()
     const res1 = await aliceAgent.app.bsky.feed.post.create(
       { repo: aliceAgent.assertDid },
       {
@@ -160,7 +170,8 @@ describe('crud operations', () => {
     expect(res3.records.length).toBe(0)
   })
 
-  it('attaches images to a post', async () => {
+  it('attaches images to a post', async ({ network, aliceAgent }) => {
+    const ctx = network.pds.ctx
     const file = await fs.readFile(assetPath('key-landscape-small.jpg'))
     const uploadedRes = await aliceAgent.com.atproto.repo.uploadBlob(file, {
       encoding: 'image/jpeg',
@@ -202,7 +213,9 @@ describe('crud operations', () => {
     })
   })
 
-  it('creates records with the correct key described by the schema', async () => {
+  it('creates records with the correct key described by the schema', async ({
+    aliceAgent,
+  }) => {
     const res1 = await aliceAgent.app.bsky.actor.profile.create(
       { repo: aliceAgent.assertDid },
       {
@@ -215,11 +228,10 @@ describe('crud operations', () => {
   })
 
   describe('paginates', () => {
-    let uri1: AtUri
-    let uri5: AtUri
-
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
+    // The tests count alice's posts, which earlier tests do too: these exist
+    // for this describe only.
+    it.beforeAll(async ({ aliceAgent, pagination }) => {
+      const uris: AtUri[] = []
       const createPost = async (text: string) => {
         const res = await aliceAgent.app.bsky.feed.post.create(
           { repo: aliceAgent.assertDid },
@@ -230,24 +242,26 @@ describe('crud operations', () => {
           },
         )
         const uri = new AtUri(res.uri)
-        stack.defer(() =>
-          aliceAgent.app.bsky.feed.post.delete({
-            repo: aliceAgent.assertDid,
-            rkey: uri.rkey,
-          }),
-        )
+        uris.push(uri)
         return uri
       }
-      uri1 = await createPost('Post 1')
+      pagination.uri1 = await createPost('Post 1')
       await createPost('Post 2')
       await createPost('Post 3')
       await createPost('Post 4')
-      uri5 = await createPost('Post 5')
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
+      pagination.uri5 = await createPost('Post 5')
+      return async () => {
+        for (const uri of uris.reverse()) {
+          await aliceAgent.app.bsky.feed.post.delete({
+            repo: aliceAgent.assertDid,
+            rkey: uri.rkey,
+          })
+        }
+      }
     })
 
-    it('in forwards order', async () => {
+    it('in forwards order', async ({ network, aliceAgent }) => {
+      const agent = network.pds.getAgent()
       const paginator = async (cursor?: string) => {
         return agent.app.bsky.feed.post.list({
           repo: aliceAgent.assertDid,
@@ -269,7 +283,8 @@ describe('crud operations', () => {
       expect(paginatedAll.flatMap((res) => res.records)).toEqual(full.records)
     })
 
-    it('in reverse order', async () => {
+    it('in reverse order', async ({ network, aliceAgent }) => {
+      const agent = network.pds.getAgent()
       const results = (
         results: Awaited<ReturnType<AppBskyFeedPostRecord['list']>>[],
       ) => results.flatMap((res) => res.records)
@@ -297,7 +312,9 @@ describe('crud operations', () => {
       expect(results(paginatedAll)).toEqual(results([full]))
     })
 
-    it('reverses', async () => {
+    it('reverses', async ({ network, aliceAgent, pagination }) => {
+      const agent = network.pds.getAgent()
+      const { uri1, uri5 } = pagination
       const forwards = await agent.app.bsky.feed.post.list({
         repo: aliceAgent.assertDid,
       })
@@ -314,7 +331,7 @@ describe('crud operations', () => {
   })
 
   describe('deleteRecord', () => {
-    it('deletes a record if it exists', async () => {
+    it('deletes a record if it exists', async ({ aliceAgent }) => {
       const { repo } = aliceAgent.com.atproto
       const { data: post } = await repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -335,7 +352,7 @@ describe('crud operations', () => {
       await expect(checkPost).rejects.toThrow('Could not locate record')
     })
 
-    it("no-ops if record doesn't exist", async () => {
+    it("no-ops if record doesn't exist", async ({ aliceAgent }) => {
       const { repo } = aliceAgent.com.atproto
       const { data: post } = await repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -362,7 +379,9 @@ describe('crud operations', () => {
       await expect(attemptDelete).resolves.toBeDefined()
     })
 
-    it('does not delete the underlying block if it is referenced elsewhere', async () => {
+    it('does not delete the underlying block if it is referenced elsewhere', async ({
+      aliceAgent,
+    }) => {
       const { repo } = aliceAgent.com.atproto
       const record = { text: 'post', createdAt: new Date().toISOString() }
       const { data: post1 } = await repo.createRecord({
@@ -398,7 +417,9 @@ describe('crud operations', () => {
       rkey: 'self',
     }
 
-    it("creates a new record if it doesn't already exist", async () => {
+    it("creates a new record if it doesn't already exist", async ({
+      bobAgent,
+    }) => {
       const { repo } = bobAgent.com.atproto
       const exists = repo.getRecord({
         ...profilePath,
@@ -427,7 +448,7 @@ describe('crud operations', () => {
       })
     })
 
-    it('updates a record if it already exists', async () => {
+    it('updates a record if it already exists', async ({ bobAgent }) => {
       const { repo } = bobAgent.com.atproto
       const { data: put } = await repo.putRecord({
         ...profilePath,
@@ -452,7 +473,10 @@ describe('crud operations', () => {
       })
     })
 
-    it('still works if repo is specified by handle', async () => {
+    it('still works if repo is specified by handle', async ({
+      aliceAgent,
+      bobAgent,
+    }) => {
       await bobAgent.com.atproto.repo.putRecord({
         repo: 'bob.test',
         collection: 'app.bsky.graph.follow',
@@ -464,7 +488,7 @@ describe('crud operations', () => {
       })
     })
 
-    it('does not produce commit on no-op update', async () => {
+    it('does not produce commit on no-op update', async ({ bobAgent }) => {
       const { repo } = bobAgent.com.atproto
       const rootRes1 = await bobAgent.com.atproto.sync.getLatestCommit({
         did: bobAgent.assertDid,
@@ -489,7 +513,7 @@ describe('crud operations', () => {
       expect(rootRes2.data.rev).toEqual(rootRes1.data.rev)
     })
 
-    it('fails on user mismatch', async () => {
+    it('fails on user mismatch', async ({ aliceAgent, bobAgent }) => {
       const { repo } = aliceAgent.com.atproto
       const put = repo.putRecord({
         repo: bobAgent.assertDid,
@@ -503,7 +527,7 @@ describe('crud operations', () => {
       await expect(put).rejects.toThrow('Authentication Required')
     })
 
-    it('fails on invalid record', async () => {
+    it('fails on invalid record', async ({ bobAgent }) => {
       const { repo } = bobAgent.com.atproto
       const put = repo.putRecord({
         ...profilePath,
@@ -531,7 +555,9 @@ describe('crud operations', () => {
     })
 
     // @TODO remove after migrating legacy blobs
-    it('updates a legacy blob ref when updating profile', async () => {
+    it('updates a legacy blob ref when updating profile', async ({
+      bobAgent,
+    }) => {
       const { repo } = bobAgent.api.com.atproto
       const file = await fs.readFile(assetPath('key-portrait-small.jpg'))
       const uploadedRes = await repo.uploadBlob(file, {
@@ -562,7 +588,11 @@ describe('crud operations', () => {
   // Validation
   // --------------
 
-  it('defaults an undefined $type on records', async () => {
+  it('defaults an undefined $type on records', async ({
+    network,
+    aliceAgent,
+  }) => {
+    const agent = network.pds.getAgent()
     const res = await aliceAgent.com.atproto.repo.createRecord({
       repo: aliceAgent.assertDid,
       collection: 'app.bsky.feed.post',
@@ -580,7 +610,9 @@ describe('crud operations', () => {
     expect(got.data.value['$type']).toBe(uri.collection)
   })
 
-  it('requires the schema to be known if explicitly validating', async () => {
+  it('requires the schema to be known if explicitly validating', async ({
+    aliceAgent,
+  }) => {
     const prom = aliceAgent.com.atproto.repo.createRecord({
       validate: true,
       repo: aliceAgent.assertDid,
@@ -594,7 +626,9 @@ describe('crud operations', () => {
     })
   })
 
-  it('does not require the schema to be known if not explicitly validating', async () => {
+  it('does not require the schema to be known if not explicitly validating', async ({
+    aliceAgent,
+  }) => {
     const prom = await aliceAgent.com.atproto.repo.createRecord({
       // validate not set
       repo: aliceAgent.assertDid,
@@ -604,7 +638,7 @@ describe('crud operations', () => {
     expect(prom.data.validationStatus).toBe('unknown')
   })
 
-  it('requires the $type to match the schema', async () => {
+  it('requires the $type to match the schema', async ({ aliceAgent }) => {
     await expect(
       aliceAgent.com.atproto.repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -616,7 +650,7 @@ describe('crud operations', () => {
     )
   })
 
-  it('requires valid rkey', async () => {
+  it('requires valid rkey', async ({ aliceAgent }) => {
     await expect(
       aliceAgent.com.atproto.repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -637,7 +671,7 @@ describe('crud operations', () => {
     })
   })
 
-  it('validates the record on write', async () => {
+  it('validates the record on write', async ({ aliceAgent }) => {
     await expect(
       aliceAgent.com.atproto.repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -652,7 +686,7 @@ describe('crud operations', () => {
     })
   })
 
-  it('validates datetimes rigorously', async () => {
+  it('validates datetimes rigorously', async ({ aliceAgent }) => {
     const postRecord = {
       $type: 'app.bsky.feed.post',
       text: 'test',
@@ -672,7 +706,9 @@ describe('crud operations', () => {
   })
 
   describe('unvalidated writes', () => {
-    it('disallows creation of unknown lexicons when validate is set to true', async () => {
+    it('disallows creation of unknown lexicons when validate is set to true', async ({
+      aliceAgent,
+    }) => {
       const attempt = aliceAgent.com.atproto.repo.createRecord({
         validate: true,
         repo: aliceAgent.assertDid,
@@ -689,7 +725,11 @@ describe('crud operations', () => {
       })
     })
 
-    it('allows creation of unknown lexicons when validate is not set to true', async () => {
+    it('allows creation of unknown lexicons when validate is not set to true', async ({
+      network,
+      aliceAgent,
+    }) => {
+      const ctx = network.pds.ctx
       // validate: default
       const res1 = await aliceAgent.com.atproto.repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -725,7 +765,11 @@ describe('crud operations', () => {
       })
     })
 
-    it('allows update of unknown lexicons when validate is set to false', async () => {
+    it('allows update of unknown lexicons when validate is set to false', async ({
+      network,
+      aliceAgent,
+    }) => {
+      const ctx = network.pds.ctx
       const createRes = await aliceAgent.com.atproto.repo.createRecord({
         validate: false,
         repo: aliceAgent.assertDid,
@@ -770,7 +814,9 @@ describe('crud operations', () => {
       })
     })
 
-    it('applyWrites returns results with validation status', async () => {
+    it('applyWrites returns results with validation status', async ({
+      aliceAgent,
+    }) => {
       const existing1 = await aliceAgent.com.atproto.repo.createRecord({
         validate: false,
         repo: aliceAgent.assertDid,
@@ -833,7 +879,11 @@ describe('crud operations', () => {
       ])
     })
 
-    it('correctly associates images with unknown record types', async () => {
+    it('correctly associates images with unknown record types', async ({
+      network,
+      aliceAgent,
+    }) => {
+      const ctx = network.pds.ctx
       const file = await fs.readFile(assetPath('key-portrait-small.jpg'))
       const uploadedRes = await aliceAgent.com.atproto.repo.uploadBlob(file, {
         encoding: 'image/jpeg',
@@ -864,7 +914,9 @@ describe('crud operations', () => {
       expect(recordBlobs.at(0)).toBe(uploadedRes.data.blob.ref.toString())
     })
 
-    it('enforces record type constraint even when unvalidated', async () => {
+    it('enforces record type constraint even when unvalidated', async ({
+      aliceAgent,
+    }) => {
       const attempt = aliceAgent.com.atproto.repo.createRecord({
         repo: aliceAgent.assertDid,
         collection: 'com.example.record',
@@ -878,7 +930,9 @@ describe('crud operations', () => {
       )
     })
 
-    it('enforces blob ref format even when unvalidated', async () => {
+    it('enforces blob ref format even when unvalidated', async ({
+      aliceAgent,
+    }) => {
       const file = await fs.readFile(assetPath('key-portrait-small.jpg'))
       const uploadedRes = await aliceAgent.com.atproto.repo.uploadBlob(file, {
         encoding: 'image/jpeg',
@@ -905,16 +959,10 @@ describe('crud operations', () => {
   })
 
   describe('compare-and-swap', () => {
-    let recordCount = 0 // Ensures unique cids
-    const postRecord = () => ({
-      text: `post (${++recordCount})`,
-      createdAt: new Date().toISOString(),
-    })
-    const profileRecord = () => ({
-      displayName: `ali (${++recordCount})`,
-    })
-
-    it('createRecord succeeds on proper commit cas', async () => {
+    it('createRecord succeeds on proper commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: commit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -934,7 +982,10 @@ describe('crud operations', () => {
       await expect(checkPost).resolves.toBeDefined()
     })
 
-    it('createRecord fails on bad commit cas', async () => {
+    it('createRecord fails on bad commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: staleCommit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -956,7 +1007,10 @@ describe('crud operations', () => {
       })
     })
 
-    it('deleteRecord succeeds on proper commit cas', async () => {
+    it('deleteRecord succeeds on proper commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: post } = await repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -981,7 +1035,10 @@ describe('crud operations', () => {
       await expect(checkPost).rejects.toThrow('Could not locate record')
     })
 
-    it('deleteRecord fails on bad commit cas', async () => {
+    it('deleteRecord fails on bad commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: staleCommit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -1009,7 +1066,10 @@ describe('crud operations', () => {
       await expect(checkPost).resolves.toBeDefined()
     })
 
-    it('deleteRecord succeeds on proper record cas', async () => {
+    it('deleteRecord succeeds on proper record cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo } = aliceAgent.com.atproto
       const { data: post } = await repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -1031,7 +1091,10 @@ describe('crud operations', () => {
       await expect(checkPost).rejects.toThrow('Could not locate record')
     })
 
-    it('deleteRecord fails on bad record cas', async () => {
+    it('deleteRecord fails on bad record cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo } = aliceAgent.com.atproto
       const { data: post } = await repo.createRecord({
         repo: aliceAgent.assertDid,
@@ -1056,7 +1119,10 @@ describe('crud operations', () => {
       await expect(checkPost).resolves.toBeDefined()
     })
 
-    it('putRecord succeeds on proper commit cas', async () => {
+    it('putRecord succeeds on proper commit cas', async ({
+      aliceAgent,
+      casRecords: { profileRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: commit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -1076,7 +1142,10 @@ describe('crud operations', () => {
       expect(checkProfile.cid).toEqual(profile.cid)
     })
 
-    it('putRecord fails on bad commit cas', async () => {
+    it('putRecord fails on bad commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord, profileRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: staleCommit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -1097,7 +1166,10 @@ describe('crud operations', () => {
       await expect(attemptPut).rejects.toMatchObject({ error: 'InvalidSwap' })
     })
 
-    it('putRecord succeeds on proper record cas', async () => {
+    it('putRecord succeeds on proper record cas', async ({
+      aliceAgent,
+      casRecords: { profileRecord },
+    }) => {
       const { repo } = aliceAgent.com.atproto
       // Start with missing profile record, to test swapRecord=null
       await repo.deleteRecord({
@@ -1135,7 +1207,10 @@ describe('crud operations', () => {
       expect(checkProfile2.cid).toEqual(profile2.cid)
     })
 
-    it('putRecord fails on bad record cas', async () => {
+    it('putRecord fails on bad record cas', async ({
+      aliceAgent,
+      casRecords: { profileRecord },
+    }) => {
       const { repo } = aliceAgent.com.atproto
       // Test swapRecord w/ null (ensures create)
       const attemptPut1 = repo.putRecord({
@@ -1157,7 +1232,10 @@ describe('crud operations', () => {
       await expect(attemptPut2).rejects.toMatchObject({ error: 'InvalidSwap' })
     })
 
-    it('applyWrites succeeds on proper commit cas', async () => {
+    it('applyWrites succeeds on proper commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: commit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -1175,7 +1253,10 @@ describe('crud operations', () => {
       })
     })
 
-    it('applyWrites fails on bad commit cas', async () => {
+    it('applyWrites fails on bad commit cas', async ({
+      aliceAgent,
+      casRecords: { postRecord },
+    }) => {
       const { repo, sync } = aliceAgent.com.atproto
       const { data: staleCommit } = await sync.getLatestCommit({
         did: aliceAgent.assertDid,
@@ -1202,7 +1283,9 @@ describe('crud operations', () => {
       })
     })
 
-    it("writes fail on values that can't reliably transform between cbor to lex", async () => {
+    it("writes fail on values that can't reliably transform between cbor to lex", async ({
+      aliceAgent,
+    }) => {
       const passthroughBody = (data: unknown) =>
         ui8ToArrayBuffer(new TextEncoder().encode(JSON.stringify(data)))
 
@@ -1230,7 +1313,7 @@ describe('crud operations', () => {
     })
   })
 
-  it('prevents duplicate likes', async () => {
+  it('prevents duplicate likes', async ({ aliceAgent, bobAgent }) => {
     const now = new Date().toISOString()
     const uriA = AtUri.make(
       bobAgent.assertDid,
@@ -1298,7 +1381,7 @@ describe('crud operations', () => {
     await expect(getLike3).resolves.toBeDefined()
   })
 
-  it('prevents duplicate reposts', async () => {
+  it('prevents duplicate reposts', async ({ aliceAgent, bobAgent }) => {
     const now = new Date().toISOString()
     const uriA = AtUri.make(
       bobAgent.assertDid,
@@ -1366,7 +1449,7 @@ describe('crud operations', () => {
     await expect(getRepost3).resolves.toBeDefined()
   })
 
-  it('prevents duplicate blocks', async () => {
+  it('prevents duplicate blocks', async ({ aliceAgent, bobAgent }) => {
     const now = new Date().toISOString()
 
     const { data: block1 } = await aliceAgent.com.atproto.repo.createRecord({
@@ -1424,7 +1507,7 @@ describe('crud operations', () => {
     await expect(getBlock3).resolves.toBeDefined()
   })
 
-  it('prevents duplicate follows', async () => {
+  it('prevents duplicate follows', async ({ aliceAgent, bobAgent }) => {
     const now = new Date().toISOString()
 
     const { data: follow1 } = await aliceAgent.com.atproto.repo.createRecord({
@@ -1483,7 +1566,8 @@ describe('crud operations', () => {
   // Moderation
   // --------------
 
-  it("doesn't serve taken-down record", async () => {
+  it("doesn't serve taken-down record", async ({ network, aliceAgent }) => {
+    const agent = network.pds.getAgent()
     const created = await aliceAgent.app.bsky.feed.post.create(
       { repo: aliceAgent.assertDid },
       {
@@ -1541,7 +1625,8 @@ describe('crud operations', () => {
     )
   })
 
-  it("doesn't serve taken-down actor", async () => {
+  it("doesn't serve taken-down actor", async ({ network, aliceAgent }) => {
+    const agent = network.pds.getAgent()
     const posts = await agent.app.bsky.feed.post.list({
       repo: aliceAgent.assertDid,
     })

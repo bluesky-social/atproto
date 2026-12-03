@@ -1,10 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { createDeferrable } from '@atproto/common'
-import {
-  type SeedClient,
-  TestNetworkNoAppView,
-  mockResolvers,
-} from '@atproto/dev-env'
+import { mockResolvers } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { IdResolver } from '@atproto/identity'
 import {
   type Create,
@@ -15,60 +12,54 @@ import {
 } from '@atproto/sync'
 import type { DidString } from '@atproto/syntax'
 
-describe('firehose', () => {
-  let network: TestNetworkNoAppView
-  let sc: SeedClient
-  let idResolver: IdResolver
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'sync_firehose',
-      }),
-    )
-    idResolver = new IdResolver({
+const it = noAppViewTest
+  .extend('sc', { scope: 'file' }, ({ network }) => network.getSeedClient())
+  .extend('createAndReadFirehose', { scope: 'file' }, ({ network }) => {
+    const idResolver = new IdResolver({
       plcUrl: network.plc.url,
       fetch: globalThis.fetch,
     })
     mockResolvers(idResolver, network.pds)
-    sc = network.getSeedClient()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
 
-  const createAndReadFirehose = async (
-    isComplete: (events: Event[]) => boolean,
-    opts: Partial<FirehoseOptions> = {},
-  ): Promise<Event[]> => {
-    const defer = createDeferrable()
-    const evts: Event[] = []
-    const firehose = new Firehose({
-      idResolver,
-      service: network.pds.url.replace('http', 'ws'),
-      handleEvent: async (evt) => {
-        evts.push(evt)
-        if (isComplete(evts)) {
-          defer.resolve()
-        }
-      },
-      onError: (err) => {
-        defer.reject(err)
-      },
-      ...opts,
-    })
-    try {
-      firehose.start()
-      await defer.complete
-      return evts
-    } finally {
-      await firehose.destroy()
+    return async (
+      isComplete: (events: Event[]) => boolean,
+      opts: Partial<FirehoseOptions> = {},
+    ): Promise<Event[]> => {
+      const defer = createDeferrable()
+      const evts: Event[] = []
+      const firehose = new Firehose({
+        idResolver,
+        service: network.pds.url.replace('http', 'ws'),
+        handleEvent: async (evt) => {
+          evts.push(evt)
+          if (isComplete(evts)) {
+            defer.resolve()
+          }
+        },
+        onError: (err) => {
+          defer.reject(err)
+        },
+        ...opts,
+      })
+      try {
+        firehose.start()
+        await defer.complete
+        return evts
+      } finally {
+        await firehose.destroy()
+      }
     }
-  }
+  })
+  // The account the first test creates, for the next one.
+  .extend('accounts', { scope: 'file' }, () => ({ alice: '' as DidString }))
 
-  let alice: DidString
-
-  it('reads events from firehose', async () => {
+describe('firehose', () => {
+  it('reads events from firehose', async ({
+    network,
+    sc,
+    createAndReadFirehose,
+    accounts,
+  }) => {
     const startCursor = (await network.pds.ctx.sequencer.curr()) ?? 0
     const runner = new MemoryRunner({ startCursor })
     const evtsPromise = createAndReadFirehose((events) => events.length >= 6, {
@@ -79,7 +70,8 @@ describe('firehose', () => {
       email: 'alice@test.com',
       password: 'alice-pass',
     })
-    alice = aliceRes.did
+    const alice = aliceRes.did
+    accounts.alice = alice
     await sc.post(alice, 'one')
     await sc.post(alice, 'two')
     await sc.post(alice, 'three')
@@ -130,7 +122,11 @@ describe('firehose', () => {
     })
   })
 
-  it('does not naively pass through invalid handle evts', async () => {
+  it('does not naively pass through invalid handle evts', async ({
+    network,
+    createAndReadFirehose,
+    accounts: { alice },
+  }) => {
     const startCursor = (await network.pds.ctx.sequencer.curr()) ?? 0
     const runner = new MemoryRunner({ startCursor })
     const evtsPromise = createAndReadFirehose((events) => events.length >= 1, {
@@ -141,7 +137,11 @@ describe('firehose', () => {
     expect(evts.at(0)).toMatchObject({ handle: 'alice.test' })
   })
 
-  it('processes events through the sync queue', async () => {
+  it('processes events through the sync queue', async ({
+    network,
+    sc,
+    createAndReadFirehose,
+  }) => {
     const currCursor = await network.pds.ctx.sequencer.curr()
     const runner = new MemoryRunner({
       startCursor: currCursor ?? undefined,

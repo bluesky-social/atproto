@@ -1,62 +1,45 @@
-import { assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import {
   type $Typed,
-  type AtpAgent,
   ComAtprotoAdminDefs,
   ComAtprotoRepoStrongRef,
 } from '@atproto/api'
-import {
-  type ImageRef,
-  type SeedClient,
-  TestNetworkNoAppView,
-  assetPath,
-} from '@atproto/dev-env'
+import { assetPath } from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { BlobNotFoundError } from '@atproto/repo'
 import basicSeed from './seeds/basic.js'
 
-describe('moderation', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let repoSubject: $Typed<ComAtprotoAdminDefs.RepoRef>
-  let recordSubject: $Typed<ComAtprotoRepoStrongRef.Main>
-  let blobSubject: $Typed<ComAtprotoAdminDefs.RepoBlobRef>
-  let blobRef: ImageRef
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'moderation',
-      }),
-    )
-
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    repoSubject = {
+const it = seedTest(basicSeed, noAppViewTest).extend(
+  'subjects',
+  { scope: 'file' },
+  ({ sc }) => {
+    const repoSubject: $Typed<ComAtprotoAdminDefs.RepoRef> = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
     }
     const post = sc.posts[sc.dids.carol][0]
-    recordSubject = {
+    const recordSubject: $Typed<ComAtprotoRepoStrongRef.Main> = {
       $type: 'com.atproto.repo.strongRef',
       uri: post.ref.uriStr,
       cid: post.ref.cidStr,
     }
-    blobRef = post.images[1]
-    blobSubject = {
+    const blobRef = post.images[1]
+    const blobSubject: $Typed<ComAtprotoAdminDefs.RepoBlobRef> = {
       $type: 'com.atproto.admin.defs#repoBlobRef',
       did: sc.dids.carol,
       cid: blobRef.image.ref.toString(),
     }
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+    return { repoSubject, recordSubject, blobSubject, blobRef }
+  },
+)
 
-  it('takes down accounts', async () => {
+describe('moderation', () => {
+  it('takes down accounts', async ({
+    network,
+    sc,
+    subjects: { repoSubject },
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: repoSubject,
@@ -79,7 +62,12 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBe('test-repo')
   })
 
-  it('restores takendown accounts', async () => {
+  it('restores takendown accounts', async ({
+    network,
+    sc,
+    subjects: { repoSubject },
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: repoSubject,
@@ -102,7 +90,8 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBeUndefined()
   })
 
-  it('takes down records', async () => {
+  it('takes down records', async ({ network, subjects: { recordSubject } }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: recordSubject,
@@ -125,7 +114,11 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBe('test-record')
   })
 
-  it('restores takendown records', async () => {
+  it('restores takendown records', async ({
+    network,
+    subjects: { recordSubject },
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: recordSubject,
@@ -149,7 +142,8 @@ describe('moderation', () => {
   })
 
   describe('blob takedown', () => {
-    it('takes down blobs', async () => {
+    it('takes down blobs', async ({ network, subjects: { blobSubject } }) => {
+      const agent = network.pds.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: blobSubject,
@@ -175,19 +169,25 @@ describe('moderation', () => {
       expect(res.data.takedown?.ref).toBe('test-blob')
     })
 
-    it('removes blob from the store', async () => {
+    it('removes blob from the store', async ({
+      network,
+      subjects: { blobSubject, blobRef },
+    }) => {
       const tryGetBytes = network.pds.ctx
         .blobstore(blobSubject.did)
         .getBytes(blobRef.image.ref)
       await expect(tryGetBytes).rejects.toThrow(BlobNotFoundError)
     })
 
-    it('prevents blob from being referenced again.', async () => {
+    it('prevents blob from being referenced again.', async ({
+      sc,
+      subjects: { blobRef },
+    }) => {
       const referenceBlob = sc.post(sc.dids.carol, 'pic', [], [blobRef])
       await expect(referenceBlob).rejects.toThrow('Could not find blob:')
     })
 
-    it('prevents blob from being reuploaded', async () => {
+    it('prevents blob from being reuploaded', async ({ sc }) => {
       const attempt = sc.uploadFile(
         sc.dids.carol,
         assetPath('key-alt.jpg'),
@@ -198,7 +198,12 @@ describe('moderation', () => {
       )
     })
 
-    it('prevents image blob from being served.', async () => {
+    it('prevents image blob from being served.', async ({
+      network,
+      sc,
+      subjects: { blobRef },
+    }) => {
+      const agent = network.pds.getAgent()
       const attempt = agent.api.com.atproto.sync.getBlob({
         did: sc.dids.carol,
         cid: blobRef.image.ref.toString(),
@@ -206,7 +211,12 @@ describe('moderation', () => {
       await expect(attempt).rejects.toThrow('Blob not found')
     })
 
-    it('restores blob when takedown is removed', async () => {
+    it('restores blob when takedown is removed', async ({
+      network,
+      sc,
+      subjects: { blobSubject, blobRef },
+    }) => {
+      const agent = network.pds.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: blobSubject,
@@ -231,7 +241,12 @@ describe('moderation', () => {
       expect(res.data.byteLength).toBeGreaterThan(9000)
     })
 
-    it('prevents blobs of takendown accounts from being served.', async () => {
+    it('prevents blobs of takendown accounts from being served.', async ({
+      network,
+      sc,
+      subjects: { blobRef },
+    }) => {
+      const agent = network.pds.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: {

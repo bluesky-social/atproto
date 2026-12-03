@@ -1,29 +1,16 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
-import type { Client } from '@atproto/lex'
+import { describe, expect, vi } from 'vitest'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { com } from '../src/lexicons/index.js'
 
+const it = noAppViewTest
+
 describe('account-status', () => {
-  let network: TestNetworkNoAppView
-  let client: Client
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'account_status',
-      }),
-    )
-    client = network.pds.getClient()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+  it.afterEach(async ({ network }) => {
+    await network.processAll()
   })
 
-  afterEach(async () => {
-    await network?.processAll()
-  })
-
-  it('takedown + activation triggers an error', async () => {
+  it('takedown + activation triggers an error', async ({ network }) => {
+    const client = network.pds.getClient()
     const { did } = await client.call(com.atproto.server.createAccount, {
       handle: 'iris.test',
       email: 'iris@test.com',
@@ -46,7 +33,8 @@ describe('account-status', () => {
     })
   })
 
-  it('activating a taken down account causes an error', async () => {
+  it('activating a taken down account causes an error', async ({ network }) => {
+    const client = network.pds.getClient()
     const { did } = await client.call(com.atproto.server.createAccount, {
       handle: 'iris2.test',
       email: 'iris2@test.com',
@@ -110,7 +98,10 @@ describe('account-status', () => {
     })
   })
 
-  it('sequences an account status event when calling updateSubjectStatus without changing the status', async () => {
+  it('sequences an account status event when calling updateSubjectStatus without changing the status', async ({
+    network,
+  }) => {
+    const client = network.pds.getClient()
     const { did } = await client.call(com.atproto.server.createAccount, {
       handle: 'iris3.test',
       email: 'iris3@test.com',
@@ -131,7 +122,8 @@ describe('account-status', () => {
     expect(mock).toHaveBeenCalledTimes(1)
   })
 
-  it('allows to takedown, then deactivate, an account', async () => {
+  it('allows to takedown, then deactivate, an account', async ({ network }) => {
+    const client = network.pds.getClient()
     const { did } = await client.call(com.atproto.server.createAccount, {
       handle: 'iris4.test',
       email: 'iris4@test.com',
@@ -169,7 +161,10 @@ describe('account-status', () => {
     })
   })
 
-  it('throws when trying to activate a takedown account', async () => {
+  it('throws when trying to activate a takedown account', async ({
+    network,
+  }) => {
+    const client = network.pds.getClient()
     const { did } = await client.call(com.atproto.server.createAccount, {
       handle: 'iris5.test',
       email: 'iris5@test.com',

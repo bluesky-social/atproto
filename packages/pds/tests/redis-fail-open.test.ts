@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import net from 'node:net'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect, onTestFinished } from 'vitest'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { REDIS_COMMAND_TIMEOUT_MS, getRedisClient } from '../src/redis.js'
 
 // A Redis that completes the client's handshake (its INFO ready check) and
@@ -32,6 +32,18 @@ async function hungRedis() {
   }
 }
 
+const it = noAppViewTest
+  // The network's PDS talks to a redis that hangs
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('redis', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const redis = await hungRedis()
+    onCleanup(() => redis.close())
+    return redis
+  })
+  .extend('networkOptions', { scope: 'file' }, ({ redis }) => ({
+    pds: { redisScratchAddress: redis.address, rateLimitsEnabled: true },
+  }))
+
 describe('scratch redis failures fail open', () => {
   it('the scratch client fails a command on a hung redis within its timeout', async () => {
     const redis = await hungRedis()
@@ -56,24 +68,9 @@ describe('scratch redis failures fail open', () => {
   })
 
   describe('a PDS whose redis hangs', () => {
-    let redis: Awaited<ReturnType<typeof hungRedis>>
-    let network: TestNetworkNoAppView
-
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      redis = stack.use(await hungRedis())
-      network = stack.use(
-        await TestNetworkNoAppView.create({
-          dbPostgresSchema: 'redis_fail_open',
-          pds: { redisScratchAddress: redis.address, rateLimitsEnabled: true },
-        }),
-      )
-
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
-    })
-
-    it('still creates accounts, writes and serves reads', async () => {
+    it('still creates accounts, writes and serves reads', async ({
+      network,
+    }) => {
       const sc = network.getSeedClient()
       const alice = await sc.createAccount('alice', {
         handle: 'alice.test',

@@ -1,20 +1,7 @@
 import type { Selectable } from 'kysely'
-import {
-  type MockInstance,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
-import type { AtpAgent } from '@atproto/api'
+import { describe, expect, vi } from 'vitest'
 import { fileExists } from '@atproto/common'
-import {
-  type Account as SeedAccount,
-  type SeedClient,
-  TestNetworkNoAppView,
-} from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { BlobNotFoundError } from '@atproto/repo'
 import type {
   Account,
@@ -30,50 +17,40 @@ import type { RepoSeq } from '../src/sequencer/db/index.js'
 import type { SpacesMigrationSummary } from '../src/spaces-migration/progress.js'
 import basicSeed from './seeds/basic.js'
 
+const it = seedTest(basicSeed, noAppViewTest)
+  // What the database held once seeded, before the first test.
+  .extend('initialDbContents', { scope: 'file', auto: true }, ({ sc }) =>
+    getDbContents(sc.network.pds.ctx),
+  )
+  .extend(
+    'sendMailMock',
+    { scope: 'file', auto: true },
+    ({ network }, { onCleanup }) => {
+      const sendMailMock = vi
+        .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
+        .mockImplementation(async () => {})
+      onCleanup(() => sendMailMock.mockRestore())
+      return sendMailMock
+    },
+  )
+  .extend('deletion', { scope: 'file' }, () => ({}) as { token: string })
+
 describe('account deletion', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let ctx: AppContext
-  let initialDbContents: DbContents
-  let updatedDbContents: DbContents
-
-  // chose carol because she has blobs
-  let carol: SeedAccount
-  let token: string
-  let sendMailMock: MockInstance<
-    AppContext['mailer']['transporter']['sendMail']
-  >
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'account_deletion',
-      }),
-    )
-    ctx = network.pds.ctx
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    carol = sc.accounts[sc.dids.carol]
-
-    initialDbContents = await getDbContents(ctx)
-
-    sendMailMock = vi
-      .spyOn(ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(() => {
+  it.beforeEach(({ sendMailMock }) => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
   })
 
-  it('requests account deletion', async () => {
+  it('requests account deletion', async ({
+    network,
+    sc,
+    sendMailMock,
+    deletion,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    // chose carol because she has blobs
+    const carol = sc.accounts[sc.dids.carol]
     using sendAccountDeleteMock = vi.spyOn(ctx.mailer, 'sendAccountDelete')
 
     await agent.api.com.atproto.server.requestAccountDelete(undefined, {
@@ -93,10 +70,12 @@ describe('account deletion', () => {
     expect(mail.subject).toBe('Account Deletion Requested')
     expect(mail.html).toContain('To permanently delete your account')
 
-    token = params.token
+    deletion.token = params.token
   })
 
-  it('fails account deletion with a bad token', async () => {
+  it('fails account deletion with a bad token', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const carol = sc.accounts[sc.dids.carol]
     const attempt = agent.api.com.atproto.server.deleteAccount({
       token: '123456',
       did: carol.did,
@@ -105,7 +84,14 @@ describe('account deletion', () => {
     await expect(attempt).rejects.toThrow('Token is invalid')
   })
 
-  it('fails account deletion with a bad password', async () => {
+  it('fails account deletion with a bad password', async ({
+    network,
+    sc,
+    deletion,
+  }) => {
+    const agent = network.pds.getAgent()
+    const carol = sc.accounts[sc.dids.carol]
+    const { token } = deletion
     expect(token).toBeDefined()
     const attempt = agent.api.com.atproto.server.deleteAccount({
       token,
@@ -115,7 +101,14 @@ describe('account deletion', () => {
     await expect(attempt).rejects.toThrow('Invalid did or password')
   })
 
-  it('deletes account with a valid token & password', async () => {
+  it('deletes account with a valid token & password', async ({
+    network,
+    sc,
+    deletion,
+  }) => {
+    const agent = network.pds.getAgent()
+    const carol = sc.accounts[sc.dids.carol]
+    const { token } = deletion
     expect(token).toBeDefined()
     // Perform account deletion, including when the account is already "taken down"
     await agent.api.com.atproto.admin.updateSubjectStatus(
@@ -139,7 +132,9 @@ describe('account deletion', () => {
     await network.processAll() // Finish background hard-deletions
   })
 
-  it('no longer lets the user log in', async () => {
+  it('no longer lets the user log in', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const carol = sc.accounts[sc.dids.carol]
     const attempt = agent.api.com.atproto.server.createSession({
       identifier: carol.handle,
       password: carol.password,
@@ -147,8 +142,14 @@ describe('account deletion', () => {
     await expect(attempt).rejects.toThrow('Invalid identifier or password')
   })
 
-  it('no longer store the user account or repo', async () => {
-    updatedDbContents = await getDbContents(ctx)
+  it('no longer store the user account or repo', async ({
+    network,
+    sc,
+    initialDbContents,
+  }) => {
+    const ctx = network.pds.ctx
+    const carol = sc.accounts[sc.dids.carol]
+    const updatedDbContents = await getDbContents(ctx)
     expect(updatedDbContents.repoRoots).toEqual(
       initialDbContents.repoRoots.filter((row) => row.did !== carol.did),
     )
@@ -199,7 +200,8 @@ describe('account deletion', () => {
     })
   })
 
-  it('deletes the users actor store', async () => {
+  it('deletes the users actor store', async ({ network, sc }) => {
+    const carol = sc.accounts[sc.dids.carol]
     const carolLoc = await network.pds.ctx.actorStore.getLocation(carol.did)
     const dbExists = await fileExists(carolLoc.dbLocation)
     expect(dbExists).toBe(false)
@@ -209,7 +211,8 @@ describe('account deletion', () => {
     expect(shmExists).toBe(false)
   })
 
-  it('deletes relevant blobs', async () => {
+  it('deletes relevant blobs', async ({ network, sc }) => {
+    const carol = sc.accounts[sc.dids.carol]
     const imgs = sc.posts[carol.did][0].images
     const first = imgs[0].image.ref
     const second = imgs[1].image.ref
@@ -220,14 +223,16 @@ describe('account deletion', () => {
     await expect(attempt2).rejects.toThrow(BlobNotFoundError)
   })
 
-  it('maintains blobs from other actors', async () => {
+  it('maintains blobs from other actors', async ({ network, sc }) => {
     const bobBlobstore = network.pds.ctx.blobstore(sc.dids.bob)
     const [img] = sc.replies[sc.dids.bob][0].images
     const attempt = bobBlobstore.getBytes(img.image.ref)
     await expect(attempt).resolves.toBeDefined()
   })
 
-  it('can delete an empty user', async () => {
+  it('can delete an empty user', async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
     using sendAccountDeleteMock = vi.spyOn(ctx.mailer, 'sendAccountDelete')
 
     const eve = await sc.createAccount('eve', {
@@ -250,7 +255,8 @@ describe('account deletion', () => {
     })
   })
 
-  it('can be performed by an administrator.', async () => {
+  it('can be performed by an administrator.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const ferris = await sc.createAccount('ferris', {
       handle: 'ferris.test',
       email: 'ferris@test.com',

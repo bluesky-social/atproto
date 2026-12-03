@@ -1,10 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
-import {
-  SeedClient,
-  TestNetworkNoAppView,
-  type TestPds,
-} from '@atproto/dev-env'
+import { SeedClient, type TestPds } from '@atproto/dev-env'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { encode } from '@atproto/lex-cbor'
 import { cidForCbor, getBlobCidString, ui8Concat } from '@atproto/lex-data'
 import {
@@ -38,94 +35,120 @@ const { memberspace, personalspace } = com.atproto
 
 type Auth = Pick<Actor, 'client' | 'headers'>
 
-describe('space account migration', () => {
-  let network: TestNetworkNoAppView
-  let sc: SpaceClient
-  let alice: Actor // the migrating account, on the original pds
-  let newAlice: Actor // the same account, on the new pds
-  let bob: Actor // member, stays put
-  let dan: Actor // read-only member, stays put
+const exportSpaceMeta = async (actor: Actor, space: SpaceRefString) => {
+  const res = await actor.client.xrpc(com.atproto.space.exportSpaceMeta, {
+    params: { space },
+    headers: actor.headers,
+  })
+  return res.body
+}
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(await TestNetworkNoAppView.create({ extraPdses: 1 }))
-    sc = new SpaceClient(network)
-    alice = await sc.createActor('alice', network.pds)
-    bob = await sc.createActor('bob', network.pds)
-    dan = await sc.createActor('dan', network.pds)
-    newAlice = await createMigratedAccount(alice, network.extraPdses[0])
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+const importSpaceMeta = (actor: Auth, archive: Uint8Array) =>
+  actor.client.xrpc(com.atproto.space.importSpaceMeta, {
+    body: archive,
+    headers: actor.headers,
   })
 
-  const exportSpaceMeta = async (actor: Actor, space: SpaceRefString) => {
-    const res = await actor.client.xrpc(com.atproto.space.exportSpaceMeta, {
-      params: { space },
-      headers: actor.headers,
-    })
-    return res.body
-  }
+const getRepo = async (actor: Actor, space: SpaceRefString) => {
+  const res = await actor.client.xrpc(com.atproto.space.getRepo, {
+    params: { space, repo: actor.did },
+    headers: actor.headers,
+  })
+  return res.body
+}
 
-  const importSpaceMeta = (actor: Auth, archive: Uint8Array) =>
-    actor.client.xrpc(com.atproto.space.importSpaceMeta, {
-      body: archive,
-      headers: actor.headers,
-    })
+const importRepo = (actor: Auth, star: Uint8Array) =>
+  actor.client.xrpc(com.atproto.space.importRepo, {
+    body: star,
+    headers: actor.headers,
+  })
 
-  const getRepo = async (actor: Actor, space: SpaceRefString) => {
-    const res = await actor.client.xrpc(com.atproto.space.getRepo, {
-      params: { space, repo: actor.did },
-      headers: actor.headers,
-    })
-    return res.body
-  }
-
-  const importRepo = (actor: Auth, star: Uint8Array) =>
-    actor.client.xrpc(com.atproto.space.importRepo, {
-      body: star,
-      headers: actor.headers,
-    })
-
-  const moveBlobs = async (space: SpaceRefString) => {
-    const { cids } = await alice.client.call(
-      com.atproto.space.listBlobs,
-      { space, repo: alice.did },
-      { headers: alice.headers },
-    )
-    for (const cid of cids) {
-      const blob = await alice.client.xrpc(com.atproto.space.getBlob, {
-        params: { space, repo: alice.did, cid },
-        headers: alice.headers,
-      })
-      await newAlice.client.uploadBlob(blob.body, {
-        headers: newAlice.headers,
-        encoding: blob.encoding,
-      })
+const it = noAppViewTest
+  .extend('networkOptions', { scope: 'file' }, { extraPdses: 1 })
+  .extend('sc', { scope: 'file' }, ({ network }) => new SpaceClient(network))
+  .extend('actors', { scope: 'file' }, async ({ network, sc }) => {
+    const alice = await sc.createActor('alice', network.pds)
+    const bob = await sc.createActor('bob', network.pds)
+    const dan = await sc.createActor('dan', network.pds)
+    const newAlice = await createMigratedAccount(alice, network.extraPdses[0])
+    return {
+      alice, // the migrating account, on the original pds
+      newAlice, // the same account, on the new pds
+      bob, // member, stays put
+      dan, // read-only member, stays put
     }
-  }
-
-  // Each space the account is the authority of moves before the account's own
-  // repo in it.
-  const migrate = async (spaces: SpaceRefString[]) => {
-    for (const space of spaces) {
-      if (SpaceRef.parse(space).spaceDid === alice.did) {
-        await importSpaceMeta(newAlice, await exportSpaceMeta(alice, space))
+  })
+  .extend(
+    'migration',
+    { scope: 'file' },
+    ({ sc, actors: { alice, newAlice } }) => {
+      const moveBlobs = async (space: SpaceRefString) => {
+        const { cids } = await alice.client.call(
+          com.atproto.space.listBlobs,
+          { space, repo: alice.did },
+          { headers: alice.headers },
+        )
+        for (const cid of cids) {
+          const blob = await alice.client.xrpc(com.atproto.space.getBlob, {
+            params: { space, repo: alice.did, cid },
+            headers: alice.headers,
+          })
+          await newAlice.client.uploadBlob(blob.body, {
+            headers: newAlice.headers,
+            encoding: blob.encoding,
+          })
+        }
       }
-    }
-    for (const space of spaces) {
-      await importRepo(newAlice, await getRepo(alice, space))
-      await moveBlobs(space)
-    }
-  }
 
-  const latestCommit = (actor: Actor, space: SpaceRefString) =>
-    actor.client.call(
-      com.atproto.space.getLatestCommit,
-      { space, repo: alice.did },
-      { headers: actor.headers },
-    )
+      // Each space the account is the authority of moves before the account's own
+      // repo in it.
+      const migrate = async (spaces: SpaceRefString[]) => {
+        for (const space of spaces) {
+          if (SpaceRef.parse(space).spaceDid === alice.did) {
+            await importSpaceMeta(newAlice, await exportSpaceMeta(alice, space))
+          }
+        }
+        for (const space of spaces) {
+          await importRepo(newAlice, await getRepo(alice, space))
+          await moveBlobs(space)
+        }
+      }
 
-  it('moves the spaces an account is the authority of, its repos and their blobs', async () => {
+      const latestCommit = (actor: Actor, space: SpaceRefString) =>
+        actor.client.call(
+          com.atproto.space.getLatestCommit,
+          { space, repo: alice.did },
+          { headers: actor.headers },
+        )
+
+      const asOAuth = (actor: Actor, params: string) =>
+        sc.asOAuth(
+          actor,
+          `atproto space:${TEST_SPACE_TYPE}?authority=${actor.did}&${params}`,
+        )
+
+      const archiveFor = (
+        skey: string,
+        archive: Omit<SpaceMetaArchive, 'space'>,
+      ): AsyncIterable<Uint8Array> =>
+        writeSpaceMetaStar({
+          space: `at:space/${alice.did}/${TEST_SPACE_TYPE}/${skey}`,
+          ...archive,
+        })
+
+      const importArchive = async (archive: AsyncIterable<Uint8Array>) =>
+        importSpaceMeta(newAlice, await collect(archive))
+
+      return { migrate, latestCommit, asOAuth, archiveFor, importArchive }
+    },
+  )
+
+describe('space account migration', () => {
+  it('moves the spaces an account is the authority of, its repos and their blobs', async ({
+    sc,
+    actors: { alice, newAlice, bob, dan },
+    migration: { migrate, latestCommit },
+  }) => {
     const space = await sc.createSpace(alice, {
       policy: memberspace.policy.$build({
         publishPolicy: true,
@@ -221,7 +244,10 @@ describe('space account migration', () => {
     )
   })
 
-  it('leaves a removed writer out of the archive', async () => {
+  it('leaves a removed writer out of the archive', async ({
+    sc,
+    actors: { alice, bob },
+  }) => {
     const space = await sc.createSpace(alice, { members: [bob] })
     await sc.write(bob, space)
     await sc.removeWriter(alice, space, bob)
@@ -232,7 +258,11 @@ describe('space account migration', () => {
     expect(archive.writers).toEqual([])
   })
 
-  it("requires the space before the authority's own repo in it", async () => {
+  it("requires the space before the authority's own repo in it", async ({
+    sc,
+    actors: { alice, newAlice },
+    migration: { latestCommit },
+  }) => {
     const space = await sc.createSpace(alice, {
       policy: personalspace.policy.$build({}),
     })
@@ -251,7 +281,11 @@ describe('space account migration', () => {
     )
   })
 
-  it('replaces what the new host holds when imported again', async () => {
+  it('replaces what the new host holds when imported again', async ({
+    sc,
+    actors: { alice, newAlice, bob },
+    migration: { migrate, latestCommit },
+  }) => {
     const space = await sc.createSpace(alice, { members: [bob] })
     await sc.write(alice, space, { rkey: 'kept' })
     await sc.write(alice, space, { rkey: 'deleted' })
@@ -313,7 +347,11 @@ describe('space account migration', () => {
     expect(ops).toEqual([])
   })
 
-  it('releases the blobs of the records a re-import drops, and keeps the rest', async () => {
+  it('releases the blobs of the records a re-import drops, and keeps the rest', async ({
+    sc,
+    actors: { alice, newAlice },
+    migration: { migrate },
+  }) => {
     const space = await sc.createSpace(alice)
     const writeWithBlob = async (rkey: string, bytes: Uint8Array) => {
       const { body } = await alice.client.uploadBlob(bytes, {
@@ -341,7 +379,10 @@ describe('space account migration', () => {
     expect(await sc.blobExists(newAlice, dropped)).toBe(false)
   })
 
-  it("keeps the percent-encoded port of a did:web member's DID", async () => {
+  it("keeps the percent-encoded port of a did:web member's DID", async ({
+    sc,
+    actors: { alice, newAlice },
+  }) => {
     const space = await sc.createSpace(alice)
     const did = 'did:web:localhost%3A2583' as DidString
     await alice.client.call(
@@ -359,7 +400,10 @@ describe('space account migration', () => {
     expect(members).toEqual([{ did, read: true, write: true }])
   })
 
-  it("publishes the authority's policy and member records from its configuration, not the archive's", async () => {
+  it("publishes the authority's policy and member records from its configuration, not the archive's", async ({
+    sc,
+    actors: { alice, newAlice, bob, dan },
+  }) => {
     const space = await sc.createSpace(alice, {
       policy: memberspace.policy.$build({
         publishPolicy: true,
@@ -383,7 +427,10 @@ describe('space account migration', () => {
     expect(records.map(({ rkey }) => rkey)).toEqual([didToRecordKey(bob.did)])
   })
 
-  it("leaves out policy and member records from another authority's space", async () => {
+  it("leaves out policy and member records from another authority's space", async ({
+    sc,
+    actors: { alice, newAlice, bob },
+  }) => {
     const space = await sc.createSpace(bob, { members: [alice] })
     const planted = {
       collection: memberspace.member.$type as NsidString,
@@ -418,7 +465,9 @@ describe('space account migration', () => {
     ])
   })
 
-  it('rejects a repo with a record that is not canonical DRISL', async () => {
+  it('rejects a repo with a record that is not canonical DRISL', async ({
+    actors: { alice, newAlice, bob },
+  }) => {
     // DRISL orders map keys by length first, so `text` belongs before `$type`.
     const bytes = ui8Concat([
       new Uint8Array([0xa2]), // a map of two entries
@@ -442,14 +491,20 @@ describe('space account migration', () => {
     })
   })
 
-  it("refuses another authority's space", async () => {
+  it("refuses another authority's space", async ({
+    sc,
+    actors: { newAlice, bob },
+  }) => {
     const space = await sc.createSpace(bob)
     await expect(
       importSpaceMeta(newAlice, await exportSpaceMeta(bob, space)),
     ).rejects.toMatchObject({ error: 'NotAuthorized' })
   })
 
-  it("refuses another account's repo", async () => {
+  it("refuses another account's repo", async ({
+    sc,
+    actors: { newAlice, bob },
+  }) => {
     const space = await sc.createSpace(bob)
     await sc.write(bob, space)
     await expect(
@@ -458,13 +513,11 @@ describe('space account migration', () => {
   })
 
   describe('OAuth scopes', () => {
-    const asOAuth = (actor: Actor, params: string) =>
-      sc.asOAuth(
-        actor,
-        `atproto space:${TEST_SPACE_TYPE}?authority=${actor.did}&${params}`,
-      )
-
-    it('requires a grant to create and update the space to import it', async () => {
+    it('requires a grant to create and update the space to import it', async ({
+      sc,
+      actors: { alice, newAlice },
+      migration: { asOAuth },
+    }) => {
       const space = await sc.createSpace(alice)
       const archive = await exportSpaceMeta(alice, space)
 
@@ -479,7 +532,11 @@ describe('space account migration', () => {
       await importSpaceMeta(oauth, archive)
     })
 
-    it('requires full access to the space to import a repo into it', async () => {
+    it('requires full access to the space to import a repo into it', async ({
+      sc,
+      actors: { alice, newAlice },
+      migration: { asOAuth },
+    }) => {
       const space = await sc.createSpace(alice)
       await sc.write(alice, space, { collection: TEST_COLLECTION })
       await sc.write(alice, space, { collection: TEST_COLLECTION_ALT })
@@ -514,19 +571,9 @@ describe('space account migration', () => {
   })
 
   describe('rejects an archive', () => {
-    const archiveFor = (
-      skey: string,
-      archive: Omit<SpaceMetaArchive, 'space'>,
-    ): AsyncIterable<Uint8Array> =>
-      writeSpaceMetaStar({
-        space: `at:space/${alice.did}/${TEST_SPACE_TYPE}/${skey}`,
-        ...archive,
-      })
-
-    const importArchive = async (archive: AsyncIterable<Uint8Array>) =>
-      importSpaceMeta(newAlice, await collect(archive))
-
-    it('with a policy the host does not implement', async () => {
+    it('with a policy the host does not implement', async ({
+      migration: { archiveFor, importArchive },
+    }) => {
       const archive = archiveFor('unsupported', {
         policy: { $type: 'com.example.policy' },
         policyState: [],
@@ -537,7 +584,7 @@ describe('space account migration', () => {
       })
     })
 
-    it.each([
+    it.for([
       {
         state: 'state the policy does not keep',
         policy: memberspace.policy.$build({}),
@@ -565,19 +612,25 @@ describe('space account migration', () => {
         },
         message: 'Invalid member',
       },
-    ])('with $state', async ({ policy, entry, message }) => {
-      const archive = archiveFor(TID.nextStr(), {
-        policy,
-        policyState: [entry],
-        writers: [],
-      })
-      await expect(importArchive(archive)).rejects.toMatchObject({
-        error: 'InvalidSpaceMeta',
-        message: expect.stringContaining(message),
-      })
-    })
+    ])(
+      'with $state',
+      async (
+        { policy, entry, message },
+        { migration: { archiveFor, importArchive } },
+      ) => {
+        const archive = archiveFor(TID.nextStr(), {
+          policy,
+          policyState: [entry],
+          writers: [],
+        })
+        await expect(importArchive(archive)).rejects.toMatchObject({
+          error: 'InvalidSpaceMeta',
+          message: expect.stringContaining(message),
+        })
+      },
+    )
 
-    it('that does not parse', async () => {
+    it('that does not parse', async ({ actors: { newAlice } }) => {
       await expect(
         importSpaceMeta(newAlice, new Uint8Array([1, 2, 3])),
       ).rejects.toMatchObject({ error: 'InvalidSpaceMeta' })

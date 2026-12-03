@@ -1,28 +1,12 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import basicSeed from '../seeds/basic.js'
 
+const it = seedTest(basicSeed, noAppViewTest)
+
 describe('sync listing', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'sync_list',
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('lists hosted repos in order of creation', async () => {
+  it('lists hosted repos in order of creation', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const res = await agent.api.com.atproto.sync.listRepos()
     const dids = res.data.repos.map((repo) => repo.did)
     expect(dids).toEqual([
@@ -34,7 +18,8 @@ describe('sync listing', () => {
     expect(res.data.repos.every((r) => r.active === true)).toBe(true)
   })
 
-  it('paginates listed hosted repos', async () => {
+  it('paginates listed hosted repos', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const full = await agent.api.com.atproto.sync.listRepos()
     const pt1 = await agent.api.com.atproto.sync.listRepos({ limit: 2 })
     const pt2 = await agent.api.com.atproto.sync.listRepos({

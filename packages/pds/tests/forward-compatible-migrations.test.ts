@@ -3,26 +3,25 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
 import * as ui8 from 'uint8arrays'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
+
+// eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+const it = test.extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
+  const plc = await TestPlc.create({})
+  onCleanup(() => plc.close())
+  return plc
+})
 
 /**
  * After a rollback, an older PDS version must start against a data directory
  * that a newer version already migrated.
  */
 describe('forward-compatible migrations', () => {
-  let plc: TestPlc
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    plc = stack.use(await TestPlc.create({}))
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('boots and serves an existing account after a newer version migrated its databases', async () => {
+  it('boots and serves an existing account after a newer version migrated its databases', async ({
+    plc,
+  }) => {
     const dirs = await Promise.all(
       [0, 1].map(() => mkdtemp(path.join(tmpdir(), 'pds-fwd-compat-'))),
     )

@@ -1,5 +1,5 @@
 import { createOp } from '@did-plc/lib'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { type Keypair, Secp256k1Keypair, randomStr } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import { createPublicKeyObject } from '../src/auth-verifier.js'
@@ -20,15 +20,9 @@ type JwtOverrides = {
   keypair?: Keypair
 }
 
-describe('entryway relay attribution', () => {
-  let plc: TestPlc
-  let pds: TestPds
-  let bypassIpPds: TestPds
-  let plainPds: TestPds
-  let jwtSigningKey: Secp256k1Keypair
-  let otherKey: Secp256k1Keypair
-  let plcRotationKey: Secp256k1Keypair
-
+// Signs relay tokens and service JWTs as the entryway, with its key unless
+// the overrides name another.
+const createTokens = (jwtSigningKey: Keypair) => {
   const signJwt = async (
     header: Record<string, unknown>,
     payload: Record<string, unknown>,
@@ -91,6 +85,87 @@ describe('entryway relay attribution', () => {
     return { authorization: `Bearer ${token}` }
   }
 
+  return { relayToken, relayHeaders, serviceHeaders }
+}
+
+type InvalidTokenContext = ReturnType<typeof createTokens> & {
+  pds: TestPds
+  bypassIpPds: TestPds
+  otherKey: Keypair
+}
+
+const it = test
+  .extend('jwtSigningKey', { scope: 'file' }, () =>
+    Secp256k1Keypair.create({ exportable: true }),
+  )
+  .extend('otherKey', { scope: 'file' }, () => Secp256k1Keypair.create())
+  .extend('plcRotationKey', { scope: 'file' }, () => Secp256k1Keypair.create())
+  .extend('tokens', { scope: 'file' }, ({ jwtSigningKey }) =>
+    createTokens(jwtSigningKey),
+  )
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plc = await TestPlc.create({})
+    onCleanup(() => plc.close())
+    return plc
+  })
+  .extend(
+    'entrywayCfg',
+    { scope: 'file' },
+    ({ jwtSigningKey, plcRotationKey }) => ({
+      entrywayUrl: 'https://entryway.invalid',
+      entrywayDid: ENTRYWAY_DID,
+      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+      entrywayPlcRotationKey: plcRotationKey.did(),
+    }),
+  )
+  .extend('commonCfg', { scope: 'file' }, ({ plc }) => ({
+    bskyAppViewUrl: undefined,
+    bskyAppViewDid: undefined,
+    didPlcUrl: plc.url,
+    rateLimitsEnabled: true,
+  }))
+  .extend(
+    'pds',
+    { scope: 'file' },
+    async ({ commonCfg, entrywayCfg }, { onCleanup }) => {
+      const pds = await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: 'did:example:pds',
+      })
+      onCleanup(() => pds.close())
+      return pds
+    },
+  )
+  .extend(
+    'bypassIpPds',
+    { scope: 'file' },
+    async ({ commonCfg, entrywayCfg }, { onCleanup }) => {
+      const bypassIpPds = await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: 'did:example:bypass-ip-pds',
+        rateLimitBypassIps: ['127.0.0.1', '::ffff:127.0.0.1', '::1'],
+      })
+      onCleanup(() => bypassIpPds.close())
+      return bypassIpPds
+    },
+  )
+  .extend(
+    'plainPds',
+    { scope: 'file' },
+    async ({ commonCfg }, { onCleanup }) => {
+      const plainPds = await TestPds.create({
+        ...commonCfg,
+        serviceDid: 'did:example:plain-pds',
+      })
+      onCleanup(() => plainPds.close())
+      return plainPds
+    },
+  )
+
+describe('entryway relay attribution', () => {
   // Requests go to 127.0.0.1 so that unrelayed ones always share one bucket.
   const call = async (
     target: TestPds,
@@ -139,55 +214,11 @@ describe('entryway relay attribution', () => {
     return { status: res.status, limit: res.headers.get('ratelimit-limit') }
   }
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
-    otherKey = await Secp256k1Keypair.create()
-    plcRotationKey = await Secp256k1Keypair.create()
-
-    plc = stack.use(await TestPlc.create({}))
-
-    const entrywayCfg = {
-      entrywayUrl: 'https://entryway.invalid',
-      entrywayDid: ENTRYWAY_DID,
-      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-      entrywayPlcRotationKey: plcRotationKey.did(),
-    }
-    const commonCfg = {
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      didPlcUrl: plc.url,
-      rateLimitsEnabled: true,
-    }
-
-    pds = stack.use(
-      await TestPds.create({
-        ...commonCfg,
-        ...entrywayCfg,
-        serviceDid: 'did:example:pds',
-      }),
-    )
-    bypassIpPds = stack.use(
-      await TestPds.create({
-        ...commonCfg,
-        ...entrywayCfg,
-        serviceDid: 'did:example:bypass-ip-pds',
-        rateLimitBypassIps: ['127.0.0.1', '::ffff:127.0.0.1', '::1'],
-      }),
-    )
-    plainPds = stack.use(
-      await TestPds.create({
-        ...commonCfg,
-        serviceDid: 'did:example:plain-pds',
-      }),
-    )
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
   describe('relay tokens', () => {
-    it('key rate limits by the relayed client_ip.', async () => {
+    it('key rate limits by the relayed client_ip.', async ({
+      pds,
+      tokens: { relayHeaders },
+    }) => {
       const a = await relayHeaders(pds, '198.51.100.1')
       const b = await relayHeaders(pds, '198.51.100.2')
 
@@ -216,7 +247,10 @@ describe('entryway relay attribution', () => {
       })
     })
 
-    it('accept IPv6 client addresses.', async () => {
+    it('accept IPv6 client addresses.', async ({
+      pds,
+      tokens: { relayHeaders },
+    }) => {
       const headers = await relayHeaders(pds, '2001:db8::1')
       await expect(describeServer(pds, headers)).resolves.toEqual({
         status: 200,
@@ -224,7 +258,10 @@ describe('entryway relay attribution', () => {
       })
     })
 
-    it('share one bucket across spellings of an address.', async () => {
+    it('share one bucket across spellings of an address.', async ({
+      pds,
+      tokens: { relayHeaders },
+    }) => {
       const spellings = [
         ['2001:db8::a:1', '2001:DB8::A:1', '2001:db8:0:0:0:0:a:1'],
         ['fe80::b:1', 'fe80::b:1%eth0', 'FE80:0::B:1%1'],
@@ -239,7 +276,10 @@ describe('entryway relay attribution', () => {
       }
     })
 
-    it('accept a token at the maximum lifetime.', async () => {
+    it('accept a token at the maximum lifetime.', async ({
+      pds,
+      tokens: { relayHeaders },
+    }) => {
       const iat = Math.floor(Date.now() / 1000)
       const headers = await relayHeaders(pds, '198.51.100.3', {
         payload: { iat, exp: iat + 120 },
@@ -250,7 +290,10 @@ describe('entryway relay attribution', () => {
       })
     })
 
-    it('apply to methods the PDS proxies.', async () => {
+    it('apply to methods the PDS proxies.', async ({
+      pds,
+      tokens: { relayHeaders },
+    }) => {
       const nsid = 'com.example.unknownMethod'
       const headers = await relayHeaders(pds, '198.51.100.4')
       const first = await call(pds, nsid, headers)
@@ -261,25 +304,25 @@ describe('entryway relay attribution', () => {
 
     const invalid: {
       name: string
-      token: () => Promise<string>
+      token: (context: InvalidTokenContext) => Promise<string>
     }[] = [
       {
         name: 'a wrong iss',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.10', {
             payload: { iss: 'did:example:not-entryway' },
           }),
       },
       {
         name: 'a wrong aud',
-        token: () =>
+        token: ({ pds, bypassIpPds, relayToken }) =>
           relayToken(pds, '198.51.100.11', {
             payload: { aud: bypassIpPds.ctx.cfg.service.did },
           }),
       },
       {
         name: 'an expired token',
-        token: () => {
+        token: ({ pds, relayToken }) => {
           const now = Math.floor(Date.now() / 1000)
           return relayToken(pds, '198.51.100.13', {
             payload: { iat: now - 120, exp: now - 60 },
@@ -288,7 +331,7 @@ describe('entryway relay attribution', () => {
       },
       {
         name: 'a token living longer than 120 seconds',
-        token: () => {
+        token: ({ pds, relayToken }) => {
           const now = Math.floor(Date.now() / 1000)
           return relayToken(pds, '198.51.100.14', {
             payload: { iat: now, exp: now + 121 },
@@ -297,17 +340,17 @@ describe('entryway relay attribution', () => {
       },
       {
         name: 'a missing exp',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.15', { payload: { exp: undefined } }),
       },
       {
         name: 'a missing iat',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.16', { payload: { iat: undefined } }),
       },
       {
         name: 'a token issued in the future',
-        token: () => {
+        token: ({ pds, relayToken }) => {
           const now = Math.floor(Date.now() / 1000)
           return relayToken(pds, '198.51.100.17', {
             payload: { iat: now + 3600, exp: now + 3660 },
@@ -316,60 +359,61 @@ describe('entryway relay attribution', () => {
       },
       {
         name: 'an lxm',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.18', {
             payload: { lxm: com.atproto.server.describeServer.$lxm },
           }),
       },
       {
         name: 'typ at+jwt',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.19', { header: { typ: 'at+jwt' } }),
       },
       {
         name: 'a missing typ',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.20', { header: { typ: undefined } }),
       },
       {
         name: 'alg ES256',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.21', { header: { alg: 'ES256' } }),
       },
       {
         name: 'a bad signature',
-        token: () => relayToken(pds, '198.51.100.22', { keypair: otherKey }),
+        token: ({ pds, otherKey, relayToken }) =>
+          relayToken(pds, '198.51.100.22', { keypair: otherKey }),
       },
       {
         name: 'a client_ip that is not an IP address',
-        token: () => relayToken(pds, 'not-an-ip'),
+        token: ({ pds, relayToken }) => relayToken(pds, 'not-an-ip'),
       },
       {
         name: 'a malformed IPv4 client_ip',
-        token: () => relayToken(pds, '198.51.100.256'),
+        token: ({ pds, relayToken }) => relayToken(pds, '198.51.100.256'),
       },
       {
         name: 'an IPv4 client_ip with a zone ID',
-        token: () => relayToken(pds, '198.51.100.24%eth0'),
+        token: ({ pds, relayToken }) => relayToken(pds, '198.51.100.24%eth0'),
       },
       {
         name: 'a client_ip with a port',
-        token: () => relayToken(pds, '[2001:db8::24]:443'),
+        token: ({ pds, relayToken }) => relayToken(pds, '[2001:db8::24]:443'),
       },
       {
         name: 'a client_ip with surrounding space',
-        token: () => relayToken(pds, ' 198.51.100.25'),
+        token: ({ pds, relayToken }) => relayToken(pds, ' 198.51.100.25'),
       },
       {
         name: 'a missing client_ip',
-        token: () =>
+        token: ({ pds, relayToken }) =>
           relayToken(pds, '198.51.100.23', {
             payload: { client_ip: undefined },
           }),
       },
       {
         name: 'a service JWT',
-        token: async () =>
+        token: async ({ pds, serviceHeaders }) =>
           (
             await serviceHeaders(pds, com.atproto.server.describeServer.$lxm)
           ).authorization.slice('Bearer '.length),
@@ -380,25 +424,45 @@ describe('entryway relay attribution', () => {
       },
     ]
 
-    it.each(invalid)('ignore $name.', async ({ token }) => {
-      const before = await describeServer(pds)
-      const res = await describeServer(pds, {
-        'x-entryway-relay': await token(),
-      })
-      expect(res).toEqual({ status: 200, remaining: before.remaining! - 1 })
-    })
+    it.for(invalid)(
+      'ignore $name.',
+      async ({ token }, { pds, bypassIpPds, otherKey, tokens }) => {
+        const before = await describeServer(pds)
+        const res = await describeServer(pds, {
+          'x-entryway-relay': await token({
+            pds,
+            bypassIpPds,
+            otherKey,
+            ...tokens,
+          }),
+        })
+        expect(res).toEqual({ status: 200, remaining: before.remaining! - 1 })
+      },
+    )
 
-    it.each(invalid)('refuse $name.', async ({ token }) => {
-      await expect(
-        verifyEntrywayRelayToken(await token(), {
-          entrywayDid: ENTRYWAY_DID,
-          pdsDid: pds.ctx.cfg.service.did,
-          key: createPublicKeyObject(jwtSigningKey.publicKeyStr('hex')),
-        }),
-      ).rejects.toBeInstanceOf(EntrywayRelayTokenError)
-    })
+    it.for(invalid)(
+      'refuse $name.',
+      async (
+        { token },
+        { jwtSigningKey, pds, bypassIpPds, otherKey, tokens },
+      ) => {
+        await expect(
+          verifyEntrywayRelayToken(
+            await token({ pds, bypassIpPds, otherKey, ...tokens }),
+            {
+              entrywayDid: ENTRYWAY_DID,
+              pdsDid: pds.ctx.cfg.service.did,
+              key: createPublicKeyObject(jwtSigningKey.publicKeyStr('hex')),
+            },
+          ),
+        ).rejects.toBeInstanceOf(EntrywayRelayTokenError)
+      },
+    )
 
-    it('leave authorization to the route.', async () => {
+    it('leave authorization to the route.', async ({
+      pds,
+      tokens: { relayHeaders, serviceHeaders },
+    }) => {
       const relay = await relayHeaders(pds, '198.51.100.30')
       const service = await serviceHeaders(
         pds,
@@ -414,7 +478,7 @@ describe('entryway relay attribution', () => {
   })
 
   describe('entryway service JWTs', () => {
-    it('bypass rate limits.', async () => {
+    it('bypass rate limits.', async ({ pds, tokens: { serviceHeaders } }) => {
       const headers = await serviceHeaders(
         pds,
         com.atproto.server.reserveSigningKey.$lxm,
@@ -425,7 +489,11 @@ describe('entryway relay attribution', () => {
       })
     })
 
-    it('bypass the rate limit of createAccount.', async () => {
+    it('bypass the rate limit of createAccount.', async ({
+      plcRotationKey,
+      pds,
+      tokens: { serviceHeaders },
+    }) => {
       const agent = pds.getAgent()
       const {
         data: { signingKey },
@@ -473,14 +541,19 @@ describe('entryway relay attribution', () => {
       ).resolves.toEqual({ status: 200, limit: null })
     })
 
-    it('leave unauthenticated createAccount to its own rate limit.', async () => {
+    it('leave unauthenticated createAccount to its own rate limit.', async ({
+      pds,
+    }) => {
       // fails validation, after the rate limits apply
       await expect(
         createAccount(pds, {}, { handle: 'nobody.test' }),
       ).resolves.toEqual({ status: 400, limit: '100' })
     })
 
-    it('do not bypass rate limits on routes that do not authenticate.', async () => {
+    it('do not bypass rate limits on routes that do not authenticate.', async ({
+      pds,
+      tokens: { serviceHeaders },
+    }) => {
       const headers = await serviceHeaders(
         pds,
         com.atproto.server.describeServer.$lxm,
@@ -492,14 +565,17 @@ describe('entryway relay attribution', () => {
   })
 
   describe('with rate limit bypass IPs', () => {
-    it('still bypasses rate limits for those IPs.', async () => {
+    it('still bypasses rate limits for those IPs.', async ({ bypassIpPds }) => {
       await expect(describeServer(bypassIpPds)).resolves.toEqual({
         status: 200,
         remaining: null,
       })
     })
 
-    it('limits relayed requests by their client_ip.', async () => {
+    it('limits relayed requests by their client_ip.', async ({
+      bypassIpPds,
+      tokens: { relayHeaders },
+    }) => {
       const headers = await relayHeaders(bypassIpPds, '198.51.100.50')
       await expect(describeServer(bypassIpPds, headers)).resolves.toEqual({
         status: 200,
@@ -509,7 +585,10 @@ describe('entryway relay attribution', () => {
   })
 
   describe('without entryway configuration', () => {
-    it('ignores relay tokens.', async () => {
+    it('ignores relay tokens.', async ({
+      plainPds,
+      tokens: { relayHeaders },
+    }) => {
       const before = await describeServer(plainPds)
       const res = await describeServer(
         plainPds,
@@ -518,7 +597,10 @@ describe('entryway relay attribution', () => {
       expect(res).toEqual({ status: 200, remaining: before.remaining! - 1 })
     })
 
-    it('does not bypass rate limits for entryway service JWTs.', async () => {
+    it('does not bypass rate limits for entryway service JWTs.', async ({
+      plainPds,
+      tokens: { serviceHeaders },
+    }) => {
       const res = await describeServer(
         plainPds,
         await serviceHeaders(plainPds, com.atproto.server.describeServer.$lxm),

@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { WebSocket } from 'ws'
-import type { AtpAgent } from '@atproto/api'
 import {
   HOUR,
   MINUTE,
@@ -9,7 +8,7 @@ import {
   wait,
 } from '@atproto/common'
 import { randomStr } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { type CborCid, type Cid, isCborCid } from '@atproto/lex-data'
 import * as repo from '@atproto/repo'
 import { readCar } from '@atproto/repo'
@@ -21,241 +20,227 @@ import {
   byFrame,
 } from '@atproto/xrpc-server'
 import { AccountStatus } from '../../src/account-manager/account-manager.js'
-import type { AppContext } from '../../src/index.js'
 import type { com } from '../../src/lexicons.js'
 import basicSeed from '../seeds/basic.js'
 
-describe('repo subscribe repos', () => {
-  let serverHost: string
-
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-
-  let agent: AtpAgent
-  let sc: SeedClient
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'repo_subscribe_repos',
-        pds: {
-          repoBackfillLimitMs: HOUR,
-        },
-      }),
-    )
-    serverHost = network.pds.url.replace('http://', '')
-    ctx = network.pds.ctx
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const getRepo = async (did: string): Promise<repo.VerifiedRepo> => {
-    const carRes = await agent.api.com.atproto.sync.getRepo({ did })
-    const car = await repo.readCarWithRoot(carRes.data)
-    const signingKey = await network.pds.ctx.actorStore.keypair(did)
-    return repo.verifyRepo(car.blocks, car.root, did, signingKey.did())
-  }
-
-  const getAllEvents = (userDid: string, frames: Frame[]) => {
-    const types: unknown[] = []
-    for (const frame of frames) {
-      if (frame instanceof MessageFrame) {
-        if (
-          (frame.header.t === '#commit' &&
-            (frame.body as com.atproto.sync.subscribeRepos.Commit).repo ===
-              userDid) ||
-          (frame.header.t === '#sync' &&
-            (frame.body as com.atproto.sync.subscribeRepos.Sync).did ===
-              userDid) ||
-          (frame.header.t === '#identity' &&
-            (frame.body as com.atproto.sync.subscribeRepos.Identity).did ===
-              userDid) ||
-          (frame.header.t === '#account' &&
-            (frame.body as com.atproto.sync.subscribeRepos.Account).did ===
-              userDid)
-        ) {
-          types.push(frame.body)
-        }
+const getAllEvents = (userDid: string, frames: Frame[]) => {
+  const types: unknown[] = []
+  for (const frame of frames) {
+    if (frame instanceof MessageFrame) {
+      if (
+        (frame.header.t === '#commit' &&
+          (frame.body as com.atproto.sync.subscribeRepos.Commit).repo ===
+            userDid) ||
+        (frame.header.t === '#sync' &&
+          (frame.body as com.atproto.sync.subscribeRepos.Sync).did ===
+            userDid) ||
+        (frame.header.t === '#identity' &&
+          (frame.body as com.atproto.sync.subscribeRepos.Identity).did ===
+            userDid) ||
+        (frame.header.t === '#account' &&
+          (frame.body as com.atproto.sync.subscribeRepos.Account).did ===
+            userDid)
+      ) {
+        types.push(frame.body)
       }
     }
-    return types
   }
+  return types
+}
 
-  const getEventType = <T>(frames: Frame[], type: string): T[] => {
-    const evts: T[] = []
-    for (const frame of frames) {
-      if (frame instanceof MessageFrame && frame.header.t === type) {
-        evts.push(frame.body)
-      }
+const getEventType = <T>(frames: Frame[], type: string): T[] => {
+  const evts: T[] = []
+  for (const frame of frames) {
+    if (frame instanceof MessageFrame && frame.header.t === type) {
+      evts.push(frame.body)
     }
-    return evts
   }
+  return evts
+}
 
-  const getSyncEvts = (
-    frames: Frame[],
-  ): com.atproto.sync.subscribeRepos.Sync[] => {
-    return getEventType(frames, '#sync')
-  }
+const getSyncEvts = (
+  frames: Frame[],
+): com.atproto.sync.subscribeRepos.Sync[] => {
+  return getEventType(frames, '#sync')
+}
 
-  const getAccountEvts = (
-    frames: Frame[],
-  ): com.atproto.sync.subscribeRepos.Account[] => {
-    return getEventType(frames, '#account')
-  }
+const getAccountEvts = (
+  frames: Frame[],
+): com.atproto.sync.subscribeRepos.Account[] => {
+  return getEventType(frames, '#account')
+}
 
-  const getIdentityEvts = (
-    frames: Frame[],
-  ): com.atproto.sync.subscribeRepos.Identity[] => {
-    return getEventType(frames, '#identity')
-  }
+const getIdentityEvts = (
+  frames: Frame[],
+): com.atproto.sync.subscribeRepos.Identity[] => {
+  return getEventType(frames, '#identity')
+}
 
-  const getCommitEvents = (
-    frames: Frame[],
-  ): com.atproto.sync.subscribeRepos.Commit[] => {
-    return getEventType(frames, '#commit')
-  }
+const getCommitEvents = (
+  frames: Frame[],
+): com.atproto.sync.subscribeRepos.Commit[] => {
+  return getEventType(frames, '#commit')
+}
 
-  const verifyIdentityEvent = (
-    evt: com.atproto.sync.subscribeRepos.Identity,
-    did: string,
-    handle?: string,
-  ) => {
-    expect(typeof evt.seq).toBe('number')
-    expect(evt.did).toBe(did)
-    expect(typeof evt.time).toBe('string')
-    expect(evt.handle).toEqual(handle)
-  }
+const verifyIdentityEvent = (
+  evt: com.atproto.sync.subscribeRepos.Identity,
+  did: string,
+  handle?: string,
+) => {
+  expect(typeof evt.seq).toBe('number')
+  expect(evt.did).toBe(did)
+  expect(typeof evt.time).toBe('string')
+  expect(evt.handle).toEqual(handle)
+}
 
-  const verifyAccountEvent = (
-    evt: com.atproto.sync.subscribeRepos.Account,
-    did: string,
-    active: boolean,
-    status?: AccountStatus,
-  ) => {
-    expect(typeof evt.seq).toBe('number')
-    expect(evt.did).toBe(did)
-    expect(typeof evt.time).toBe('string')
-    expect(evt.active).toBe(active)
-    expect(evt.status).toBe(status)
-  }
+const verifyAccountEvent = (
+  evt: com.atproto.sync.subscribeRepos.Account,
+  did: string,
+  active: boolean,
+  status?: AccountStatus,
+) => {
+  expect(typeof evt.seq).toBe('number')
+  expect(evt.did).toBe(did)
+  expect(typeof evt.time).toBe('string')
+  expect(evt.active).toBe(active)
+  expect(evt.status).toBe(status)
+}
 
-  const verifySyncEvent = async (
-    evt: com.atproto.sync.subscribeRepos.Sync,
-    did: string,
-    commit: Cid,
-    rev: string,
-  ) => {
-    expect(typeof evt.seq).toBe('number')
-    expect(evt.did).toBe(did)
-    expect(typeof evt.time).toBe('string')
-    expect(evt.rev).toBe(rev)
-    const car = await repo.readCarWithRoot(evt.blocks)
-    expect(car.root.equals(commit)).toBe(true)
-    expect(car.blocks.size).toBe(1)
-    expect(car.blocks.has(car.root)).toBe(true)
-  }
+const verifySyncEvent = async (
+  evt: com.atproto.sync.subscribeRepos.Sync,
+  did: string,
+  commit: Cid,
+  rev: string,
+) => {
+  expect(typeof evt.seq).toBe('number')
+  expect(evt.did).toBe(did)
+  expect(typeof evt.time).toBe('string')
+  expect(evt.rev).toBe(rev)
+  const car = await repo.readCarWithRoot(evt.blocks)
+  expect(car.root.equals(commit)).toBe(true)
+  expect(car.blocks.size).toBe(1)
+  expect(car.blocks.has(car.root)).toBe(true)
+}
 
-  const verifyCommitEvents = async (frames: Frame[]) => {
-    const forUser =
-      (user: string) => (commit: com.atproto.sync.subscribeRepos.Commit) =>
-        commit.repo === user
-    const commits = getCommitEvents(frames)
-    await verifyRepo(alice, commits.filter(forUser(alice)))
-    await verifyRepo(bob, commits.filter(forUser(bob)))
-    await verifyRepo(carol, commits.filter(forUser(carol)))
-    await verifyRepo(dan, commits.filter(forUser(dan)))
-  }
+const it = seedTest(basicSeed, noAppViewTest)
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    { pds: { repoBackfillLimitMs: HOUR } },
+  )
+  // Reads the firehose up to its latest event, and checks its commits against
+  // each repo.
+  .extend('stream', { scope: 'file' }, ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
 
-  const verifyRepo = async (
-    did: string,
-    evts: com.atproto.sync.subscribeRepos.Commit[],
-  ) => {
-    const fromRpc = await getRepo(did)
-    const contents = {} as Record<string, Record<string, Cid>>
-    const allBlocks = new repo.BlockMap<CborCid>()
-    for (const evt of evts) {
-      const car = await readCar(evt.blocks)
-      allBlocks.addBlocks(car.blocks)
-      for (const op of evt.ops) {
-        const { collection, rkey } = repo.parseDataKey(op.path)
-        if (op.action === 'delete') {
-          delete contents[collection][rkey]
-        } else {
-          if (op.cid) {
-            contents[collection] ??= {}
-            contents[collection][rkey] ??= op.cid
+    const getRepo = async (did: string): Promise<repo.VerifiedRepo> => {
+      const carRes = await agent.api.com.atproto.sync.getRepo({ did })
+      const car = await repo.readCarWithRoot(carRes.data)
+      const signingKey = await network.pds.ctx.actorStore.keypair(did)
+      return repo.verifyRepo(car.blocks, car.root, did, signingKey.did())
+    }
+
+    const verifyCommitEvents = async (frames: Frame[]) => {
+      const forUser =
+        (user: string) => (commit: com.atproto.sync.subscribeRepos.Commit) =>
+          commit.repo === user
+      const commits = getCommitEvents(frames)
+      await verifyRepo(alice, commits.filter(forUser(alice)))
+      await verifyRepo(bob, commits.filter(forUser(bob)))
+      await verifyRepo(carol, commits.filter(forUser(carol)))
+      await verifyRepo(dan, commits.filter(forUser(dan)))
+    }
+
+    const verifyRepo = async (
+      did: string,
+      evts: com.atproto.sync.subscribeRepos.Commit[],
+    ) => {
+      const fromRpc = await getRepo(did)
+      const contents = {} as Record<string, Record<string, Cid>>
+      const allBlocks = new repo.BlockMap<CborCid>()
+      for (const evt of evts) {
+        const car = await readCar(evt.blocks)
+        allBlocks.addBlocks(car.blocks)
+        for (const op of evt.ops) {
+          const { collection, rkey } = repo.parseDataKey(op.path)
+          if (op.action === 'delete') {
+            delete contents[collection][rkey]
+          } else {
+            if (op.cid) {
+              contents[collection] ??= {}
+              contents[collection][rkey] ??= op.cid
+            }
           }
         }
       }
-    }
-    for (const write of fromRpc.creates) {
-      expect(contents[write.collection][write.rkey].equals(write.cid)).toBe(
-        true,
+      for (const write of fromRpc.creates) {
+        expect(contents[write.collection][write.rkey].equals(write.cid)).toBe(
+          true,
+        )
+      }
+      const lastCommit = evts.at(-1)?.commit
+      if (!lastCommit) {
+        throw new Error('no last commit')
+      }
+      if (!isCborCid(lastCommit)) {
+        throw new Error('last commit is not a CBOR CID')
+      }
+      const signingKey = await network.pds.ctx.actorStore.keypair(did)
+      const fromStream = await repo.verifyRepo(
+        allBlocks,
+        lastCommit,
+        did,
+        signingKey.did(),
       )
-    }
-    const lastCommit = evts.at(-1)?.commit
-    if (!lastCommit) {
-      throw new Error('no last commit')
-    }
-    if (!isCborCid(lastCommit)) {
-      throw new Error('last commit is not a CBOR CID')
-    }
-    const signingKey = await network.pds.ctx.actorStore.keypair(did)
-    const fromStream = await repo.verifyRepo(
-      allBlocks,
-      lastCommit,
-      did,
-      signingKey.did(),
-    )
-    const fromRpcOps = fromRpc.creates
-    const fromStreamOps = fromStream.creates
-    expect(fromStreamOps.length).toEqual(fromRpcOps.length)
-    for (let i = 0; i < fromRpcOps.length; i++) {
-      expect(fromStreamOps[i].collection).toEqual(fromRpcOps[i].collection)
-      expect(fromStreamOps[i].rkey).toEqual(fromRpcOps[i].rkey)
-      expect(fromStreamOps[i].cid).toEqual(fromRpcOps[i].cid)
-    }
-  }
-
-  const randomPost = (by: DidString) => sc.post(by, randomStr(8, 'base32'))
-  const makePosts = async () => {
-    for (let i = 0; i < 10; i++) {
-      await Promise.all([
-        randomPost(alice),
-        randomPost(bob),
-        randomPost(carol),
-        randomPost(dan),
-      ])
-    }
-  }
-
-  const readTillCaughtUp = async <T>(
-    gen: AsyncGenerator<T>,
-    waitFor?: Promise<unknown>,
-  ) => {
-    const isDone = async (evt: any) => {
-      if (evt === undefined) return false
-      if (evt instanceof ErrorFrame) return true
-      const curr = await ctx.sequencer.curr()
-      return evt.body.seq === curr
+      const fromRpcOps = fromRpc.creates
+      const fromStreamOps = fromStream.creates
+      expect(fromStreamOps.length).toEqual(fromRpcOps.length)
+      for (let i = 0; i < fromRpcOps.length; i++) {
+        expect(fromStreamOps[i].collection).toEqual(fromRpcOps[i].collection)
+        expect(fromStreamOps[i].rkey).toEqual(fromRpcOps[i].rkey)
+        expect(fromStreamOps[i].cid).toEqual(fromRpcOps[i].cid)
+      }
     }
 
-    return readFromGenerator(gen, isDone, waitFor)
-  }
+    const randomPost = (by: DidString) => sc.post(by, randomStr(8, 'base32'))
+    const makePosts = async () => {
+      for (let i = 0; i < 10; i++) {
+        await Promise.all([
+          randomPost(alice),
+          randomPost(bob),
+          randomPost(carol),
+          randomPost(dan),
+        ])
+      }
+    }
 
-  it('emits sync event on account creation, matching temporary commit event.', async () => {
+    const readTillCaughtUp = async <T>(
+      gen: AsyncGenerator<T>,
+      waitFor?: Promise<unknown>,
+    ) => {
+      const isDone = async (evt: any) => {
+        if (evt === undefined) return false
+        if (evt instanceof ErrorFrame) return true
+        const curr = await ctx.sequencer.curr()
+        return evt.body.seq === curr
+      }
+
+      return readFromGenerator(gen, isDone, waitFor)
+    }
+
+    return { verifyCommitEvents, randomPost, makePosts, readTillCaughtUp }
+  })
+
+describe('repo subscribe repos', () => {
+  it('emits sync event on account creation, matching temporary commit event.', async ({
+    network,
+    sc,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const { alice, bob, carol, dan } = sc.dids
     const ws = new WebSocket(
       `ws://${serverHost}/xrpc/com.atproto.sync.subscribeRepos?cursor=${-1}`,
     )
@@ -277,7 +262,13 @@ describe('repo subscribe repos', () => {
     }
   })
 
-  it('sync backfilled events', async () => {
+  it('sync backfilled events', async ({
+    network,
+    sc,
+    stream: { verifyCommitEvents, readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const { alice, bob, carol, dan } = sc.dids
     const ws = new WebSocket(
       `ws://${serverHost}/xrpc/com.atproto.sync.subscribeRepos?cursor=${-1}`,
     )
@@ -302,7 +293,11 @@ describe('repo subscribe repos', () => {
     verifyIdentityEvent(identityEvts[3], dan, 'dan.test')
   })
 
-  it('syncs new events', async () => {
+  it('syncs new events', async ({
+    network,
+    stream: { verifyCommitEvents, makePosts, readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
     const postPromise = makePosts()
 
     const readAfterDelay = async () => {
@@ -320,7 +315,12 @@ describe('repo subscribe repos', () => {
     await verifyCommitEvents(evts)
   })
 
-  it('handles no backfill', async () => {
+  it('handles no backfill', async ({
+    network,
+    stream: { makePosts, readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const ctx = network.pds.ctx
     const ws = new WebSocket(
       `ws://${serverHost}/xrpc/com.atproto.sync.subscribeRepos`,
     )
@@ -346,7 +346,12 @@ describe('repo subscribe repos', () => {
     expect(ctx.sequencer.listeners('events').length).toEqual(0)
   })
 
-  it('backfills only from provided cursor', async () => {
+  it('backfills only from provided cursor', async ({
+    network,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const ctx = network.pds.ctx
     const seqs = await ctx.sequencer.db.db
       .selectFrom('repo_seq')
       .selectAll()
@@ -373,7 +378,13 @@ describe('repo subscribe repos', () => {
     }
   })
 
-  it('syncs handle changes (identity evts)', async () => {
+  it('syncs handle changes (identity evts)', async ({
+    network,
+    sc,
+    stream: { verifyCommitEvents, readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const { alice, bob } = sc.dids
     await sc.updateHandle(alice, 'alice2.test')
     await sc.updateHandle(bob, 'bob2.test')
     await sc.updateHandle(bob, 'bob2.test') // idempotent update re-sends
@@ -395,7 +406,13 @@ describe('repo subscribe repos', () => {
     verifyIdentityEvent(identityEvts[2], bob, 'bob2.test')
   })
 
-  it('resends identity events on idempotent updates', async () => {
+  it('resends identity events on idempotent updates', async ({
+    network,
+    sc,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const { bob } = sc.dids
     const update = sc.updateHandle(bob, 'bob2.test')
 
     const ws = new WebSocket(
@@ -410,7 +427,14 @@ describe('repo subscribe repos', () => {
     verifyIdentityEvent(identityEvts[0], bob, 'bob2.test')
   })
 
-  it('syncs account events', async () => {
+  it('syncs account events', async ({
+    network,
+    sc,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     // deactivate then reactivate alice
     await agent.api.com.atproto.server.deactivateAccount(
       {},
@@ -468,7 +492,14 @@ describe('repo subscribe repos', () => {
     verifyAccountEvent(accountEvts[3], bob, true)
   })
 
-  it('syncs interleaved account events', async () => {
+  it('syncs interleaved account events', async ({
+    network,
+    sc,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     // deactivate -> takedown -> restore -> activate
     // deactivate then reactivate alice
     await agent.api.com.atproto.server.deactivateAccount(
@@ -525,7 +556,15 @@ describe('repo subscribe repos', () => {
     verifyAccountEvent(accountEvts[3], alice, true)
   })
 
-  it('emits sync event on account activation', async () => {
+  it('emits sync event on account activation', async ({
+    network,
+    sc,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await agent.api.com.atproto.server.deactivateAccount(
       {},
       {
@@ -553,7 +592,14 @@ describe('repo subscribe repos', () => {
     await verifySyncEvent(syncEvts[0], alice, root.cid, root.rev)
   })
 
-  it('syncs account deletions (account evt)', async () => {
+  it('syncs account deletions (account evt)', async ({
+    network,
+    sc,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
     const baddie1 = (
       await sc.createAccount('baddie1.test', {
         email: 'baddie1@test.com',
@@ -601,7 +647,13 @@ describe('repo subscribe repos', () => {
     verifyAccountEvent(accountEvts[1], baddie2, false, AccountStatus.Deleted)
   })
 
-  it('account deletions invalidate all seq ops', async () => {
+  it('account deletions invalidate all seq ops', async ({
+    network,
+    sc,
+    stream: { randomPost, readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const agent = network.pds.getAgent()
     const baddie3 = (
       await sc.createAccount('baddie3', {
         email: 'baddie3@test.com',
@@ -640,7 +692,12 @@ describe('repo subscribe repos', () => {
     )
   })
 
-  it('sends info frame on out of date cursor', async () => {
+  it('sends info frame on out of date cursor', async ({
+    network,
+    stream: { makePosts, readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
+    const ctx = network.pds.ctx
     // we rewrite the sequenceAt time for existing seqs to be past the backfill cutoff
     // then we create some new posts
     const overAnHourAgo = new Date(Date.now() - HOUR - MINUTE).toISOString()
@@ -666,7 +723,11 @@ describe('repo subscribe repos', () => {
     expect(evts.length).toBe(40)
   })
 
-  it('errors on future cursor', async () => {
+  it('errors on future cursor', async ({
+    network,
+    stream: { readTillCaughtUp },
+  }) => {
+    const serverHost = network.pds.url.replace('http://', '')
     const ws = new WebSocket(
       `ws://${serverHost}/xrpc/com.atproto.sync.subscribeRepos?cursor=${100000}`,
     )

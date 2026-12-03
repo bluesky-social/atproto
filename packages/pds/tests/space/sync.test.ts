@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { MINUTE, TID, getVerificationMaterial } from '@atproto/common'
-import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { parseCid } from '@atproto/lex-data'
 import {
   COMMIT_MAC_PROFILE,
@@ -25,12 +24,11 @@ import {
   type Actor,
   MockClientApp,
   MockService,
-  type SpaceClient,
   type SpaceCredential,
   TEST_COLLECTION,
   TEST_COLLECTION_ALT,
-  createSpaceNetwork,
   record,
+  spaceTest,
 } from '../_space.js'
 
 const { repoWrite, repoRemoved } = com.atproto.space.defs
@@ -71,22 +69,66 @@ const replay = (
     })),
   )
 
+const it = spaceTest.extend(
+  'syncing',
+  { scope: 'file' },
+  ({ sc, actors: { alice } }) => {
+    const listWriters = async (
+      cred: SpaceCredential,
+      space: SpaceRefString,
+      params: { cursor?: string; limit?: number } = {},
+    ) => {
+      const res = await cred
+        .clientFor(alice.pds)
+        .call(com.atproto.space.listWriters, { space, ...params })
+      // The union is open, so narrow it to the entries a writer set holds.
+      const repos = res.repos.map((entry) => {
+        if (repoWrite.$isTypeOf(entry)) return entry
+        if (repoRemoved.$isTypeOf(entry)) return entry
+        throw new Error(`Unexpected writer set entry: ${entry.$type}`)
+      })
+      return { ...res, repos }
+    }
+
+    const kemKeyOf = async (actor: Actor): Promise<DidString> => {
+      const doc = await sc.idResolver.did.ensureResolve(actor.did)
+      const key = getVerificationMaterial(doc, 'atproto_kem')
+      return `did:key:${key!.publicKeyMultibase}`
+    }
+
+    const notify = async (
+      signer: Actor,
+      update: {
+        space: SpaceRefString
+        repo?: DidString
+        repoRev?: string
+        data?: Uint8Array
+      },
+      opts: { aud?: string } = {},
+    ) => {
+      const { headers } = await createServiceAuthHeaders({
+        iss: signer.did,
+        aud: opts.aud ?? spaceHostAud(alice.did),
+        lxm: com.atproto.space.notifyRepoUpdate.$lxm,
+        keypair: await signer.pds.ctx.actorStore.keypair(signer.did),
+      })
+      return alice.client.call(
+        com.atproto.space.notifyRepoUpdate,
+        {
+          repo: signer.did,
+          repoRev: TID.nextStr(),
+          data: new LtHash().digest(),
+          ...update,
+        },
+        { headers },
+      )
+    }
+
+    return { listWriters, kemKeyOf, notify }
+  },
+)
+
 describe('space sync', () => {
-  let network: TestNetworkNoAppView
-  let sc: SpaceClient
-  let alice: Actor
-  let dan: Actor
-  let bob: Actor
-  let carol: Actor
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork())
-    stack.use(network)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
   const listRepoOps = (
     actor: Actor,
     space: SpaceRefString,
@@ -102,23 +144,6 @@ describe('space sync', () => {
       { space, repo: actor.did, ...params },
       { headers: actor.headers },
     )
-
-  const listWriters = async (
-    cred: SpaceCredential,
-    space: SpaceRefString,
-    params: { cursor?: string; limit?: number } = {},
-  ) => {
-    const res = await cred
-      .clientFor(alice.pds)
-      .call(com.atproto.space.listWriters, { space, ...params })
-    // The union is open, so narrow it to the entries a writer set holds.
-    const repos = res.repos.map((entry) => {
-      if (repoWrite.$isTypeOf(entry)) return entry
-      if (repoRemoved.$isTypeOf(entry)) return entry
-      throw new Error(`Unexpected writer set entry: ${entry.$type}`)
-    })
-    return { ...res, repos }
-  }
 
   // Download `host`'s repo as a STAR archive and verify it.
   const getRepo = async (
@@ -136,14 +161,11 @@ describe('space sync', () => {
     })
   }
 
-  const kemKeyOf = async (actor: Actor): Promise<DidString> => {
-    const doc = await sc.idResolver.did.ensureResolve(actor.did)
-    const key = getVerificationMaterial(doc, 'atproto_kem')
-    return `did:key:${key!.publicKeyMultibase}`
-  }
-
   describe('listRepoOps', () => {
-    it('resumes mid-rev from a cursor', async () => {
+    it('resumes mid-rev from a cursor', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await dan.client.call(
         com.atproto.space.applyWrites,
@@ -165,7 +187,7 @@ describe('space sync', () => {
       ])
     })
 
-    it('composes since with cursor', async () => {
+    it('composes since with cursor', async ({ sc, actors: { alice, dan } }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { rkey: 'synced' })
       const since = (await sc.latestCommit(dan, space))!.rev
@@ -183,7 +205,10 @@ describe('space sync', () => {
       ])
     })
 
-    it('replays page by page to the commit, which every page carries with a MAC', async () => {
+    it('replays page by page to the commit, which every page carries with a MAC', async ({
+      sc,
+      actors: { alice, dan, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan, carol] })
       await sc.write(dan, space, { rkey: 'one' })
       await sc.put(dan, space, { rkey: 'two', text: 'first' })
@@ -206,7 +231,10 @@ describe('space sync', () => {
       expect(local.matches(pages.at(-1)!.commit)).toBe(true)
     })
 
-    it("inlines only a record's current value", async () => {
+    it("inlines only a record's current value", async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.put(dan, space, { rkey: 'self', text: 'first' })
       await sc.put(dan, space, { rkey: 'self', text: 'second' })
@@ -217,7 +245,10 @@ describe('space sync', () => {
       expect(ops[1].value).toMatchObject({ text: 'second' })
     })
 
-    it('omits values with excludeValues', async () => {
+    it('omits values with excludeValues', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { rkey: 'no-value' })
 
@@ -227,7 +258,7 @@ describe('space sync', () => {
       expect(ops[0].value).toBeUndefined()
     })
 
-    it('rejects a malformed cursor', async () => {
+    it('rejects a malformed cursor', async ({ sc, actors: { alice, dan } }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space)
 
@@ -238,7 +269,10 @@ describe('space sync', () => {
   })
 
   describe('full-state recovery', () => {
-    it('rebuilds from listRecords to match getLatestCommit', async () => {
+    it('rebuilds from listRecords to match getLatestCommit', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       for (const rkey of ['a', 'b', 'c', 'd', 'e']) {
         await sc.write(bob, space, { rkey })
@@ -268,7 +302,10 @@ describe('space sync', () => {
       expect(rebuilt.matches(commit)).toBe(true)
     })
 
-    it('serves a verifiable STAR archive', async () => {
+    it('serves a verifiable STAR archive', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await sc.write(bob, space, { rkey: 'one', text: 'record' })
       await sc.write(bob, space, {
@@ -295,7 +332,10 @@ describe('space sync', () => {
       ])
     })
 
-    it('streams a STAR archive past one page of records', async () => {
+    it('streams a STAR archive past one page of records', async ({
+      sc,
+      actors: { alice, dan, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan, carol] })
       const rkeys = Array.from({ length: 501 }, (_, i) => `r${i}`)
       for (let i = 0; i < rkeys.length; i += 200) {
@@ -315,7 +355,10 @@ describe('space sync', () => {
       expect(records).toHaveLength(rkeys.length)
     })
 
-    it('recovers a cleared repo, whose oplog is empty, from getRepo', async () => {
+    it('recovers a cleared repo, whose oplog is empty, from getRepo', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await sc.write(bob, space, { rkey: 'one' })
       await sc.write(bob, space, { rkey: 'two' })
@@ -341,7 +384,10 @@ describe('space sync', () => {
       expect(recovered.records).toEqual([])
     })
 
-    it('reports RepoNotFound for an unwritten repo', async () => {
+    it('reports RepoNotFound for an unwritten repo', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const cred = await sc.credentialFor(carol, space)
       const client = cred.clientFor(alice.pds)
@@ -360,7 +406,10 @@ describe('space sync', () => {
   })
 
   describe('MACs', () => {
-    it("publishes each account's KEM key in its DID document and recommended credentials", async () => {
+    it("publishes each account's KEM key in its DID document and recommended credentials", async ({
+      actors: { bob },
+      syncing: { kemKeyOf },
+    }) => {
       const { verificationMethods } = await bob.client.call(
         com.atproto.identity.getRecommendedDidCredentials,
         {},
@@ -371,7 +420,10 @@ describe('space sync', () => {
       })
     })
 
-    it('macs a record served to a syncer', async () => {
+    it('macs a record served to a syncer', async ({
+      sc,
+      actors: { alice, bob, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await sc.write(bob, space, { rkey: 'maced' })
 
@@ -392,7 +444,10 @@ describe('space sync', () => {
       })
     })
 
-    it('refuses a space credential that requests no MAC, or an unusable one', async () => {
+    it('refuses a space credential that requests no MAC, or an unusable one', async ({
+      sc,
+      actors: { alice, bob },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await sc.write(bob, space)
       const cred = await sc.credentialFor(bob, space)
@@ -418,7 +473,11 @@ describe('space sync', () => {
       })
     })
 
-    it('macs an account its own data only when asked', async () => {
+    it('macs an account its own data only when asked', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { kemKeyOf },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await sc.write(bob, space)
       const params = { space, repo: bob.did }
@@ -454,7 +513,11 @@ describe('space sync', () => {
   })
 
   describe('writer set', () => {
-    it('records a co-located writer without resolving the space host', async () => {
+    it('records a co-located writer without resolving the space host', async ({
+      network,
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       {
         using resolve = vi
@@ -466,7 +529,11 @@ describe('space sync', () => {
       expect(await sc.writers(space, alice)).toEqual([dan.did])
     })
 
-    it('lists a remote writer at its latest commit, and not a member who has not written', async () => {
+    it('lists a remote writer at its latest commit, and not a member who has not written', async ({
+      sc,
+      actors: { alice, bob, carol },
+      syncing: { listWriters },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await sc.write(bob, space)
       const commit = (await sc.latestCommit(bob, space))!
@@ -483,7 +550,11 @@ describe('space sync', () => {
       ])
     })
 
-    it('records a writer into an app-gated space, whose PDS presents no attestation', async () => {
+    it('records a writer into an app-gated space, whose PDS presents no attestation', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { listWriters },
+    }) => {
       await using app = await MockClientApp.create()
       using _ = app.installOn(alice.pds)
       const space = await sc.createSpace(alice, {
@@ -502,7 +573,11 @@ describe('space sync', () => {
       expect(repos.map((r) => r.repo)).toEqual([bob.did])
     })
 
-    it('keeps a cleared repo in the writer set, at the empty digest', async () => {
+    it('keeps a cleared repo in the writer set, at the empty digest', async ({
+      sc,
+      actors: { alice, dan },
+      syncing: { listWriters },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space)
 
@@ -521,7 +596,11 @@ describe('space sync', () => {
       ])
     })
 
-    it('lists a removed writer at a new space revision, and restores it on its next write', async () => {
+    it('lists a removed writer at a new space revision, and restores it on its next write', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { listWriters },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await sc.write(bob, space)
       const cred = await sc.credentialFor(alice, space)
@@ -538,7 +617,11 @@ describe('space sync', () => {
       expect(await sc.writers(space, alice)).toEqual([bob.did])
     })
 
-    it('ignores removeWriter for a repo outside the writer set', async () => {
+    it('ignores removeWriter for a repo outside the writer set', async ({
+      sc,
+      actors: { alice, dan, bob },
+      syncing: { listWriters },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, dan] })
       await sc.write(dan, space)
       await sc.removeWriter(alice, space, dan)
@@ -552,7 +635,10 @@ describe('space sync', () => {
       expect(await listWriters(cred, space)).toEqual(before)
     })
 
-    it('refuses removeWriter from anyone but the authority', async () => {
+    it('refuses removeWriter from anyone but the authority', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space)
 
@@ -564,7 +650,11 @@ describe('space sync', () => {
   })
 
   describe('listWriters', () => {
-    it('pages by space revision, moving a rewritten repo to the end', async () => {
+    it('pages by space revision, moving a rewritten repo to the end', async ({
+      sc,
+      actors: { alice, dan, bob },
+      syncing: { listWriters },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, dan] })
       const cred = await sc.credentialFor(alice, space)
       const page = async (cursor?: string, limit?: number) => {
@@ -590,7 +680,11 @@ describe('space sync', () => {
       })
     })
 
-    it("returns the space's current revision on each authorization", async () => {
+    it("returns the space's current revision on each authorization", async ({
+      sc,
+      actors: { alice, dan, carol },
+      syncing: { listWriters },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan, carol] })
       const cred = await sc.credentialFor(alice, space)
       const spaceRev = async () =>
@@ -609,7 +703,12 @@ describe('space sync', () => {
   })
 
   describe('forwarding', () => {
-    it('chains forwarded writes across local and remote writers', async () => {
+    it('chains forwarded writes across local and remote writers', async ({
+      network,
+      sc,
+      actors: { alice, dan, bob, carol },
+      syncing: { listWriters },
+    }) => {
       await using syncer = await MockService.create(network, {
         serviceId: 'atproto_space_syncer',
       })
@@ -637,7 +736,12 @@ describe('space sync', () => {
       )
     })
 
-    it('forwards a removal in the same sequence', async () => {
+    it('forwards a removal in the same sequence', async ({
+      network,
+      sc,
+      actors: { alice, dan, carol },
+      syncing: { listWriters },
+    }) => {
       await using syncer = await MockService.create(network, {
         serviceId: 'atproto_space_syncer',
       })
@@ -665,35 +769,12 @@ describe('space sync', () => {
   })
 
   describe('notifyRepoUpdate', () => {
-    const notify = async (
-      signer: Actor,
-      update: {
-        space: SpaceRefString
-        repo?: DidString
-        repoRev?: string
-        data?: Uint8Array
-      },
-      opts: { aud?: string } = {},
-    ) => {
-      const { headers } = await createServiceAuthHeaders({
-        iss: signer.did,
-        aud: opts.aud ?? spaceHostAud(alice.did),
-        lxm: com.atproto.space.notifyRepoUpdate.$lxm,
-        keypair: await signer.pds.ctx.actorStore.keypair(signer.did),
-      })
-      return alice.client.call(
-        com.atproto.space.notifyRepoUpdate,
-        {
-          repo: signer.did,
-          repoRev: TID.nextStr(),
-          data: new LtHash().digest(),
-          ...update,
-        },
-        { headers },
-      )
-    }
-
-    it('ignores duplicate and older revisions without forwarding them', async () => {
+    it('ignores duplicate and older revisions without forwarding them', async ({
+      network,
+      sc,
+      actors: { alice, bob },
+      syncing: { listWriters, notify },
+    }) => {
       await using syncer = await MockService.create(network, {
         serviceId: 'atproto_space_syncer',
       })
@@ -718,7 +799,11 @@ describe('space sync', () => {
       expect(syncer.spaceUpdates()).toHaveLength(forwarded)
     })
 
-    it('keeps the newest repo revision when notifications race', async () => {
+    it('keeps the newest repo revision when notifications race', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { listWriters, notify },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       const older = TID.nextStr()
       const newer = TID.nextStr(older)
@@ -741,7 +826,11 @@ describe('space sync', () => {
       ])
     })
 
-    it('rejects future revisions while allowing a small clock skew', async () => {
+    it('rejects future revisions while allowing a small clock skew', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { notify },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       const revIn = (ms: number) =>
         TID.fromTime((Date.now() + ms) * 1000, 0).toString()
@@ -755,7 +844,11 @@ describe('space sync', () => {
       expect(await sc.writers(space, alice)).toEqual([bob.did])
     })
 
-    it('rejects one that spoofs the writer', async () => {
+    it('rejects one that spoofs the writer', async ({
+      sc,
+      actors: { alice, bob, carol },
+      syncing: { notify },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       await expect(
         notify(bob, { space, repo: carol.did }),
@@ -765,7 +858,11 @@ describe('space sync', () => {
       })
     })
 
-    it('rejects one addressed to another authority', async () => {
+    it('rejects one addressed to another authority', async ({
+      sc,
+      actors: { alice, bob, carol },
+      syncing: { notify },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await expect(
         notify(bob, { space }, { aud: carol.did }),
@@ -775,7 +872,7 @@ describe('space sync', () => {
       })
     })
 
-    it.each([
+    it.for([
       { who: 'a non-member', publicWrite: false, member: false },
       {
         who: 'a member without write access',
@@ -787,22 +884,32 @@ describe('space sync', () => {
         publicWrite: true,
         member: true,
       },
-    ])('refuses $who', async ({ publicWrite, member }) => {
-      const space = await sc.createSpace(alice, {
-        policy: com.atproto.memberspace.policy.$build({ publicWrite }),
-      })
-      if (member) {
-        await sc.putMember(alice, space, bob, { read: true, write: false })
-      }
+    ])(
+      'refuses $who',
+      async (
+        { publicWrite, member },
+        { sc, actors: { alice, bob }, syncing: { notify } },
+      ) => {
+        const space = await sc.createSpace(alice, {
+          policy: com.atproto.memberspace.policy.$build({ publicWrite }),
+        })
+        if (member) {
+          await sc.putMember(alice, space, bob, { read: true, write: false })
+        }
 
-      await expect(notify(bob, { space })).rejects.toMatchObject({
-        error: 'Forbidden',
-        message: 'Repo is not authorized to write to the space',
-      })
-      expect(await sc.writers(space, alice)).toEqual([])
-    })
+        await expect(notify(bob, { space })).rejects.toMatchObject({
+          error: 'Forbidden',
+          message: 'Repo is not authorized to write to the space',
+        })
+        expect(await sc.writers(space, alice)).toEqual([])
+      },
+    )
 
-    it('admits a non-member when writes are public', async () => {
+    it('admits a non-member when writes are public', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { notify },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: com.atproto.memberspace.policy.$build({ publicWrite: true }),
       })
@@ -812,7 +919,11 @@ describe('space sync', () => {
       expect(await sc.writers(space, alice)).toEqual([bob.did])
     })
 
-    it('refuses one for a deleted space', async () => {
+    it('refuses one for a deleted space', async ({
+      sc,
+      actors: { alice, bob },
+      syncing: { notify },
+    }) => {
       const skey = TID.nextStr()
       const space = await sc.createSpace(alice, { skey, members: [bob] })
       await alice.client.call(

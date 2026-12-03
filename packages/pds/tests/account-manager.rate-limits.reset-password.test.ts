@@ -1,7 +1,4 @@
-import type { Browser } from 'puppeteer'
-import { assert, beforeAll, describe, expect, it, vi } from 'vitest'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
-import type { OAuthProvider } from '@atproto/oauth-provider/provider'
+import { describe, expect, vi } from 'vitest'
 import {
   CAPTCHA_FAILED,
   DIALOG,
@@ -12,18 +9,15 @@ import {
   TEST_TIMEOUT,
   TOO_MANY_ATTEMPTS,
   WINDOW_MS,
-  alice,
   captchaRequired,
   expectHcaptchaVerified,
   expectTextHidden,
-  hcaptchaPdsConfig,
   isApiEndpoint,
   isCaptchaRequired,
   isRateLimited,
   languages,
-  launchBrowser,
   rateLimited,
-  setTestRateLimits,
+  rateLimitsTest,
   spyOnHcaptchaVerify,
   submit,
   submitUntil,
@@ -32,35 +26,12 @@ import {
 } from './_account-manager-rate-limits.js'
 import { PageHelper } from './_puppeteer.js'
 
+const it = rateLimitsTest
+
 describe('account manager rate limits', () => {
-  let browser: Browser
-  let network: TestNetworkNoAppView
-  let provider: OAuthProvider
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    browser = stack.use(await launchBrowser())
-
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'account_manager_rate_limits_reset_password',
-        pds: hcaptchaPdsConfig,
-      }),
-    )
-
-    assert(network.pds.ctx.oauthProvider, 'The PDS has no OAuth provider')
-    provider = network.pds.ctx.oauthProvider
-    setTestRateLimits(provider)
-
-    await network.getSeedClient().createAccount('alice', alice)
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
   it(
     'requires a captcha, then blocks, repeated password reset requests',
-    async () => {
+    async ({ browser, network, provider }) => {
       using sendResetPasswordMock = vi
         .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
         .mockImplementation(async () => {
@@ -149,7 +120,7 @@ describe('account manager rate limits', () => {
 
   it(
     'requires a captcha in the password change dialog',
-    async () => {
+    async ({ browser, network, provider }) => {
       using sendResetPasswordMock = vi
         .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
         .mockImplementation(async () => {

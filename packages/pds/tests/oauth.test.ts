@@ -1,66 +1,44 @@
 import { once } from 'node:events'
-import { type Server, createServer } from 'node:http'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { type Browser, type BrowserContext, launch } from 'puppeteer'
-import {
-  type MockInstance,
-  afterEach,
-  assert,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
-import { TestNetwork, TestPds } from '@atproto/dev-env'
+import { launch } from 'puppeteer'
+import { assert, describe, expect, vi } from 'vitest'
+import { TestPds } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import { middleware as oauthClientAssetsMiddleware } from '@atproto/oauth-client-browser-example/server'
-import type { AppContext } from '../src/index.js'
 import { PageHelper } from './_puppeteer.js'
 
-describe('oauth', () => {
-  let browser: Browser
-  let network: TestNetwork
-  let server: Server
+const it = networkTest
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('browser', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const browser = await launch({
+      browser: 'chrome', // "firefox"
 
-  let appUrl: string
-
-  let sendMailMock: MockInstance<
-    AppContext['mailer']['transporter']['sendMail']
-  >
-
-  // @NOTE We are using another language than "en" as default language to
-  // test the language negotiation.
-  const languages = ['fr-BE', 'fr', 'en-US', 'en']
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    browser = stack.use(
-      await launch({
-        browser: 'chrome', // "firefox"
-
-        // For debugging:
-        // headless: false,
-        // devtools: true,
-        // slowMo: 25,
-      }),
-    )
-
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'oauth',
-      }),
-    )
-
-    // Catch-all: never actually deliver, but keep recording calls. Per-test
-    // spies on the individual mailer methods stay un-stubbed, so the real
-    // template still renders into the call this records.
-    sendMailMock = stack.use(
-      vi
+      // For debugging:
+      // headless: false,
+      // devtools: true,
+      // slowMo: 25,
+    })
+    onCleanup(() => browser.close())
+    return browser
+  })
+  // Catch-all: never actually deliver, but keep recording calls. Per-test
+  // spies on the individual mailer methods stay un-stubbed, so the real
+  // template still renders into the call this records.
+  .extend(
+    'sendMailMock',
+    { scope: 'file', auto: true },
+    ({ network }, { onCleanup }) => {
+      const sendMailMock = vi
         .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
-        .mockImplementation(async () => {}),
-    )
-
+        .mockImplementation(async () => {})
+      onCleanup(() => sendMailMock.mockRestore())
+      return sendMailMock
+    },
+  )
+  // The tests use these accounts through the browser, rather than through
+  // `sc`, hence `auto`.
+  .extend('accounts', { scope: 'file', auto: true }, async ({ network }) => {
     const sc = network.getSeedClient()
 
     await sc.createAccount('alice', {
@@ -69,11 +47,45 @@ describe('oauth', () => {
       password: 'alice-pass',
     })
 
-    server = createServer(oauthClientAssetsMiddleware)
+    // jane signs in with email 2FA
+    const jane = await sc.createAccount('jane', {
+      email: 'jane@test.com',
+      handle: 'jane.test',
+      password: 'jane-pass',
+    })
+
+    const confirmationToken =
+      await network.pds.ctx.accountManager.createEmailToken(
+        jane.did,
+        'confirm_email',
+      )
+
+    await network.pds.ctx.accountManager.confirmEmail(
+      jane.did,
+      jane.email,
+      confirmationToken,
+    )
+
+    await network.pds.ctx.accountManager.enableEmailAuthFactor({
+      did: jane.did,
+    })
+
+    // carol authorizes access to every space
+    await sc.createAccount('carol', {
+      email: 'carol@test.com',
+      handle: 'carol.test',
+      password: 'carol-pass',
+    })
+  })
+  // The example OAuth client, served for the network
+  .extend('appUrl', { scope: 'file' }, async ({ network }, { onCleanup }) => {
+    const server = createServer(oauthClientAssetsMiddleware)
     server.listen(0)
     await once(server, 'listening')
-    stack.use(server)
-    stack.defer(() => server.closeAllConnections())
+    onCleanup(async () => {
+      server.closeAllConnections()
+      await server[Symbol.asyncDispose]()
+    })
 
     const { port } = server.address() as AddressInfo
 
@@ -86,22 +98,51 @@ describe('oauth', () => {
       scope: `account:email identity:* repo:*`,
     }
 
-    appUrl = `http://127.0.0.1:${port}?${new URLSearchParams(
+    return `http://127.0.0.1:${port}?${new URLSearchParams(
       Object.entries(appConfig).filter(
         (e): e is [string, string] => e[1] != null,
       ),
     )}`
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+  })
+  // A second PDS, sharing the PLC directory with the first one.
+  .extend('otherPds', { scope: 'file' }, async ({ network }, { onCleanup }) => {
+    const otherPds = await TestPds.create({ didPlcUrl: network.plc.url })
+    onCleanup(() => otherPds.close())
+    return otherPds
+  })
+  // An account on the second PDS.
+  .extend('remoteDid', { scope: 'file' }, async ({ otherPds }) => {
+    const { data } = await otherPds.getAgent().createAccount({
+      email: 'remote@test.com',
+      handle: 'remote.test',
+      password: 'remote-pass',
+    })
+    return data.did
+  })
+  // A fresh browser context for each test that uses it, so that nothing the
+  // tests before it remembered on the device (alice's session) changes which
+  // screens show up, and nothing done in it leaks into later tests.
+  .extend('context', async ({ browser }, { onCleanup }) => {
+    const context = await browser.createBrowserContext()
+    onCleanup(() => context.close())
+    return context
   })
 
-  beforeEach(() => {
+describe('oauth', () => {
+  // @NOTE We are using another language than "en" as default language to
+  // test the language negotiation.
+  const languages = ['fr-BE', 'fr', 'en-US', 'en']
+
+  it.beforeEach(({ sendMailMock }) => {
     sendMailMock.mockClear()
   })
 
   // This uses prompt=create under the hood:
-  it('Allows to sign-up through OAuth', async () => {
+  it('Allows to sign-up through OAuth', async ({
+    network,
+    browser,
+    appUrl,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(appUrl)
@@ -144,7 +185,11 @@ describe('oauth', () => {
     await page.waitForNetworkIdle()
   })
 
-  it('Allows canceling the OAuth flow', async () => {
+  it('Allows canceling the OAuth flow', async ({
+    network,
+    browser,
+    appUrl,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(appUrl)
@@ -165,7 +210,7 @@ describe('oauth', () => {
     await page.waitForNetworkIdle()
   })
 
-  it('allows resetting the password', async () => {
+  it('allows resetting the password', async ({ network, browser, appUrl }) => {
     using sendTemplateMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
       .mockImplementation(async () => {
@@ -219,7 +264,11 @@ describe('oauth', () => {
     )
   })
 
-  it('restores the reset-password step after a page refresh', async () => {
+  it('restores the reset-password step after a page refresh', async ({
+    network,
+    browser,
+    appUrl,
+  }) => {
     using sendTemplateMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
       .mockImplementation(async () => {
@@ -267,7 +316,7 @@ describe('oauth', () => {
     await page.assertTitle('Mot de passe mis à jour')
   })
 
-  it('Allows to sign-in through OAuth', async () => {
+  it('Allows to sign-in through OAuth', async ({ browser, appUrl }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(appUrl)
@@ -308,7 +357,7 @@ describe('oauth', () => {
     await page.waitForNetworkIdle()
   })
 
-  it('remembers the session', async () => {
+  it('remembers the session', async ({ browser, appUrl }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(appUrl)
@@ -334,7 +383,11 @@ describe('oauth', () => {
     await page.waitForNetworkIdle()
   })
 
-  it('revokes OAuth sessions on deactivation & requires re-activation on sign-in', async () => {
+  it('revokes OAuth sessions on deactivation & requires re-activation on sign-in', async ({
+    network,
+    browser,
+    appUrl,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     // Sign into the client (the device session is remembered, so the flow
@@ -426,35 +479,11 @@ describe('oauth', () => {
   })
 
   describe('with 2FA', () => {
-    let jane
-
-    beforeAll(async () => {
-      const sc = network.getSeedClient()
-
-      jane = await sc.createAccount('jane', {
-        email: 'jane@test.com',
-        handle: 'jane.test',
-        password: 'jane-pass',
-      })
-
-      const confirmationToken =
-        await network.pds.ctx.accountManager.createEmailToken(
-          jane.did,
-          'confirm_email',
-        )
-
-      await network.pds.ctx.accountManager.confirmEmail(
-        jane.did,
-        jane.email,
-        confirmationToken,
-      )
-
-      await network.pds.ctx.accountManager.enableEmailAuthFactor({
-        did: jane.did,
-      })
-    })
-
-    it('Allows to sign-in through OAuth', async () => {
+    it('Allows to sign-in through OAuth', async ({
+      network,
+      browser,
+      appUrl,
+    }) => {
       await using page = await PageHelper.from(browser, { languages })
 
       await page.goto(appUrl)
@@ -518,7 +547,11 @@ describe('oauth', () => {
       await page.waitForNetworkIdle()
     })
 
-    it('Prevents to sign-in through OAuth with invalid OTP', async () => {
+    it('Prevents to sign-in through OAuth with invalid OTP', async ({
+      network,
+      browser,
+      appUrl,
+    }) => {
       await using page = await PageHelper.from(browser, { languages })
 
       await page.goto(appUrl)
@@ -585,41 +618,14 @@ describe('oauth', () => {
   })
 
   describe('identifier input', () => {
-    // Accounts on a second PDS, sharing the PLC directory with the first one.
-    let otherPds: TestPds
-    let remoteDid: string
-
-    // @NOTE Each test runs in a fresh browser context, so that nothing the
-    // tests above remembered on the device (alice's session) changes which
-    // screens show up here, and nothing done here leaks into later tests.
-    let context: BrowserContext
-
     const isResetPasswordRequest = (url: URL) =>
       url.pathname.endsWith('/~api/reset-password-request')
 
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      otherPds = stack.use(await TestPds.create({ didPlcUrl: network.plc.url }))
-
-      const { data } = await otherPds.getAgent().createAccount({
-        email: 'remote@test.com',
-        handle: 'remote.test',
-        password: 'remote-pass',
-      })
-      remoteDid = data.did
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
-    })
-
-    beforeEach(async () => {
-      context = await browser.createBrowserContext()
-    })
-
-    afterEach(async () => {
-      await context?.close()
-    })
-
-    it('requires an email to reset the password of a local account', async () => {
+    it('requires an email to reset the password of a local account', async ({
+      network,
+      context,
+      appUrl,
+    }) => {
       using sendResetPasswordMock = vi
         .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
         .mockImplementation(async () => {
@@ -667,7 +673,12 @@ describe('oauth', () => {
       expect(sendResetPasswordMock).toHaveBeenCalledTimes(0)
     })
 
-    it('directs accounts hosted on another PDS to their service', async () => {
+    it('directs accounts hosted on another PDS to their service', async ({
+      network,
+      context,
+      otherPds,
+      remoteDid,
+    }) => {
       // @NOTE Identified by DID: handles under ".test" are not resolvable
       // (neither through DNS nor through HTTPS well-known) from the provider's
       // handle resolver.
@@ -717,7 +728,10 @@ describe('oauth', () => {
       expect(sendResetPasswordMock).toHaveBeenCalledTimes(0)
     })
 
-    it('requires an email to reset the password of an unknown handle', async () => {
+    it('requires an email to reset the password of an unknown handle', async ({
+      network,
+      context,
+    }) => {
       using sendResetPasswordMock = vi
         .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
         .mockImplementation(async () => {
@@ -755,7 +769,10 @@ describe('oauth', () => {
       expect(sendResetPasswordMock).toHaveBeenCalledTimes(0)
     })
 
-    it('rejects malformed identifiers through the browser', async () => {
+    it('rejects malformed identifiers through the browser', async ({
+      network,
+      context,
+    }) => {
       await using page = await PageHelper.from(context, { languages })
 
       await page.goto(new URL('/account/sign-in', network.pds.url))
@@ -776,23 +793,14 @@ describe('oauth', () => {
   })
 
   describe('access to every space', () => {
-    let spaceAppUrl: string
-
-    beforeAll(async () => {
-      const sc = network.getSeedClient()
-
-      await sc.createAccount('carol', {
-        email: 'carol@test.com',
-        handle: 'carol.test',
-        password: 'carol-pass',
-      })
-
+    it('must be acknowledged before authorizing', async ({
+      browser,
+      appUrl,
+    }) => {
       const url = new URL(appUrl)
       url.searchParams.set('scope', 'space:*?authority=*')
-      spaceAppUrl = url.href
-    })
+      const spaceAppUrl = url.href
 
-    it('must be acknowledged before authorizing', async () => {
       await using page = await PageHelper.from(browser, { languages })
 
       await page.goto(spaceAppUrl)

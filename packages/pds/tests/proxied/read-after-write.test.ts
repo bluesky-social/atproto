@@ -1,53 +1,37 @@
 import util from 'node:util'
 import { request } from 'undici'
-import { assert, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import {
   AppBskyEmbedExternal,
   AppBskyEmbedImages,
   AppBskyEmbedRecord,
   AppBskyFeedDefs,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import {
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  assetPath,
-} from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { type RecordRef, assetPath } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { app } from '../../src/lexicons/index.js'
 import basicSeed from '../seeds/basic.js'
 
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  await basicSeed(sc, { addModLabels: network.bsky })
+  await network.processAll()
+  await network.bsky.sub.stop()
+})
+  // The replies that a test creates, for the test after it.
+  .extend(
+    'refs',
+    { scope: 'file' },
+    () => ({}) as { replyRef1: RecordRef; replyRef2: RecordRef },
+  )
+
 describe('proxy read after write', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(async ({ network }) => network.processAll())
 
-  let alice: DidString
-  let carol: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'proxy_read_after_write',
-      }),
-    )
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc, { addModLabels: network.bsky })
-    alice = sc.dids.alice
-    carol = sc.dids.carol
-    await network.processAll()
-    await network.bsky.sub.stop()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  it('handles read after write on profiles', async () => {
+  it('handles read after write on profiles', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await sc.updateProfile(alice, { displayName: 'blah' })
     const res = await agent.api.app.bsky.actor.getProfile(
       { actor: alice },
@@ -57,7 +41,9 @@ describe('proxy read after write', () => {
     expect(res.data.description).toBeUndefined()
   })
 
-  it('handles image formatting', async () => {
+  it('handles image formatting', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     assert(network.pds.ctx.cfg.bskyAppView)
     const blob = await sc.uploadFile(
       alice,
@@ -80,7 +66,9 @@ describe('proxy read after write', () => {
     )
   })
 
-  it('handles read after write on getAuthorFeed', async () => {
+  it('handles read after write on getAuthorFeed', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: alice },
       { headers: { ...sc.getHeaders(alice) } },
@@ -92,10 +80,9 @@ describe('proxy read after write', () => {
     }
   })
 
-  let replyRef1: RecordRef
-  let replyRef2: RecordRef
-
-  it('handles read after write on threads', async () => {
+  it('handles read after write on threads', async ({ network, sc, refs }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const reply1 = await sc.reply(
       alice,
       sc.posts[alice][0].ref,
@@ -108,8 +95,8 @@ describe('proxy read after write', () => {
       reply1.ref,
       'another another reply',
     )
-    replyRef1 = reply1.ref
-    replyRef2 = reply2.ref
+    refs.replyRef1 = reply1.ref
+    refs.replyRef2 = reply2.ref
     const res = await agent.api.app.bsky.feed.getPostThread(
       { uri: sc.posts[alice][0].ref.uriStr },
       { headers: { ...sc.getHeaders(alice) } },
@@ -132,7 +119,13 @@ describe('proxy read after write', () => {
     expect(handleRes.data.thread).toEqual(res.data.thread)
   })
 
-  it('handles read after write on a thread that is not found on appview', async () => {
+  it('handles read after write on a thread that is not found on appview', async ({
+    network,
+    sc,
+    refs: { replyRef1, replyRef2 },
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.app.bsky.feed.getPostThread(
       { uri: replyRef1.uriStr },
       { headers: { ...sc.getHeaders(alice) } },
@@ -157,7 +150,12 @@ describe('proxy read after write', () => {
     expect(handleRes.data.thread).toEqual(res.data.thread)
   })
 
-  it('handles read after write on threads with record embeds', async () => {
+  it('handles read after write on threads with record embeds', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     assert(network.pds.ctx.cfg.bskyAppView)
     const img = await sc.uploadFile(
       alice,
@@ -251,7 +249,12 @@ describe('proxy read after write', () => {
     )
   })
 
-  it('handles read after write on threads with record embeds', async () => {
+  it('handles read after write on threads with record embeds', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice, carol } = sc.dids
     const replyRes = await agent.api.app.bsky.feed.post.create(
       { repo: alice },
       {
@@ -285,7 +288,9 @@ describe('proxy read after write', () => {
     expect(record.uri).toEqual(sc.posts[alice][0].ref.uriStr)
   })
 
-  it('handles read after write on getTimeline', async () => {
+  it('handles read after write on getTimeline', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const postRes = await agent.api.app.bsky.feed.post.create(
       { repo: alice },
       {
@@ -301,7 +306,12 @@ describe('proxy read after write', () => {
     expect(res.data.feed[0].post.uri).toEqual(postRes.uri)
   })
 
-  it('passes the appview cursors through the timeline munge', async () => {
+  it('passes the appview cursors through the timeline munge', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const postRes = await agent.api.app.bsky.feed.post.create(
       { repo: alice },
       {
@@ -332,7 +342,12 @@ describe('proxy read after write', () => {
     expect(res.data.cursor).toEqual(direct.data.cursor)
   })
 
-  it('forwards since to the appview through the timeline munge', async () => {
+  it('forwards since to the appview through the timeline munge', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const postRes = await agent.api.app.bsky.feed.post.create(
       { repo: alice },
       {
@@ -386,7 +401,9 @@ describe('proxy read after write', () => {
     expect(proxied.data.startCursor).toEqual(direct.data.startCursor)
   })
 
-  it('returns lag headers', async () => {
+  it('returns lag headers', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.app.bsky.feed.getTimeline(
       {},
       { headers: { ...sc.getHeaders(alice) } },
@@ -397,7 +414,9 @@ describe('proxy read after write', () => {
     expect(parsed > 0).toBe(true)
   })
 
-  it('negotiates encoding', async () => {
+  it('negotiates encoding', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const identity = await agent.api.app.bsky.feed.getTimeline(
       {},
       { headers: { ...sc.getHeaders(alice), 'accept-encoding': 'identity' } },
@@ -413,7 +432,9 @@ describe('proxy read after write', () => {
     expect(gzip.headers['content-encoding']).toBe('gzip')
   })
 
-  it('defaults to identity encoding', async () => {
+  it('defaults to identity encoding', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     // Not using the "agent" because "fetch()" will add "accept-encoding: gzip,
     // deflate" if not "accept-encoding" header is provided
     const res = await request(
@@ -426,7 +447,9 @@ describe('proxy read after write', () => {
     expect(res.headers['content-encoding']).toBeUndefined()
   })
 
-  it('falls back to identity encoding', async () => {
+  it('falls back to identity encoding', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const invalid = await agent.api.app.bsky.feed.getTimeline(
       {},
       { headers: { ...sc.getHeaders(alice), 'accept-encoding': 'invalid' } },
@@ -435,7 +458,9 @@ describe('proxy read after write', () => {
     expect(invalid.headers['content-encoding']).toBeUndefined()
   })
 
-  it('errors when failing to negotiate encoding', async () => {
+  it('errors when failing to negotiate encoding', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await expect(
       agent.api.app.bsky.feed.getTimeline(
         {},
@@ -454,7 +479,9 @@ describe('proxy read after write', () => {
     )
   })
 
-  it('errors on invalid content-encoding format', async () => {
+  it('errors on invalid content-encoding format', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await expect(
       agent.api.app.bsky.feed.getTimeline(
         {},

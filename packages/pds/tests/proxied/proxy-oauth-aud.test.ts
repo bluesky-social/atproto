@@ -4,13 +4,10 @@ import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
-import {
-  type SeedClient,
-  TestNetworkNoAppView,
-  usersSeed,
-} from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { ScopePermissions } from '@atproto/oauth-scopes'
 import type { DidString } from '@atproto/syntax'
 import type { AppContext } from '../../src/context.js'
@@ -31,83 +28,76 @@ import { proxyHandler } from '../../src/pipethrough.js'
 // separate express app mounts a fresh proxyHandler against the real ctx
 // and forwards to a real upstream ProxyServer.
 
-describe('proxy oauth audience', () => {
-  let network: TestNetworkNoAppView
-  let sc: SeedClient
-  let alice: string
-  let upstream: ProxyServer
-  let serverUrl: string
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'proxy_oauth_aud',
-      }),
+const it = seedTest(usersSeed, noAppViewTest)
+  .extend('upstream', { scope: 'file' }, async ({ network }, { onCleanup }) => {
+    const upstream = await ProxyServer.create(
+      network.pds.ctx.plcClient,
+      network.pds.ctx.plcRotationKey,
+      'atproto_test',
     )
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    alice = sc.dids.alice
-    upstream = stack.use(
-      await ProxyServer.create(
-        network.pds.ctx.plcClient,
-        network.pds.ctx.plcRotationKey,
-        'atproto_test',
-      ),
-    )
+    onCleanup(() => upstream.close())
+    return upstream
+  })
+  .extend(
+    'serverUrl',
+    { scope: 'file' },
+    async ({ network, sc }, { onCleanup }) => {
+      const alice = sc.dids.alice
 
-    // Replace only the `authorization` method on the real AuthVerifier so
-    // every other ctx field stays real and real-typed. The override's
-    // signature is constrained by AuthVerifier['authorization']: an OAuth
-    // shape change in the real verifier breaks the body of this stub at
-    // compile time.
-    const stubAuthorization: typeof network.pds.ctx.authVerifier.authorization =
-      ({ authorize }) => {
-        return async (ctx) => {
-          const scopeHeader = ctx.req.headers['x-test-scope'] as
-            string | undefined
-          const permissions = new ScopePermissions(
-            scopeHeader?.split(' ') ?? [],
-          )
-          await authorize(permissions, ctx)
-          return {
-            credentials: {
-              type: 'oauth',
-              did: alice as DidString,
-              permissions,
-            },
+      // Replace only the `authorization` method on the real AuthVerifier so
+      // every other ctx field stays real and real-typed. The override's
+      // signature is constrained by AuthVerifier['authorization']: an OAuth
+      // shape change in the real verifier breaks the body of this stub at
+      // compile time.
+      const stubAuthorization: typeof network.pds.ctx.authVerifier.authorization =
+        ({ authorize }) => {
+          return async (ctx) => {
+            const scopeHeader = ctx.req.headers['x-test-scope'] as
+              string | undefined
+            const permissions = new ScopePermissions(
+              scopeHeader?.split(' ') ?? [],
+            )
+            await authorize(permissions, ctx)
+            return {
+              credentials: {
+                type: 'oauth',
+                did: alice as DidString,
+                permissions,
+              },
+            }
           }
         }
-      }
-    network.pds.ctx.authVerifier.authorization = stubAuthorization
+      network.pds.ctx.authVerifier.authorization = stubAuthorization
 
-    const app = express()
-    // dev-env exports AppContext from its built dist/, while we import
-    // proxyHandler from src/. Cast at this boundary to bridge the two
-    // identical shapes; downstream behavior is real.
-    app.all('/xrpc/*', proxyHandler(network.pds.ctx as unknown as AppContext))
-    app.use(
-      (
-        err: Error & { status?: number; statusCode?: number },
-        _req: express.Request,
-        res: express.Response,
-        _next: express.NextFunction,
-      ) => {
-        if (res.headersSent) return
-        res.status(err.status ?? err.statusCode ?? 500).end()
-      },
-    )
-    const server = app.listen(0)
-    await once(server, 'listening')
-    const terminator = createHttpTerminator({ server })
-    stack.defer(() => terminator.terminate())
-    serverUrl = `http://localhost:${(server.address() as AddressInfo).port}`
+      const app = express()
+      // dev-env exports AppContext from its built dist/, while we import
+      // proxyHandler from src/. Cast at this boundary to bridge the two
+      // identical shapes; downstream behavior is real.
+      app.all('/xrpc/*', proxyHandler(network.pds.ctx as unknown as AppContext))
+      app.use(
+        (
+          err: Error & { status?: number; statusCode?: number },
+          _req: express.Request,
+          res: express.Response,
+          _next: express.NextFunction,
+        ) => {
+          if (res.headersSent) return
+          res.status(err.status ?? err.statusCode ?? 500).end()
+        },
+      )
+      const server = app.listen(0)
+      await once(server, 'listening')
+      const terminator = createHttpTerminator({ server })
+      onCleanup(() => terminator.terminate())
+      return `http://localhost:${(server.address() as AddressInfo).port}`
+    },
+  )
 
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('matches an OAuth rpc scope granted with combined did#serviceId aud', async () => {
+describe('proxy oauth audience', () => {
+  it('matches an OAuth rpc scope granted with combined did#serviceId aud', async ({
+    upstream,
+    serverUrl,
+  }) => {
     // Pre-fix this would have rejected because the scope check received
     // bare-DID aud and never matched the combined-form scope. A 200 here
     // implies the scope check ran with combined-form aud.
@@ -120,7 +110,10 @@ describe('proxy oauth audience', () => {
     expect(res.status).toBe(200)
   })
 
-  it('rejects an OAuth rpc scope granted for a different service id', async () => {
+  it('rejects an OAuth rpc scope granted for a different service id', async ({
+    upstream,
+    serverUrl,
+  }) => {
     // Same DID, different service id — both forms parse as valid scope
     // audiences, but the runtime aud (`upstream.did#atproto_test`) doesn't
     // match the granted aud (`upstream.did#atproto_other`).

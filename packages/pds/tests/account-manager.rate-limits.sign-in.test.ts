@@ -1,7 +1,4 @@
-import type { Browser } from 'puppeteer'
-import { assert, beforeAll, describe, expect, it } from 'vitest'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
-import type { OAuthProvider } from '@atproto/oauth-provider/provider'
+import { describe, expect } from 'vitest'
 import {
   CAPTCHA_FAILED,
   RETRY_IN,
@@ -9,21 +6,18 @@ import {
   TOO_MANY_ATTEMPTS,
   WINDOW_MS,
   WRONG_CREDENTIALS,
-  alice,
   captchaRequired,
   expectChallengeReady,
   expectHcaptchaVerified,
   expectTextHidden,
-  hcaptchaPdsConfig,
   invalidCredentials,
   isApiEndpoint,
   isCaptchaRequired,
   isRateLimited,
   languages,
-  launchBrowser,
   rateLimited,
+  rateLimitsTest,
   recordSolvedChallenges,
-  setTestRateLimits,
   spyOnHcaptchaVerify,
   submit,
   submitUntil,
@@ -32,35 +26,12 @@ import {
 } from './_account-manager-rate-limits.js'
 import { PageHelper } from './_puppeteer.js'
 
+const it = rateLimitsTest
+
 describe('account manager rate limits', () => {
-  let browser: Browser
-  let network: TestNetworkNoAppView
-  let provider: OAuthProvider
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    browser = stack.use(await launchBrowser())
-
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'account_manager_rate_limits_sign_in',
-        pds: hcaptchaPdsConfig,
-      }),
-    )
-
-    assert(network.pds.ctx.oauthProvider, 'The PDS has no OAuth provider')
-    provider = network.pds.ctx.oauthProvider
-    setTestRateLimits(provider)
-
-    await network.getSeedClient().createAccount('alice', alice)
-
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
   it(
     'requires a captcha, then blocks, repeated sign-in attempts',
-    async () => {
+    async ({ browser, network, provider }) => {
       await using context = await browser.createBrowserContext()
       await using page = await PageHelper.from(context, { languages })
       using verify = spyOnHcaptchaVerify(provider)

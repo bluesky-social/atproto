@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 // Importing from `dist` to circumvent circular dependency typing issues
 import type { Database } from '../dist/db/index.js'
@@ -11,21 +11,16 @@ const getSynchronous = async <T>(db: Database<T>) => {
   return res.rows[0]?.synchronous
 }
 
-// PRAGMA synchronous reports 1 for NORMAL (better-sqlite3's WAL default) and 2 for FULL
-describe.each([
-  { synchronousFull: true, expected: 2 },
-  { synchronousFull: false, expected: 1 },
-])(
-  'sqlite synchronous (synchronousFull: $synchronousFull)',
-  ({ synchronousFull, expected }) => {
-    let network: TestNetworkNoAppView
-    let did: string
-
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      network = stack.use(
+// A network per synchronousFull value, each with an account, alice
+const it = test.extend(
+  'networkFor',
+  { scope: 'file' },
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const create = async (synchronousFull: boolean) => {
+      const network = stack.use(
         await TestNetworkNoAppView.create({
-          dbPostgresSchema: `sqlite_synchronous_${synchronousFull}`,
           pds: { synchronousFull },
         }),
       )
@@ -35,23 +30,38 @@ describe.each([
         handle: 'alice.test',
         password: 'alice-pass',
       })
-      did = sc.dids.alice
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
-    })
+      return { network, did: sc.dids.alice }
+    }
+    const full = await create(true)
+    const normal = await create(false)
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return (synchronousFull: boolean) => (synchronousFull ? full : normal)
+  },
+)
 
-    it('applies to a fresh actor store connection', async () => {
+// PRAGMA synchronous reports 1 for NORMAL (better-sqlite3's WAL default) and 2 for FULL
+describe.each([
+  { synchronousFull: true, expected: 2 },
+  { synchronousFull: false, expected: 1 },
+])(
+  'sqlite synchronous (synchronousFull: $synchronousFull)',
+  ({ synchronousFull, expected }) => {
+    it('applies to a fresh actor store connection', async ({ networkFor }) => {
+      const { network, did } = networkFor(synchronousFull)
       await using db = await network.pds.ctx.actorStore.openDb(did)
       expect(await getSynchronous(db)).toBe(expected)
     })
 
-    it('applies to the account db', async () => {
+    it('applies to the account db', async ({ networkFor }) => {
+      const { network } = networkFor(synchronousFull)
       expect(await getSynchronous(network.pds.ctx.accountManager.db)).toBe(
         expected,
       )
     })
 
-    it('applies to the sequencer db', async () => {
+    it('applies to the sequencer db', async ({ networkFor }) => {
+      const { network } = networkFor(synchronousFull)
       expect(await getSynchronous(network.pds.ctx.sequencer.db)).toBe(expected)
     })
   },

@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
-import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { getBlobCidString } from '@atproto/lex-data'
 import {
   type DidString,
@@ -17,7 +16,7 @@ import {
   type SpaceClient,
   TEST_COLLECTION,
   TEST_SPACE_TYPE,
-  createSpaceNetwork,
+  spaceTest,
 } from '../_space.js'
 
 const { personalspace, memberspace, managedspace } = com.atproto
@@ -25,82 +24,91 @@ const POLICY = com.atproto.space.policy.$type
 const MEMBER = memberspace.member.$type
 const OTHER_SPACE_TYPE = 'com.example.otherGroup' as NsidString
 
+const listSpaces = async (
+  actor: Actor,
+  filter: { spaceType?: NsidString; spaceDid?: DidString } = {},
+) => {
+  const { spaces } = await actor.client.call(
+    com.atproto.space.listSpaces,
+    filter,
+    { headers: actor.headers },
+  )
+  return spaces
+}
+
+const listRecords = async (
+  actor: Actor,
+  space: SpaceRefString,
+  collection?: NsidString,
+) => {
+  const { records } = await actor.client.call(
+    com.atproto.space.listRecords,
+    { space, repo: actor.did, collection },
+    { headers: actor.headers },
+  )
+  return records
+}
+
+// The authority's management methods, called as alice.
+const it = spaceTest.extend(
+  'manage',
+  { scope: 'file' },
+  ({ actors: { alice } }) => {
+    const getSpace = (space: SpaceRefString) =>
+      alice.client.call(
+        com.atproto.space.getSpace,
+        { space },
+        { headers: alice.headers },
+      )
+
+    const updateSpace = (
+      space: SpaceRefString,
+      policy: com.atproto.space.updateSpace.$InputBody['policy'],
+    ) =>
+      alice.client.call(
+        com.atproto.space.updateSpace,
+        { space, policy },
+        { headers: alice.headers },
+      )
+
+    const deleteSpace = (space: SpaceRefString) =>
+      alice.client.call(
+        com.atproto.space.deleteSpace,
+        { space },
+        { headers: alice.headers },
+      )
+
+    const listMembers = async (space: SpaceRefString) => {
+      const { members } = await alice.client.call(
+        com.atproto.memberspace.listMembers,
+        { space },
+        { headers: alice.headers },
+      )
+      return members
+    }
+
+    const publishedMembers = async (space: SpaceRefString) => {
+      const records = await listRecords(alice, space, MEMBER)
+      return records
+        .map((r) => ({ did: r.rkey, value: r.value }))
+        .sort((a, b) => a.did.localeCompare(b.did))
+    }
+
+    return {
+      getSpace,
+      updateSpace,
+      deleteSpace,
+      listMembers,
+      publishedMembers,
+    }
+  },
+)
+
 describe('space policy', () => {
-  let network: TestNetworkNoAppView
-  let sc: SpaceClient
-  let alice: Actor
-  let dan: Actor
-  let bob: Actor
-  let carol: Actor
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork())
-    stack.use(network)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const getSpace = (space: SpaceRefString) =>
-    alice.client.call(
-      com.atproto.space.getSpace,
-      { space },
-      { headers: alice.headers },
-    )
-
-  const updateSpace = (
-    space: SpaceRefString,
-    policy: com.atproto.space.updateSpace.$InputBody['policy'],
-  ) =>
-    alice.client.call(
-      com.atproto.space.updateSpace,
-      { space, policy },
-      { headers: alice.headers },
-    )
-
-  const deleteSpace = (space: SpaceRefString) =>
-    alice.client.call(
-      com.atproto.space.deleteSpace,
-      { space },
-      { headers: alice.headers },
-    )
-
-  const listMembers = async (space: SpaceRefString) => {
-    const { members } = await alice.client.call(
-      com.atproto.memberspace.listMembers,
-      { space },
-      { headers: alice.headers },
-    )
-    return members
-  }
-
-  const listSpaces = async (
-    actor: Actor,
-    filter: { spaceType?: NsidString; spaceDid?: DidString } = {},
-  ) => {
-    const { spaces } = await actor.client.call(
-      com.atproto.space.listSpaces,
-      filter,
-      { headers: actor.headers },
-    )
-    return spaces
-  }
-
-  const listRecords = async (
-    actor: Actor,
-    space: SpaceRefString,
-    collection?: NsidString,
-  ) => {
-    const { records } = await actor.client.call(
-      com.atproto.space.listRecords,
-      { space, repo: actor.did, collection },
-      { headers: actor.headers },
-    )
-    return records
-  }
-
   describe('createSpace and listSpaces', () => {
-    it('creates a space under the caller DID, keyed by a TID by default', async () => {
+    it('creates a space under the caller DID, keyed by a TID by default', async ({
+      actors: { alice },
+    }) => {
       const { space } = await alice.client.call(
         com.atproto.space.createSpace,
         { spaceType: TEST_SPACE_TYPE, policy: memberspace.policy.$build({}) },
@@ -114,7 +122,7 @@ describe('space policy', () => {
       expect((await listSpaces(alice)).map((s) => s.space)).toContain(space)
     })
 
-    it('refuses a duplicate space', async () => {
+    it('refuses a duplicate space', async ({ sc, actors: { alice } }) => {
       const skey = TID.nextStr()
       await sc.createSpace(alice, { skey })
       await expect(sc.createSpace(alice, { skey })).rejects.toMatchObject({
@@ -122,7 +130,7 @@ describe('space policy', () => {
       })
     })
 
-    it('filters spaces by spaceType', async () => {
+    it('filters spaces by spaceType', async ({ sc, actors: { alice } }) => {
       const space = await sc.createSpace(alice)
       const other = await sc.createSpace(alice, { spaceType: OTHER_SPACE_TYPE })
 
@@ -133,7 +141,10 @@ describe('space policy', () => {
       expect(await listed(OTHER_SPACE_TYPE)).toEqual([other])
     })
 
-    it("lists the state of the caller's repo in each space", async () => {
+    it("lists the state of the caller's repo in each space", async ({
+      sc,
+      actors: { alice, bob },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       const empty = await sc.createSpace(alice)
       await sc.write(alice, space)
@@ -164,7 +175,10 @@ describe('space policy', () => {
   })
 
   describe('authority', () => {
-    it('refuses management methods to an account other than the authority', async () => {
+    it('refuses management methods to an account other than the authority', async ({
+      sc,
+      actors: { alice, dan, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const opts = { headers: dan.headers }
       const calls = [
@@ -186,7 +200,10 @@ describe('space policy', () => {
       }
     })
 
-    it('keeps the policy and member list from a space credential', async () => {
+    it('keeps the policy and member list from a space credential', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const client = (await sc.credentialFor(carol, space)).clientFor(alice.pds)
 
@@ -204,7 +221,11 @@ describe('space policy', () => {
   })
 
   describe('policy', () => {
-    it('stores the policy normalized, with defaults filled in', async () => {
+    it('stores the policy normalized, with defaults filled in', async ({
+      sc,
+      actors: { alice },
+      manage: { getSpace },
+    }) => {
       const managingApp = 'did:web:example.com#forum'
       const managed = await sc.createSpace(alice, {
         policy: managedspace.policy.$build({ managingApp }),
@@ -230,7 +251,11 @@ describe('space policy', () => {
       )
     })
 
-    it('replaces the policy wholesale on update', async () => {
+    it('replaces the policy wholesale on update', async ({
+      sc,
+      actors: { alice },
+      manage: { getSpace, updateSpace },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({
           publicRead: true,
@@ -251,7 +276,11 @@ describe('space policy', () => {
       )
     })
 
-    it('keeps the member list across a configuration change', async () => {
+    it('keeps the member list across a configuration change', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { updateSpace, listMembers },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await updateSpace(space, memberspace.policy.$build({ publicRead: true }))
 
@@ -260,7 +289,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('discards the member list and its published records on migration', async () => {
+    it('discards the member list and its published records on migration', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { updateSpace, listMembers },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publishMembers: true }),
         members: [bob],
@@ -277,14 +310,22 @@ describe('space policy', () => {
       })
     })
 
-    it('refuses an unrecognized policy', async () => {
+    it('refuses an unrecognized policy', async ({
+      sc,
+      actors: { alice },
+      manage: { updateSpace },
+    }) => {
       const space = await sc.createSpace(alice)
       await expect(
         updateSpace(space, { $type: 'com.example.whatever' } as never),
       ).rejects.toMatchObject({ error: 'UnsupportedPolicy' })
     })
 
-    it('refuses a managingApp that is not a did#serviceId reference', async () => {
+    it('refuses a managingApp that is not a did#serviceId reference', async ({
+      sc,
+      actors: { alice },
+      manage: { updateSpace },
+    }) => {
       const space = await sc.createSpace(alice)
       await expect(
         updateSpace(
@@ -303,7 +344,11 @@ describe('space policy', () => {
     const byDid = <T extends { did: string }>(members: T[]) =>
       members.toSorted((a, b) => a.did.localeCompare(b.did))
 
-    it('puts and removes members', async () => {
+    it('puts and removes members', async ({
+      sc,
+      actors: { alice, dan, bob },
+      manage: { listMembers },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.putMember(alice, space, bob, { read: true, write: false })
       expect(await listMembers(space)).toEqual(
@@ -319,7 +364,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('replaces both access values on put', async () => {
+    it('replaces both access values on put', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { listMembers },
+    }) => {
       const space = await sc.createSpace(alice)
       await sc.putMember(alice, space, bob, { read: true, write: false })
       await sc.putMember(alice, space, bob, { read: false, write: true })
@@ -329,7 +378,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('takes the last entry for a member listed twice', async () => {
+    it('takes the last entry for a member listed twice', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { listMembers },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publishMembers: true }),
       })
@@ -349,7 +402,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('applies a batch of member changes in a single commit', async () => {
+    it('applies a batch of member changes in a single commit', async ({
+      sc,
+      actors: { alice, bob, carol },
+      manage: { listMembers },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publishMembers: true }),
       })
@@ -388,7 +445,11 @@ describe('space policy', () => {
       expect(await listMembers(space)).toEqual([])
     })
 
-    it('refuses member methods on a space under another policy', async () => {
+    it('refuses member methods on a space under another policy', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { listMembers },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: personalspace.policy.$build({}),
       })
@@ -403,7 +464,11 @@ describe('space policy', () => {
       })
     })
 
-    it('drops removed members and revoked writers from the writer set, and tells syncers', async () => {
+    it('drops removed members and revoked writers from the writer set, and tells syncers', async ({
+      network,
+      sc,
+      actors: { alice, dan, bob },
+    }) => {
       await using syncer = await MockService.create(network, {
         serviceId: 'atproto_space_syncer',
       })
@@ -432,7 +497,10 @@ describe('space policy', () => {
       )
     })
 
-    it('ignores a DID that is not a member, leaving it in the writer set', async () => {
+    it('ignores a DID that is not a member, leaving it in the writer set', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publicWrite: true }),
       })
@@ -444,14 +512,11 @@ describe('space policy', () => {
   })
 
   describe('publishing to readers', () => {
-    const publishedMembers = async (space: SpaceRefString) => {
-      const records = await listRecords(alice, space, MEMBER)
-      return records
-        .map((r) => ({ did: r.rkey, value: r.value }))
-        .sort((a, b) => a.did.localeCompare(b.did))
-    }
-
-    it('publishes the policy to readers', async () => {
+    it('publishes the policy to readers', async ({
+      sc,
+      actors: { alice, carol },
+      manage: { getSpace },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publishPolicy: true }),
         members: [carol],
@@ -471,7 +536,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('keeps the published policy in sync, and withdraws it when unpublished', async () => {
+    it('keeps the published policy in sync, and withdraws it when unpublished', async ({
+      sc,
+      actors: { alice },
+      manage: { getSpace, updateSpace },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: managedspace.policy.$build({
           managingApp: 'did:web:example.com#forum',
@@ -492,7 +561,11 @@ describe('space policy', () => {
       expect(await listRecords(alice, space, POLICY)).toEqual([])
     })
 
-    it('publishes the member list, keyed by member DID', async () => {
+    it('publishes the member list, keyed by member DID', async ({
+      sc,
+      actors: { alice, bob, carol },
+      manage: { publishedMembers },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publishMembers: true }),
       })
@@ -509,7 +582,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('publishes or withdraws the whole member list when publishMembers changes', async () => {
+    it('publishes or withdraws the whole member list when publishMembers changes', async ({
+      sc,
+      actors: { alice, bob, carol },
+      manage: { updateSpace, publishedMembers },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob, carol] })
       expect(await publishedMembers(space)).toEqual([])
 
@@ -525,7 +602,10 @@ describe('space policy', () => {
       expect(await publishedMembers(space)).toEqual([])
     })
 
-    it('keeps the published records when the authority clears its repo', async () => {
+    it('keeps the published records when the authority clears its repo', async ({
+      sc,
+      actors: { alice, bob },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({
           publishPolicy: true,
@@ -548,7 +628,10 @@ describe('space policy', () => {
       expect(await sc.latestCommit(alice, space)).toEqual(cleared)
     })
 
-    it('records the authority as a writer when it publishes', async () => {
+    it('records the authority as a writer when it publishes', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice, {
         policy: memberspace.policy.$build({ publishPolicy: true }),
       })
@@ -560,10 +643,10 @@ describe('space policy', () => {
     })
     const self = 'self' as RecordKeyString
 
-    it.each([
+    it.for([
       {
         method: 'createRecord',
-        write: (space: SpaceRefString) =>
+        write: (sc: SpaceClient, alice: Actor, space: SpaceRefString) =>
           sc.write(alice, space, {
             collection: POLICY,
             rkey: self,
@@ -572,7 +655,7 @@ describe('space policy', () => {
       },
       {
         method: 'putRecord',
-        write: (space: SpaceRefString) =>
+        write: (sc: SpaceClient, alice: Actor, space: SpaceRefString) =>
           sc.put(alice, space, {
             collection: POLICY,
             rkey: self,
@@ -581,12 +664,12 @@ describe('space policy', () => {
       },
       {
         method: 'deleteRecord',
-        write: (space: SpaceRefString) =>
+        write: (sc: SpaceClient, alice: Actor, space: SpaceRefString) =>
           sc.del(alice, space, { collection: POLICY, rkey: self }),
       },
       {
         method: 'applyWrites',
-        write: (space: SpaceRefString) =>
+        write: (sc: SpaceClient, alice: Actor, space: SpaceRefString) =>
           alice.client.call(
             com.atproto.space.applyWrites,
             {
@@ -603,19 +686,26 @@ describe('space policy', () => {
             { headers: alice.headers },
           ),
       },
-    ])('refuses a direct $method of a published record', async ({ write }) => {
-      const space = await sc.createSpace(alice, {
-        policy: memberspace.policy.$build({ publishPolicy: true }),
-      })
-      await expect(write(space)).rejects.toMatchObject({
-        error: 'InvalidRequest',
-        message: expect.stringContaining('cannot be written directly'),
-      })
-    })
+    ])(
+      'refuses a direct $method of a published record',
+      async ({ write }, { sc, actors: { alice } }) => {
+        const space = await sc.createSpace(alice, {
+          policy: memberspace.policy.$build({ publishPolicy: true }),
+        })
+        await expect(write(sc, alice, space)).rejects.toMatchObject({
+          error: 'InvalidRequest',
+          message: expect.stringContaining('cannot be written directly'),
+        })
+      },
+    )
   })
 
   describe('deleteSpace', () => {
-    it("purges the authority's repo and its blobs", async () => {
+    it("purges the authority's repo and its blobs", async ({
+      sc,
+      actors: { alice },
+      manage: { getSpace, deleteSpace },
+    }) => {
       const space = await sc.createSpace(alice)
       const { body } = await alice.client.uploadBlob(
         Buffer.from('space blob'),
@@ -637,7 +727,11 @@ describe('space policy', () => {
       expect(await sc.blobExists(alice, cid)).toBe(false)
     })
 
-    it('answers SpaceDeleted to any authorization request', async () => {
+    it('answers SpaceDeleted to any authorization request', async ({
+      sc,
+      actors: { alice },
+      manage: { deleteSpace },
+    }) => {
       const space = await sc.createSpace(alice)
       await deleteSpace(space)
 
@@ -649,20 +743,32 @@ describe('space policy', () => {
       ).rejects.toMatchObject({ error: 'SpaceDeleted' })
     })
 
-    it('accepts a repeated delete', async () => {
+    it('accepts a repeated delete', async ({
+      sc,
+      actors: { alice },
+      manage: { deleteSpace },
+    }) => {
       const space = await sc.createSpace(alice)
       await deleteSpace(space)
       await expect(deleteSpace(space)).resolves.toBeUndefined()
     })
 
-    it('refuses a space that was never created', async () => {
+    it('refuses a space that was never created', async ({
+      sc,
+      actors: { alice },
+      manage: { deleteSpace },
+    }) => {
       const space = await sc.createSpace(alice, { ungoverned: true })
       await expect(deleteSpace(space)).rejects.toMatchObject({
         error: 'SpaceNotFound',
       })
     })
 
-    it('leaves a member repo untouched', async () => {
+    it('leaves a member repo untouched', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { deleteSpace },
+    }) => {
       const space = await sc.createSpace(alice, { members: [bob] })
       await sc.write(bob, space, { text: 'member write' })
 
@@ -673,7 +779,11 @@ describe('space policy', () => {
       ])
     })
 
-    it('re-creates a deleted space from scratch', async () => {
+    it('re-creates a deleted space from scratch', async ({
+      sc,
+      actors: { alice, bob },
+      manage: { getSpace, deleteSpace, listMembers },
+    }) => {
       const skey = TID.nextStr()
       const space = await sc.createSpace(alice, {
         skey,

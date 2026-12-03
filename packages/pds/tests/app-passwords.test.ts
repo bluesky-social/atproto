@@ -1,86 +1,89 @@
 import * as jose from 'jose'
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { noAppViewTest, seedTest } from '@atproto/dev-infra/fixtures'
 import { com } from '../src/lexicons/index.js'
 
-describe('app_passwords', () => {
-  let network: TestNetworkNoAppView
-  let sc: SeedClient
-  let jane
-  let janeAgent: AtpAgent
-  let accntAgent: AtpAgent
-  let appAgent: AtpAgent
-  let priviAgent: AtpAgent
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  // Create a Jane account with 2FA enabled:
+  const jane = await sc.createAccount('jane', {
+    email: 'jane@test.com',
+    handle: 'jane.test',
+    password: 'jane-pass',
+  })
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        dbPostgresSchema: 'app_passwords',
-      }),
+  const confirmationToken =
+    await network.pds.ctx.accountManager.createEmailToken(
+      jane.did,
+      'confirm_email',
     )
-    accntAgent = network.pds.getAgent()
-    appAgent = network.pds.getAgent()
-    priviAgent = network.pds.getAgent()
-    janeAgent = network.pds.getAgent()
 
+  await network.pds.ctx.accountManager.confirmEmail(
+    jane.did,
+    jane.email,
+    confirmationToken,
+  )
+
+  await network.pds.ctx.accountManager.enableEmailAuthFactor({
+    did: jane.did,
+  })
+}, noAppViewTest)
+  // Alice's agent, logged in with her account password.
+  .extend('accntAgent', { scope: 'file' }, async ({ network }) => {
+    const accntAgent = network.pds.getAgent()
     await accntAgent.createAccount({
       handle: 'alice.test',
       email: 'alice@test.com',
       password: 'alice-pass',
     })
-
-    // Create a Jane account with 2FA enabled:
-    sc = network.getSeedClient()
-    jane = await sc.createAccount('jane', {
-      email: 'jane@test.com',
-      handle: 'jane.test',
-      password: 'jane-pass',
-    })
-
-    const confirmationToken =
-      await network.pds.ctx.accountManager.createEmailToken(
-        jane.did,
-        'confirm_email',
-      )
-
-    await network.pds.ctx.accountManager.confirmEmail(
-      jane.did,
-      jane.email,
-      confirmationToken,
-    )
-
-    await network.pds.ctx.accountManager.enableEmailAuthFactor({
-      did: jane.did,
-    })
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return accntAgent
   })
+  // Agents that tests log in with alice's app passwords, for later tests.
+  .extend('appAgent', { scope: 'file' }, ({ network }) =>
+    network.pds.getAgent(),
+  )
+  .extend('priviAgent', { scope: 'file' }, ({ network }) =>
+    network.pds.getAgent(),
+  )
+  .extend(
+    'appPasswords',
+    { scope: 'file' },
+    () => ({}) as { appPass: string; privilegedAppPass: string },
+  )
 
-  let appPass: string
-  let privilegedAppPass: string
-
-  it('creates an app-specific password', async () => {
+describe('app_passwords', () => {
+  it('creates an app-specific password', async ({
+    accntAgent,
+    appPasswords,
+  }) => {
     const res = await accntAgent.api.com.atproto.server.createAppPassword({
       name: 'test-pass',
     })
     expect(res.data.name).toBe('test-pass')
     expect(res.data.privileged).toBe(false)
-    appPass = res.data.password
+    appPasswords.appPass = res.data.password
   })
 
-  it('creates a privileged app-specific password', async () => {
+  it('creates a privileged app-specific password', async ({
+    accntAgent,
+    appPasswords,
+  }) => {
     const res = await accntAgent.api.com.atproto.server.createAppPassword({
       name: 'privi-pass',
       privileged: true,
     })
     expect(res.data.name).toBe('privi-pass')
     expect(res.data.privileged).toBe(true)
-    privilegedAppPass = res.data.password
+    appPasswords.privilegedAppPass = res.data.password
   })
 
-  it('creates a session with an app-specific password', async () => {
+  it('creates a session with an app-specific password', async ({
+    accntAgent,
+    appAgent,
+    priviAgent,
+    appPasswords,
+  }) => {
+    const { appPass, privilegedAppPass } = appPasswords
     const res1 = await appAgent.login({
       identifier: 'alice.test',
       password: appPass,
@@ -93,7 +96,12 @@ describe('app_passwords', () => {
     expect(res2.data.did).toEqual(accntAgent.session?.did)
   })
 
-  it('creates a session with an app-specific password when the account has 2FA enabled', async () => {
+  it('creates a session with an app-specific password when the account has 2FA enabled', async ({
+    network,
+    sc,
+  }) => {
+    const janeAgent = network.pds.getAgent()
+    const jane = sc.accounts[sc.dids.jane]
     // account-password login IS challenged, confirm 2FA is genuinely on:
     await expect(
       janeAgent.api.com.atproto.server.createSession({
@@ -121,7 +129,10 @@ describe('app_passwords', () => {
     expect(res1.data.did).toEqual(jane.did)
   })
 
-  it('creates an access token for an app with a restricted scope', () => {
+  it('creates an access token for an app with a restricted scope', ({
+    appAgent,
+    priviAgent,
+  }) => {
     const decoded = jose.decodeJwt(appAgent.session?.accessJwt ?? '')
     expect(decoded?.scope).toEqual('com.atproto.appPass')
 
@@ -129,7 +140,10 @@ describe('app_passwords', () => {
     expect(decodedPrivi?.scope).toEqual('com.atproto.appPassPrivileged')
   })
 
-  it('allows actions to be performed from app', async () => {
+  it('allows actions to be performed from app', async ({
+    appAgent,
+    priviAgent,
+  }) => {
     await appAgent.api.app.bsky.feed.post.create(
       {
         repo: appAgent.assertDid,
@@ -150,7 +164,7 @@ describe('app_passwords', () => {
     )
   })
 
-  it('restricts full access actions', async () => {
+  it('restricts full access actions', async ({ appAgent, priviAgent }) => {
     const attempt1 = appAgent.api.com.atproto.server.createAppPassword({
       name: 'another-one',
     })
@@ -161,12 +175,14 @@ describe('app_passwords', () => {
     await expect(attempt2).rejects.toThrow('Bad token scope')
   })
 
-  it('restricts privileged app password actions', async () => {
+  it('restricts privileged app password actions', async ({ appAgent }) => {
     const attempt = appAgent.api.chat.bsky.convo.listConvos({})
     await expect(attempt).rejects.toThrow('Bad token method')
   })
 
-  it('restricts chat methods outside the installed PDS lexicons', async () => {
+  it('restricts chat methods outside the installed PDS lexicons', async ({
+    appAgent,
+  }) => {
     const attempt = appAgent.api.chat.bsky.convo.acceptConvo({
       convoId: 'unused',
     })
@@ -180,9 +196,9 @@ describe('app_passwords', () => {
     'CHAT.BSKY.CONVO.FUTUREMETHOD',
   ]
 
-  it.each(privilegedMethodCases)(
+  it.for(privilegedMethodCases)(
     'restricts service auth for %s with a non-privileged app password',
-    async (lxm) => {
+    async (lxm, { network, appAgent }) => {
       const attempt = appAgent.api.com.atproto.server.getServiceAuth({
         aud: network.pds.ctx.cfg.service.did,
         lxm,
@@ -193,9 +209,9 @@ describe('app_passwords', () => {
     },
   )
 
-  it.each(privilegedMethodCases)(
+  it.for(privilegedMethodCases)(
     'allows service auth for %s with a privileged app password',
-    async (lxm) => {
+    async (lxm, { network, priviAgent }) => {
       await priviAgent.api.com.atproto.server.getServiceAuth({
         aud: network.pds.ctx.cfg.service.did,
         lxm,
@@ -203,12 +219,12 @@ describe('app_passwords', () => {
     },
   )
 
-  it.each([
+  it.for([
     'chat.bskyish.futureMethod',
     `${com.atproto.server.createAccount.$lxm}Extra`,
   ])(
     'allows service auth for %s with a non-privileged app password',
-    async (lxm) => {
+    async (lxm, { network, appAgent }) => {
       await appAgent.api.com.atproto.server.getServiceAuth({
         aud: network.pds.ctx.cfg.service.did,
         lxm,
@@ -216,7 +232,7 @@ describe('app_passwords', () => {
     },
   )
 
-  it('persists scope across refreshes', async () => {
+  it('persists scope across refreshes', async ({ network, appAgent }) => {
     const session = await appAgent.api.com.atproto.server.refreshSession(
       undefined,
       {
@@ -262,7 +278,10 @@ describe('app_passwords', () => {
     await expect(fullAttempt).rejects.toThrow('Bad token scope')
   })
 
-  it('persists privileged scope across refreshes', async () => {
+  it('persists privileged scope across refreshes', async ({
+    network,
+    priviAgent,
+  }) => {
     const session = await priviAgent.api.com.atproto.server.refreshSession(
       undefined,
       {
@@ -304,7 +323,7 @@ describe('app_passwords', () => {
     await expect(attempt).rejects.toThrow('Bad token scope')
   })
 
-  it('lists available app-specific passwords', async () => {
+  it('lists available app-specific passwords', async ({ appAgent }) => {
     const res = await appAgent.api.com.atproto.server.listAppPasswords()
     expect(res.data.passwords.length).toBe(2)
     expect(res.data.passwords[0].name).toEqual('privi-pass')
@@ -313,13 +332,15 @@ describe('app_passwords', () => {
     expect(res.data.passwords[1].privileged).toEqual(false)
   })
 
-  it('revokes an app-specific password', async () => {
+  it('revokes an app-specific password', async ({ appAgent }) => {
     await appAgent.api.com.atproto.server.revokeAppPassword({
       name: 'test-pass',
     })
   })
 
-  it('no longer allows session refresh after revocation', async () => {
+  it('no longer allows session refresh after revocation', async ({
+    appAgent,
+  }) => {
     const attempt = appAgent.api.com.atproto.server.refreshSession(undefined, {
       headers: {
         authorization: `Bearer ${appAgent.session?.refreshJwt}`,
@@ -328,7 +349,11 @@ describe('app_passwords', () => {
     await expect(attempt).rejects.toThrow('Token has been revoked')
   })
 
-  it('no longer allows session creation after revocation', async () => {
+  it('no longer allows session creation after revocation', async ({
+    network,
+    appPasswords,
+  }) => {
+    const { appPass } = appPasswords
     const newAgent = network.pds.getAgent()
     const attempt = newAgent.login({
       identifier: 'alice.test',

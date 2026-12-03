@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
-import type { Client, DidString } from '@atproto/lex'
+import { describe, expect } from 'vitest'
+import { noAppViewTest } from '@atproto/dev-infra/fixtures'
 import { LexResolverError } from '@atproto/oauth-provider/provider'
 import { com } from '../src/lexicons/index.js'
 
@@ -25,58 +24,61 @@ const PERMISSION_SET_LEXICON = {
   },
 }
 
-describe('oauth lexicon resolution', () => {
-  let network: TestNetworkNoAppView
-  let client: Client
-  let authorityDid: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetworkNoAppView.create({
-        pds: {
-          // Enable SSRF protection so that the PDS cannot fetch lexicons from
-          // itself over the network (plain "http://localhost" is rejected).
-          // Lexicons hosted on this PDS must be resolved locally.
-          disableSsrfProtection: false,
-        },
-      }),
-    )
-    client = network.pds.getClient()
-
-    const sc = network.getSeedClient()
-    const account = await sc.createAccount('authority', {
-      handle: 'lex-authority.test',
-      email: 'lex-authority@test.com',
-      password: 'hunter2',
-    })
-    authorityDid = account.did
-
-    await client.call(
-      com.atproto.repo.createRecord,
-      {
-        repo: authorityDid,
-        collection: 'com.atproto.lexicon.schema',
-        rkey: NSID,
-        record: PERMISSION_SET_LEXICON,
+const it = noAppViewTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      pds: {
+        // Enable SSRF protection so that the PDS cannot fetch lexicons from
+        // itself over the network (plain "http://localhost" is rejected).
+        // Lexicons hosted on this PDS must be resolved locally.
+        disableSsrfProtection: false,
       },
-      { headers: sc.getHeaders(authorityDid) },
-    )
+    },
+  )
+  // The tests resolve the permission set through the OAuth provider, rather
+  // than through `sc`, hence `auto`.
+  .extend(
+    'permissionSet',
+    { scope: 'file', auto: true },
+    async ({ network }) => {
+      const client = network.pds.getClient()
 
-    // The authority DID is only known once the account exists, so point the
-    // lexicon resolver at it after the fact (read on every resolution).
-    network.pds.ctx.cfg.lexicon.didAuthority = authorityDid
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+      const sc = network.getSeedClient()
+      const account = await sc.createAccount('authority', {
+        handle: 'lex-authority.test',
+        email: 'lex-authority@test.com',
+        password: 'hunter2',
+      })
+      const authorityDid = account.did
 
-  const getLexiconManager = () => {
+      await client.call(
+        com.atproto.repo.createRecord,
+        {
+          repo: authorityDid,
+          collection: 'com.atproto.lexicon.schema',
+          rkey: NSID,
+          record: PERMISSION_SET_LEXICON,
+        },
+        { headers: sc.getHeaders(authorityDid) },
+      )
+
+      // The authority DID is only known once the account exists, so point the
+      // lexicon resolver at it after the fact (read on every resolution).
+      network.pds.ctx.cfg.lexicon.didAuthority = authorityDid
+    },
+  )
+  .extend('getLexiconManager', { scope: 'file' }, ({ network }) => () => {
     const provider = network.pds.ctx.oauthProvider
     if (!provider) throw new Error('OAuth provider not enabled')
     return provider.lexiconManager
-  }
+  })
 
-  it('resolves permission sets hosted on the PDS itself', async () => {
+describe('oauth lexicon resolution', () => {
+  it('resolves permission sets hosted on the PDS itself', async ({
+    getLexiconManager,
+  }) => {
     const permissionSets = await getLexiconManager().getPermissionSetsFromScope(
       `include:${NSID}`,
     )
@@ -89,7 +91,9 @@ describe('oauth lexicon resolution', () => {
     )
   })
 
-  it('fails to resolve lexicons that do not exist on the PDS', async () => {
+  it('fails to resolve lexicons that do not exist on the PDS', async ({
+    getLexiconManager,
+  }) => {
     const nsid = 'com.example.calendar.missingPermissions'
     await expect(
       getLexiconManager().getPermissionSetsFromScope(`include:${nsid}`),
