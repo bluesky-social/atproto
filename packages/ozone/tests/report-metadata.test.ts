@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -17,16 +17,20 @@ describe('report activity metadata', () => {
   let fixtureNumber = 0
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_metadata',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_metadata',
+      }),
+    )
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
     agent = network.ozone.getAgent()
     await usersSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
 
   async function fixture() {
     const name = `metadata${++fixtureNumber}`

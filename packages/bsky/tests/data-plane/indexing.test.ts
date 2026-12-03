@@ -1,13 +1,5 @@
 import { sql } from 'kysely'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AppBskyActorProfile,
   type AppBskyFeedLike,
@@ -41,9 +33,12 @@ describe('indexing', () => {
   let db: Database
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_indexing',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_indexing',
+      }),
+    )
     vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
       () => ({
         Gate,
@@ -64,10 +59,11 @@ describe('indexing', () => {
     // Data in tests is not processed from subscription, instead we call
     // indexing service methods directly.
     await network.bsky.sub.stop()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('indexes posts.', async () => {
     const createdAt = new Date().toISOString()

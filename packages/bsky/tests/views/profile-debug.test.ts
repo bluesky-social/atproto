@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 
@@ -16,19 +8,23 @@ describe('profile views w/ debug field', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_profile_debug',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_profile_debug',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
   afterEach(() => {
     network.bsky.ctx.cfg.debugFieldAllowedDids.clear()
   })
-  afterAll(async () => network?.close())
 
   it(`does not include debug field for unauthed requests`, async () => {
     network.bsky.ctx.cfg.debugFieldAllowedDids.add(sc.dids.bob)

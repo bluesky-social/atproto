@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
@@ -127,23 +127,24 @@ describe('report-reassign-queue', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_reassign_queue',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_reassign_queue',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   afterEach(async () => {
     await Promise.all(
       createdQueueIds.splice(0).map((id) => deleteQueue(id).catch(() => {})),
     )
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   describe('happy path: assigning to a real queue', () => {

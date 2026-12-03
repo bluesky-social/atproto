@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { wait } from '@atproto/common'
 import { ReadThroughCache } from '../src/cache/read-through.js'
 import { Redis } from '../src/index.js'
@@ -7,10 +7,14 @@ describe('redis cache', () => {
   let redis: Redis
 
   beforeAll(async () => {
-    redis = new Redis({ host: process.env.REDIS_HOST || '' })
+    await using stack = new AsyncDisposableStack()
+    redis = stack.adopt(
+      new Redis({ host: process.env.REDIS_HOST || '' }),
+      (r) => r.destroy(),
+    )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => redis.destroy())
 
   it('caches according to namespace', async () => {
     const ns1 = redis.withNamespace('ns1')

@@ -1,5 +1,5 @@
 import * as plc from '@did-plc/lib'
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
@@ -39,6 +39,7 @@ describe('moderator auth', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     // kinda goofy but we need to know the dids before creating the testnet for the PDS's config
     modServiceKey = await Secp256k1Keypair.create()
     const modServiceInfo = await opAndDid('mod.test', modServiceKey)
@@ -46,13 +47,15 @@ describe('moderator auth', () => {
     modServiceDid = modServiceInfo.did
     altModDid = altModInfo.did
 
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'pds_moderator_auth',
-      pds: {
-        modServiceDid: modServiceInfo.did,
-        modServiceUrl: 'https://mod.invalid',
-      },
-    })
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'pds_moderator_auth',
+        pds: {
+          modServiceDid: modServiceInfo.did,
+          modServiceUrl: 'https://mod.invalid',
+        },
+      }),
+    )
 
     pdsDid = network.pds.ctx.cfg.service.did
 
@@ -68,11 +71,9 @@ describe('moderator auth', () => {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
     }
-  }, 20_000) // @NOTE seeding can take a while
-
-  afterAll(async () => {
-    await network?.close()
-  })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
+  }, 20_000)
 
   it('allows service auth requests from the configured appview did', async () => {
     const updateHeaders = await createServiceAuthHeaders({

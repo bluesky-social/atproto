@@ -1,5 +1,5 @@
 import { Registry } from 'prom-client'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type AtpAgent from '@atproto/api'
 import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { OzoneService } from '@atproto/ozone'
@@ -75,15 +75,18 @@ describe('report reason', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const createOzone = OzoneService.create
     using _ = vi
       .spyOn(OzoneService, 'create')
       .mockImplementation((cfg, secrets, overrides) =>
         createOzone(cfg, secrets, overrides, metricsRegistry),
       )
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report',
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report',
+      }),
+    )
     sc = network.getSeedClient()
     await postsSeed(sc)
 
@@ -94,10 +97,8 @@ describe('report reason', () => {
       password: 'hunter2',
     })
     await updateReasonTypes([tools.ozone.report.defs.ReasonHarassmentTroll])
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('exposes zero counts before the first rejection', async () => {

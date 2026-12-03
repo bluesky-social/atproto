@@ -1,13 +1,5 @@
 import { SignJWT } from 'jose'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AppBskyActorDefs, AppBskyFeedDefs, AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -31,10 +23,13 @@ describe('internal views', () => {
   let dids: Record<string, DidString>
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_internal',
-      bsky: { internalServiceSecrets: { chat: chatSecret } },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_internal',
+        bsky: { internalServiceSecrets: { chat: chatSecret } },
+      }),
+    )
     pdsAgent = network.pds.getAgent()
     seedClient = network.getSeedClient()
 
@@ -56,10 +51,11 @@ describe('internal views', () => {
       { createdAt: new Date().toISOString(), subject: dids.mix_sp_block_res },
       seedClient.getHeaders(dids.mix_sub_1),
     )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   describe('getProfiles', () => {
     const getProfiles = async (

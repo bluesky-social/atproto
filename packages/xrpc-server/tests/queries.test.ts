@@ -1,16 +1,11 @@
 import { once } from 'node:events'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { beforeAll, describe, expect, test } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import type * as xrpcServer from '../src/index.js'
-import {
-  buildAddLexicons,
-  buildMethodLexicons,
-  closeServer,
-  createServer,
-} from './_util.js'
+import { buildAddLexicons, buildMethodLexicons, createServer } from './_util.js'
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void
@@ -137,14 +132,14 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
     let client: XrpcClient
     let url: string
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       const server = await buildServer(LEXICONS, handlers)
-      s = await createServer(server)
+      s = stack.use(await createServer(server))
       const { port } = s.address() as AddressInfo
       url = `http://localhost:${port}`
       client = new XrpcClient(url, LEXICONS)
-    })
-    afterAll(async () => {
-      if (s) await closeServer(s)
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     test('io.example.pingOne', async () => {

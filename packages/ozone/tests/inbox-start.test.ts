@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
@@ -15,9 +15,12 @@ describe('inbox history cutoff', () => {
   const beforeStart = toDatetimeString(new Date(startAt).getTime() - 1)
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_start',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_start',
+      }),
+    )
     sc = network.getSeedClient()
     await postsSeed(sc)
     await network.processAll()
@@ -87,8 +90,9 @@ describe('inbox history cutoff', () => {
       .where('id', '=', visibleAction.id)
       .execute()
     network.ozone.ctx.cfg.inbox.startAt = startAt
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
   afterEach(() => {
     if (network) network.ozone.ctx.cfg.inbox.startAt = startAt
   })

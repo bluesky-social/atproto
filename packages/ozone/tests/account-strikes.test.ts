@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import {
@@ -54,9 +54,12 @@ describe('account-strikes', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_account_strikes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_account_strikes',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
@@ -74,10 +77,8 @@ describe('account-strikes', () => {
     await sc.reply(sc.dids.alice, root.ref, bobReply.ref, 'thanks bob')
     await network.processAll()
     await configureSeverityLevels()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('tracks strikes and exposes them through queryStatuses and queryEvents', async () => {

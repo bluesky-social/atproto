@@ -3,7 +3,7 @@ import * as nodeCrypto from 'node:crypto'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import * as jose from 'jose'
 import * as ui8 from 'uint8arrays'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AtUri, type AtpAgent } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
@@ -35,6 +35,7 @@ describe('entryway auth', () => {
   let jwtPrivKey: nodeCrypto.KeyObject
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const keypair = await crypto.Secp256k1Keypair.create({ exportable: true })
     jwtPrivKey = await derivePrivKey(keypair)
     const entrywayJwtPublicKeyHex = ui8.toString(
@@ -42,22 +43,25 @@ describe('entryway auth', () => {
       'hex',
     )
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_entryway_auth',
-      bsky: {
-        entrywayJwtPublicKeyHex,
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_entryway_auth',
+        bsky: {
+          entrywayJwtPublicKeyHex,
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
     await sc.follow(sc.dids.alice, sc.dids.bob)
 
     alice = sc.dids.alice
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('works', async () => {
     const signer = new jose.SignJWT({ scope: 'com.atproto.access' })

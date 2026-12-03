@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AtUri, type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -15,9 +15,12 @@ describe('bsky actor likes feed views', () => {
   let carol: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_actor_likes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_actor_likes',
+      }),
+    )
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -28,10 +31,11 @@ describe('bsky actor likes feed views', () => {
     await sc.like(bob, sc.posts[alice][1].ref)
     await sc.like(bob, sc.posts[alice][2].ref)
     await sc.like(bob, sc.posts[carol][0].ref)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('returns posts liked by actor', async () => {
     const {

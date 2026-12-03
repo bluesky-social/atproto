@@ -1,13 +1,5 @@
 import assert from 'node:assert'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AppBskyActorProfile,
   AppBskyEmbedGallery,
@@ -61,9 +53,12 @@ describe('pds author feed views', () => {
   let eve: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_author_feed',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_author_feed',
+      }),
+    )
     vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
       () => ({
         Gate,
@@ -83,10 +78,11 @@ describe('pds author feed views', () => {
     carol = sc.dids.carol
     dan = sc.dids.dan
     eve = sc.dids.eve
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   // @TODO(bsky) blocked by actor takedown via labels.
   // @TODO(bsky) blocked by record takedown via labels.

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { AtpAgent, ids } from '@atproto/api'
 import {
   type RecordRef,
@@ -18,19 +18,20 @@ describe('admin get starter pack view', () => {
   let sp1: RecordRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_get_starterpack',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_admin_get_starterpack',
+      }),
+    )
     ozone = network.ozone
     AtpAgent.configure({ appLabelers: [ozone.ctx.cfg.service.did] })
     agent = ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeAll(async () => {

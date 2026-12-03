@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import { TID } from '@atproto/common'
 import { type Keypair, randomStr } from '@atproto/crypto'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
@@ -24,9 +24,12 @@ describe('repo sync', () => {
   let currRev: string | undefined
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'repo_sync',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'repo_sync',
+      }),
+    )
     client = network.pds.getClient()
     sc = network.getSeedClient()
     await sc.createAccount('alice', {
@@ -36,10 +39,8 @@ describe('repo sync', () => {
     })
     did = sc.dids.alice
     signingKey = await network.pds.ctx.actorStore.keypair(did)
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('creates and syncs some records', async () => {
@@ -212,35 +213,22 @@ describe('repo sync', () => {
 
   describe('repo takedown', () => {
     beforeAll(async () => {
-      await client.call(
-        com.atproto.admin.updateSubjectStatus,
-        {
-          subject: {
-            $type: 'com.atproto.admin.defs#repoRef',
-            did,
+      const setTakedown = (applied: boolean) =>
+        client.call(
+          com.atproto.admin.updateSubjectStatus,
+          {
+            subject: {
+              $type: 'com.atproto.admin.defs#repoRef',
+              did,
+            },
+            takedown: { applied },
           },
-          takedown: { applied: true },
-        },
-        {
-          headers: network.pds.adminAuthHeaders(),
-        },
-      )
-    })
-
-    afterAll(async () => {
-      await client.call(
-        com.atproto.admin.updateSubjectStatus,
-        {
-          subject: {
-            $type: 'com.atproto.admin.defs#repoRef',
-            did,
+          {
+            headers: network.pds.adminAuthHeaders(),
           },
-          takedown: { applied: false },
-        },
-        {
-          headers: network.pds.adminAuthHeaders(),
-        },
-      )
+        )
+      await setTakedown(true)
+      return () => setTakedown(false)
     })
 
     it('returns takendown status', async () => {

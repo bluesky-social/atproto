@@ -6,7 +6,7 @@ import {
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { scheduler } from 'node:timers/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { type Server, serve, upgradeWebSocket } from './nodejs.js'
 
@@ -18,29 +18,30 @@ describe('Node.js RequestListener', () => {
   let address: string
 
   beforeAll(async () => {
-    server = await serve(async (request) => {
-      const { pathname } = new URL(request.url)
-      if (pathname === '/hello') {
-        return new Response('Hello, world!', {
-          status: 200,
-          headers: { 'Content-Type': 'text/plain' },
-        })
-      } else if (pathname === '/throw') {
-        throw new Error('Test error')
-      } else if (pathname === '/echo') {
-        return new Response(request.body, {
-          status: 200,
-          headers: { 'Content-Type': 'application/octet-stream' },
-        })
-      }
-      return new Response('Not Found', { status: 404 })
-    })
+    await using stack = new AsyncDisposableStack()
+    server = stack.use(
+      await serve(async (request) => {
+        const { pathname } = new URL(request.url)
+        if (pathname === '/hello') {
+          return new Response('Hello, world!', {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain' },
+          })
+        } else if (pathname === '/throw') {
+          throw new Error('Test error')
+        } else if (pathname === '/echo') {
+          return new Response(request.body, {
+            status: 200,
+            headers: { 'Content-Type': 'application/octet-stream' },
+          })
+        }
+        return new Response('Not Found', { status: 404 })
+      }),
+    )
     const { port } = server.address() as AddressInfo
     address = `http://localhost:${port}`
-  })
-
-  afterAll(async () => {
-    await server.terminate()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('should respond with Hello, world! on /hello', async () => {

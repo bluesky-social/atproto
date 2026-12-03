@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net'
 import { type Browser, type BrowserContext, launch } from 'puppeteer'
 import {
   type MockInstance,
-  afterAll,
   afterEach,
   assert,
   beforeAll,
@@ -599,7 +598,8 @@ describe('oauth', () => {
       url.pathname.endsWith('/~api/reset-password-request')
 
     beforeAll(async () => {
-      otherPds = await TestPds.create({ didPlcUrl: network.plc.url })
+      await using stack = new AsyncDisposableStack()
+      otherPds = stack.use(await TestPds.create({ didPlcUrl: network.plc.url }))
 
       const { data } = await otherPds.getAgent().createAccount({
         email: 'remote@test.com',
@@ -607,6 +607,8 @@ describe('oauth', () => {
         password: 'remote-pass',
       })
       remoteDid = data.did
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     beforeEach(async () => {
@@ -615,10 +617,6 @@ describe('oauth', () => {
 
     afterEach(async () => {
       await context?.close()
-    })
-
-    afterAll(async () => {
-      await otherPds?.close()
     })
 
     it('requires an email to reset the password of a local account', async () => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import {
   type RecordRef,
@@ -20,9 +20,12 @@ describe('thread mutes', () => {
   let replyPost: RecordRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_thread_mutes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_thread_mutes',
+      }),
+    )
     sc = network.getSeedClient()
     agent = network.bsky.getAgent()
     await usersSeed(sc)
@@ -31,10 +34,8 @@ describe('thread mutes', () => {
     rootPost = (await sc.post(alice, 'root post')).ref
     replyPost = (await sc.reply(alice, rootPost, rootPost, 'first reply')).ref
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('mutes threads', async () => {

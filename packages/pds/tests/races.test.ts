@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { wait } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
@@ -16,9 +16,12 @@ describe('races', () => {
   let signingKey: Keypair
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'races',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'races',
+      }),
+    )
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
     await agent.createAccount({
@@ -28,10 +31,8 @@ describe('races', () => {
     })
     did = agent.accountDid
     signingKey = await network.pds.ctx.actorStore.keypair(did)
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const processCommitWithWait = async (

@@ -1,5 +1,4 @@
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -33,18 +32,23 @@ describe('appview drafts views', () => {
   let bob: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_drafts',
-      bsky: {
-        draftsLimit: LIMIT,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_drafts',
+        bsky: {
+          draftsLimit: LIMIT,
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
     const sc = network.getSeedClient()
     await usersSeed(sc)
 
     alice = sc.dids.alice
     bob = sc.dids.bob
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
@@ -55,7 +59,6 @@ describe('appview drafts views', () => {
     await network.processAll()
     await clearDrafts(network.bsky.db)
   })
-  afterAll(async () => network?.close())
 
   const makeDraft = (): AppBskyDraftDefs.Draft => ({
     posts: [{ text: 'Hello, world!' }],

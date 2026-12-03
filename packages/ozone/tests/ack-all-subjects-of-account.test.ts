@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   ComAtprotoAdminDefs,
   ComAtprotoModerationDefs,
@@ -96,17 +96,18 @@ describe('acknowledge all subjects of account', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_ack_all_subjects_of_account',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_ack_all_subjects_of_account',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('acknowledges all open/escalated review subjects with takedown.', async () => {

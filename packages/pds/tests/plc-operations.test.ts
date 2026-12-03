@@ -2,7 +2,6 @@ import fs from 'node:fs/promises'
 import * as plc from '@did-plc/lib'
 import {
   type MockInstance,
-  afterAll,
   assert,
   beforeAll,
   beforeEach,
@@ -36,9 +35,12 @@ describe('plc operations', () => {
   >
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'plc_operations',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'plc_operations',
+      }),
+    )
     ctx = network.pds.ctx
 
     sc = network.getSeedClient()
@@ -52,15 +54,13 @@ describe('plc operations', () => {
     sendMailMock = vi
       .spyOn(ctx.mailer.transporter, 'sendMail')
       .mockImplementation(async () => {})
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   const signOp = async (did: string, op: Partial<plc.Operation>) => {
@@ -315,16 +315,12 @@ describe('plc operations', () => {
     })
 
     describe('once the migration is complete', () => {
-      const prevState = () => ctx.cfg.spacesMigration.state
-      let restore: typeof ctx.cfg.spacesMigration.state
-
       beforeAll(() => {
-        restore = prevState()
+        const restore = ctx.cfg.spacesMigration.state
         ctx.cfg.spacesMigration.state = 'complete'
-      })
-
-      afterAll(() => {
-        ctx.cfg.spacesMigration.state = restore
+        return () => {
+          ctx.cfg.spacesMigration.state = restore
+        }
       })
 
       it('requires our kem key without reading the published one', async () => {

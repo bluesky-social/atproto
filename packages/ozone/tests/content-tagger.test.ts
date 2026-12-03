@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -16,24 +16,25 @@ describe('moderation subject content tagging', () => {
   let modClient: ModeratorClient
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     vi.stubEnv(
       'OZONE_LANGUAGE_TAG_RECORD_TYPES',
       '["app.bsky.*","site.standard.document"]',
     )
     const { languageTagRecordTypes } = readEnv()
     vi.unstubAllEnvs()
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_content_tagger_test',
-      ozone: { languageTagRecordTypes },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_content_tagger_test',
+        ozone: { languageTagRecordTypes },
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await basicSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getStatus = async (subject: string) => {

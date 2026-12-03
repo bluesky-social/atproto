@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -13,17 +13,18 @@ describe('reporter status validation', () => {
   let modClient: ModeratorClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_reporter_status',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_reporter_status',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getCarolPostSubject = () => ({

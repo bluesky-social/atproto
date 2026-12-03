@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AppBskyActorDefs, type AtpAgent, ids } from '@atproto/api'
 import {
   type SeedClient,
@@ -38,9 +38,12 @@ describe('verification views', () => {
   let handleempty: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_verification',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_verification',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
 
@@ -66,10 +69,11 @@ describe('verification views', () => {
       .set({ trustedVerifier: true })
       .where('did', 'in', [verifier1, verifier2, verifier3])
       .execute()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   describe('profile views', () => {
     const testCases: ProfileViewTestCase[] = [

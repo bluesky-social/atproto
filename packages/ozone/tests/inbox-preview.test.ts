@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
@@ -11,9 +11,12 @@ describe('moderator inbox preview', () => {
   let danReportId: number
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_preview',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_preview',
+      }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
@@ -61,9 +64,9 @@ describe('moderator inbox preview', () => {
         },
       ])
       .execute()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   function call(did: DidString, method: string, params: object = {}) {
     return sc.agent.call(method, params, undefined, {

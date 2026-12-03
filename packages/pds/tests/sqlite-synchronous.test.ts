@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 // Importing from `dist` to circumvent circular dependency typing issues
 import type { Database } from '../dist/db/index.js'
@@ -22,10 +22,13 @@ describe.each([
     let did: string
 
     beforeAll(async () => {
-      network = await TestNetworkNoAppView.create({
-        dbPostgresSchema: `sqlite_synchronous_${synchronousFull}`,
-        pds: { synchronousFull },
-      })
+      await using stack = new AsyncDisposableStack()
+      network = stack.use(
+        await TestNetworkNoAppView.create({
+          dbPostgresSchema: `sqlite_synchronous_${synchronousFull}`,
+          pds: { synchronousFull },
+        }),
+      )
       const sc = network.getSeedClient()
       await sc.createAccount('alice', {
         email: 'alice@test.com',
@@ -33,10 +36,8 @@ describe.each([
         password: 'alice-pass',
       })
       did = sc.dids.alice
-    })
-
-    afterAll(async () => {
-      await network?.close()
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('applies to a fresh actor store connection', async () => {

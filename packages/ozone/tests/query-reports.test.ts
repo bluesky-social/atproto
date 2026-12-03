@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   ToolsOzoneModerationDefs,
@@ -78,22 +78,23 @@ describe('query-reports', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_query_reports',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_query_reports',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
     await seedReports()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   describe('queryReports', () => {

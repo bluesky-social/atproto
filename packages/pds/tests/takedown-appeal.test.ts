@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type AtpAgent, ComAtprotoModerationDefs } from '@atproto/api'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -11,9 +11,12 @@ describe('appeal account takedown', () => {
   let moderator: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'takedown_appeal',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'takedown_appeal',
+      }),
+    )
     sc = network.getSeedClient()
     const modAccount = await sc.createAccount('moderator', {
       handle: 'testmod.test',
@@ -24,10 +27,8 @@ describe('appeal account takedown', () => {
     await network.ozone.addModeratorDid(moderator)
 
     agent = network.pds.getAgent()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('actor takedown allows appeal request.', async () => {

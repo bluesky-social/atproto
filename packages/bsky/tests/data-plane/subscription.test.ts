@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vitest } from 'vitest'
+import { beforeAll, describe, expect, it, vitest } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { cborDecode, cborEncode } from '@atproto/common'
 import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
@@ -15,16 +15,17 @@ describe('sync', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_subscription_repo',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_subscription_repo',
+      }),
+    )
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc)
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('indexes permit history being replayed.', async () => {

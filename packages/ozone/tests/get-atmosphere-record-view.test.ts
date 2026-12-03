@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ADMIN_PASSWORD, TestNetwork } from '@atproto/dev-env'
 import { Client } from '@atproto/lex-client'
 import { verifyJwt } from '@atproto/xrpc-server'
@@ -24,14 +24,15 @@ describe('get Atmosphere record views through Ozone', () => {
   let client: Client
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_get_atmosphere_record_view',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_get_atmosphere_record_view',
+      }),
+    )
     client = new Client(network.ozone.url)
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('forwards the CID and labelers using method-scoped Ozone credentials', async () => {

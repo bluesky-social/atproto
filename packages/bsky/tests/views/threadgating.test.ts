@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AppBskyFeedDefs, type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot } from '../_util.js'
@@ -11,9 +11,12 @@ describe('views with thread gating', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_thread_gating',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_thread_gating',
+      }),
+    )
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -26,10 +29,11 @@ describe('views with thread gating', () => {
       email: 'eve@eve.com',
       password: 'hunter2',
     })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   // check that replyDisabled state is applied correctly in a simple method like getPosts
   const checkReplyDisabled = async (

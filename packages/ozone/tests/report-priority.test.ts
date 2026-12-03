@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -25,9 +25,12 @@ describe('report priority', () => {
   let queueId: number
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_priority',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_priority',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
@@ -48,6 +51,8 @@ describe('report priority', () => {
       },
     )
     queueId = data.queue.id
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -68,8 +73,6 @@ describe('report priority', () => {
       },
     )
   })
-
-  afterAll(async () => network?.close())
 
   async function upsertSetting(key: string, value: Record<string, unknown>) {
     await agent.tools.ozone.setting.upsertOption(

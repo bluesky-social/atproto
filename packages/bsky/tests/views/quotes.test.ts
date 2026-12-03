@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, quotesSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -16,9 +16,12 @@ describe('pds quote views', () => {
   let eve: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_quotes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_quotes',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await quotesSeed(sc)
@@ -26,10 +29,11 @@ describe('pds quote views', () => {
     bob = sc.dids.bob
     carol = sc.dids.carol
     eve = sc.dids.eve
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('fetches post quotes', async () => {
     const alicePostQuotes = await agent.api.app.bsky.feed.getQuotes(

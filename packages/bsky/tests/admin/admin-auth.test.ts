@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type $Typed,
   type AtpAgent,
@@ -23,12 +23,15 @@ describe('admin auth', () => {
   let bskyDid: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_admin_auth',
-      bsky: {
-        modServiceDid,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_admin_auth',
+        bsky: {
+          modServiceDid,
+        },
+      }),
+    )
 
     bskyDid = network.bsky.ctx.cfg.serverDid
 
@@ -67,10 +70,8 @@ describe('admin auth', () => {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
     }
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('allows service auth requests from the configured appview did', async () => {

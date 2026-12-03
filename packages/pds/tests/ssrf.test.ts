@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { type AddressInfo, type Server, createServer } from 'node:net'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import { startServer } from './_util.js'
@@ -19,34 +19,35 @@ describe('ssrf protection on did-resolved service endpoints', () => {
   let upstreamRequests: string[]
 
   beforeAll(async () => {
-    upstream = await startServer((req, res) => {
-      upstreamRequests.push(`${req.method} ${req.url}`)
-      res.writeHead(200, { 'content-type': 'application/json' })
-      // createReport relays the upstream response to the caller, and the PDS
-      // validates it against the lexicon in dev mode, so it must be well formed.
-      res.end(
-        req.url?.endsWith('createReport')
-          ? JSON.stringify({
-              id: 1,
-              reasonType: ComAtprotoModerationDefs.REASONSPAM,
-              subject: {
-                $type: 'com.atproto.admin.defs#repoRef',
-                did: 'did:plc:abcdefghijklmnopqrstuvwx',
-              },
-              reportedBy: 'did:plc:abcdefghijklmnopqrstuvwx',
-              createdAt: new Date().toISOString(),
-            })
-          : '{}',
-      )
-    })
+    await using stack = new AsyncDisposableStack()
+    upstream = stack.use(
+      await startServer((req, res) => {
+        upstreamRequests.push(`${req.method} ${req.url}`)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        // createReport relays the upstream response to the caller, and the PDS
+        // validates it against the lexicon in dev mode, so it must be well formed.
+        res.end(
+          req.url?.endsWith('createReport')
+            ? JSON.stringify({
+                id: 1,
+                reasonType: ComAtprotoModerationDefs.REASONSPAM,
+                subject: {
+                  $type: 'com.atproto.admin.defs#repoRef',
+                  did: 'did:plc:abcdefghijklmnopqrstuvwx',
+                },
+                reportedBy: 'did:plc:abcdefghijklmnopqrstuvwx',
+                createdAt: new Date().toISOString(),
+              })
+            : '{}',
+        )
+      }),
+    )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     upstreamRequests = []
-  })
-
-  afterAll(async () => {
-    await upstream?.[Symbol.asyncDispose]()
   })
 
   const setup = async (disableSsrfProtection: boolean) => {

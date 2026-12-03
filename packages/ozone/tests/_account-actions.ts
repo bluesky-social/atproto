@@ -1,4 +1,4 @@
-import { afterAll, beforeAll } from 'vitest'
+import { beforeAll } from 'vitest'
 import { type ToolsOzoneReportDefs, ids } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -30,14 +30,15 @@ export function setupAccountActions(dbPostgresSchema: string) {
   let fixtureNumber = 0
 
   beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(await TestNetwork.create({ dbPostgresSchema }))
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
     await usersSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   const fixture = pooled(createFixture, () => network.processAll())
 

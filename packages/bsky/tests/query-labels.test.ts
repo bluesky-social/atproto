@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -14,9 +14,12 @@ describe('label hydration', () => {
   let labelerDid: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_query_labels',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_query_labels',
+      }),
+    )
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -32,10 +35,11 @@ describe('label hydration', () => {
       cid: '',
       val: 'misleading',
     })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('returns labels based for a subject', async () => {
     const { data } = await pdsAgent.api.com.atproto.label.queryLabels(

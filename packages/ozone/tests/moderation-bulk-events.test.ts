@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   type ToolsOzoneModerationDefs,
@@ -20,15 +20,19 @@ describe('bulk moderation events', () => {
   const REASONSPAM = ComAtprotoModerationDefs.REASONSPAM
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_bulk_events',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_bulk_events',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
   describe('bulk events', () => {
     const repoRef = (did: string) => ({
       $type: 'com.atproto.admin.defs#repoRef' as const,

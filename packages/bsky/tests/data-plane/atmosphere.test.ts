@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import {
   type AtmosphereFixture,
@@ -19,7 +19,10 @@ describe('local Atmosphere records and moderation', () => {
   let fixtures: AtmosphereSeed
 
   beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema: 'atmosphere_local' })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({ dbPostgresSchema: 'atmosphere_local' }),
+    )
     const agents: AtpAgent[] = []
     for (const handle of ['alice', 'bob', 'carla', 'dan']) {
       const agent = network.pds.getAgent()
@@ -37,9 +40,9 @@ describe('local Atmosphere records and moderation', () => {
       streamer: agents[2],
       reporter: reader,
     })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   }, 60000)
-
-  afterAll(async () => network?.close())
 
   function fixture(title: string): AtmosphereFixture {
     const found = fixtures.records.find((record) => record.title === title)

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { stripViewer } from '../_util.js'
@@ -9,9 +9,12 @@ describe('pds user search views', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_suggestions',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_suggestions',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -29,10 +32,11 @@ describe('pds user search views', () => {
         { did: sc.dids.dan, order: 4 },
       ])
       .execute()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('actor suggestion gives users', async () => {
     const result = await agent.api.app.bsky.actor.getSuggestions(

@@ -1,14 +1,6 @@
 import type { CompiledQuery, Kysely } from 'kysely'
 import { sql } from 'kysely'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
@@ -25,13 +17,18 @@ describe('online team members', () => {
   let sequence = 0
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_online_members',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_online_members',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -44,10 +41,6 @@ describe('online team members', () => {
     await db.deleteFrom('report_activity').execute()
     await db.deleteFrom('report').execute()
     await db.deleteFrom('moderation_event').execute()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   async function online(

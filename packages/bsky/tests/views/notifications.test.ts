@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AppBskyActorDefs,
   type AppBskyNotificationDeclaration,
@@ -60,12 +52,15 @@ describe('notification views', () => {
   let blocked: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_notifications',
-      bsky: {
-        threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_notifications',
+        bsky: {
+          threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
+        },
+      }),
+    )
     db = network.bsky.db
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
@@ -111,10 +106,11 @@ describe('notification views', () => {
     greg = sc.dids.greg
     han = sc.dids.han
     blocked = sc.dids.blocked
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   const sortNotifs = (
     notifs: AppBskyNotificationListNotifications.Notification[],

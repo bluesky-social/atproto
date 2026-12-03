@@ -1,6 +1,5 @@
 import {
   type MockInstance,
-  afterAll,
   assert,
   beforeAll,
   beforeEach,
@@ -42,15 +41,18 @@ describe('account', () => {
   >
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account',
-      pds: {
-        contactEmailAddress: 'abuse@example.com',
-        termsOfServiceUrl: 'https://example.com/tos',
-        privacyPolicyUrl: 'https://example.com/privacy-policy',
-        blobUploadLimit: 123_456,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account',
+        pds: {
+          contactEmailAddress: 'abuse@example.com',
+          termsOfServiceUrl: 'https://example.com/tos',
+          privacyPolicyUrl: 'https://example.com/privacy-policy',
+          blobUploadLimit: 123_456,
+        },
+      }),
+    )
     ctx = network.pds.ctx
     idResolver = network.pds.ctx.idResolver
     agent = network.pds.getAgent()
@@ -58,15 +60,13 @@ describe('account', () => {
     sendMailMock = vi
       .spyOn(ctx.mailer.transporter, 'sendMail')
       .mockImplementation(async () => {})
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   it('serves the accounts system config', async () => {

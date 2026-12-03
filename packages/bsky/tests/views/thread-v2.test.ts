@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   AppBskyUnspeccedDefs,
   type AppBskyUnspeccedGetPostThreadOtherV2,
@@ -44,21 +44,25 @@ describe('appview thread views v2', () => {
   let sc: SeedClient<TestNetwork>
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      bsky: {
-        maxThreadParents: 15,
-        threadTagsBumpDown: new Set([seedThreadV2.TAG_BUMP_DOWN]),
-        threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
-      },
-      dbPostgresSchema: 'bsky_views_thread_v_two',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        bsky: {
+          maxThreadParents: 15,
+          threadTagsBumpDown: new Set([seedThreadV2.TAG_BUMP_DOWN]),
+          threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
+        },
+        dbPostgresSchema: 'bsky_views_thread_v_two',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     labelerDid = network.bsky.ctx.cfg.modServiceDid
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   describe('not found anchor', () => {
     it('returns not found error', async () => {

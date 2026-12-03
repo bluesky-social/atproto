@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   cborDecode,
   cborEncode,
@@ -29,9 +29,12 @@ describe('sequencer', () => {
   let lastSeen: number
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'sequencer',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'sequencer',
+      }),
+    )
     sequencer = network.pds.ctx.sequencer
     sc = network.getSeedClient()
     await userSeed(sc)
@@ -39,14 +42,12 @@ describe('sequencer', () => {
     bob = sc.dids.bob
     // 18 events in userSeed
     totalEvts = 18
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   const randomPost = async (by: DidString) =>

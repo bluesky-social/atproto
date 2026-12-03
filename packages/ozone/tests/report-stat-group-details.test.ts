@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { com, tools } from '../src/lexicons/index.js'
@@ -17,9 +17,12 @@ describe('report stat details', () => {
   const headers = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_stat_group_details',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_stat_group_details',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -47,6 +50,8 @@ describe('report stat details', () => {
       if (queueId === undefined) queueId = data.queue.id
       else otherQueueId = data.queue.id
     }
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -55,8 +60,6 @@ describe('report stat details', () => {
     await db.deleteFrom('report').execute()
     await db.deleteFrom('report_stat').execute()
   })
-
-  afterAll(async () => network?.close())
 
   async function createReport(
     opts: {

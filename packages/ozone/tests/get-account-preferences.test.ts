@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type { Client } from '@atproto/lex'
 import { app, tools } from '../src/lexicons/index.js'
@@ -11,9 +11,12 @@ describe('account preferences', () => {
   let client: Client
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_account_preferences_test',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_account_preferences_test',
+      }),
+    )
     sc = network.getSeedClient()
     client = network.ozone.getClient()
     await usersSeed(sc)
@@ -31,10 +34,8 @@ describe('account preferences', () => {
       },
       { headers: sc.getHeaders(sc.dids.alice) },
     )
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('returns preferences from the PDS', async () => {

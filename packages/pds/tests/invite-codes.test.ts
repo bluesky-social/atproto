@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type AtpAgent, ComAtprotoServerCreateAccount } from '@atproto/api'
 import { DAY } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
@@ -13,20 +13,21 @@ describe('account', () => {
   let agent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'invite_codes',
-      pds: {
-        inviteRequired: true,
-        inviteInterval: DAY,
-        inviteEpoch: Date.now() - 3 * DAY,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'invite_codes',
+        pds: {
+          inviteRequired: true,
+          inviteInterval: DAY,
+          inviteEpoch: Date.now() - 3 * DAY,
+        },
+      }),
+    )
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('describes the fact that invites are required', async () => {

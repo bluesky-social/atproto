@@ -1,5 +1,5 @@
 import * as jose from 'jose'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import { com } from '../src/lexicons/index.js'
@@ -14,9 +14,12 @@ describe('app_passwords', () => {
   let priviAgent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'app_passwords',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'app_passwords',
+      }),
+    )
     accntAgent = network.pds.getAgent()
     appAgent = network.pds.getAgent()
     priviAgent = network.pds.getAgent()
@@ -51,10 +54,8 @@ describe('app_passwords', () => {
     await network.pds.ctx.accountManager.enableEmailAuthFactor({
       did: jane.did,
     })
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   let appPass: string

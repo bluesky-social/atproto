@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { AppBskyActorDefs, type AtpAgent, asPredicate } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
@@ -12,9 +12,12 @@ describe('verification', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_verification_test',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_verification_test',
+      }),
+    )
     adminAgent = network.pds.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -49,10 +52,8 @@ describe('verification', () => {
       .set({ trustedVerifier: true })
       .where('did', 'in', [sc.dids.alice])
       .execute()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('list', () => {

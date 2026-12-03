@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import { once } from 'node:events'
 import { type Server, createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { OAuthAuthorizationRequestParameters } from '@atproto/oauth-types'
 import type { AccountStore } from '../account/account-store.js'
 import { Client } from '../client/client.js'
@@ -76,6 +76,7 @@ describe('/consent records the approved scopes', () => {
   >
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     authorizedClients = new Map()
     const requests = new Map()
     const devices = new Map<string, Record<string, unknown>>([
@@ -213,10 +214,9 @@ describe('/consent records the approved scopes', () => {
     server = createServer(asHandler(createApiMiddleware(provider, {})))
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-  })
-
-  afterAll(async () => {
-    await server?.[Symbol.asyncDispose]()
+    stack.use(server)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   /**

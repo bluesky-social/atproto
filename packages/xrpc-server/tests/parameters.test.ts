@@ -2,16 +2,11 @@ import { once } from 'node:events'
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import {
-  buildAddLexicons,
-  buildMethodLexicons,
-  closeServer,
-  createServer,
-} from './_util.js'
+import { buildAddLexicons, buildMethodLexicons, createServer } from './_util.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -49,15 +44,15 @@ describe('Parameters', () => {
 
   let client: XrpcClient
   beforeAll(async () => {
-    s = await createServer(server)
+    await using stack = new AsyncDisposableStack()
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(
       `http://localhost:${port}`,
       structuredClone(LEXICONS),
     )
-  })
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('validates query params', async () => {
@@ -195,6 +190,7 @@ describe('Express query parsing compatibility', () => {
   ]
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const server = xrpcServer.createServer(lexicons)
     server.method('io.example.repeatedArrayQueryTest', (ctx) => ({
       encoding: 'application/json',
@@ -220,12 +216,11 @@ describe('Express query parsing compatibility', () => {
 
     s = app.listen(0)
     await once(s, 'listening')
+    stack.use(s)
     const { port } = s.address() as AddressInfo
     url = `http://localhost:${port}`
-  })
-
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('handles repeated array params above Express query parser array limits', async () => {
@@ -274,6 +269,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
     let url: string
 
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       const server = await buildServer(LOOSE_PARAMS_LEXICONS, {
         'io.example.looseParamsTest': {
           opts:
@@ -286,13 +282,11 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
           }),
         },
       })
-      s = await createServer(server)
+      s = stack.use(await createServer(server))
       const { port } = s.address() as AddressInfo
       url = `http://localhost:${port}`
-    })
-
-    afterAll(async () => {
-      await closeServer(s)
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('converts bracket[] array syntax to standard params', async () => {

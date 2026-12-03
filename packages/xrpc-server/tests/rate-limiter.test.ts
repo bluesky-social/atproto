@@ -1,13 +1,13 @@
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { RateLimiterAbstract } from 'rate-limiter-flexible'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { MINUTE } from '@atproto/common'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
 import { MemoryRateLimiter } from '../src/index.js'
-import { closeServer, createServer } from './_util.js'
+import { createServer } from './_util.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -264,12 +264,12 @@ describe('Parameters', () => {
 
   let client: XrpcClient
   beforeAll(async () => {
-    s = await createServer(server)
+    await using stack = new AsyncDisposableStack()
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('rate limits a given route', async () => {
@@ -454,12 +454,12 @@ describe('skipDefaultKeyedRouteLimits', () => {
 
   let client: XrpcClient
   beforeAll(async () => {
-    s = await createServer(server)
+    await using stack = new AsyncDisposableStack()
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('skips route limits without their own calcKey', async () => {
@@ -530,12 +530,12 @@ describe('a failing rate-limit store', () => {
 
   let client: XrpcClient
   beforeAll(async () => {
-    s = await createServer(server)
+    await using stack = new AsyncDisposableStack()
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('lets requests through a route limit', async () => {

@@ -56,7 +56,7 @@ Close everything a test opens with these three rules, so that one failed close d
 
 Close a Node server with `server[Symbol.asyncDispose]()`, not a hand-rolled close promise, and register it for disposal only once it listens: an `http.Server`'s disposal rejects with `ERR_SERVER_NOT_RUNNING` before then (and after a first close), which hides the setup error.
 
-Don't spread one suite's teardown over `afterAll` hooks or a run of `await x.close()` calls: vitest runs a suite's `afterAll` hooks and `beforeAll` cleanups one after another and stops at the first that throws, leaking everything after it. Older suites still close a lone fixture with `afterAll(async () => network?.close())`; don't rewrite them just to match.
+Don't spread one suite's teardown over `afterAll` hooks or a run of `await x.close()` calls: vitest runs a suite's `afterAll` hooks and `beforeAll` cleanups one after another and stops at the first that throws, leaking everything after it. Whatever a `beforeAll` sets up, a lone fixture or an overridden config value included, is undone by the cleanup that hook returns (a single undo may be returned directly: `return () => { cfg.x = previous }`). `afterAll` is only for undoing what the suite's tests themselves did, such as deleting the settings they wrote.
 
 One trap:
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   type ModeratorClient,
   type SeedClient,
@@ -15,15 +15,19 @@ describe('viewer inbox subjects', () => {
   let mod: ModeratorClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_subject_reads',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_subject_reads',
+      }),
+    )
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
 
   function call(did: DidString, method: string, params: object = {}) {
     return sc.agent.call(method, params, undefined, {

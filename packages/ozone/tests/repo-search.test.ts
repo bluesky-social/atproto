@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type AtpAgent,
   type ToolsOzoneModerationSearchRepos,
@@ -19,9 +19,12 @@ describe('admin repo search view', () => {
   let headers: { [s: string]: string }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_repo_search',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_admin_repo_search',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
@@ -63,11 +66,9 @@ describe('admin repo search view', () => {
       ids.ToolsOzoneModerationSearchRepos,
     )
     await network.processAll()
-  }, 120_000) // @NOTE seeding can take a while
-
-  afterAll(async () => {
-    await network?.close()
-  })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
+  }, 120_000)
 
   beforeAll(async () => {
     await modClient.emitEvent({

@@ -1,14 +1,6 @@
 import dns from 'node:dns/promises'
 import { syncBuiltinESMExports } from 'node:module'
-import {
-  type MockInstance,
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { type MockInstance, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import { IdResolver } from '@atproto/identity'
@@ -36,21 +28,25 @@ describe('handles', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     // @NOTE The PDS (dist, loaded natively) imports node:dns/promises outside
     // vitest's module graph, so vi.mock can't reach it. Patch the builtin's
     // shared exports object and sync its ESM bindings instead.
-    resolveTxt = vi
-      .spyOn(dns, 'resolveTxt')
-      .mockImplementation(async (hostname) => {
+    stack.defer(() => syncBuiltinESMExports())
+    resolveTxt = stack.use(
+      vi.spyOn(dns, 'resolveTxt').mockImplementation(async (hostname) => {
         if (hostname === '_atproto.alice.external') return [[`did=${alice}`]]
         if (hostname === '_atproto.bob.external') return [[`did=${bob}`]]
         return []
-      })
+      }),
+    )
     syncBuiltinESMExports()
 
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'handles',
-    })
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'handles',
+      }),
+    )
     ctx = network.pds.ctx
     idResolver = new IdResolver({
       plcUrl: ctx.cfg.identity.plcUrl,
@@ -61,12 +57,8 @@ describe('handles', () => {
     await basicSeed(sc)
     alice = sc.dids.alice
     bob = sc.dids.bob
-  })
-
-  afterAll(async () => {
-    resolveTxt?.mockRestore()
-    syncBuiltinESMExports()
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getHandleFromDb = async (

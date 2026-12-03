@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type AtpAgent, ToolsOzoneTeamDefs } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { forSnapshot } from './_util.js'
@@ -10,12 +10,15 @@ describe('team management', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_team_test',
-      ozone: {
-        dbTeamProfileRefreshIntervalMs: 100,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_team_test',
+        ozone: {
+          dbTeamProfileRefreshIntervalMs: 100,
+        },
+      }),
+    )
     adminAgent = network.pds.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -35,10 +38,8 @@ describe('team management', () => {
     })
     await network.processAll()
     await network.ozone.daemon.ctx.teamProfileSynchronizer.run()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('listMembers', () => {

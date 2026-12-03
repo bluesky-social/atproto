@@ -3,7 +3,7 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type AppBskyUnspeccedGetSuggestedStarterPacksSkeleton,
   type AtpAgent,
@@ -55,10 +55,9 @@ describe('getSuggestedStarterPacks', () => {
     beforeAll(() => {
       const pack = Object.values(starterpacks[users.creator.did])[0]
       mockServer.mockedStarterPackUris.set('a', pack.ref.uriStr)
-    })
-
-    afterAll(() => {
-      mockServer.mockedStarterPackUris.delete('a')
+      return () => {
+        mockServer.mockedStarterPackUris.delete('a')
+      }
     })
 
     it(`returns pack for non-blocking user`, async () => {

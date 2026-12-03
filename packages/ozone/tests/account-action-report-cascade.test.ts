@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   ComAtprotoRepoStrongRef,
@@ -95,17 +95,18 @@ describe('account action report cascade', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_account_action_report_cascade',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_account_action_report_cascade',
+      }),
+    )
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
     await usersSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('links eligible account and owned reports to the takedown, preserving active reviews', async () => {

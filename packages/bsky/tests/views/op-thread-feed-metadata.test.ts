@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import { type RecordRef, type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -12,9 +12,12 @@ describe('OP thread feed metadata', () => {
   let list: RecordRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_op_thread_feed_metadata',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_op_thread_feed_metadata',
+      }),
+    )
     sc = network.getSeedClient()
     await sc.createAccount('threadop', {
       handle: 'threadop.test',
@@ -39,9 +42,9 @@ describe('OP thread feed metadata', () => {
       await sc.like(viewer, post)
     }
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   it('exposes canonical numbering on DID-targeted feed requests', async () => {
     const agent = network.bsky.getAgent()

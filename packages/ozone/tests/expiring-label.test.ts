@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import {
@@ -16,18 +16,19 @@ describe('expiring label', () => {
   let agent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_expiring_label_test',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_expiring_label_test',
+      }),
+    )
     sc = network.getSeedClient()
     agent = network.ozone.getAgent()
     modClient = network.ozone.getModClient()
     await usersSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const emitExpiringLabel = async (did: string) =>

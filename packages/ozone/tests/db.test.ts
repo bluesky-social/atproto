@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { wait } from '@atproto/common'
 import { TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/lex'
@@ -10,14 +10,15 @@ describe('db', () => {
   let db: Database
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_db',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_db',
+      }),
+    )
     db = network.ozone.ctx.db
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('handles client errors without crashing.', async () => {

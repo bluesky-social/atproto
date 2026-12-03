@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { randomStr } from '@atproto/crypto'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
@@ -32,23 +32,24 @@ describe('rate limits', () => {
   let bob: string
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'rate_limits',
-      pds: {
-        redisScratchAddress: process.env.REDIS_HOST,
-        redisScratchPassword: process.env.REDIS_PASSWORD,
-        rateLimitsEnabled: true,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'rate_limits',
+        pds: {
+          redisScratchAddress: process.env.REDIS_HOST,
+          redisScratchPassword: process.env.REDIS_PASSWORD,
+          rateLimitsEnabled: true,
+        },
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     await userSeed(sc)
     alice = sc.dids.alice
     bob = sc.dids.bob
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('applies a global ip limit', async () => {
@@ -112,24 +113,25 @@ describe('rate limits with ip limits disabled', () => {
   let bob: DidString
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'rate_limits_no_ip',
-      pds: {
-        redisScratchAddress: process.env.REDIS_HOST,
-        redisScratchPassword: process.env.REDIS_PASSWORD,
-        rateLimitsEnabled: true,
-        disableIpRateLimits: true,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'rate_limits_no_ip',
+        pds: {
+          redisScratchAddress: process.env.REDIS_HOST,
+          redisScratchPassword: process.env.REDIS_PASSWORD,
+          rateLimitsEnabled: true,
+          disableIpRateLimits: true,
+        },
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     await userSeed(sc)
     alice = sc.dids.alice
     bob = sc.dids.bob
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('does not apply a global ip limit', async () => {
@@ -181,24 +183,25 @@ describe('rate limits with a configured trust proxy', () => {
   let agent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'rate_limits_trust_proxy',
-      pds: {
-        redisScratchAddress: process.env.REDIS_HOST,
-        redisScratchPassword: process.env.REDIS_PASSWORD,
-        rateLimitsEnabled: true,
-        trustedProxies: ['loopback'],
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'rate_limits_trust_proxy',
+        pds: {
+          redisScratchAddress: process.env.REDIS_HOST,
+          redisScratchPassword: process.env.REDIS_PASSWORD,
+          rateLimitsEnabled: true,
+          trustedProxies: ['loopback'],
+        },
+      }),
+    )
     agent = network.pds.getAgent()
 
     // Rate limits fail open (no headers) until the scratch Redis is connected
     const redis = network.pds.ctx.redisScratch
     if (redis && redis.status !== 'ready') await once(redis, 'ready')
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('reads the client ip from x-forwarded-for set by a trusted proxy', async () => {

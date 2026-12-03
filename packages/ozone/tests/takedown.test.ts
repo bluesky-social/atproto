@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type AtpAgent,
   ComAtprotoAdminDefs,
@@ -26,19 +26,20 @@ describe('moderation', () => {
   })
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_takedown',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_takedown',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     pdsAgent = network.pds.getAgent()
     bskyAgent = network.bsky.getAgent()
     await usersSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('allows specifying policy for takedown actions.', async () => {

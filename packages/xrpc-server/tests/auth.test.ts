@@ -3,18 +3,13 @@ import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import * as jose from 'jose'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { MINUTE } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XRPCError, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import {
-  basicAuthHeaders,
-  closeServer,
-  createBasicAuth,
-  createServer,
-} from './_util.js'
+import { basicAuthHeaders, createBasicAuth, createServer } from './_util.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -65,13 +60,12 @@ describe('Auth', () => {
 
   let client: XrpcClient
   beforeAll(async () => {
-    s = await createServer(server)
+    await using stack = new AsyncDisposableStack()
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('creates and validates service auth headers', async () => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type AppBskyGraphGetLists,
   type AppBskyGraphGetListsWithMembership,
@@ -27,9 +27,12 @@ describe('bsky actor likes feed views', () => {
   let greta: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_actor_lists',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_actor_lists',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -99,10 +102,11 @@ describe('bsky actor likes feed views', () => {
     eve = sc.dids.eve
     frankie = sc.dids.frankie
     greta = sc.dids.greta
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('getActorLists only returns a cursor when another raw row exists', async () => {
     const exact = await network.bsky.ctx.dataplane.getActorLists({

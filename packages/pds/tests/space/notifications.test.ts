@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DAY,
   type Deferrable,
@@ -484,19 +476,20 @@ describe('space notifications', () => {
     let syncer: MockService
 
     beforeAll(async () => {
-      syncer = await MockService.create(network, {
-        serviceId: 'atproto_space_syncer',
-        respond: syncerReply.respond,
-      })
+      await using stack = new AsyncDisposableStack()
+      syncer = stack.use(
+        await MockService.create(network, {
+          serviceId: 'atproto_space_syncer',
+          respond: syncerReply.respond,
+        }),
+      )
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     beforeEach(() => {
       syncerReply.reset()
       syncer.calls.length = 0
-    })
-
-    afterAll(async () => {
-      await syncer?.close()
     })
 
     const send = (space: SpaceRefString, notice: SyncerNotice) =>

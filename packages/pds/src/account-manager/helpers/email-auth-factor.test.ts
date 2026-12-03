@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type DidString,
   type HandleString,
@@ -32,7 +32,8 @@ describe('email auth factor helpers', () => {
   }
 
   beforeAll(async () => {
-    db = getDb(':memory:')
+    await using stack = new AsyncDisposableStack()
+    db = stack.use(getDb(':memory:'))
     await getMigrator(db).migrateToLatestOrThrow()
 
     for (const { did, handle, email } of [confirmed, unconfirmed]) {
@@ -49,10 +50,8 @@ describe('email auth factor helpers', () => {
       confirmed.did,
       currentDatetimeString(),
     )
-  })
-
-  afterAll(async () => {
-    await db?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('enable', () => {

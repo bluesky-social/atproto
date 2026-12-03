@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AppBskyLabelerDefs, AtpAgent, ids } from '@atproto/api'
 import {
   type RecordRef,
@@ -23,9 +23,12 @@ describe('bsky takedown labels', () => {
   let carolGenRef: RecordRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_takedown_labels',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_takedown_labels',
+      }),
+    )
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -140,10 +143,11 @@ describe('bsky takedown labels', () => {
     AtpAgent.configure({ appLabelers: [src] })
 
     await network.bsky.db.db.insertInto('label').values(labels).execute()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('takesdown profiles', async () => {
     const attempt = agent.api.app.bsky.actor.getProfile({

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type {
   ToolsOzoneQueueAssignModerator,
@@ -80,9 +80,12 @@ describe('queue', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'queue_assignment',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'queue_assignment',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -105,10 +108,8 @@ describe('queue', () => {
     q1 = queue1.queue.id
     q2 = queue2.queue.id
     q3 = queue3.queue.id
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('get active assignments', async () => {

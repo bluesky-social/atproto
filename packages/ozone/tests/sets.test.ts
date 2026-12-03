@@ -85,15 +85,16 @@ describe('ozone-sets', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_sets',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_sets',
+      }),
+    )
     agent = network.ozone.getAgent()
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('querySets', () => {
@@ -103,13 +104,12 @@ describe('ozone-sets', () => {
         upsertSet(sampleSet2),
         upsertSet(sampleSet3),
       ])
-    })
-    afterAll(async () => {
-      await Promise.all([
-        removeSet(sampleSet1.name),
-        removeSet(sampleSet2.name),
-        removeSet(sampleSet3.name),
-      ])
+      return () =>
+        Promise.all([
+          removeSet(sampleSet1.name),
+          removeSet(sampleSet2.name),
+          removeSet(sampleSet3.name),
+        ])
     })
     it('returns all sets when no parameters are provided', async () => {
       const result = await querySets({})
@@ -189,12 +189,13 @@ describe('ozone-sets', () => {
 
   describe('addValues', () => {
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       await upsertSet(sampleSet1)
+      stack.defer(() => removeSet(sampleSet1.name))
       await upsertSet(sampleSet2)
-    })
-    afterAll(async () => {
-      await removeSet(sampleSet1.name)
-      await removeSet(sampleSet2.name)
+      stack.defer(() => removeSet(sampleSet2.name))
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
     it('adds new values to an existing set', async () => {
       const newValues = ['value1', 'value2', 'value3']
@@ -222,9 +223,7 @@ describe('ozone-sets', () => {
   describe('getValues', () => {
     beforeAll(async () => {
       await upsertSet(sampleSet1)
-    })
-    afterAll(async () => {
-      await removeSet(sampleSet1.name)
+      return () => removeSet(sampleSet1.name)
     })
     it('paginates values from a set', async () => {
       const allValues = Array.from({ length: 9 }, (_, i) => `value${i}`)

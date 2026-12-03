@@ -1,15 +1,7 @@
 import assert from 'node:assert'
 import fs from 'node:fs/promises'
 import { Timestamp } from '@bufbuild/protobuf'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type AppBskyEmbedExternal,
   type AtpAgent,
@@ -43,9 +35,12 @@ describe('pds profile views', () => {
   let noprofile: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_profile',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_profile',
+      }),
+    )
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -98,10 +93,11 @@ describe('pds profile views', () => {
     eve = sc.dids.eve
     frank = sc.dids.frank
     noprofile = sc.dids.noprofile
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   // @TODO(bsky) blocked by actor takedown via labels.
 
@@ -460,10 +456,9 @@ describe('pds profile views', () => {
       beforeAll(() => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date(now))
-      })
-
-      afterAll(async () => {
-        vi.useRealTimers()
+        return () => {
+          vi.useRealTimers()
+        }
       })
 
       it('returns inactive status', async () => {

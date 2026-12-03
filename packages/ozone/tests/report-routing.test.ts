@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type AtpAgent from '@atproto/api'
 import { ids } from '@atproto/api'
 import {
@@ -135,9 +135,12 @@ describe('queue-router', () => {
   let spamAccountQueueId: number
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_routing',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_routing',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
@@ -152,10 +155,8 @@ describe('queue-router', () => {
       }),
     ])
     spamAccountQueueId = spamAccountQueue.id
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('routes unassigned AND unmatched reports to a newly created queue', async () => {

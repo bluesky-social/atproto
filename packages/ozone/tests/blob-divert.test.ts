@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ToolsOzoneModerationDefs } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -16,21 +16,22 @@ describe('blob divert', () => {
   let modClient: ModeratorClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_blob_divert_test',
-      ozone: {
-        blobDivertUrl: `https://blob-report.com`,
-        blobDivertAdminPassword: 'test-auth-token',
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_blob_divert_test',
+        ozone: {
+          blobDivertUrl: `https://blob-report.com`,
+          blobDivertAdminPassword: 'test-auth-token',
+        },
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const mockReportServiceResponse = (succeeds: boolean) => {

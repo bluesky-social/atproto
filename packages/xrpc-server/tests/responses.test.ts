@@ -1,11 +1,11 @@
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { byteIterableToStream } from '@atproto/common'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import { closeServer, createServer } from './_util.js'
+import { createServer } from './_util.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -68,12 +68,12 @@ describe('Responses', () => {
 
   let client: XrpcClient
   beforeAll(async () => {
-    s = await createServer(server)
+    await using stack = new AsyncDisposableStack()
+    s = stack.use(await createServer(server))
     const { port } = s.address() as AddressInfo
     client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('returns readable streams of bytes', async () => {

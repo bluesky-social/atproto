@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import {
@@ -115,18 +107,19 @@ describe('ozone-queues', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queue_tag_criteria',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_queue_tag_criteria',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await usersSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('createQueue', () => {
@@ -818,10 +811,7 @@ describe('ozone-queues', () => {
         collection: 'app.bsky.feed.post',
       })
       queueIds = [q1.data.queue.id, q2.data.queue.id, q3.data.queue.id]
-    })
-
-    afterAll(async () => {
-      await cleanupQueues(queueIds)
+      return () => cleanupQueues(queueIds)
     })
 
     it('returns all queues', async () => {

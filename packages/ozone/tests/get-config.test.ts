@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TOOLS_OZONE_TEAM, ids } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
 import { TestNetwork } from '@atproto/dev-env'
@@ -8,15 +8,16 @@ describe('get-config', () => {
   let agent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_server_config',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_server_config',
+      }),
+    )
     agent = network.ozone.getAgent()
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getConfig = async (role: 'moderator' | 'admin' | 'triage') => {

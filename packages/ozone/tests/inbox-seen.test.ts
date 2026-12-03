@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { asDatetimeString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
@@ -10,11 +10,15 @@ describe('inbox read watermarks', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema: 'ozone_inbox_seen' })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({ dbPostgresSchema: 'ozone_inbox_seen' }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
 
   beforeEach(async () => {
     await resetInbox(network.ozone.ctx.db)

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type AccountDb,
   getDb,
@@ -9,12 +9,11 @@ describe('db', () => {
   let db: AccountDb
 
   beforeAll(async () => {
-    db = getDb(':memory:')
+    await using stack = new AsyncDisposableStack()
+    db = stack.use(getDb(':memory:'))
     await getMigrator(db).migrateToLatestOrThrow()
-  })
-
-  afterAll(async () => {
-    await db?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('commits changes', async () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AppBskyFeedDefs, AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { NOTIFICATION_REASON } from '../../src/api/app/bsky/notification/constants.js'
@@ -12,9 +12,12 @@ describe('bsky needs-review', () => {
   let tags: Tag[] = []
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_needs_review',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_needs_review',
+      }),
+    )
     network.bsky.ctx.hydrator.label.dataplane = {
       ...network.bsky.ctx.dataplane,
       getTagsForSubjects: async (req) =>
@@ -50,10 +53,11 @@ describe('bsky needs-review', () => {
     await sc.follow(sc.dids.bob, sc.dids.geoff)
 
     AtpAgent.configure({ appLabelers: [network.ozone.ctx.cfg.service.did] })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   // @NOTE The modes share one network: each block adds its own needs-review
   // tags or labels, and removes them when it ends.

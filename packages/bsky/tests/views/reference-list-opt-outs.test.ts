@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import {
   type RecordRef,
@@ -21,9 +21,12 @@ describe('reference-list opt-outs', () => {
   const starterPackUris: string[] = []
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_reference_list_opt_outs',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_reference_list_opt_outs',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -92,9 +95,9 @@ describe('reference-list opt-outs', () => {
     await sc.post(sc.dids.bob, 'opted-out member post')
     await sc.post(sc.dids.carol, 'visible member post')
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   it('filters members for public viewers and annotates them for the owner', async () => {
     const owner = await agent.app.bsky.graph.getList(

@@ -3,7 +3,7 @@ import { type IncomingMessage, type Server, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
-import { afterAll, beforeAll, describe, expect, it, test, vi } from 'vitest'
+import { beforeAll, describe, expect, it, test, vi } from 'vitest'
 import { cidForCbor } from '@atproto/common'
 import { randomBytes } from '@atproto/crypto'
 import { type LexiconDoc, Lexicons } from '@atproto/lexicon'
@@ -11,12 +11,7 @@ import { ResponseType, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
 import { logger } from '../src/logger.js'
 import { createLexiconInputVerifier } from '../src/util.js'
-import {
-  buildAddLexicons,
-  buildMethodLexicons,
-  closeServer,
-  createServer,
-} from './_util.js'
+import { buildAddLexicons, buildMethodLexicons, createServer } from './_util.js'
 
 const BLOB_LIMIT = 5000
 
@@ -182,18 +177,18 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
     let client: XrpcClient
     let url: string
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       const server = await buildServer(LEXICONS, handlers, {
         payload: {
           blobLimit: BLOB_LIMIT,
         },
       })
-      s = await createServer(server)
+      s = stack.use(await createServer(server))
       const { port } = s.address() as AddressInfo
       url = `http://localhost:${port}`
       client = new XrpcClient(url, LEXICONS)
-    })
-    afterAll(async () => {
-      if (s) await closeServer(s)
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     test('io.example.validationTest', async () => {

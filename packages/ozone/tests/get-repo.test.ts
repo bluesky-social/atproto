@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import type { AtpAgent } from '@atproto/api'
 import {
@@ -19,9 +19,12 @@ describe('admin get repo view', () => {
   let modClient: ModeratorClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_get_repo',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_admin_get_repo',
+      }),
+    )
     ozone = network.ozone
     agent = ozone.getAgent()
     pdsAgent = network.pds.getAgent()
@@ -33,14 +36,12 @@ describe('admin get repo view', () => {
       { encoding: 'application/json', headers: sc.getHeaders(sc.dids.dan) },
     )
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   beforeAll(async () => {

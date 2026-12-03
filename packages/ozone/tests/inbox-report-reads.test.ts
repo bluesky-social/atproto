@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -19,17 +19,20 @@ describe('viewer inbox reports', () => {
   let proxyHeader: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_report_reads',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_report_reads',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
     await postsSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   function call(did: DidString, method: string, params: object = {}) {
     return sc.agent.call(method, params, undefined, {

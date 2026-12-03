@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AppBskyFeedGetListFeed, type AtpAgent, ids } from '@atproto/api'
 import {
   type RecordRef,
@@ -28,9 +28,12 @@ describe('list feed views', () => {
   let listRef: RecordRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_list_feed',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_list_feed',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc)
@@ -40,10 +43,11 @@ describe('list feed views', () => {
     listRef = await sc.createList(alice, 'test list', 'curate')
     await sc.addToList(alice, alice, listRef)
     await sc.addToList(alice, bob, listRef)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('fetches list feed', async () => {
     const res = await agent.api.app.bsky.feed.getListFeed(

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { MINUTE, TID, getVerificationMaterial } from '@atproto/common'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { parseCid } from '@atproto/lex-data'
@@ -80,11 +80,11 @@ describe('space sync', () => {
   let carol: Actor
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork())
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    stack.use(network)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const listRepoOps = (

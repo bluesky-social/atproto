@@ -1,14 +1,6 @@
 import util from 'node:util'
 import { request } from 'undici'
-import {
-  afterAll,
-  assert,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { assert, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   AppBskyEmbedExternal,
   AppBskyEmbedImages,
@@ -36,9 +28,12 @@ describe('proxy read after write', () => {
   let carol: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'proxy_read_after_write',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'proxy_read_after_write',
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc, { addModLabels: network.bsky })
@@ -46,10 +41,11 @@ describe('proxy read after write', () => {
     carol = sc.dids.carol
     await network.processAll()
     await network.bsky.sub.stop()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('handles read after write on profiles', async () => {
     await sc.updateProfile(alice, { displayName: 'blah' })

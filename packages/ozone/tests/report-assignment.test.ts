@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import type {
   ToolsOzoneReportAssignModerator,
@@ -117,9 +117,12 @@ describe('report-assignment', () => {
   let queueId: number
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'report_assignment',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'report_assignment',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -131,10 +134,8 @@ describe('report-assignment', () => {
       'com.atproto.moderation.defs#reasonSpam',
     ])
     queueId = queue.queue.id
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('can get assignment history', async () => {

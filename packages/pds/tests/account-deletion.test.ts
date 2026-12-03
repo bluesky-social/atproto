@@ -1,7 +1,6 @@
 import type { Selectable } from 'kysely'
 import {
   type MockInstance,
-  afterAll,
   beforeAll,
   beforeEach,
   describe,
@@ -48,9 +47,12 @@ describe('account deletion', () => {
   >
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_deletion',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account_deletion',
+      }),
+    )
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -62,15 +64,13 @@ describe('account deletion', () => {
     sendMailMock = vi
       .spyOn(ctx.mailer.transporter, 'sendMail')
       .mockImplementation(async () => {})
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   it('requests account deletion', async () => {

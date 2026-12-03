@@ -3,7 +3,6 @@ import type { AddressInfo } from 'node:net'
 import { finished } from 'node:stream/promises'
 import { request } from 'undici'
 import {
-  afterAll,
   beforeAll,
   beforeEach,
   describe,
@@ -18,16 +17,20 @@ describe('server', () => {
   let alice: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_server',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_server',
+      }),
+    )
     const sc = network.getSeedClient()
     await postsSeed(sc)
     alice = sc.dids.alice
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('preserves 404s.', async () => {
     const response = await fetch(`${network.bsky.url}/unknown`)

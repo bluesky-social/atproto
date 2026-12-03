@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent, BlobRef } from '@atproto/api'
 import {
   type SeedClient,
@@ -19,9 +19,12 @@ describe('blob deletes', () => {
   let bob: DidString
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'blob_deletes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'blob_deletes',
+      }),
+    )
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -37,10 +40,8 @@ describe('blob deletes', () => {
     })
     alice = sc.dids.alice
     bob = sc.dids.bob
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getDbBlobsForDid = (did: DidString) => {

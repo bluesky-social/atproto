@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   AppBskyFeedDefs,
   type AppBskyGraphGetMutes,
@@ -30,9 +30,12 @@ describe('mute views', () => {
   let mutes: AtIdentifierString[]
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_mutes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_mutes',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc)
@@ -64,10 +67,11 @@ describe('mute views', () => {
         },
       )
     }
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('flags mutes in threads', async () => {
     const res = await agent.api.app.bsky.feed.getPostThread(

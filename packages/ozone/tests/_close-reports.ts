@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect } from 'vitest'
+import { beforeAll, expect } from 'vitest'
 import {
   type ToolsOzoneInboxGetReport,
   type ToolsOzoneReportCloseReports,
@@ -32,15 +32,14 @@ export function setupCloseReports(
   let fixtureNumber = 0
 
   beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(await TestNetwork.create({ dbPostgresSchema }))
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await seed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const modHeaders = async (nsid: string) =>

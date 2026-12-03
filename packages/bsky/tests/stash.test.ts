@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { TestNetwork } from '@atproto/dev-env'
 import { lexStringify } from '@atproto/lex'
 import type { StashClient } from '../dist/stash.js'
@@ -36,11 +28,16 @@ describe('private data', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_private_data',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_private_data',
+      }),
+    )
     db = network.bsky.db
     stashClient = network.bsky.ctx.stashClient
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
@@ -50,7 +47,6 @@ describe('private data', () => {
     await network.processAll()
     await clearPrivateData(network.bsky.db)
   })
-  afterAll(async () => network?.close())
 
   describe('create', () => {
     it('creates entry', async () => {

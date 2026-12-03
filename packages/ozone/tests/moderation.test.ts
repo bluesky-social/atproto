@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type AtpAgent,
   ChatBskyConvoDefs,
@@ -57,16 +57,19 @@ describe('moderation', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     mockInvalidator = new MockInvalidator()
     mockVideoInvalidator = new MockVideoInvalidator()
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_moderation',
-      ozone: {
-        imgInvalidator: mockInvalidator,
-        videoInvalidator: mockVideoInvalidator,
-        cdnPaths: ['/path1/%s/%s', '/path2/%s/%s'],
-      },
-    })
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_moderation',
+        ozone: {
+          imgInvalidator: mockInvalidator,
+          videoInvalidator: mockVideoInvalidator,
+          cdnPaths: ['/path1/%s/%s', '/path2/%s/%s'],
+        },
+      }),
+    )
     ozone = network.ozone
     agent = network.ozone.getAgent()
     bskyAgent = network.bsky.getAgent()
@@ -75,10 +78,8 @@ describe('moderation', () => {
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('reporting', () => {

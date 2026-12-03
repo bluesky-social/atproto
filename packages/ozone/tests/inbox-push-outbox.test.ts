@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import {
   ADMIN_PASSWORD,
@@ -22,15 +22,19 @@ describe('inbox push outbox', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_push_outbox',
-      ozone: { inboxPushEnabled: true },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_push_outbox',
+        ozone: { inboxPushEnabled: true },
+      }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
   beforeEach(async () => resetInbox(network.ozone.ctx.db))
-  afterAll(async () => network?.close())
 
   function notification(sourceKey: string) {
     return {

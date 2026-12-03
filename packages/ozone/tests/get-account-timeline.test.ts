@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import {
@@ -16,9 +16,12 @@ describe('account timeline', () => {
   let agent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_account_timeline_test',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_account_timeline_test',
+      }),
+    )
     sc = network.getSeedClient()
     agent = network.ozone.getAgent()
     modClient = network.ozone.getModClient()
@@ -59,10 +62,8 @@ describe('account timeline', () => {
       },
     })
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('Returns entire timeline of events for a given account', async () => {

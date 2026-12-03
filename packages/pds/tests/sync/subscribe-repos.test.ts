@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import type { AtpAgent } from '@atproto/api'
 import {
@@ -39,12 +39,15 @@ describe('repo subscribe repos', () => {
   let dan: DidString
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'repo_subscribe_repos',
-      pds: {
-        repoBackfillLimitMs: HOUR,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'repo_subscribe_repos',
+        pds: {
+          repoBackfillLimitMs: HOUR,
+        },
+      }),
+    )
     serverHost = network.pds.url.replace('http://', '')
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
@@ -54,10 +57,8 @@ describe('repo subscribe repos', () => {
     bob = sc.dids.bob
     carol = sc.dids.carol
     dan = sc.dids.dan
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getRepo = async (did: string): Promise<repo.VerifiedRepo> => {

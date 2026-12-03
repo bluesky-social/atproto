@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AppBskyFeedGetRepostedBy, type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, repostsSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -14,18 +14,22 @@ describe('pds repost views', () => {
   let bob: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_reposts',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_reposts',
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await repostsSeed(sc)
     alice = sc.dids.alice
     bob = sc.dids.bob
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('fetches reposted-by for a post', async () => {
     const view = await agent.api.app.bsky.feed.getRepostedBy(

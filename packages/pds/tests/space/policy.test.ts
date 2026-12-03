@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TID } from '@atproto/common'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { getBlobCidString } from '@atproto/lex-data'
@@ -34,11 +34,11 @@ describe('space policy', () => {
   let carol: Actor
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork())
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    stack.use(network)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getSpace = (space: SpaceRefString) =>

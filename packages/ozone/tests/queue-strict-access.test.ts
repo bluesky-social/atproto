@@ -1,13 +1,5 @@
 import { type Kysely, sql } from 'kysely'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AtpAgent, ComAtprotoModerationDefs, ids } from '@atproto/api'
 import {
   ADMIN_PASSWORD,
@@ -113,13 +105,18 @@ describe('strict queue access', () => {
     )
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queue_strict_access',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_queue_strict_access',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -139,8 +136,6 @@ describe('strict queue access', () => {
       }
     }
   })
-
-  afterAll(async () => network?.close())
 
   it('defaults existing queues to unrestricted access and supports schema rollback', async () => {
     const schema = 'queue_strict_migration_fixture'

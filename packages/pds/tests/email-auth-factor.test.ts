@@ -1,6 +1,5 @@
 import {
   type MockInstance,
-  afterAll,
   beforeAll,
   beforeEach,
   describe,
@@ -33,9 +32,12 @@ describe('email auth factor', () => {
   >
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'email_auth_factor',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'email_auth_factor',
+      }),
+    )
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -62,15 +64,13 @@ describe('email auth factor', () => {
     sendMailMock = vi
       .spyOn(ctx.mailer.transporter, 'sendMail')
       .mockImplementation(async () => {})
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   it('enables the auth factor without a token', async () => {

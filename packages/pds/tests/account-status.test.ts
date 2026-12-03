@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import type { Client } from '@atproto/lex'
 import { com } from '../src/lexicons/index.js'
@@ -16,18 +8,19 @@ describe('account-status', () => {
   let client: Client
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_status',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account_status',
+      }),
+    )
     client = network.pds.getClient()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   afterEach(async () => {
     await network?.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   it('takedown + activation triggers an error', async () => {

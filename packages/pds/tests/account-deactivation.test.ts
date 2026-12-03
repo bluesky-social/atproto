@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest'
+import { assert, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import {
@@ -23,9 +23,12 @@ describe('account deactivation', () => {
   let aliceAvatar: ImageRef
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_deactivation',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'account_deactivation',
+      }),
+    )
 
     sc = network.getSeedClient()
     agent = network.pds.getAgent()
@@ -43,10 +46,8 @@ describe('account deactivation', () => {
     })
 
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('deactivates account', async () => {
@@ -213,13 +214,14 @@ describe('account reactivation once the spaces migration is complete', () => {
   let network: TestNetworkNoAppView
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      pds: { spacesMigration: 'complete' },
-    })
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        pds: { spacesMigration: 'complete' },
+      }),
+    )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it.each(['missing', 'matching', 'mismatched', 'unsupported', 'malformed'])(

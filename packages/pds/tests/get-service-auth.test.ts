@@ -1,5 +1,5 @@
 import * as jose from 'jose'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import { com } from '../src/lexicons/index.js'
@@ -11,9 +11,12 @@ describe('com.atproto.server.getServiceAuth', () => {
   let pdsDid: string
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'get_service_auth',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'get_service_auth',
+      }),
+    )
     pdsDid = network.pds.ctx.cfg.service.did
     agent = network.pds.getAgent()
     const session = await agent.createAccount({
@@ -22,10 +25,8 @@ describe('com.atproto.server.getServiceAuth', () => {
       password: 'alice-pass',
     })
     aliceDid = session.data.did
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('issues a token whose aud matches a bare-DID input', async () => {

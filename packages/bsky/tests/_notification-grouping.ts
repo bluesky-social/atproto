@@ -1,15 +1,6 @@
 import { createHash } from 'node:crypto'
 import { Timestamp } from '@bufbuild/protobuf'
-import {
-  afterAll,
-  assert,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  test,
-  vi,
-} from 'vitest'
+import { assert, beforeAll, describe, expect, it, test, vi } from 'vitest'
 import { DAY, MINUTE } from '@atproto/common'
 import {
   RecordRef,
@@ -51,15 +42,18 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
     const defs = app.bsky.notification.getGroupedNotifications
 
     beforeAll(async () => {
-      network = await TestNetwork.create({
-        dbPostgresSchema: `bsky_spotlight_${algorithm.toLowerCase()}`,
-        bsky: { notificationsV2Algorithm: algorithm },
-      })
+      await using stack = new AsyncDisposableStack()
+      network = stack.use(
+        await TestNetwork.create({
+          dbPostgresSchema: `bsky_spotlight_${algorithm.toLowerCase()}`,
+          bsky: { notificationsV2Algorithm: algorithm },
+        }),
+      )
       sc = network.getSeedClient()
       await usersSeed(sc)
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
-
-    afterAll(async () => network?.close())
 
     const seedSpotlight = async (count = 4) => {
       const name = `spotlight-${fixtureIndex++}`

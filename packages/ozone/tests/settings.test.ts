@@ -65,15 +65,16 @@ describe('ozone-settings', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_settings',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_settings',
+      }),
+    )
     agent = network.ozone.getAgent()
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('upsertOption', () => {
@@ -389,6 +390,17 @@ describe('ozone-settings', () => {
 
   describe('listOptions', () => {
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
+      stack.defer(() =>
+        removeOptions(
+          [
+            'tools.ozone.setting.client.queues',
+            'tools.ozone.setting.client.queueHash',
+            'tools.ozone.setting.client.externalLabelers',
+          ],
+          'instance',
+        ),
+      )
       await upsertOption({
         scope: 'instance',
         key: 'tools.ozone.setting.client.queues',
@@ -413,17 +425,8 @@ describe('ozone-settings', () => {
           'List of external labelers that will be plugged into the client views',
         managerRole: 'tools.ozone.team.defs#roleAdmin',
       })
-    })
-
-    afterAll(async () => {
-      await removeOptions(
-        [
-          'tools.ozone.setting.client.queues',
-          'tools.ozone.setting.client.queueHash',
-          'tools.ozone.setting.client.externalLabelers',
-        ],
-        'instance',
-      )
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('returns all personal settings', async () => {

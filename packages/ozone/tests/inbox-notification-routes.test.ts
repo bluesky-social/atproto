@@ -1,5 +1,5 @@
 import { type Kysely, sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import {
@@ -19,16 +19,20 @@ describe('viewer notification routes', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_notification_routes_body',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_notification_routes_body',
+      }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
     await resetInbox(network.ozone.ctx.db)
     await network.ozone.addModeratorDid(sc.dids.alice)
     await network.ozone.addTriageDid(sc.dids.dan)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
 
   function query(did: DidString, method: string, params: object = {}) {
     return sc.agent.call(method, params, undefined, {

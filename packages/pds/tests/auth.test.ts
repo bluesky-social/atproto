@@ -2,7 +2,6 @@ import * as jose from 'jose'
 import { request as undiciRequest } from 'undici'
 import {
   type MockInstance,
-  afterAll,
   beforeAll,
   beforeEach,
   describe,
@@ -24,9 +23,12 @@ describe('auth', () => {
   >
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'auth',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'auth',
+      }),
+    )
     agent = network.pds.getAgent()
 
     // Catch-all: never actually deliver, but keep recording calls. Per-test
@@ -35,14 +37,12 @@ describe('auth', () => {
     sendMailMock = vi
       .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
       .mockImplementation(async () => {})
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     sendMailMock.mockClear()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   const createAccount = async (info) => {

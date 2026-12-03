@@ -4,7 +4,7 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type AppBskyUnspeccedGetTrendsSkeleton,
   type AtpAgent,
@@ -55,10 +55,9 @@ describe('getTrends', () => {
         postCount: 3,
         dids: [users.posterA.did, users.posterB.did, users.posterC.did],
       })
-    })
-
-    afterAll(() => {
-      mockTrendServer.mockedTrendSkeletons.delete('a')
+      return () => {
+        mockTrendServer.mockedTrendSkeletons.delete('a')
+      }
     })
 
     it(`returns all users for non-blocked user`, async () => {

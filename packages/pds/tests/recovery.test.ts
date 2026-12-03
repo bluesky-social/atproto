@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import * as ui8 from 'uint8arrays'
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import type AtpAgent from '@atproto/api'
 import { renameIfExists, rmIfExists } from '@atproto/common'
 import {
@@ -23,9 +23,12 @@ describe('recovery', () => {
   let elli: DidString
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'recovery',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'recovery',
+      }),
+    )
     ctx = network.pds.ctx
     sc = network.getSeedClient()
     agent = network.pds.getAgent()
@@ -33,10 +36,8 @@ describe('recovery', () => {
     alice = sc.dids.alice
     bob = sc.dids.bob
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getStats = (did: DidString) => {

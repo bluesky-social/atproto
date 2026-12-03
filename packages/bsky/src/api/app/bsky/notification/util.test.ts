@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { delayCursor } from './util.js'
 
 describe('delayCursor', () => {
@@ -13,10 +13,9 @@ describe('delayCursor', () => {
   beforeAll(async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(now))
-  })
-
-  afterAll(async () => {
-    vi.useRealTimers()
+    return () => {
+      vi.useRealTimers()
+    }
   })
 
   describe('for undefined cursor', () => {

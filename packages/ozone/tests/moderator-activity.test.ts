@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import { sql } from 'kysely'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type AtpAgent,
   type ToolsOzoneReportQueryModeratorActivity,
@@ -88,9 +88,12 @@ describe('moderator activity history', () => {
   const identity = (r: Row) => `${r.source}:${r.id}`
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: `moderator_activity_${randomUUID().replace(/[^a-f]/g, '')}`,
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: `moderator_activity_${randomUUID().replace(/[^a-f]/g, '')}`,
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -113,6 +116,8 @@ describe('moderator activity history', () => {
       action: tools.ozone.moderation.defs.modEventComment.$type,
       comment: 'Example review',
     }
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
   beforeEach(() => {
     day += 2
@@ -125,7 +130,6 @@ describe('moderator activity history', () => {
       limit: 50,
     }
   })
-  afterAll(async () => network?.close())
 
   it('allows admin JWT and basic credentials and denies other roles', async () => {
     const e = await event()

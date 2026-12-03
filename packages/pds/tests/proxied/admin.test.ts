@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -13,12 +13,15 @@ describe('proxies admin requests', () => {
   let moderator: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'proxy_admin',
-      pds: {
-        inviteRequired: true,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'proxy_admin',
+        pds: {
+          inviteRequired: true,
+        },
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     const { data: invite } =
@@ -43,6 +46,8 @@ describe('proxies admin requests', () => {
     await network.ozone.addModeratorDid(moderator)
 
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeAll(async () => {
@@ -68,10 +73,6 @@ describe('proxies admin requests', () => {
 
   beforeEach(async () => {
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   it('creates reports of a repo.', async () => {

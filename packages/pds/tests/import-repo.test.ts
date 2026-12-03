@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { TID } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
@@ -53,9 +53,12 @@ describe('importRepo', () => {
   let did: DidString
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'import_repo',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'import_repo',
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     const account = await sc.createAccount('alice', {
@@ -64,10 +67,8 @@ describe('importRepo', () => {
       password: 'alice-pass',
     })
     did = account.did
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('rejects a repo whose MST shares subtrees between parents', async () => {

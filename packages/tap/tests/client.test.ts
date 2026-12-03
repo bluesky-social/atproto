@@ -2,8 +2,8 @@ import { once } from 'node:events'
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { default as express } from 'express'
-import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createHttpTerminator } from 'http-terminator'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Tap } from '../src/client.js'
 
 describe('Tap client', () => {
@@ -29,7 +29,6 @@ describe('Tap client', () => {
   })
 
   describe('HTTP methods', () => {
-    let terminator: HttpTerminator
     let tap: Tap
     let requests: {
       path: string
@@ -39,6 +38,7 @@ describe('Tap client', () => {
     }[]
 
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       const app = express()
       app.use(express.json())
 
@@ -100,12 +100,11 @@ describe('Tap client', () => {
       const server = app.listen()
       await once(server, 'listening')
       const { port } = server.address() as AddressInfo
-      terminator = createHttpTerminator({ server })
+      const terminator = createHttpTerminator({ server })
+      stack.defer(() => terminator.terminate())
       tap = new Tap(`http://localhost:${port}`, { adminPassword: 'secret' })
-    })
-
-    afterAll(async () => {
-      await terminator?.terminate()
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     beforeEach(() => {
@@ -165,10 +164,10 @@ describe('Tap client', () => {
   })
 
   describe('HTTP error handling', () => {
-    let terminator: HttpTerminator
     let tap: Tap
 
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       const app = express()
       app.use(express.json())
 
@@ -183,12 +182,11 @@ describe('Tap client', () => {
       const server = app.listen(0)
       await once(server, 'listening')
       const { port } = server.address() as AddressInfo
-      terminator = createHttpTerminator({ server })
+      const terminator = createHttpTerminator({ server })
+      stack.defer(() => terminator.terminate())
       tap = new Tap(`http://localhost:${port}`)
-    })
-
-    afterAll(async () => {
-      await terminator?.terminate()
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('throws on addRepos failure', async () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type $Typed,
   type AtpAgent,
@@ -24,9 +24,12 @@ describe('moderation', () => {
   let blobRef: ImageRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_moderation',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_moderation',
+      }),
+    )
 
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
@@ -48,10 +51,8 @@ describe('moderation', () => {
       did: sc.dids.carol,
       cid: blobRef.image.ref.toString(),
     }
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('takes down accounts', async () => {

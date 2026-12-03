@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type AppBskyFeedSearchPosts, type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -31,14 +31,17 @@ describe('appview search', () => {
   let carol: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_search',
-      bsky: {
-        searchTagsHide: new Set([TAG_HIDE]),
-        searchTagsHideAll: new Set([TAG_ALWAYS_HIDE]),
-        searchV2OverrideHeader: 'test',
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_search',
+        bsky: {
+          searchTagsHide: new Set([TAG_HIDE]),
+          searchTagsHideAll: new Set([TAG_ALWAYS_HIDE]),
+          searchV2OverrideHeader: 'test',
+        },
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     ozoneAgent = network.ozone.getAgent()
@@ -76,10 +79,11 @@ describe('appview search', () => {
 
     allResults = [post2.ref.uriStr, post1.ref.uriStr, post0.ref.uriStr]
     nonTaggedResults = [post2.ref.uriStr, post0.ref.uriStr]
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   describe('pagination', () => {
     it('searchPosts serves a page short of the limit after filtering, and returns a cursor only when more posts are available', async () => {

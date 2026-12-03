@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import type { Unknown$Type } from '@atproto/lex'
@@ -12,9 +12,12 @@ describe('user preferences', () => {
   let appPassHeaders: { authorization: string }
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'preferences',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'preferences',
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -28,11 +31,9 @@ describe('user preferences', () => {
       password: appPass.password,
     })
     appPassHeaders = { authorization: `Bearer ${res.data.accessJwt}` }
-  }, 20_000) // @NOTE seeding can take a while
-
-  afterAll(async () => {
-    await network?.close()
-  })
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
+  }, 20_000)
 
   it('requires auth to set or put preferences.', async () => {
     const tryPut = agent.api.app.bsky.actor.putPreferences({

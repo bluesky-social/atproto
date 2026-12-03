@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
@@ -17,9 +17,12 @@ describe('inbox notification producers', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_notification_producers_review',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_notification_producers_review',
+      }),
+    )
     sc = network.getSeedClient()
     await postsSeed(sc)
     await network.processAll()
@@ -27,8 +30,9 @@ describe('inbox notification producers', () => {
       network.ozone.ctx.cfg.strikeSuspension,
       parseStrikeSuspensionConfig('4:72,8:168,12:336,16:Infinity'),
     )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
 
   function repo(did: DidString) {
     return { $type: 'com.atproto.admin.defs#repoRef' as const, did }

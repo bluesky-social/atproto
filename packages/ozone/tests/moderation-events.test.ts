@@ -1,6 +1,6 @@
 import assert from 'node:assert'
 import EventEmitter, { once } from 'node:events'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   ComAtprotoAdminDefs,
   ComAtprotoModerationDefs,
@@ -62,22 +62,23 @@ describe('moderation-events', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_moderation_events',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_moderation_events',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
     await seedEvents()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   describe('query events', () => {
@@ -800,10 +801,9 @@ describe('moderation-events', () => {
         mailCatcher.emit('mail', opts)
         return result
       }
-    })
-
-    afterAll(() => {
-      network.pds.ctx.moderationMailer.transporter.sendMail = sendMailOriginal
+      return () => {
+        mailer.transporter.sendMail = sendMailOriginal
+      }
     })
 
     it('sends email via pds.', async () => {

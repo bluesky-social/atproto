@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises'
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import {
   AppBskyEmbedImages,
   AppBskyFeedPost,
@@ -22,9 +22,12 @@ describe('crud operations', () => {
   let bobAgent: AtpAgent
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'crud',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'crud',
+      }),
+    )
     ctx = network.pds.ctx
     agent = network.pds.getAgent()
     aliceAgent = network.pds.getAgent()
@@ -43,10 +46,8 @@ describe('crud operations', () => {
     })
 
     expect(bobAgent.assertDid).not.toBe(aliceAgent.assertDid)
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('registers users', async () => {
@@ -215,12 +216,10 @@ describe('crud operations', () => {
 
   describe('paginates', () => {
     let uri1: AtUri
-    let uri2: AtUri
-    let uri3: AtUri
-    let uri4: AtUri
     let uri5: AtUri
 
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       const createPost = async (text: string) => {
         const res = await aliceAgent.app.bsky.feed.post.create(
           { repo: aliceAgent.assertDid },
@@ -230,22 +229,22 @@ describe('crud operations', () => {
             createdAt: new Date().toISOString(),
           },
         )
-        return new AtUri(res.uri)
+        const uri = new AtUri(res.uri)
+        stack.defer(() =>
+          aliceAgent.app.bsky.feed.post.delete({
+            repo: aliceAgent.assertDid,
+            rkey: uri.rkey,
+          }),
+        )
+        return uri
       }
       uri1 = await createPost('Post 1')
-      uri2 = await createPost('Post 2')
-      uri3 = await createPost('Post 3')
-      uri4 = await createPost('Post 4')
+      await createPost('Post 2')
+      await createPost('Post 3')
+      await createPost('Post 4')
       uri5 = await createPost('Post 5')
-    })
-
-    afterAll(async () => {
-      for (const uri of [uri1, uri2, uri3, uri4, uri5]) {
-        await aliceAgent.app.bsky.feed.post.delete({
-          repo: aliceAgent.assertDid,
-          rkey: uri.rkey,
-        })
-      }
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('in forwards order', async () => {

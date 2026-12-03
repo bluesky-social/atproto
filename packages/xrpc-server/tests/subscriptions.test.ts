@@ -1,14 +1,7 @@
 import { once } from 'node:events'
 import type * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import {
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-} from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { WebSocket, WebSocketServer, createWebSocketStream } from 'ws'
 import { wait } from '@atproto/common'
 import { type LexiconDoc, Lexicons } from '@atproto/lexicon'
@@ -25,7 +18,6 @@ import {
   basicAuthHeaders,
   buildAddLexicons,
   buildMethodLexicons,
-  closeServer,
   createBasicAuth,
   createServer,
 } from './_util.js'
@@ -168,12 +160,12 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
     let s: http.Server
     let port: number
     beforeAll(async () => {
+      await using stack = new AsyncDisposableStack()
       server = await buildServer(LEXICONS, handlers)
-      s = await createServer(server)
+      s = stack.use(await createServer(server))
       port = (s.address() as AddressInfo).port
-    })
-    afterAll(async () => {
-      if (s) await closeServer(s)
+      const cleanup = stack.move()
+      return () => cleanup.disposeAsync()
     })
 
     it('streams messages', async () => {

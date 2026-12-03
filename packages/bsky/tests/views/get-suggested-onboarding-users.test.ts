@@ -3,7 +3,7 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type AppBskyUnspeccedGetOnboardingSuggestedUsersSkeleton,
   type AtpAgent,
@@ -98,10 +98,9 @@ describe('getSuggestedOnboardingUsers', () => {
   describe(`basic handling`, () => {
     beforeAll(() => {
       mockServer.mockedDids.set('suggestedUser', seededUsers.suggestedUser.did)
-    })
-
-    afterAll(() => {
-      mockServer.mockedDids.delete('suggestedUser')
+      return () => {
+        mockServer.mockedDids.delete('suggestedUser')
+      }
     })
 
     it(`returns users for non-blocking viewer`, async () => {

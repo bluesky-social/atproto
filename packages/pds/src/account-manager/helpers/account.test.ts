@@ -1,6 +1,6 @@
 import SqliteDB from 'better-sqlite3'
 import { type CompiledQuery, Kysely, SqliteDialect } from 'kysely'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Database } from '../../db/index.js'
 import {
   type AccountDb,
@@ -29,14 +29,17 @@ describe('account lookups use the handle and email indexes', () => {
   }
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     sqlite = new SqliteDB(':memory:')
-    db = new Database(
-      new Kysely<DatabaseSchema>({
-        dialect: new SqliteDialect({ database: sqlite }),
-        log: (event) => {
-          if (event.level === 'query') queries.push(event.query)
-        },
-      }),
+    db = stack.use(
+      new Database(
+        new Kysely<DatabaseSchema>({
+          dialect: new SqliteDialect({ database: sqlite }),
+          log: (event) => {
+            if (event.level === 'query') queries.push(event.query)
+          },
+        }),
+      ),
     )
     queries = []
     await getMigrator(db).migrateToLatestOrThrow()
@@ -52,14 +55,12 @@ describe('account lookups use the handle and email indexes', () => {
         passwordScrypt: 'unused',
       })
     }
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     queries = []
-  })
-
-  afterAll(async () => {
-    await db.close()
   })
 
   it('getAccount by handle', async () => {

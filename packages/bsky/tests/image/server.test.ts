@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { cidForCbor } from '@atproto/common'
 import { TestNetwork, postsSeed } from '@atproto/dev-env'
 import type { Cid } from '@atproto/lex'
@@ -12,18 +12,19 @@ describe('image processing server', () => {
   let fileCid: Cid
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_image_processing_server',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_image_processing_server',
+      }),
+    )
     const sc = network.getSeedClient()
     await postsSeed(sc)
     await network.processAll()
     fileDid = sc.dids.carol
     fileCid = sc.posts[fileDid][0].images[0].image.ref
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('processes image from blob resolver.', async () => {

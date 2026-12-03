@@ -1,6 +1,5 @@
 import pg from 'pg'
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -167,14 +166,19 @@ describe('tag-based queue routing', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queue_tag_routing',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_queue_tag_routing',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
@@ -201,8 +205,6 @@ describe('tag-based queue routing', () => {
         .catch(() => {})
     }
   })
-
-  afterAll(async () => network?.close())
 
   it.each(['account', 'record'] as const)(
     'routes %s reports using the reporter account tags',

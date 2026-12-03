@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TID } from '@atproto/common'
 import {
   SeedClient,
@@ -47,16 +47,15 @@ describe('space account migration', () => {
   let dan: Actor // read-only member, stays put
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({ extraPdses: 1 })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(await TestNetworkNoAppView.create({ extraPdses: 1 }))
     sc = new SpaceClient(network)
     alice = await sc.createActor('alice', network.pds)
     bob = await sc.createActor('bob', network.pds)
     dan = await sc.createActor('dan', network.pds)
     newAlice = await createMigratedAccount(alice, network.extraPdses[0])
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const exportSpaceMeta = async (actor: Actor, space: SpaceRefString) => {

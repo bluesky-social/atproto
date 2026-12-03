@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
@@ -12,16 +12,20 @@ describe('notification history cutoff', () => {
   const beforeStart = toDatetimeString(new Date(startAt).getTime() - 1)
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_notification_start',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_notification_start',
+      }),
+    )
     sc = network.getSeedClient()
     await usersSeed(sc)
     await network.processAll()
     await resetInbox(network.ozone.ctx.db)
     network.ozone.ctx.cfg.inbox.startAt = startAt
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
   afterEach(() => {
     if (network) network.ozone.ctx.cfg.inbox.startAt = startAt
   })

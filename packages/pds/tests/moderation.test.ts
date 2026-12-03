@@ -1,4 +1,4 @@
-import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest'
+import { assert, beforeAll, describe, expect, it } from 'vitest'
 import {
   type $Typed,
   type AtpAgent,
@@ -25,9 +25,12 @@ describe('moderation', () => {
   let blobRef: ImageRef
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'moderation',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'moderation',
+      }),
+    )
 
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -49,10 +52,8 @@ describe('moderation', () => {
       did: sc.dids.carol,
       cid: blobRef.image.ref.toString(),
     }
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('takes down accounts', async () => {

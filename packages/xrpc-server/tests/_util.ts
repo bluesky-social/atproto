@@ -23,10 +23,6 @@ export async function createServer({ router }: Server): Promise<http.Server> {
   return httpServer
 }
 
-export async function closeServer(httpServer: http.Server | undefined) {
-  await httpServer?.[Symbol.asyncDispose]()
-}
-
 export function createBasicAuth(allowed: {
   username: string
   password: string

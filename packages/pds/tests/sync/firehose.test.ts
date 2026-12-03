@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { createDeferrable } from '@atproto/common'
 import {
   type SeedClient,
@@ -21,19 +21,20 @@ describe('firehose', () => {
   let idResolver: IdResolver
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'sync_firehose',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'sync_firehose',
+      }),
+    )
     idResolver = new IdResolver({
       plcUrl: network.plc.url,
       fetch: globalThis.fetch,
     })
     mockResolvers(idResolver, network.pds)
     sc = network.getSeedClient()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const createAndReadFirehose = async (

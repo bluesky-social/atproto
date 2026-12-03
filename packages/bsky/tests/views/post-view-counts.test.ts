@@ -1,14 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  test,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, test, vi } from 'vitest'
 import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
 import { Client } from '@atproto/lex-client'
 import type { AtUriString, DidString } from '@atproto/syntax'
@@ -25,10 +16,13 @@ describe('private post view counts', () => {
   const launch = new Date('2020-01-01T00:00:00Z')
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_post_view_counts',
-      bsky: { postViewCountsStartAt: launch },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_post_view_counts',
+        bsky: { postViewCountsStartAt: launch },
+      }),
+    )
     client = new Client(network.bsky.url)
     sc = network.getSeedClient()
     await postsSeed(sc)
@@ -44,12 +38,13 @@ describe('private post view counts', () => {
     )
     backdatedUri = backdated.ref.uriStr
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(() => {
     network.bsky.ctx.hydrator.config.postViewCountsStartAt = launch
   })
-  afterAll(async () => network?.close())
 
   async function getPosts(uris: AtUriString[], viewer?: DidString) {
     const response = await client.call(

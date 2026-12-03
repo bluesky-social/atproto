@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import {
   type ModeratorClient,
   type SeedClient,
@@ -20,19 +20,20 @@ describe('report reporter DID backfill', () => {
   let db: Database
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_reporter_did',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_reporter_did',
+      }),
+    )
     await network.ozone.daemon.ctx.reportReporterDidBackfiller.destroy()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     db = network.ozone.ctx.db
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('backfills in resumable batches', async () => {

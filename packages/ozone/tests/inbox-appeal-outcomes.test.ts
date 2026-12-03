@@ -1,5 +1,5 @@
 import type { CompiledQuery } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   type ModeratorClient,
   type SeedClient,
@@ -15,15 +15,19 @@ describe('viewer appeal outcomes', () => {
   let mod: ModeratorClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_appeal_outcomes',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_inbox_appeal_outcomes',
+      }),
+    )
     sc = network.getSeedClient()
     mod = network.ozone.getModClient()
     await usersSeed(sc)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-  afterAll(async () => network?.close())
 
   async function startAppeal(
     kind: 'label' | 'takedown' = 'label',

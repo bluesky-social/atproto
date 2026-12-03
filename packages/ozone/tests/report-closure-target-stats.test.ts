@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
@@ -30,9 +22,12 @@ describe('report closure target statistics', () => {
   const headers = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_closure_target_stats',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_report_closure_target_stats',
+      }),
+    )
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -49,6 +44,8 @@ describe('report closure target statistics', () => {
       },
     )
     queueId = data.queue.id
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {
@@ -59,8 +56,6 @@ describe('report closure target statistics', () => {
     today = new Date().toISOString().slice(0, 10)
     now = Date.parse(`${today}T12:00:00.000Z`)
   })
-
-  afterAll(async () => network?.close())
 
   async function createReport(opts: {
     createdAt: number

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { SECOND, TID, createDeferrable } from '@atproto/common'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import type { SpaceRefString } from '@atproto/syntax'
@@ -21,11 +21,11 @@ describe('syncer registration', () => {
   let carol: Actor
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     ;({ network, sc, alice, carol } = await createSpaceNetwork())
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    stack.use(network)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const createSyncer = (

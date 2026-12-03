@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import { randomStr } from '@atproto/crypto'
 import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
@@ -10,19 +10,20 @@ describe('pds admin invite views', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'views_admin_invites',
-      pds: {
-        inviteRequired: true,
-        inviteInterval: 1,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        dbPostgresSchema: 'views_admin_invites',
+        pds: {
+          inviteRequired: true,
+          inviteInterval: 1,
+        },
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   let alice: DidString

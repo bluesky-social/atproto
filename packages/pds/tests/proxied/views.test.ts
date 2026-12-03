@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { AtUri, type AtpAgent } from '@atproto/api'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
@@ -16,9 +16,12 @@ describe('proxies view requests', () => {
   let dan: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'proxy_views',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'proxy_views',
+      }),
+    )
     agent = network.pds.getAgent()
     sc = network.getSeedClient()
     await basicSeed(sc, { addModLabels: network.bsky })
@@ -30,6 +33,8 @@ describe('proxies view requests', () => {
     await sc.addToList(alice, alice, listRef)
     await sc.addToList(alice, bob, listRef)
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeAll(async () => {
@@ -44,10 +49,6 @@ describe('proxies view requests', () => {
       sc.getHeaders(alice),
     )
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
   })
 
   it('actor.getProfile', async () => {

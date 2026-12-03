@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TestNetwork } from '@atproto/dev-env'
 
 describe('data plane known likers', () => {
@@ -16,9 +16,12 @@ describe('data plane known likers', () => {
   const newKnown = 'did:plc:new-known'
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_known_likers',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_known_likers',
+      }),
+    )
 
     const { db } = network.bsky.db
     const followedDids = [known1, known2, known3, oldKnown, newKnown]
@@ -56,9 +59,9 @@ describe('data plane known likers', () => {
       ),
     ]
     await db.insertInto('like').values(likes).execute()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   it('returns multiple subjects in input order', async () => {
     const { results } = await network.bsky.ctx.dataplane.getKnownLikers({

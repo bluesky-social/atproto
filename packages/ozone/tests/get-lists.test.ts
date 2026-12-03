@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { AtpAgent, BSKY_LABELER_DID, ids } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -20,9 +20,12 @@ describe('admin get lists', () => {
   let alicesList: RecordRef
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_get_lists',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_admin_get_lists',
+      }),
+    )
     ozone = network.ozone
     agent = ozone.getAgent()
     appviewAgent = network.bsky.getAgent()
@@ -31,13 +34,13 @@ describe('admin get lists', () => {
     await usersSeed(sc)
     alicesList = await sc.createList(sc.dids.alice, "Alice's List", 'mod')
     AtpAgent.configure({ appLabelers: [ozone.ctx.cfg.service.did] })
+    // @TODO figure out why we even need to restore this
+    stack.defer(() => {
+      AtpAgent.configure({ appLabelers: [BSKY_LABELER_DID] })
+    })
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    // @TODO figure out why we even need this in afterAll ?
-    AtpAgent.configure({ appLabelers: [BSKY_LABELER_DID] })
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getAlicesList = async () => {

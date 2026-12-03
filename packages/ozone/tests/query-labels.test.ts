@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   type AtpAgent,
   type ComAtprotoLabelDefs,
@@ -30,9 +22,12 @@ describe('ozone query labels', () => {
   let labels: ComAtprotoLabelDefs.Label[]
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_query_labels_wildcard_switch',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_query_labels_wildcard_switch',
+      }),
+    )
     expect(network.ozone.ctx.cfg.service.labelQueryWildcardsEnabled).toBe(false)
     network.ozone.ctx.cfg.service.labelQueryWildcardsEnabled = true
 
@@ -79,10 +74,8 @@ describe('ozone query labels', () => {
 
     const modService = network.ozone.ctx.modService(network.ozone.ctx.db)
     labels = await modService.createLabels(toCreate)
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   describe('wildcard queries disabled', () => {

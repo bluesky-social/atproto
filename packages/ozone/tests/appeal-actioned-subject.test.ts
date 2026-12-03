@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { AtpAgent, ToolsOzoneQueueCreateQueue } from '@atproto/api'
 import {
   type ModeratorClient,
@@ -32,9 +32,12 @@ describe('appealActionedSubject', () => {
   let proxyHeader: string
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_appeal_actioned_subject',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_appeal_actioned_subject',
+      }),
+    )
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     ozoneAgent = network.ozone.getAgent()
@@ -69,10 +72,8 @@ describe('appealActionedSubject', () => {
     proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   async function callAppeal(body: object, did: DidString) {
@@ -1920,14 +1921,12 @@ describe('appealActionedSubject', () => {
   describe('with an inbox start date', () => {
     const startAt = toDatetimeString(Date.now() - 60_000)
     const startMs = Date.parse(startAt)
-    let previousStartAt: typeof startAt | undefined
-
     beforeAll(() => {
-      previousStartAt = network.ozone.ctx.cfg.inbox.startAt
+      const previousStartAt = network.ozone.ctx.cfg.inbox.startAt
       network.ozone.ctx.cfg.inbox.startAt = startAt
-    })
-    afterAll(() => {
-      network.ozone.ctx.cfg.inbox.startAt = previousStartAt
+      return () => {
+        network.ozone.ctx.cfg.inbox.startAt = previousStartAt
+      }
     })
 
     async function createSubject(name: string) {
@@ -1979,17 +1978,15 @@ describe('appealActionedSubject', () => {
     }
 
     describe('configured appealable tags', () => {
-      let previousTags: string[] | undefined
-
       beforeAll(() => {
-        previousTags = network.ozone.ctx.cfg.inbox.appealableTags
+        const previousTags = network.ozone.ctx.cfg.inbox.appealableTags
         network.ozone.ctx.cfg.inbox.appealableTags = [
           'appealable-test-tag',
           'other-restriction',
         ]
-      })
-      afterAll(() => {
-        network.ozone.ctx.cfg.inbox.appealableTags = previousTags
+        return () => {
+          network.ozone.ctx.cfg.inbox.appealableTags = previousTags
+        }
       })
 
       async function tag(

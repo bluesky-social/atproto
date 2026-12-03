@@ -1,6 +1,5 @@
 import assert from 'node:assert'
 import {
-  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
@@ -43,9 +42,12 @@ describe('appview bookmarks views', () => {
   let dan: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_bookmarks',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_bookmarks',
+      }),
+    )
     db = network.bsky.db
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
@@ -55,6 +57,8 @@ describe('appview bookmarks views', () => {
     bob = sc.dids.bob
     carol = sc.dids.carol
     dan = sc.dids.dan
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
@@ -67,8 +71,6 @@ describe('appview bookmarks views', () => {
     await clearPrivateData(db)
     await clearBookmarks(db)
   })
-
-  afterAll(async () => network?.close())
 
   const get = async (actor: string, limit?: number, cursor?: string) =>
     agent.app.bsky.bookmark.getBookmarks(

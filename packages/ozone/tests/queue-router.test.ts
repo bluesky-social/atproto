@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ids } from '@atproto/api'
 import type AtpAgent from '@atproto/api'
 import {
@@ -129,19 +129,20 @@ describe('queue-router', () => {
   }
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queue_router',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'ozone_queue_router',
+      }),
+    )
     await network.ozone.daemon.ctx.queueRouter.destroy()
     agent = network.ozone.getAgent()
     sc = network.getSeedClient()
     modClient = network.ozone.getModClient()
     await postsSeed(sc)
     await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('marks pending reports unmatched when no queues are configured', async () => {
@@ -347,14 +348,12 @@ describe('queue-router', () => {
       spamAccountQueueId = spamAccountQueue.id
       threatAccountQueueId = threatAccountQueue.id
       spamPostQueueId = spamPostQueue.id
-    })
-
-    afterAll(async () => {
-      await Promise.all([
-        deleteQueue(spamAccountQueueId).catch(() => {}),
-        deleteQueue(threatAccountQueueId).catch(() => {}),
-        deleteQueue(spamPostQueueId).catch(() => {}),
-      ])
+      return () =>
+        Promise.all([
+          deleteQueue(spamAccountQueueId).catch(() => {}),
+          deleteQueue(threatAccountQueueId).catch(() => {}),
+          deleteQueue(spamPostQueueId).catch(() => {}),
+        ])
     })
 
     it('inserts and routes a missing report row from an event-only writer', async () => {
@@ -741,10 +740,7 @@ describe('queue-router', () => {
       // so it only receives reports routed explicitly via modTool.meta.queueId.
       const customQueue = await createQueue({ name: 'QR: Automation Only' })
       customQueueId = customQueue.id
-    })
-
-    afterAll(async () => {
-      await deleteQueue(customQueueId).catch(() => {})
+      return () => deleteQueue(customQueueId).catch(() => {})
     })
 
     it('creates a queue with empty subjectTypes and reportTypes', async () => {

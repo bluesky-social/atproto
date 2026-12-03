@@ -1,12 +1,4 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
 import { GetMatchesResponse } from '../../src/proto/rolodex_pb.js'
@@ -17,10 +9,13 @@ describe('contact matches', () => {
   let sc: SeedClient
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_contact_matches',
-      bsky: { rolodexUrl: 'http://localhost:1' },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_views_contact_matches',
+        bsky: { rolodexUrl: 'http://localhost:1' },
+      }),
+    )
     agent = network.bsky.getAgent()
     sc = network.getSeedClient()
     await usersSeed(sc)
@@ -31,10 +26,11 @@ describe('contact matches', () => {
     })
     await sc.createProfile(sc.dids.eve, 'Eve', 'Eve profile')
     await sc.block(sc.dids.alice, sc.dids.bob)
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   it('serves a page short of the limit after filtering blocked matches, and returns a cursor only when more matches are available', async () => {
     const subjects = [sc.dids.bob, sc.dids.carol, sc.dids.dan, sc.dids.eve]

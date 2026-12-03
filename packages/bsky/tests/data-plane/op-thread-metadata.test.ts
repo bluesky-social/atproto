@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 
 describe('data plane OP thread metadata', () => {
@@ -6,9 +6,12 @@ describe('data plane OP thread metadata', () => {
   let sc: SeedClient<TestNetwork>
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_op_thread_metadata',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'bsky_op_thread_metadata',
+      }),
+    )
     sc = network.getSeedClient()
     await sc.createAccount('threadop', {
       handle: 'threadop.test',
@@ -16,9 +19,9 @@ describe('data plane OP thread metadata', () => {
       password: 'threadop-pass',
     })
     await network.processAll()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
-
-  afterAll(async () => network?.close())
 
   it('returns complete canonical threads only when requested', async () => {
     const op = sc.dids.threadop

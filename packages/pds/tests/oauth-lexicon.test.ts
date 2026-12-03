@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { TestNetworkNoAppView } from '@atproto/dev-env'
 import type { Client, DidString } from '@atproto/lex'
 import { LexResolverError } from '@atproto/oauth-provider/provider'
@@ -31,14 +31,17 @@ describe('oauth lexicon resolution', () => {
   let authorityDid: DidString
 
   beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      pds: {
-        // Enable SSRF protection so that the PDS cannot fetch lexicons from
-        // itself over the network (plain "http://localhost" is rejected).
-        // Lexicons hosted on this PDS must be resolved locally.
-        disableSsrfProtection: false,
-      },
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetworkNoAppView.create({
+        pds: {
+          // Enable SSRF protection so that the PDS cannot fetch lexicons from
+          // itself over the network (plain "http://localhost" is rejected).
+          // Lexicons hosted on this PDS must be resolved locally.
+          disableSsrfProtection: false,
+        },
+      }),
+    )
     client = network.pds.getClient()
 
     const sc = network.getSeedClient()
@@ -63,10 +66,8 @@ describe('oauth lexicon resolution', () => {
     // The authority DID is only known once the account exists, so point the
     // lexicon resolver at it after the fact (read on every resolution).
     network.pds.ctx.cfg.lexicon.didAuthority = authorityDid
-  })
-
-  afterAll(async () => {
-    await network?.close()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   const getLexiconManager = () => {

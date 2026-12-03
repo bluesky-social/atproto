@@ -1,14 +1,13 @@
 import * as plc from '@did-plc/lib'
 import { Database as DidPlcDb, PlcServer } from '@did-plc/server'
 import getPort from 'get-port'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { wait } from '@atproto/common-web'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { MemoryCache } from '../src/did/memory-cache.js'
 import { DidResolver } from '../src/index.js'
 
 describe('did cache', () => {
-  let plcServer: PlcServer | undefined
   let plcUrl: string
   let did: string
 
@@ -16,10 +15,12 @@ describe('did cache', () => {
   let didResolver: DidResolver
 
   beforeAll(async () => {
+    await using stack = new AsyncDisposableStack()
     const plcDB = DidPlcDb.mock()
     const plcPort = await getPort()
-    plcServer = PlcServer.create({ db: plcDB, port: plcPort })
+    const plcServer = PlcServer.create({ db: plcDB, port: plcPort })
     await plcServer.start()
+    stack.defer(() => plcServer.destroy())
 
     plcUrl = 'http://localhost:' + plcPort
 
@@ -36,10 +37,8 @@ describe('did cache', () => {
 
     didCache = new MemoryCache()
     didResolver = new DidResolver({ plcUrl, didCache, fetch: globalThis.fetch })
-  })
-
-  afterAll(async () => {
-    await plcServer?.destroy()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   it('caches dids on lookup', async () => {

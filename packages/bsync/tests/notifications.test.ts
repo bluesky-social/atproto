@@ -1,6 +1,6 @@
 import getPort from 'get-port'
 import { sql } from 'kysely'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { wait } from '@atproto/common'
 import { createNotifOpChannel } from '../src/db/schema/notif_op.js'
 import {
@@ -18,14 +18,18 @@ describe('notifications', () => {
   let client: BsyncClient
 
   beforeAll(async () => {
-    bsync = await BsyncService.create(
-      envToCfg({
-        port: await getPort(),
-        dbUrl: process.env.DB_POSTGRES_URL,
-        dbSchema: 'bsync_notifications',
-        apiKeys: ['key-1'],
-        longPollTimeoutMs: 500,
-      }),
+    await using stack = new AsyncDisposableStack()
+    bsync = stack.adopt(
+      await BsyncService.create(
+        envToCfg({
+          port: await getPort(),
+          dbUrl: process.env.DB_POSTGRES_URL,
+          dbSchema: 'bsync_notifications',
+          apiKeys: ['key-1'],
+          longPollTimeoutMs: 500,
+        }),
+      ),
+      (b) => b.destroy(),
     )
     await bsync.ctx.db.migrateToLatestOrThrow()
     await bsync.start()
@@ -34,10 +38,8 @@ describe('notifications', () => {
       baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
       interceptors: [authWithApiKey('key-1')],
     })
-  })
-
-  afterAll(async () => {
-    await bsync.destroy()
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => {

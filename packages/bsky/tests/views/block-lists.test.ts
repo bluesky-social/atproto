@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { AtUri, type AtpAgent, ids } from '@atproto/api'
 import {
   type RecordRef,
@@ -23,9 +23,12 @@ describe('pds views with blocking from block lists', () => {
   let dan: DidString
 
   beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'views_block_lists',
-    })
+    await using stack = new AsyncDisposableStack()
+    network = stack.use(
+      await TestNetwork.create({
+        dbPostgresSchema: 'views_block_lists',
+      }),
+    )
     agent = network.bsky.getAgent()
     pdsAgent = network.pds.getAgent()
     sc = network.getSeedClient()
@@ -43,10 +46,11 @@ describe('pds views with blocking from block lists', () => {
       sc.posts[dan][0].ref,
       'alice replies to dan',
     )
+    const cleanup = stack.move()
+    return () => cleanup.disposeAsync()
   })
 
   beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
 
   let listUri: string
 
