@@ -1,6 +1,6 @@
 import { dedupeStrs, mapDefined } from '@atproto/common'
-import type { AtUriString } from '@atproto/syntax'
-import type { Server } from '@atproto/xrpc-server'
+import { AtUri, type AtUriString, isDidIdentifier } from '@atproto/syntax'
+import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import type {
   HydrateCtx,
@@ -43,6 +43,14 @@ export default function (server: Server, ctx: AppContext) {
 }
 
 const skeleton = async (inputs: { params: Params }): Promise<Skeleton> => {
+  for (const uri of inputs.params.uris) {
+    const { host } = new AtUri(uri)
+    if (!isDidIdentifier(host)) {
+      throw new InvalidRequestError(
+        `Invalid at-uri authority "${host}": must be a DID, not a handle`,
+      )
+    }
+  }
   return { posts: dedupeStrs(inputs.params.uris) }
 }
 
