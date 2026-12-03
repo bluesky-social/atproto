@@ -9,7 +9,6 @@ import type { Database } from '../db/index.js'
 import type { InboxNotification } from '../db/schema/inbox_notification.js'
 import type { InboxSeen } from '../db/schema/inbox_seen.js'
 import type { tools } from '../lexicons/index.js'
-import { excludeCoalescedAppeals } from './notification-coalescing.js'
 import { notificationVisibility } from './notification-visibility.js'
 import { enqueuePushNotifications } from './push-outbox.js'
 import { getSeenAt } from './seen.js'
@@ -45,18 +44,11 @@ export async function createInboxNotifications(
   notifications: NotificationInput[],
   startAt?: DatetimeString,
   pushEnabled = false,
-  suppressPushSourceKeys?: ReadonlySet<string>,
 ): Promise<void> {
   if (!inboxHasStarted(startAt)) return
   if (pushEnabled && !db.isTransaction) {
     return db.transaction((txn) =>
-      createInboxNotifications(
-        txn,
-        notifications,
-        startAt,
-        true,
-        suppressPushSourceKeys,
-      ),
+      createInboxNotifications(txn, notifications, startAt, true),
     )
   }
   const eligible = notifications
@@ -73,15 +65,7 @@ export async function createInboxNotifications(
       .onConflict((oc) => oc.column('sourceKey').doNothing())
       .returningAll()
       .execute()
-    if (pushEnabled) {
-      await enqueuePushNotifications(
-        db,
-        inserted.filter(
-          (notification) =>
-            !suppressPushSourceKeys?.has(notification.sourceKey),
-        ),
-      )
-    }
+    if (pushEnabled) await enqueuePushNotifications(db, inserted)
   }
 }
 
@@ -155,14 +139,6 @@ export async function listInboxNotifications(
           eb('n.createdAt', '>', eb.ref('s.seenAt')),
         ]),
       )
-      if (
-        section === 'subjects' &&
-        (!params.reasons?.length || params.reasons.includes('actionReversed'))
-      ) {
-        branch = branch.where(
-          excludeCoalescedAppeals(did, sql`coalesce(s."seenAt", '')`, startAt),
-        )
-      }
       return db.db.selectFrom(ordered(branch).as('unread')).selectAll()
     })
     // @NOTE Each branch seeks its section index and contributes at most one page.
@@ -210,11 +186,6 @@ export async function countUnreadNotifications(
       qb.where(notificationVisibility(did, startAt!)),
     )
   if (seenAt) query = query.where('n.createdAt', '>', seenAt)
-  if (section === 'subjects') {
-    query = query.where(
-      excludeCoalescedAppeals(did, sql`${seenAt ?? ''}`, startAt),
-    )
-  }
   if (section === 'accountStatus') {
     return (await query.select('n.id').limit(1).executeTakeFirst()) ? 1 : 0
   }

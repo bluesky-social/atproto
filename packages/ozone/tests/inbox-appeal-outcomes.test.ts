@@ -6,11 +6,10 @@ import {
   TestNetwork,
   basicSeed,
 } from '@atproto/dev-env'
-import { toDatetimeString } from '@atproto/lex'
 import { putNotificationPreferences } from '../src/inbox/preferences.js'
 import { claimPushNotifications } from '../src/inbox/push-outbox.js'
 import { com, tools } from '../src/lexicons/index.js'
-import { inboxHeaders, resetInbox, seedSeenAt } from './_inbox.js'
+import { inboxHeaders, resetInbox } from './_inbox.js'
 
 describe('viewer appeal outcomes', () => {
   let network: TestNetwork
@@ -121,6 +120,7 @@ describe('viewer appeal outcomes', () => {
   async function assertOutcome(
     subjectId: string,
     outcome: 'approved' | 'denied',
+    hasNotification = true,
   ) {
     const view = await detail(subjectId)
     expect(view.appeal).toMatchObject({
@@ -137,7 +137,8 @@ describe('viewer appeal outcomes', () => {
         ?.appeal,
     ).toEqual(view.appeal)
     const notifications = await resolutionNotifications(subjectId)
-    expect(notifications[0]?.target).toMatchObject({ appealOutcome: outcome })
+    if (hasNotification)
+      expect(notifications[0]?.target).toMatchObject({ appealOutcome: outcome })
     expect(JSON.stringify({ view, notifications })).not.toMatch(/PRIVATE/)
     return notifications[0]
   }
@@ -185,6 +186,7 @@ describe('viewer appeal outcomes', () => {
     ['label', true, false],
     ['label', false, false],
     ['takedown', true, false],
+    ['takedown', false, false],
     ['label', true, true],
   ] as const)(
     'coalesces %s appeal pushes and unread counts (preference %s, separate closure %s)',
@@ -196,8 +198,8 @@ describe('viewer appeal outcomes', () => {
       await resetInbox(network.ozone.ctx.db)
       if (!actionPushEnabled) {
         await putNotificationPreferences(network.ozone.ctx.db, sc.dids.alice, {
-          labels: false,
-          account: true,
+          labels: kind !== 'label',
+          account: kind !== 'takedown',
         })
       }
       const reversed = await mod.emitEvent({
@@ -233,11 +235,11 @@ describe('viewer appeal outcomes', () => {
       ).toHaveLength(actionPushEnabled ? 1 : 0)
       expect(
         reasons.filter((reason) => reason === 'appealResolved'),
-      ).toHaveLength(!actionPushEnabled || separate ? 1 : 0)
+      ).toHaveLength(separate ? 1 : 0)
       if (kind === 'takedown') {
         expect(
           reasons.filter((reason) => reason === 'standingChanged'),
-        ).toHaveLength(1)
+        ).toHaveLength(actionPushEnabled ? 1 : 0)
       }
       const options = { headers: inboxHeaders(network, sc, sc.dids.alice) }
       const [history, unread, count, appealOnly] = await Promise.all([
@@ -262,17 +264,20 @@ describe('viewer appeal outcomes', () => {
           options,
         ),
       ])
-      expect(history.data.notifications.map((n) => n.reason).sort()).toEqual([
-        'actionReversed',
-        'appealResolved',
-      ])
-      expect(unread.data.notifications.map((n) => n.reason)).toEqual([
-        'actionReversed',
-      ])
-      expect(count.data.unreadCounts.total).toBe(1)
-      expect(appealOnly.data.notifications.map((n) => n.reason)).toEqual([
-        'appealResolved',
-      ])
+      const expectedReasons = separate
+        ? ['actionReversed', 'appealResolved']
+        : ['actionReversed']
+      expect(history.data.notifications.map((n) => n.reason).sort()).toEqual(
+        expectedReasons,
+      )
+      expect(unread.data.notifications.map((n) => n.reason).sort()).toEqual(
+        expectedReasons,
+      )
+      expect(count.data.unreadCounts.total).toBe(expectedReasons.length)
+      expect(appealOnly.data.notifications.map((n) => n.reason)).toEqual(
+        separate ? ['appealResolved'] : [],
+      )
+      await assertOutcome(appeal.subjectId, 'approved', separate)
       if (kind === 'takedown') {
         const total = await sc.agent.tools.ozone.inbox.getUnreadCount(
           {},
@@ -284,48 +289,50 @@ describe('viewer appeal outcomes', () => {
           total: 2,
         })
       }
-      if (kind === 'label' && actionPushEnabled && !separate) {
-        // Exercise a watermark between the two entries, independent of the
-        // millisecond at which the transaction happened to run.
-        await sql`update inbox_notification set "createdAt" = case reason when 'actionReversed' then '2026-01-01T00:00:00.000Z' else '2026-01-01T00:00:02.000Z' end where "recipientDid" = ${sc.dids.alice} and section = 'subjects'`.execute(
-          network.ozone.ctx.db.db,
-        )
-        await seedSeenAt(
-          network.ozone.ctx.db,
-          sc.dids.alice,
-          'subjects',
-          toDatetimeString('2026-01-01T00:00:01.000Z'),
-        )
-        const afterSeen = await sc.agent.tools.ozone.inbox.listNotifications(
-          { section: 'subjects', unreadOnly: true },
-          options,
-        )
-        expect(afterSeen.data.notifications.map((n) => n.reason)).toEqual([
-          'appealResolved',
-        ])
-        expect(
-          (
-            await sc.agent.tools.ozone.inbox.getUnreadCount(
-              { section: 'subjects' },
-              options,
-            )
-          ).data.unreadCounts.total,
-        ).toBe(1)
-      }
     },
   )
 
-  it('keeps the appeal push when the reversal cannot be enqueued', async () => {
+  it('coalesces linked notifications when push delivery is disabled', async () => {
+    const appeal = await startAppeal()
+    await resetInbox(network.ozone.ctx.db)
+    network.ozone.ctx.cfg.inbox.pushEnabled = false
+    try {
+      await mod.emitEvent({
+        subject: appeal.subject,
+        event: tools.ozone.moderation.defs.modEventLabel.$build({
+          createLabelVals: [],
+          negateLabelVals: ['spam'],
+        }),
+        reportAction: { ids: [appeal.reportId] },
+      })
+      const options = { headers: inboxHeaders(network, sc, sc.dids.alice) }
+      const history = await sc.agent.tools.ozone.inbox.listNotifications(
+        { section: 'subjects' },
+        options,
+      )
+      expect(history.data.notifications.map((n) => n.reason)).toEqual([
+        'actionReversed',
+      ])
+      expect(
+        (await claimPushNotifications(network.ozone.ctx.db, 50)).notifications,
+      ).toEqual([])
+      await assertOutcome(appeal.subjectId, 'approved', false)
+    } finally {
+      network.ozone.ctx.cfg.inbox.pushEnabled = true
+    }
+  })
+
+  it('keeps the appeal notification when the reversal cannot be created', async () => {
     const appeal = await startAppeal()
     const db = network.ozone.ctx.db
     await resetInbox(db)
-    await sql`create function fail_reversal_push() returns trigger language plpgsql as $$ begin
-      if exists (select 1 from inbox_notification where id = new."notificationId" and reason = 'actionReversed') then
-        raise exception 'reversal enqueue test failure';
+    await sql`create function fail_reversal_notification() returns trigger language plpgsql as $$ begin
+      if new.reason = 'actionReversed' then
+        raise exception 'reversal notification test failure';
       end if;
       return new;
     end $$`.execute(db.db)
-    await sql`create trigger fail_reversal_push before insert on inbox_push_outbox for each row execute function fail_reversal_push()`.execute(
+    await sql`create trigger fail_reversal_notification before insert on inbox_notification for each row execute function fail_reversal_notification()`.execute(
       db.db,
     )
     try {
@@ -345,10 +352,10 @@ describe('viewer appeal outcomes', () => {
       ).toEqual(['appealResolved'])
       await assertOutcome(appeal.subjectId, 'approved')
     } finally {
-      await sql`drop trigger fail_reversal_push on inbox_push_outbox`.execute(
+      await sql`drop trigger fail_reversal_notification on inbox_notification`.execute(
         db.db,
       )
-      await sql`drop function fail_reversal_push()`.execute(db.db)
+      await sql`drop function fail_reversal_notification()`.execute(db.db)
     }
   })
 
@@ -499,7 +506,7 @@ describe('viewer appeal outcomes', () => {
           note: 'PRIVATE RESOLUTION NOTE',
         },
       })
-      await assertOutcome(appeal.subjectId, 'approved')
+      await assertOutcome(appeal.subjectId, 'approved', false)
     },
   )
 
@@ -521,7 +528,7 @@ describe('viewer appeal outcomes', () => {
       expect(
         reports.find((report) => report.id === appeal.reportId)?.actionEventIds,
       ).toEqual([appeal.action.id, reversed.id])
-      await assertOutcome(appeal.subjectId, 'approved')
+      await assertOutcome(appeal.subjectId, 'approved', false)
     },
   )
 
@@ -549,15 +556,22 @@ describe('viewer appeal outcomes', () => {
 
   it('uses the latest closure after reopen and preserves earlier notification outcomes', async () => {
     const appeal = await startAppeal()
-    await mod.emitEvent({
+    const reversed = await mod.emitEvent({
       subject: appeal.subject,
       event: {
         $type: tools.ozone.moderation.defs.modEventLabel.$type,
         createLabelVals: [],
         negateLabelVals: ['spam'],
       },
-      reportAction: { ids: [appeal.reportId] },
     })
+    await network.ozone.getAgent().tools.ozone.report.closeReports(
+      { subject: appeal.subjectId, actionEventId: reversed.id },
+      {
+        headers: await network.ozone.modHeaders(
+          tools.ozone.report.closeReports.$lxm,
+        ),
+      },
+    )
     const approved = await assertOutcome(appeal.subjectId, 'approved')
     await activity(appeal.reportId, 'reopenActivity')
     expect((await detail(appeal.subjectId)).appeal).toMatchObject({
@@ -594,7 +608,7 @@ describe('viewer appeal outcomes', () => {
         await activity(appeal.reportId, 'closeActivity')
       }
     }
-    await assertOutcome(subjectId, 'approved')
+    await assertOutcome(subjectId, 'approved', false)
 
     let query: CompiledQuery<unknown> | undefined
     let subjectCount: number

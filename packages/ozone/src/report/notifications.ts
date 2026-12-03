@@ -112,15 +112,18 @@ export async function notifyReportActivities(
         .execute()
       const byId = new Map(reports.map((report) => [report.activityId, report]))
       const notifications: NotificationInput[] = []
-      const suppressPushSourceKeys = new Set<string>()
-      // This lookup only considers the action in this transaction. An earlier
-      // action may already have been delivered before the appeal was closed.
+      // Only a reversal created by this action can represent the appeal too.
+      // A separately closed appeal remains its own update.
       const reversal =
-        pushEnabled && currentActionEventId !== undefined
+        currentActionEventId !== undefined &&
+        reports.some(
+          (report) =>
+            report.appealOutcome === 'approved' &&
+            report.resolutionId === currentActionEventId,
+        )
           ? await runNotificationWork(txn, (work) =>
               work.db
                 .selectFrom('inbox_notification as n')
-                .innerJoin('inbox_push_outbox as o', 'o.notificationId', 'n.id')
                 .select(['n.recipientDid', 'n.target'])
                 .where(
                   'n.sourceKey',
@@ -128,7 +131,6 @@ export async function notifyReportActivities(
                   `moderation-event:${currentActionEventId}:action`,
                 )
                 .where('n.reason', '=', 'actionReversed')
-                .where('o.state', '=', 'pending')
                 .executeTakeFirst(),
             )
           : undefined
@@ -144,6 +146,23 @@ export async function notifyReportActivities(
                 cid: report.subjectCid,
               })
             : com.atproto.admin.defs.repoRef.$build({ did: report.subjectDid })
+        if (
+          isAppeal &&
+          report.appealOutcome === 'approved' &&
+          report.resolutionId === currentActionEventId &&
+          reversal?.recipientDid === report.createdBy &&
+          tools.ozone.inbox.defs.subjectRef.$isTypeOf(reversal.target) &&
+          ((com.atproto.repo.strongRef.$isTypeOf(subject) &&
+            com.atproto.repo.strongRef.$isTypeOf(reversal.target.subject) &&
+            subject.uri === reversal.target.subject.uri) ||
+            (com.atproto.admin.defs.repoRef.$isTypeOf(subject) &&
+              com.atproto.admin.defs.repoRef.$isTypeOf(
+                reversal.target.subject,
+              ) &&
+              subject.did === reversal.target.subject.did))
+        ) {
+          continue
+        }
         const reason = isAppeal
           ? 'appealResolved'
           : activity.activityType === 'closeActivity'
@@ -172,33 +191,8 @@ export async function notifyReportActivities(
           sourceKey: `report-activity:${activity.activityId}:${reason}`,
           createdAt: activity.createdAt,
         })
-        if (
-          isAppeal &&
-          report.appealOutcome === 'approved' &&
-          report.resolutionId === currentActionEventId &&
-          reversal?.recipientDid === report.createdBy &&
-          tools.ozone.inbox.defs.subjectRef.$isTypeOf(reversal.target) &&
-          ((com.atproto.repo.strongRef.$isTypeOf(subject) &&
-            com.atproto.repo.strongRef.$isTypeOf(reversal.target.subject) &&
-            subject.uri === reversal.target.subject.uri) ||
-            (com.atproto.admin.defs.repoRef.$isTypeOf(subject) &&
-              com.atproto.admin.defs.repoRef.$isTypeOf(
-                reversal.target.subject,
-              ) &&
-              subject.did === reversal.target.subject.did))
-        ) {
-          suppressPushSourceKeys.add(
-            `report-activity:${activity.activityId}:${reason}`,
-          )
-        }
       }
-      await createInboxNotifications(
-        txn,
-        notifications,
-        startAt,
-        pushEnabled,
-        suppressPushSourceKeys,
-      )
+      await createInboxNotifications(txn, notifications, startAt, pushEnabled)
     }
   })
 }
