@@ -1,4 +1,3 @@
-import type { RequestListener } from 'node:http'
 import {
   assert,
   beforeAll,
