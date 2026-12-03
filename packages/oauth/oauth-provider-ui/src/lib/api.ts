@@ -4,6 +4,7 @@ import type {
   AccountSessionsInput,
   ApiEndpoints,
   ConfirmAccountDeletionInput,
+  ConfirmEmailInput,
   ConfirmEmailUpdateInput,
   ConfirmEmailVerificationInput,
   ConfirmResetPasswordInput,
@@ -203,6 +204,18 @@ export class Api extends JsonClient<ApiEndpoints> {
       'POST',
       '/verify-email-confirm',
       { did, token, email },
+      options,
+    )
+  }
+
+  async confirmEmail(
+    { token, hcaptchaToken }: ConfirmEmailInput,
+    options?: Options,
+  ) {
+    await this.fetch(
+      'POST',
+      '/confirm-email',
+      { token, hcaptchaToken },
       options,
     )
   }

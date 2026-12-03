@@ -2,6 +2,7 @@ import type { Did } from '@atproto/did'
 import type {
   Account,
   ConfirmAccountDeletionInput,
+  ConfirmEmailInput,
   ConfirmEmailUpdateInput,
   ConfirmEmailVerificationInput,
   ConfirmResetPasswordInput,
@@ -43,6 +44,7 @@ export type {
   Account,
   AtIdentifierString,
   ClientId,
+  ConfirmEmailInput,
   DeviceData,
   DeviceId,
   Did,
@@ -237,6 +239,13 @@ export interface AccountStore {
   verifyEmailConfirm(data: VerifyEmailConfirmInput): Awaitable<Account | null>
 
   /**
+   * Confirms the account's email using only the token sent to it, resolving
+   * the account from the token itself. Returns `null` when the token is
+   * invalid or expired.
+   */
+  confirmEmail(data: ConfirmEmailInput): Awaitable<Account | null>
+
+  /**
    * Enables the email auth factor on the account.
    *
    * @returns the updated account, or `null` when the factor was already enabled
@@ -321,6 +330,7 @@ export interface AccountStore {
 
 export const isAccountStore = buildInterfaceChecker<AccountStore>([
   'authenticateAccount',
+  'confirmEmail',
   'createAccount',
   'deactivateAccount',
   'deleteAccountConfirm',

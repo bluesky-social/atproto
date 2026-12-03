@@ -90,6 +90,7 @@ async function startApi({
 
   // Only the members this test reaches are real; the rest are inert.
   const store = {
+    confirmEmail: vi.fn(async () => alice),
     deactivateAccount: noop,
     deleteAccountConfirm: noop,
     deleteAccountRequest: noop,
@@ -437,5 +438,34 @@ describe('/reset-password-confirm', () => {
     )
 
     expect(store.resetPasswordConfirm).toHaveBeenCalledOnce()
+  }, 2_000) // constantTime() pads every confirmation to 400ms
+})
+
+describe('/confirm-email', () => {
+  it('requires a captcha once its captcha tier is exceeded', async () => {
+    const { post, store } = await startApi({
+      hcaptcha,
+      rateLimits: {
+        factory: memoryFactory().factory,
+        policies: {
+          'confirm-email': {
+            captcha: [{ key: ipKey, points: 1, durationMs: 60_000 }],
+          },
+        },
+      },
+    })
+    const input = { token: 'AAAAA-AAAAA' }
+
+    await expect(post('/confirm-email', input)).resolves.toMatchObject({
+      status: 200,
+      json: { success: true },
+    })
+
+    await expect(post('/confirm-email', input)).resolves.toMatchObject({
+      status: 400,
+      json: { error: 'captcha_required' },
+    })
+
+    expect(store.confirmEmail).toHaveBeenCalledOnce()
   }, 2_000) // constantTime() pads every confirmation to 400ms
 })

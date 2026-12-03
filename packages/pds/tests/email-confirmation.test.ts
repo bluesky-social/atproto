@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { request as undiciRequest } from 'undici'
 import {
   type AtpAgent,
   ComAtprotoServerConfirmEmail,
@@ -97,6 +98,11 @@ describe('email confirmation', () => {
     expect(mail.to).toEqual(alice.email)
     expect(mail.subject).toBe('Email Confirmation')
     expect(mail.html).toContain('Confirm your email')
+    // The link lands on the PDS's own account manager, not a third-party app.
+    // (`=` is HTML-escaped by the template engine.)
+    expect(mail.html).toContain(
+      `/account/confirm-email?token&#x3D;${params.token}`,
+    )
     confirmToken = params.token
 
     expect(confirmToken).toBeDefined()
@@ -237,5 +243,51 @@ describe('email confirmation', () => {
     )
     expect(session.data.email).toBe('new-alice-2@example.com')
     expect(session.data.emailConfirmed).toBe(false)
+  })
+
+  const confirmEmailViaAccountApi = async (token: string) => {
+    const issuer = new URL(network.pds.url)
+    const csrf = 'a'.repeat(24)
+    // @NOTE undici's low-level `request` rather than fetch(): the WHATWG
+    // fetch API treats `sec-fetch-*` as forbidden headers, while the
+    // endpoint requires `same-origin` values here.
+    const res = await undiciRequest(
+      `${issuer.origin}/@atproto/oauth-provider/~api/confirm-email`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'sec-fetch-mode': 'same-origin',
+          'sec-fetch-site': 'same-origin',
+          origin: issuer.origin,
+          referer: `${issuer.origin}/account/confirm-email`,
+          'x-csrf-token': csrf,
+          cookie: `csrf-token=${csrf}`,
+        },
+        body: JSON.stringify({ token }),
+      },
+    )
+    return res.statusCode
+  }
+
+  it('confirms email through the account-api confirm-email endpoint', async () => {
+    const token = await network.pds.ctx.accountManager.createEmailToken(
+      alice.did,
+      'confirm_email',
+    )
+
+    const status = await confirmEmailViaAccountApi(token)
+    expect(status).toBe(200)
+
+    const session = await agent.api.com.atproto.server.getSession(
+      {},
+      { headers: sc.getHeaders(alice.did) },
+    )
+    expect(session.data.emailConfirmed).toBe(true)
+  })
+
+  it('rejects an invalid token on the confirm-email endpoint', async () => {
+    const status = await confirmEmailViaAccountApi('not-a-real-token')
+    expect(status).toBe(400)
   })
 })

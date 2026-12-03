@@ -385,6 +385,10 @@ msgstr "アカウントに関連付ける新しいメールアドレスを選択
 msgid "Choose a username"
 msgstr "ユーザー名を選んでください"
 
+#: src/components/confirm-email-view.tsx
+msgid "Click below to confirm your email address. The link in your email expires 15 minutes after it was sent."
+msgstr ""
+
 #: src/components/redirecting-view.tsx
 msgid "Click here if nothing happens"
 msgstr "何も起こらない場合はここをクリックしてください"
@@ -410,6 +414,14 @@ msgstr "コード"
 msgctxt "verb"
 msgid "Confirm"
 msgstr "確認"
+
+#: src/components/confirm-email-view.tsx
+msgid "Confirm email"
+msgstr ""
+
+#: src/components/confirm-email-view.tsx
+msgid "Confirm your email"
+msgstr ""
 
 #: src/components/sign-in-view.tsx
 msgid "Confirm your password to continue"
@@ -565,6 +577,10 @@ msgstr "メールアドレス変更リクエストが送信されました"
 #: src/data/email.ts
 msgid "Email change successful"
 msgstr "メールアドレスの変更に成功しました"
+
+#: src/components/confirm-email-view.tsx
+msgid "Email Confirmed"
+msgstr ""
 
 #: src/data/email.ts
 msgid "Email login verification disabled"
@@ -1206,6 +1222,10 @@ msgstr ""
 msgid "Send verification code"
 msgstr "確認コードを送信"
 
+#: src/components/confirm-email-view.tsx
+msgid "Sign in"
+msgstr ""
+
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
 msgid "Sign in"
@@ -1399,6 +1419,10 @@ msgstr "このアプリケーションは、あなたのアカウントにアク
 msgid "This authorization request has been denied. Please try again."
 msgstr "この承認リクエストは拒否されました。もう一度お試しください。"
 
+#: src/components/confirm-email-view.tsx
+msgid "This confirmation link may be invalid or expired. Sign in and request a new code from your account settings."
+msgstr ""
+
 #: src/routes/account/u/$accountId/devices.tsx
 msgctxt "device list"
 msgid "This device"
@@ -1407,6 +1431,10 @@ msgstr "このデバイス"
 #: src/lib/api.ts
 msgid "This email is already used"
 msgstr "このメールアドレスはすでに使用されています"
+
+#: src/components/confirm-email-view.tsx
+msgid "This link is missing its confirmation token."
+msgstr ""
 
 #: src/lib/api.ts
 msgid "This sign-in session has expired"
@@ -1738,6 +1766,10 @@ msgstr "あなたのAtmosphereアカウントは\n"
 #: src/components/deactivate-account-dialog.tsx
 msgid "Your content (profile, posts, feeds, lists, etc.) will be hidden from the Bluesky app and across the Atmosphere network."
 msgstr "あなたのコンテンツ（プロフィール、投稿、フィード、リストなど）は、BlueskyアプリおよびAtmosphereネットワーク全体から非表示になります。"
+
+#: src/components/confirm-email-view.tsx
+msgid "Your email address has been confirmed. You can now sign in."
+msgstr ""
 
 #: src/components/update-email-dialog.tsx
 msgid "Your email address has been successfully updated and needs to be verified. Please enter the verification code that was sent to <0>{email}</0>."

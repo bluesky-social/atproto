@@ -12,6 +12,7 @@ const RATE_LIMIT_DEVICE_POLICIES = Object.freeze([
   'sign-up',
   'reset-password-request',
   'reset-password-confirm',
+  'confirm-email',
 ] as const)
 
 export const isRateLimitDevicePolicyName = (
@@ -192,6 +193,10 @@ export const DEFAULT_RATE_LIMIT_POLICIES: RateLimitPolicies = {
     ],
   },
   'reset-password-confirm': {
+    captcha: [{ key: ipKey, points: 5, durationMs: 15 * MINUTE }],
+    block: [{ key: ipKey, points: 50, durationMs: 5 * MINUTE }],
+  },
+  'confirm-email': {
     captcha: [{ key: ipKey, points: 5, durationMs: 15 * MINUTE }],
     block: [{ key: ipKey, points: 50, durationMs: 5 * MINUTE }],
   },

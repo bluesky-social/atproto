@@ -20,6 +20,7 @@ import type {
   AuthorizedClients,
   ClientId,
   Code,
+  ConfirmEmailInput,
   DeactivateAccountData,
   DeleteAccountConfirmInput,
   DeleteAccountRequestInput,
@@ -683,6 +684,20 @@ export class OAuthStore
     } catch (err) {
       if (err instanceof XrpcAuthRequiredError) {
         throw new InvalidRequestError(err.message, err)
+      }
+
+      throw err
+    }
+  }
+
+  async confirmEmail({ token }: ConfirmEmailInput): Promise<Account | null> {
+    try {
+      const account = await this.accountManager.confirmEmailWithToken(token)
+
+      return this.buildAccount(account)
+    } catch (err) {
+      if (err instanceof XrpcInvalidRequestError) {
+        return null
       }
 
       throw err

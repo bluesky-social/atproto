@@ -34,7 +34,7 @@ export class ServerMailer {
       logoUrl: branding.logo ?? DEFAULT_LOGO_URL,
       markUrl: branding.logo ?? DEFAULT_MARK_URL,
       primaryColor: branding.colors?.primary ?? DEFAULT_PRIMARY_COLOR,
-      showBskyAppEmailConfirmationLink: email?.disableConfirmationLink !== true,
+      showEmailConfirmationLink: email?.disableConfirmationLink !== true,
     }
   }
 
@@ -65,10 +65,19 @@ export class ServerMailer {
     mailOpts: SendMailOptions,
   ) {
     // @TODO (later) handle locale in the template
-    await this.sendTemplate('confirmEmail', params, {
-      subject: 'Email Confirmation',
-      ...mailOpts,
-    })
+    const confirmationUrl = new URL(
+      '/account/confirm-email',
+      this.config.oauthIssuer,
+    )
+    confirmationUrl.searchParams.set('token', params.token)
+    await this.sendTemplate(
+      'confirmEmail',
+      { ...params, confirmationUrl: confirmationUrl.toString() },
+      {
+        subject: 'Email Confirmation',
+        ...mailOpts,
+      },
+    )
   }
 
   async sendUpdateEmail(

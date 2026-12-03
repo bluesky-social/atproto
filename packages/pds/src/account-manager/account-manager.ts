@@ -889,6 +889,29 @@ export class AccountManager {
     await this.mailer.sendConfirmEmail({ token, locale }, { to: account.email })
   }
 
+  /**
+   * Confirms an account's email address from the emailed token alone, without
+   * needing the account's DID upfront. This backs the unauthenticated
+   * confirm-email endpoint used by the link in the confirmation email.
+   */
+  async confirmEmailWithToken(token: string) {
+    const did = await emailToken.assertValidTokenAndFindDid(
+      this.db,
+      'confirm_email',
+      token,
+    )
+    const account = await this.getAccount(did, {
+      includeDeactivated: true,
+      includeTakenDown: true,
+    })
+
+    if (!account?.email) {
+      throw new InvalidRequestError('account does not have an email address')
+    }
+
+    return this.confirmEmail(did, account.email, token)
+  }
+
   async confirmEmail(did: DidString, email: string, token: string) {
     const user = await this.getAccount(did, {
       includeDeactivated: true,
