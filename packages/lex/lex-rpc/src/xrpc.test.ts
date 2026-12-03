@@ -1,10 +1,17 @@
-import { once } from 'node:events'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import type { RequestListener } from 'node:http'
+import {
+  assert,
+  beforeAll,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from 'vitest'
 import { parseCid } from '@atproto/lex-data'
 import { lexToJson } from '@atproto/lex-json'
 import { l } from '@atproto/lex-schema'
+import { startServer } from './_server.test.ts'
 import type { FetchHandler } from './agent.js'
 import {
   XrpcAuthenticationError,
@@ -14,10 +21,10 @@ import {
   XrpcResponseError,
   XrpcResponseValidationError,
 } from './errors.js'
-import { XrpcResponse, XrpcStreamResponse } from './response.js'
 import type { XrpcBinaryStream } from './response.js'
-import { xrpc, xrpcSafe, xrpcStream, xrpcStreamSafe } from './xrpc.js'
+import { XrpcResponse, XrpcStreamResponse } from './response.js'
 import type { XrpcResult, XrpcStreamResult } from './xrpc.js'
+import { xrpc, xrpcSafe, xrpcStream, xrpcStreamSafe } from './xrpc.js'
 
 // Fixtures
 
@@ -905,9 +912,10 @@ describe(xrpc, () => {
     })
 
     describe('with the global fetch', () => {
-      // Redirects /xrpc/* to /target/*, which answers with a JSON payload
-      async function startServer() {
-        const server = createServer((req, res) => {
+      let service: URL
+      beforeAll(async () => {
+        // Redirects /xrpc/* to /target/*, which answers with a JSON payload
+        const server = await startServer((req, res) => {
           if (req.url?.startsWith('/xrpc/')) {
             res.writeHead(302, { location: `/target/${req.url.slice(6)}` })
             res.end()
@@ -916,21 +924,12 @@ describe(xrpc, () => {
             res.end(JSON.stringify({ value: 'redirected' }))
           }
         })
-        await once(server.listen(0), 'listening')
-        const { port } = server.address() as AddressInfo
-        return {
-          service: `http://localhost:${port}`,
-          async [Symbol.asyncDispose]() {
-            server.closeAllConnections()
-            await server[Symbol.asyncDispose]()
-          },
-        }
-      }
+        service = new URL(server.service)
+        return () => server[Symbol.asyncDispose]()
+      })
 
       it('follows redirects with "follow"', async () => {
-        await using server = await startServer()
-
-        const response = await xrpc(server.service, testQuery, {
+        const response = await xrpc(service, testQuery, {
           redirect: 'follow',
         })
 
@@ -938,18 +937,14 @@ describe(xrpc, () => {
       })
 
       it('fails with XrpcFetchError with "error"', async () => {
-        await using server = await startServer()
-
         await expect(
-          xrpc(server.service, testQuery, { redirect: 'error' }),
+          xrpc(service, testQuery, { redirect: 'error' }),
         ).rejects.toBeInstanceOf(XrpcFetchError)
       })
 
       it('fails with XrpcInvalidResponseError with "manual"', async () => {
-        await using server = await startServer()
-
         await expect(
-          xrpc(server.service, testQuery, { redirect: 'manual' }),
+          xrpc(service, testQuery, { redirect: 'manual' }),
         ).rejects.toSatisfy((err) => {
           assert(err instanceof XrpcInvalidResponseError)
           expect(err.response.status).toBe(302)

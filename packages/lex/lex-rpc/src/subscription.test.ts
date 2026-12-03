@@ -1,8 +1,4 @@
-import { once } from 'node:events'
-import { type IncomingMessage, createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { type WebSocket, WebSocketServer } from 'ws'
 import { type LexValue, encode } from '@atproto/lex-cbor'
 import { l } from '@atproto/lex-schema'
 import {
@@ -14,6 +10,7 @@ import {
   type WebSocketOptions,
   websocket as wsClientWebsocket,
 } from '@atproto/ws-client'
+import { startWssServer } from './_server.test.ts'
 import {
   type Agent,
   type WebSocketFactory,
@@ -109,48 +106,6 @@ const eventFrame = (seq: number, text = `event ${seq}`) =>
 const errorFrame = (error: string, message?: string) =>
   frame({ op: -1 }, message ? { error, message } : { error })
 
-type Connection = { ws: WebSocket; req: IncomingMessage; index: number }
-
-/**
- * Starts a WebSocket server; dispose with `await using`. `onConnection` is
- * called for every accepted connection, with its 0-based index. `status`, when
- * set, rejects every upgrade request with that HTTP status instead.
- */
-async function startServer(
-  onConnection: (connection: Connection) => void,
-  { status }: { status?: number } = {},
-) {
-  const requests: IncomingMessage[] = []
-  const closes: number[] = []
-  const server = createServer()
-  const wss = new WebSocketServer({
-    server,
-    verifyClient: (info, callback) => {
-      requests.push(info.req)
-      if (status) callback(false, status)
-      else callback(true)
-    },
-  })
-  let index = 0
-  wss.on('connection', (ws, req) => {
-    ws.on('close', (code) => closes.push(code))
-    onConnection({ ws, req, index: index++ })
-  })
-  await once(server.listen(0), 'listening')
-  const { port } = server.address() as AddressInfo
-  return {
-    origin: new URL(`ws://localhost:${port}`),
-    requests,
-    closes,
-    async [Symbol.asyncDispose]() {
-      for (const ws of wss.clients) ws.terminate()
-      wss.close()
-      server.closeAllConnections()
-      await server[Symbol.asyncDispose]()
-    },
-  }
-}
-
 async function drain<T>(gen: AsyncGenerator<T, void, unknown>): Promise<T[]> {
   const out: T[] = []
   for await (const m of gen) out.push(m)
@@ -212,7 +167,7 @@ const unconnectedAgent = wsAgent(new URL('ws://example.com'))
 describe(xrpcSubscribe, () => {
   describe('messages', () => {
     it('yields validated messages with their $type restored from the header', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(eventFrame(1))
         ws.send(frame({ op: 1, t: 'com.example.notice' }, { message: 'hi' }))
         ws.close(CloseCode.Normal)
@@ -233,7 +188,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('passes messages of unknown types through an open union', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(frame({ op: 1, t: '#future' }, { anything: true }))
         ws.close(CloseCode.Normal)
       })
@@ -245,7 +200,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('ignores frames with an unknown op', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(frame({ op: 2, t: '#event' }, { seq: 1, text: '' }))
         ws.send(eventFrame(2))
         ws.close(CloseCode.Normal)
@@ -269,7 +224,7 @@ describe(xrpcSubscribe, () => {
     ])(
       'ignores frames with an unknown op and %s after their header',
       async (_, data) => {
-        await using server = await startServer(({ ws }) => {
+        await using server = await startWssServer(({ ws }) => {
           ws.send(data)
           ws.send(eventFrame(2))
           ws.close(CloseCode.Normal)
@@ -301,7 +256,7 @@ describe(xrpcSubscribe, () => {
 
   describe('params', () => {
     it('sends params in the query string', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.close(CloseCode.Normal)
       })
       await drain(
@@ -315,7 +270,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('re-invokes a params function on every connection', async () => {
-      await using server = await startServer(({ ws, index }) => {
+      await using server = await startWssServer(({ ws, index }) => {
         if (index === 0) {
           ws.send(eventFrame(7), () => ws.terminate())
         } else {
@@ -337,7 +292,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('rejects invalid params on the first pull', async () => {
-      await using server = await startServer(() => {})
+      await using server = await startWssServer(() => {})
       const gen = xrpcSubscribe(wsAgent(server.origin), subscribeEvents, {
         // @ts-expect-error invalid type
         params: { cursor: 'nope' },
@@ -360,7 +315,7 @@ describe(xrpcSubscribe, () => {
         false,
       ],
     ])('wraps %s thrown by a params function', async (_, error, retryable) => {
-      await using server = await startServer(() => {})
+      await using server = await startWssServer(() => {})
       const gen = xrpcSubscribe(
         wsAgent(server.origin, { shouldReconnect: false }),
         subscribeEvents,
@@ -380,7 +335,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('wraps invalid params, without retrying', async () => {
-      await using server = await startServer(() => {})
+      await using server = await startWssServer(() => {})
       const gen = xrpcSubscribe(wsAgent(server.origin), subscribeEvents, {
         params: { cursor: 'one' as unknown as number },
       })
@@ -393,7 +348,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('retries a params function failing with a transient error', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.close(CloseCode.Normal)
       })
       const unavailable = Object.assign(new Error('unavailable'), {
@@ -464,7 +419,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('builds an agent with the default websocket from a service', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.close(CloseCode.Normal)
       })
       await drain(xrpcSubscribe(server.origin, subscribeEvents))
@@ -480,7 +435,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it("builds an agent with the config's own websocket", async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.close(CloseCode.Normal)
       })
       const factory = vi.fn(wsFactory())
@@ -495,7 +450,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it("connects through the agent's websocketHandler", async () => {
-      await using server = await startServer(({ ws, index }) => {
+      await using server = await startWssServer(({ ws, index }) => {
         if (index === 0) ws.terminate()
         else ws.close(CloseCode.Normal)
       })
@@ -523,7 +478,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it("sends the agent's and the subscription's headers", async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.close(CloseCode.Normal)
       })
       const agent = buildAgent({
@@ -573,7 +528,7 @@ describe(xrpcSubscribe, () => {
 
   describe('server errors', () => {
     it('rejects with a typed error for an error frame, without retrying declared errors', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(eventFrame(1))
         ws.send(errorFrame('FutureCursor', 'Cursor in the future'))
       })
@@ -611,7 +566,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('hands a transient error frame back to the handler, which reconnects', async () => {
-      await using server = await startServer(({ ws, index }) => {
+      await using server = await startWssServer(({ ws, index }) => {
         if (index === 0) ws.send(errorFrame('InternalServerError'))
         else ws.send(eventFrame(1), () => ws.close(CloseCode.Normal))
       })
@@ -643,7 +598,7 @@ describe(xrpcSubscribe, () => {
       ['an invalid error body', frame({ op: -1 }, { message: 'no code' })],
       ['an invalid error code', frame({ op: -1 }, { error: 'not a code' })],
     ])('drops the connection on %s', async (_, data) => {
-      await using server = await startServer(({ ws }) => ws.send(data))
+      await using server = await startWssServer(({ ws }) => ws.send(data))
       await expect(
         drain(xrpcSubscribe(wsAgent(server.origin), subscribeEvents)),
       ).rejects.toSatisfy((err) => {
@@ -656,7 +611,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('rejects with a validation error for a message not matching the schema', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(frame({ op: 1, t: '#event' }, { seq: 'one', text: 'x' }))
       })
       await expect(
@@ -674,7 +629,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('hands an invalid message back to the handler, which may reconnect', async () => {
-      await using server = await startServer(({ ws, index }) => {
+      await using server = await startWssServer(({ ws, index }) => {
         if (index === 0) {
           ws.send(frame({ op: 1, t: '#event' }, { seq: 'one', text: 'x' }))
         } else {
@@ -697,7 +652,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('yields messages as-is when validation is disabled', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(frame({ op: 1, t: '#event' }, { seq: 'one', text: 'x' }))
         ws.close(CloseCode.Normal)
       })
@@ -732,7 +687,7 @@ describe(xrpcSubscribe, () => {
 
   describe('connection errors', () => {
     it('wraps a rejected upgrade, without retrying a 404', async () => {
-      await using server = await startServer(() => {}, { status: 404 })
+      await using server = await startWssServer(() => {}, { status: 404 })
       const onError = vi.fn()
       const error = await drain(
         xrpcSubscribe(wsAgent(server.origin, { onError }), subscribeEvents),
@@ -752,7 +707,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('wraps a dropped connection', async () => {
-      await using server = await startServer(({ ws }) => ws.terminate())
+      await using server = await startWssServer(({ ws }) => ws.terminate())
       const agent = wsAgent(server.origin, { shouldReconnect: false })
       await expect(
         drain(xrpcSubscribe(agent, subscribeEvents)),
@@ -786,7 +741,7 @@ describe(xrpcSubscribe, () => {
 
   describe('lifecycle', () => {
     it('closes the connection when the consumer breaks out', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(eventFrame(1))
       })
       for await (const _ of xrpcSubscribe(
@@ -799,7 +754,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('rejects with the abort reason, unwrapped', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(eventFrame(1))
       })
       const controller = new AbortController()
@@ -818,7 +773,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('closes with the code of a CloseError abort reason, and rejects with it', async () => {
-      await using server = await startServer(({ ws }) => {
+      await using server = await startWssServer(({ ws }) => {
         ws.send(eventFrame(1))
       })
       const controller = new AbortController()
@@ -834,7 +789,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('rejects the first pull when the signal is already aborted', async () => {
-      await using server = await startServer(() => {})
+      await using server = await startWssServer(() => {})
       const reason = new Error('nope')
       const gen = xrpcSubscribe(wsAgent(server.origin), subscribeEvents, {
         signal: AbortSignal.abort(reason),
@@ -844,7 +799,7 @@ describe(xrpcSubscribe, () => {
     })
 
     it('does not connect until the first pull', async () => {
-      await using server = await startServer(() => {})
+      await using server = await startWssServer(() => {})
       const gen = xrpcSubscribe(wsAgent(server.origin), subscribeEvents)
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(server.requests).toHaveLength(0)
@@ -914,7 +869,7 @@ describe('ws-client errors', () => {
 
   it('tells apart the closes reported to the reconnect hooks', async () => {
     const subscription = await import('./subscription.js')
-    await using server = await startServer(({ ws, index }) => {
+    await using server = await startWssServer(({ ws, index }) => {
       if (index === 0) ws.close(CloseCode.GoingAway)
       else ws.send(eventFrame(1), () => ws.close(CloseCode.Normal))
     })

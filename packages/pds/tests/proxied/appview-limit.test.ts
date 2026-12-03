@@ -736,9 +736,8 @@ class FakeUpstream {
 
   async close(): Promise<void> {
     this.release()
-    const closed = this.server[Symbol.asyncDispose]()
     this.server.closeAllConnections()
-    await closed
+    await this.server[Symbol.asyncDispose]()
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

@@ -66,23 +66,21 @@ async function request(ctx: AppContext, path: string, method = 'GET') {
   app.use(createMiddleware(ctx))
   app.use(errorHandler)
   await using server = createServer(app)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address() as AddressInfo
-  try {
-    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
-      method,
-    })
-    return {
-      status: response.status,
-      headers: response.headers,
-      text: await response.text(),
-    }
-  } finally {
-    server.closeAllConnections()
+  const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+    method,
+  })
+  return {
+    status: response.status,
+    headers: response.headers,
+    text: await response.text(),
   }
 }
 
+// Only tests that never inspect a mock's calls run concurrently: vitest clears
+// every mock's calls before each test (`clearMocks`), so a concurrent test
+// starting would wipe those of a sibling still running.
 describe('blob source', () => {
   it('returns the origin without fetching the blob', async () => {
     const fixture = createFixture({
@@ -146,7 +144,7 @@ describe('blob source', () => {
 
   // Everything below is served by `/blob` today (the PDS has no objection), so
   // `/blob-source` must not refuse it either.
-  it.each([
+  it.concurrent.for<[string, FixtureOptions['actor']]>([
     ['active', { upstreamStatus: 'active' }],
     ['without an upstream status', { upstreamStatus: '' }],
     // The appview's own takedown is not the PDS's state: `/blob` never looks.
@@ -154,7 +152,7 @@ describe('blob source', () => {
     ['tombstoned in the appview', { tombstonedAt: { seconds: 1n, nanos: 0 } }],
   ])(
     'names the origin of an account that is %s, as /blob serves it',
-    async (_state, actor) => {
+    async ([_state, actor], { expect }) => {
       const fixture = createFixture({ actor })
       const response = await request(fixture.ctx, `/blob-source/${DID}/${CID}`)
 
@@ -174,21 +172,27 @@ describe('blob source', () => {
     expect(fixture.stream).toHaveBeenCalledTimes(1)
   })
 
-  it('treats a lookup with no entry as an error, so the caller goes through /blob', async () => {
-    const fixture = createFixture()
-    fixture.getActors.mockResolvedValueOnce({ actors: [] })
-    const response = await request(fixture.ctx, `/blob-source/${DID}/${CID}`)
+  it.concurrent(
+    'treats a lookup with no entry as an error, so the caller goes through /blob',
+    async ({ expect }) => {
+      const fixture = createFixture()
+      fixture.getActors.mockResolvedValueOnce({ actors: [] })
+      const response = await request(fixture.ctx, `/blob-source/${DID}/${CID}`)
 
-    expect(response.status).toBe(502)
-  })
+      expect(response.status).toBe(502)
+    },
+  )
 
-  it('returns 502 when the account lookup fails', async () => {
-    const fixture = createFixture()
-    fixture.getActors.mockRejectedValueOnce(new Error('unavailable'))
-    const response = await request(fixture.ctx, `/blob-source/${DID}/${CID}`)
+  it.concurrent(
+    'returns 502 when the account lookup fails',
+    async ({ expect }) => {
+      const fixture = createFixture()
+      fixture.getActors.mockRejectedValueOnce(new Error('unavailable'))
+      const response = await request(fixture.ctx, `/blob-source/${DID}/${CID}`)
 
-    expect(response.status).toBe(502)
-  })
+      expect(response.status).toBe(502)
+    },
+  )
 
   it('ignores query parameters when resolving the blob', async () => {
     const fixture = createFixture()
