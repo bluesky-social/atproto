@@ -3421,13 +3421,14 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
           ctx.copy({ xrpcEndpoint: app.bsky.feed.getFeed.$lxm }),
         )
 
-        // Every selected pin stays distinct, regardless of batching.
+        // All selected pins are fetched together across post layers.
         expect(
           vi
             .mocked(dataplane.getRecordsByRef)
-            .mock.calls.flatMap(([req]) => req.refs ?? [])
-            .map(({ uri, cid }) => `${uri}@${cid}`),
-        ).toEqual([key(doc1, '1'), key(doc1, '2'), key(doc2, '1')])
+            .mock.calls.map(([req]) =>
+              req.refs?.map(({ uri, cid }) => `${uri}@${cid}`),
+            ),
+        ).toEqual([[key(doc1, '1'), key(doc1, '2'), key(doc2, '1')]])
         expect(fullTraversalReports()).toMatchObject([
           {
             root: 'refs',
@@ -3467,7 +3468,9 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
         const ordinaryLabels = labelSubjects(fixture).filter((subjects) =>
           subjects.includes(feedUri),
         )
-        expect([...new Set(ordinaryLabels.flat())].toSorted()).toEqual(postUris)
+        expect(ordinaryLabels.map((subjects) => subjects.toSorted())).toEqual([
+          postUris,
+        ])
         expect(
           vi
             .mocked(hydrator.hydrateProfiles)
