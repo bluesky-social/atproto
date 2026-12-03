@@ -37,6 +37,10 @@ The setup file points each test worker at a postgres database of its own (create
 | `usersTest`, `postsTest`, `basicTest` | `sc`: the seed client of `network`, seeded and processed                    | file   |
 | `seedTest(seed)`                      | the same, with a seed of the file's own                                     | file   |
 
+Files whose network needs no appview (most of the PDS's) use `noAppViewTest` instead of `networkTest`: its `network` is a `TestNetworkNoAppView`, which needs no database, created with its `networkOptions`. `seedTest(seed, noAppViewTest)` adds the seeded `sc`.
+
+Files whose services migrate what they need themselves (bsync's) use `databaseTest` from `@atproto/dev-infra/database-fixtures`: its `dbUrl` (file) is an empty database of the file's own. That module doesn't load dev-env.
+
 A fixture is created when a hook or test of the file first uses it, and closed, or dropped, when its scope ends. A worker migrates the template once: a file's copy takes tens of milliseconds, where its own migrations took hundreds.
 
 ```ts

@@ -38,6 +38,14 @@ describe('networkOptions', () => {
   })
 })
 
+describe('noAppViewTest', () => {
+  it('seeds a network without an appview, with the options of the file', async () => {
+    await expect(runInOneWorker(['no-app-view.ts'])).resolves.toEqual({
+      'no-app-view.ts > seeded network without an appview': 'passed',
+    })
+  })
+})
+
 describe('a seed that throws', () => {
   it('fails what uses it with its first error, and drops the databases', async () => {
     const prefix = `${process.env[DB_PREFIX_ENV] ?? 'devinfra'}_fixtures`

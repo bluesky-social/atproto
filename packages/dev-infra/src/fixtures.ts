@@ -1,16 +1,20 @@
-import assert from 'node:assert'
-import { threadId } from 'node:worker_threads'
-import pg from 'pg'
 import { test } from 'vitest'
 import {
   type SeedClient,
   TestNetwork,
+  TestNetworkNoAppView,
   type TestServerParams,
   basicSeed,
   postsSeed,
   usersSeed,
 } from '@atproto/dev-env'
-import { DB_PREFIX_ENV } from './dev-infra.ts'
+import {
+  createDatabase,
+  databasePrefix,
+  databaseUrl,
+  dropDatabase,
+  query,
+} from './database.ts'
 
 /**
  * The `dbPostgresSchema` of every network: each network has a database of its
@@ -24,10 +28,9 @@ export type NetworkOptions = Omit<
   'dbPostgresUrl' | 'dbPostgresSchema'
 >
 
-export type Seed = (sc: SeedClient<TestNetwork>) => Promise<unknown>
-
-// The owner's prefix gets them dropped on exit, should a cleanup not run.
-const databasePrefix = `${process.env[DB_PREFIX_ENV] ?? 'devinfra'}_${process.pid}_${threadId}`
+export type Seed<Network extends TestNetworkNoAppView = TestNetwork> = (
+  sc: SeedClient<Network>,
+) => Promise<unknown>
 
 // @NOTE Every test.extend() chain has worker fixtures of its own (a file's own
 // chain too), and a project that isolates its files evaluates this module for
@@ -36,18 +39,16 @@ const SHARED = Symbol.for('@atproto/dev-infra/fixtures')
 type Shared = {
   template?: Promise<string>
   templateUsers: number
-  databases: number
 }
 const shared: Shared = ((globalThis as { [SHARED]?: Shared })[SHARED] ??= {
   templateUsers: 0,
-  databases: 0,
 })
 
 // @NOTE Vitest runs a file fixture that threw again for every test that uses
 // it, on whatever the first attempt left behind: these keep the first attempt,
 // so that each test reports its error rather than that of a retry.
 const networks = new Map<string, Promise<TestNetwork>>()
-const seeded = new WeakMap<TestNetwork, Promise<SeedClient<TestNetwork>>>()
+const seeded = new WeakMap<TestNetworkNoAppView, Promise<SeedClient>>()
 
 /**
  * Fixtures for a test file that needs postgres:
@@ -72,7 +73,7 @@ export const dbTest = test
     return name
   })
   .extend('dbUrl', { scope: 'file' }, async ({ dbTemplate }, { onCleanup }) => {
-    const name = await copyDatabase(dbTemplate)
+    const name = await createDatabase(dbTemplate)
     onCleanup(() => dropDatabase(name))
     return databaseUrl(name)
   })
@@ -122,7 +123,7 @@ export const networkTest = dbTest
       const stack = new AsyncDisposableStack()
       onCleanup(() => stack.disposeAsync())
       return async (options: NetworkOptions = {}): Promise<TestNetwork> => {
-        const name = await copyDatabase(dbTemplate)
+        const name = await createDatabase(dbTemplate)
         stack.defer(() => dropDatabase(name))
         return stack.use(
           await TestNetwork.create({
@@ -136,30 +137,74 @@ export const networkTest = dbTest
   )
 
 /**
- * {@link networkTest}, plus `sc` (file): the seed client of `network`, once
- * `seed` ran and the network processed what it wrote.
+ * Fixtures for a test file whose network has no appview, hence no postgres:
+ *
+ * - `networkOptions` (file): what `network` is created with, `{}` unless the
+ *   file extends it (never override it: see the README).
+ * - `network` (file): a `TestNetworkNoAppView` (a PDS and its PLC), closed with
+ *   the file.
+ */
+export const noAppViewTest = test
+  .extend('networkOptions', { scope: 'file' }, {} as NetworkOptions)
+  .extend(
+    'network',
+    { scope: 'file' },
+    async ({ networkOptions }, { onCleanup }) => {
+      const network = await TestNetworkNoAppView.create(networkOptions)
+      onCleanup(() => network.close())
+      return network
+    },
+  )
+
+/**
+ * {@link networkTest}, or the given `base`, plus `sc` (file): the seed client
+ * of `network`, once `seed` ran and the network processed what it wrote.
  *
  * @example
  * const it = seedTest(knownFollowersSeed)
+ * const it = seedTest(basicSeed, noAppViewTest)
  */
-export function seedTest(seed: Seed) {
-  return networkTest.extend(
-    'sc',
-    { scope: 'file' },
-    async ({ network }): Promise<SeedClient<TestNetwork>> => {
-      let seeding = seeded.get(network)
-      if (!seeding) {
-        seeding = (async () => {
-          const sc = network.getSeedClient()
-          await seed(sc)
-          await network.processAll()
-          return sc
-        })()
-        seeded.set(network, seeding)
-      }
-      return seeding
-    },
+export function seedTest(seed: Seed): ReturnType<typeof withSeed>
+export function seedTest(
+  seed: Seed<TestNetworkNoAppView>,
+  base: typeof noAppViewTest,
+): ReturnType<typeof withSeedNoAppView>
+export function seedTest(
+  seed: Seed | Seed<TestNetworkNoAppView>,
+  base?: typeof noAppViewTest,
+) {
+  return base
+    ? withSeedNoAppView(seed as Seed<TestNetworkNoAppView>)
+    : withSeed(seed as Seed)
+}
+
+function withSeed(seed: Seed) {
+  return networkTest.extend('sc', { scope: 'file' }, async ({ network }) =>
+    seedOnce(network, seed),
   )
+}
+
+function withSeedNoAppView(seed: Seed<TestNetworkNoAppView>) {
+  return noAppViewTest.extend('sc', { scope: 'file' }, async ({ network }) =>
+    seedOnce(network, seed),
+  )
+}
+
+async function seedOnce<Network extends TestNetworkNoAppView>(
+  network: Network,
+  seed: Seed<Network>,
+): Promise<SeedClient<Network>> {
+  let seeding = seeded.get(network)
+  if (!seeding) {
+    seeding = (async () => {
+      const sc = network.getSeedClient()
+      await seed(sc)
+      await network.processAll()
+      return sc
+    })()
+    seeded.set(network, seeding)
+  }
+  return seeding as Promise<SeedClient<Network>>
 }
 
 export const usersTest = seedTest(usersSeed)
@@ -179,39 +224,4 @@ async function createTemplate(): Promise<string> {
     throw err
   }
   return name
-}
-
-async function copyDatabase(template: string): Promise<string> {
-  const name = `${databasePrefix}_${++shared.databases}`
-  await query(`CREATE DATABASE "${name}" TEMPLATE "${template}"`)
-  return name
-}
-
-async function dropDatabase(name: string): Promise<void> {
-  await query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
-}
-
-function databaseUrl(name: string): string {
-  const url = new URL(postgresUrl())
-  url.pathname = `/${name}`
-  return url.href
-}
-
-function postgresUrl(): string {
-  const url = process.env.DB_POSTGRES_URL
-  assert(
-    url,
-    'DB_POSTGRES_URL is not set: list @atproto/dev-infra/vitest-global-setup in the globalSetup of the vitest project',
-  )
-  return url
-}
-
-async function query(sql: string): Promise<void> {
-  const client = new pg.Client({ connectionString: postgresUrl() })
-  await client.connect()
-  try {
-    await client.query(sql)
-  } finally {
-    await client.end()
-  }
 }
