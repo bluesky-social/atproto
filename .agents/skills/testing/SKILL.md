@@ -19,7 +19,7 @@ Also read the reference that matches the test:
 
 - **UI tests** — the test drives a UI (`packages/pds/tests/{oauth,account-manager}.test.ts`, or anything using the `puppeteer` `PageHelper`): [references/ui.md](references/ui.md), before asserting on any rendered string.
 - **Stubs** — the test stubs a server or `fetch`, or waits on a server or socket: [references/stubs.md](references/stubs.md).
-- **Integration tests** — service packages only (`pds`, `bsky`, `bsync`, `ozone`), booting `@atproto/dev-env` or dev-infra: [references/integration.md](references/integration.md).
+- **Integration tests** — service packages only (`pds`, `bsky`, `bsync`, `ozone`), on the vitest fixtures of their package's `tests/_fixtures.ts` (networks from `@atproto/dev-env/fixtures`, databases from `@atproto/dev-infra/fixtures`): [references/integration.md](references/integration.md).
 - **Runner and tsconfig setup** — the package has no test setup yet (create `vitest.config.ts` and `tsconfig.test.json` before writing the first test), is Vite-based, or its vitest config or test tsconfig changes: [references/setup.md](references/setup.md).
 
 If the test imports `@atproto/lex` or any `@atproto/lex-*` package, also read the [lex-schema skill](../lex-schema/SKILL.md) — schemas expose `$parse` / `$safeParse` / `$matches`, which make better assertions than hand-rolled shape checks.

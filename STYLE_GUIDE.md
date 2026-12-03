@@ -236,7 +236,7 @@ export class UserService {
 ## Resource disposal
 
 - A class owning a resource (server, subscription, DB handle) implements `async [Symbol.asyncDispose]()`, typically delegating to its existing `destroy()` / `close()`. Consumers then use `await using` instead of `try` / `finally`.
-- Tests follow the same rule. A test helper returns what it opens as an `AsyncDisposable` and never registers its own cleanup. A suite registers its resources on an `AsyncDisposableStack` created in `beforeAll` (`pds = stack.use(await TestPds.create(…))`) and returns `() => cleanup.disposeAsync()` after `const cleanup = stack.move()`; a test uses `await using`, and `onTestFinished` only for cleanup that isn't a disposable. Details in the [testing skill](.agents/skills/testing/SKILL.md#tearing-down).
+- Tests follow the same rule. A test helper returns what it opens as an `AsyncDisposable` and never registers its own cleanup. A suite registers its resources on an `AsyncDisposableStack` created in `beforeAll` (`pds = stack.use(await TestPds.create(…))`) and returns `() => cleanup.disposeAsync()` after `const cleanup = stack.move()`; a test uses `await using`, and `onTestFinished` only for cleanup that isn't a disposable. The service packages' integration tests take their resources from vitest fixtures instead, which close them in `onCleanup`. Details in the [testing skill](.agents/skills/testing/SKILL.md#tearing-down).
 
 ## Scope of a change
 
