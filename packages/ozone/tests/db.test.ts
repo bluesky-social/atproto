@@ -1,27 +1,15 @@
 import { sql } from 'kysely'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import { TestNetwork } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/lex'
 import type { Database } from '../src/index.js'
 
+const it = networkTest
+
 describe('db', () => {
-  let network: TestNetwork
-  let db: Database
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_db',
-      }),
-    )
-    db = network.ozone.ctx.db
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('handles client errors without crashing.', async () => {
+  it('handles client errors without crashing.', async ({ network }) => {
+    const db = network.ozone.ctx.db
     const tryKillConnection = db.transaction(async (dbTxn) => {
       const result = await sql`select pg_backend_pid() as pid;`.execute(
         dbTxn.db,
@@ -34,7 +22,8 @@ describe('db', () => {
     await expect(tryKillConnection).rejects.toThrow()
   })
 
-  it('handles pool errors without crashing.', async () => {
+  it('handles pool errors without crashing.', async ({ network }) => {
+    const db = network.ozone.ctx.db
     const conn1 = await db.pool.connect()
     const conn2 = await db.pool.connect()
     const result = await conn1.query('select pg_backend_pid() as pid;')
@@ -46,7 +35,8 @@ describe('db', () => {
   })
 
   describe('transaction()', () => {
-    it('commits changes', async () => {
+    it('commits changes', async ({ network }) => {
+      const db = network.ozone.ctx.db
       const result = await db.transaction(async (dbTxn) => {
         return await dbTxn.db
           .insertInto('repo_push_event')
@@ -76,7 +66,8 @@ describe('db', () => {
       })
     })
 
-    it('rolls-back changes on failure', async () => {
+    it('rolls-back changes on failure', async ({ network }) => {
+      const db = network.ozone.ctx.db
       const promise = db.transaction(async (dbTxn) => {
         await dbTxn.db
           .insertInto('repo_push_event')
@@ -101,7 +92,8 @@ describe('db', () => {
       expect(row).toBeUndefined()
     })
 
-    it('indicates isTransaction', async () => {
+    it('indicates isTransaction', async ({ network }) => {
+      const db = network.ozone.ctx.db
       expect(db.isTransaction).toEqual(false)
 
       await db.transaction(async (dbTxn) => {
@@ -112,7 +104,8 @@ describe('db', () => {
       expect(db.isTransaction).toEqual(false)
     })
 
-    it('asserts transaction', async () => {
+    it('asserts transaction', async ({ network }) => {
+      const db = network.ozone.ctx.db
       expect(() => db.assertTransaction()).toThrow('Transaction required')
 
       await db.transaction(async (dbTxn) => {
@@ -120,7 +113,8 @@ describe('db', () => {
       })
     })
 
-    it('does not allow leaky transactions', async () => {
+    it('does not allow leaky transactions', async ({ network }) => {
+      const db = network.ozone.ctx.db
       let leakedTx: Database | undefined
 
       const tx = db.transaction(async (dbTxn) => {
@@ -148,7 +142,8 @@ describe('db', () => {
       expect(res.length).toBe(0)
     })
 
-    it('ensures all inflight queries are rolled back', async () => {
+    it('ensures all inflight queries are rolled back', async ({ network }) => {
+      const db = network.ozone.ctx.db
       let promise: Promise<unknown> | undefined = undefined
       const names: DidString[] = []
       try {

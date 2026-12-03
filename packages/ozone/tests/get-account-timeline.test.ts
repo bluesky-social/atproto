@@ -1,72 +1,55 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
-describe('account timeline', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let agent: AtpAgent
+const it = seedTest(async (sc) => {
+  await postsSeed(sc)
+  const modClient = sc.network.ozone.getModClient()
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_account_timeline_test',
-      }),
-    )
-    sc = network.getSeedClient()
-    agent = network.ozone.getAgent()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-
-    // Trigger some moderation events
-    await Promise.all([
-      sc.createReport({
-        subject: {
-          $type: 'com.atproto.admin.defs#repoRef',
-          did: sc.dids.alice,
-        },
-        reasonType: ComAtprotoModerationDefs.REASONSPAM,
-        reportedBy: sc.dids.bob,
-      }),
-      sc.createReport({
-        subject: {
-          $type: 'com.atproto.admin.defs#repoRef',
-          did: sc.dids.alice,
-        },
-        reasonType: ComAtprotoModerationDefs.REASONSPAM,
-        reportedBy: sc.dids.carol,
-      }),
-      sc.createReport({
-        subject: {
-          $type: 'com.atproto.repo.strongRef',
-          uri: sc.posts[sc.dids.alice][0].ref.uriStr,
-          cid: sc.posts[sc.dids.alice][0].ref.cidStr,
-        },
-        reasonType: ComAtprotoModerationDefs.REASONSPAM,
-        reportedBy: sc.dids.bob,
-      }),
-    ])
-    await modClient.performTakedown({
+  // Trigger some moderation events
+  await Promise.all([
+    sc.createReport({
       subject: {
         $type: 'com.atproto.admin.defs#repoRef',
         did: sc.dids.alice,
       },
-    })
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+      reasonType: ComAtprotoModerationDefs.REASONSPAM,
+      reportedBy: sc.dids.bob,
+    }),
+    sc.createReport({
+      subject: {
+        $type: 'com.atproto.admin.defs#repoRef',
+        did: sc.dids.alice,
+      },
+      reasonType: ComAtprotoModerationDefs.REASONSPAM,
+      reportedBy: sc.dids.carol,
+    }),
+    sc.createReport({
+      subject: {
+        $type: 'com.atproto.repo.strongRef',
+        uri: sc.posts[sc.dids.alice][0].ref.uriStr,
+        cid: sc.posts[sc.dids.alice][0].ref.cidStr,
+      },
+      reasonType: ComAtprotoModerationDefs.REASONSPAM,
+      reportedBy: sc.dids.bob,
+    }),
+  ])
+  await modClient.performTakedown({
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
   })
+})
 
-  it('Returns entire timeline of events for a given account', async () => {
+describe('account timeline', () => {
+  it('Returns entire timeline of events for a given account', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.ozone.getAgent()
     const getAccountTimeline = async (did: string) =>
       agent.tools.ozone.moderation.getAccountTimeline(
         { did },

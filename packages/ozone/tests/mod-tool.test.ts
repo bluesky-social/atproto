@@ -1,32 +1,14 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { postsTest } from '@atproto/dev-infra/fixtures'
+
+const it = postsTest
 
 describe('mod-tool tracking', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_mod_tool_test',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('stores and returns modTool with name and meta metadata', async () => {
+  it('stores and returns modTool with name and meta metadata', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
       uri: sc.posts[sc.dids.bob][0].ref.uriStr,
@@ -70,7 +52,8 @@ describe('mod-tool tracking', () => {
     expect(foundEvent?.modTool).toEqual(modTool)
   })
 
-  it('filters events by modTool name', async () => {
+  it('filters events by modTool name', async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
       uri: sc.posts[sc.dids.alice][0].ref.uriStr,
@@ -128,7 +111,11 @@ describe('mod-tool tracking', () => {
     expect(eventIds).not.toContain(event3.id)
   })
 
-  it('filters events by batchId and supports pagination', async () => {
+  it('filters events by batchId and supports pagination', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = {
       $type: 'com.atproto.repo.strongRef',
       uri: sc.posts[sc.dids.carol][0].ref.uriStr,

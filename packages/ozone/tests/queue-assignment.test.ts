@@ -1,21 +1,14 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type {
   ToolsOzoneQueueAssignModerator,
   ToolsOzoneQueueGetAssignments,
   ToolsOzoneQueueUnassignModerator,
 } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 
-describe('queue', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let q1: number
-  let q2: number
-  let q3: number
+const it = usersTest.extend('queue', { scope: 'file' }, async ({ network }) => {
+  const agent = network.ozone.getAgent()
 
   const assign = async (
     input: ToolsOzoneQueueAssignModerator.InputSchema,
@@ -79,40 +72,32 @@ describe('queue', () => {
     return data
   }
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'queue_assignment',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
+  // Clean up any leftover data from previous runs
+  await network.ozone.ctx.db.db.deleteFrom('moderator_assignment').execute()
+  await network.ozone.ctx.db.db.deleteFrom('report_queue').execute()
 
-    // Clean up any leftover data from previous runs
-    await network.ozone.ctx.db.db.deleteFrom('moderator_assignment').execute()
-    await network.ozone.ctx.db.db.deleteFrom('report_queue').execute()
+  // Seed queues and capture their actual IDs
+  const queue1 = await createQueue('Queue 1', [
+    'com.atproto.moderation.defs#reasonSpam',
+  ])
+  const queue2 = await createQueue('Queue 2', [
+    'com.atproto.moderation.defs#reasonOther',
+  ])
+  const queue3 = await createQueue('Queue 3', [
+    'com.atproto.moderation.defs#reasonMisleading',
+  ])
+  const q1 = queue1.queue.id
+  const q2 = queue2.queue.id
+  const q3 = queue3.queue.id
 
-    // Seed queues and capture their actual IDs
-    const queue1 = await createQueue('Queue 1', [
-      'com.atproto.moderation.defs#reasonSpam',
-    ])
-    const queue2 = await createQueue('Queue 2', [
-      'com.atproto.moderation.defs#reasonOther',
-    ])
-    const queue3 = await createQueue('Queue 3', [
-      'com.atproto.moderation.defs#reasonMisleading',
-    ])
-    q1 = queue1.queue.id
-    q2 = queue2.queue.id
-    q3 = queue3.queue.id
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+  return { q1, q2, q3, assign, getAssignments, unassign, clearAssignments }
+})
 
-  it('get active assignments', async () => {
+describe('queue', () => {
+  it('get active assignments', async ({
+    network,
+    queue: { q1, assign, getAssignments },
+  }) => {
     await assign({ queueId: q1, did: network.ozone.adminAccnt.did }, 'admin')
     const result = await getAssignments({ onlyActive: true })
 
@@ -121,7 +106,10 @@ describe('queue', () => {
     expect(queueIds).toContain(q1)
   })
 
-  it('filters assignments by queueId', async () => {
+  it('filters assignments by queueId', async ({
+    network,
+    queue: { q1, assign, getAssignments },
+  }) => {
     await assign(
       { queueId: q1, did: network.ozone.moderatorAccnt.did },
       'moderator',
@@ -135,7 +123,10 @@ describe('queue', () => {
     expect(result.assignments[0].queue.id).toBe(q1)
   })
 
-  it('filters assignments by dids', async () => {
+  it('filters assignments by dids', async ({
+    sc,
+    queue: { q1, assign, getAssignments },
+  }) => {
     await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
     await assign({ queueId: q1, did: sc.dids.carol }, 'admin')
 
@@ -146,7 +137,10 @@ describe('queue', () => {
     expect(result.assignments.length).toBeGreaterThanOrEqual(1)
   })
 
-  it('get assignments for a user', async () => {
+  it('get assignments for a user', async ({
+    sc,
+    queue: { q1, assign, getAssignments },
+  }) => {
     await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
 
     const result = await getAssignments({
@@ -156,7 +150,10 @@ describe('queue', () => {
     expect(result.assignments.length).toBeGreaterThanOrEqual(1)
   })
 
-  it('get active assignments for queue', async () => {
+  it('get active assignments for queue', async ({
+    sc,
+    queue: { q1, assign, getAssignments, clearAssignments },
+  }) => {
     await clearAssignments()
     await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
     const result = await getAssignments({
@@ -166,7 +163,10 @@ describe('queue', () => {
     expect(result.assignments.length).toBe(1)
   })
 
-  it('get all assignments for queue', async () => {
+  it('get all assignments for queue', async ({
+    sc,
+    queue: { q1, assign, getAssignments, clearAssignments },
+  }) => {
     await clearAssignments()
     await assign({ queueId: q1, did: sc.dids.alice }, 'admin')
     const result = await getAssignments({
@@ -176,7 +176,10 @@ describe('queue', () => {
     expect(result.assignments.length).toBe(1)
   })
 
-  it('invalid queue ID throws error', async () => {
+  it('invalid queue ID throws error', async ({
+    network,
+    queue: { assign },
+  }) => {
     const p = assign(
       { queueId: 9999, did: network.ozone.adminAccnt.did },
       'admin',
@@ -185,7 +188,10 @@ describe('queue', () => {
   })
 
   describe('pagination', () => {
-    it('paginates assignments with limit', async () => {
+    it('paginates assignments with limit', async ({
+      sc,
+      queue: { q1, q2, q3, assign, getAssignments, clearAssignments },
+    }) => {
       await clearAssignments()
       // Create assignments for multiple queues
       await assign({ queueId: q1, did: sc.dids.alice }, 'admin')
@@ -197,7 +203,10 @@ describe('queue', () => {
       expect(firstPage.cursor).toBeDefined()
     })
 
-    it('returns all results when limit exceeds total', async () => {
+    it('returns all results when limit exceeds total', async ({
+      sc,
+      queue: { q1, q2, assign, getAssignments, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: sc.dids.alice }, 'admin')
       await assign({ queueId: q2, did: sc.dids.alice }, 'admin')
@@ -208,7 +217,10 @@ describe('queue', () => {
       expect(result.cursor).toBeDefined()
     })
 
-    it('fetches next page using cursor', async () => {
+    it('fetches next page using cursor', async ({
+      sc,
+      queue: { q1, q2, q3, assign, getAssignments, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: sc.dids.alice }, 'admin')
       await assign({ queueId: q2, did: sc.dids.bob }, 'admin')
@@ -234,7 +246,10 @@ describe('queue', () => {
       }
     })
 
-    it('returns all assignments across pages', async () => {
+    it('returns all assignments across pages', async ({
+      sc,
+      queue: { q1, q2, q3, assign, getAssignments, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: sc.dids.alice }, 'admin')
       await assign({ queueId: q2, did: sc.dids.bob }, 'admin')
@@ -259,7 +274,10 @@ describe('queue', () => {
       expect(new Set(ids).size).toBe(3)
     })
 
-    it('applies filters alongside pagination', async () => {
+    it('applies filters alongside pagination', async ({
+      sc,
+      queue: { q1, q2, assign, getAssignments, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: sc.dids.alice }, 'admin')
       await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
@@ -281,7 +299,10 @@ describe('queue', () => {
   })
 
   describe('admin', () => {
-    it('should be able to assign self to a queue', async () => {
+    it('should be able to assign self to a queue', async ({
+      network,
+      queue: { q1, assign, getAssignments },
+    }) => {
       const assignment = await assign(
         { queueId: q1, did: network.ozone.adminAccnt.did },
         'admin',
@@ -294,7 +315,10 @@ describe('queue', () => {
       const queueIds = assignments.assignments.map((a) => a.queue.id)
       expect(queueIds).toContain(q1)
     })
-    it('should be able to assign a mod to a queue', async () => {
+    it('should be able to assign a mod to a queue', async ({
+      sc,
+      queue: { q1, assign, getAssignments },
+    }) => {
       const assignment = await assign(
         { queueId: q1, did: sc.dids.bob },
         'admin',
@@ -306,7 +330,10 @@ describe('queue', () => {
       const queueIds = assignments.assignments.map((a) => a.queue.id)
       expect(queueIds).toContain(q1)
     })
-    it('should be able to assign multiple mods to a queue', async () => {
+    it('should be able to assign multiple mods to a queue', async ({
+      sc,
+      queue: { q1, assign, getAssignments },
+    }) => {
       await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
       await assign({ queueId: q1, did: sc.dids.carol }, 'admin')
       const assignments = await getAssignments(
@@ -318,7 +345,10 @@ describe('queue', () => {
   })
 
   describe('moderator', () => {
-    it('should be able to assign self to a queue', async () => {
+    it('should be able to assign self to a queue', async ({
+      network,
+      queue: { q1, assign, getAssignments },
+    }) => {
       const assignment = await assign(
         { queueId: q1, did: network.ozone.moderatorAccnt.did },
         'moderator',
@@ -331,7 +361,10 @@ describe('queue', () => {
       const queueIds = assignments.assignments.map((a) => a.queue.id)
       expect(queueIds).toContain(q1)
     })
-    it('should not be able to assign another user to a queue', async () => {
+    it('should not be able to assign another user to a queue', async ({
+      network,
+      queue: { q1, assign },
+    }) => {
       const p = assign(
         { queueId: q1, did: network.ozone.adminAccnt.did },
         'moderator',
@@ -339,7 +372,10 @@ describe('queue', () => {
       await expect(p).rejects.toThrow('Unauthorized')
     })
 
-    it('assigns permanently with no endAt', async () => {
+    it('assigns permanently with no endAt', async ({
+      network,
+      queue: { q1, assign },
+    }) => {
       const assignment = await assign(
         { queueId: q1, did: network.ozone.moderatorAccnt.did },
         'moderator',
@@ -349,14 +385,20 @@ describe('queue', () => {
   })
 
   describe('triage', () => {
-    it('should not be able to assign self to a queue', async () => {
+    it('should not be able to assign self to a queue', async ({
+      network,
+      queue: { q1, assign },
+    }) => {
       const p = assign(
         { queueId: q1, did: network.ozone.triageAccnt.did },
         'triage',
       )
       await expect(p).rejects.toThrow('Unauthorized')
     })
-    it('should not be able to assign another user to a queue', async () => {
+    it('should not be able to assign another user to a queue', async ({
+      network,
+      queue: { q1, assign },
+    }) => {
       const p = assign(
         { queueId: q1, did: network.ozone.adminAccnt.did },
         'triage',
@@ -366,7 +408,10 @@ describe('queue', () => {
   })
 
   describe('unassign', () => {
-    it('moderator can unassign self and assignment becomes inactive', async () => {
+    it('moderator can unassign self and assignment becomes inactive', async ({
+      network,
+      queue: { q1, assign, getAssignments, unassign, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign(
         { queueId: q1, did: network.ozone.moderatorAccnt.did },
@@ -386,7 +431,10 @@ describe('queue', () => {
       expect(active.assignments.length).toBe(0)
     })
 
-    it('admin can unassign another moderator', async () => {
+    it('admin can unassign another moderator', async ({
+      sc,
+      queue: { q1, assign, getAssignments, unassign, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
 
@@ -400,7 +448,10 @@ describe('queue', () => {
       expect(active.assignments.length).toBe(0)
     })
 
-    it('moderator cannot unassign another user', async () => {
+    it('moderator cannot unassign another user', async ({
+      sc,
+      queue: { q1, assign, unassign, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: sc.dids.bob }, 'admin')
 
@@ -408,7 +459,10 @@ describe('queue', () => {
       await expect(p).rejects.toThrow('Unauthorized')
     })
 
-    it('triage cannot unassign', async () => {
+    it('triage cannot unassign', async ({
+      network,
+      queue: { q1, assign, unassign, clearAssignments },
+    }) => {
       await clearAssignments()
       await assign({ queueId: q1, did: network.ozone.triageAccnt.did }, 'admin')
 
@@ -419,7 +473,10 @@ describe('queue', () => {
       await expect(p).rejects.toThrow('Unauthorized')
     })
 
-    it('throws InvalidAssignment when no active assignment exists', async () => {
+    it('throws InvalidAssignment when no active assignment exists', async ({
+      network,
+      queue: { q1, unassign, clearAssignments },
+    }) => {
       await clearAssignments()
       const p = unassign(
         { queueId: q1, did: network.ozone.moderatorAccnt.did },

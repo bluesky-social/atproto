@@ -1,49 +1,37 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import type { TestNetwork } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
+
+const it = usersTest
+
+const listTemplates = async (network: TestNetwork) => {
+  const agent = network.ozone.getAgent()
+  const { data } = await agent.tools.ozone.communication.listTemplates(
+    {},
+    {
+      headers: await network.ozone.modHeaders(
+        ids.ToolsOzoneCommunicationListTemplates,
+        'moderator',
+      ),
+    },
+  )
+  return data.communicationTemplates
+}
 
 describe('communication-templates', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_communication_templates',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
   const templateOne = {
     name: 'Test name 1',
     subject: 'Test subject 1',
     contentMarkdown: 'Test content 1',
   }
 
-  const listTemplates = async () => {
-    const { data } = await agent.tools.ozone.communication.listTemplates(
-      {},
-      {
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneCommunicationListTemplates,
-          'moderator',
-        ),
-      },
-    )
-    return data.communicationTemplates
-  }
-
   describe('create templates', () => {
-    it('only allows admins to create new templates', async () => {
+    it('only allows admins to create new templates', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.ozone.getAgent()
       const moderatorReq = agent.tools.ozone.communication.createTemplate(
         { ...templateOne, createdBy: sc.dids.bob },
         {
@@ -75,8 +63,9 @@ describe('communication-templates', () => {
     })
   })
   describe('list templates', () => {
-    it('returns all saved templates', async () => {
-      const listBefore = await listTemplates()
+    it('returns all saved templates', async ({ network, sc }) => {
+      const agent = network.ozone.getAgent()
+      const listBefore = await listTemplates(network)
       expect(listBefore.length).toEqual(1)
       expect(listBefore[0]).toMatchObject(templateOne)
 
@@ -95,13 +84,17 @@ describe('communication-templates', () => {
         },
       )
 
-      const listAfter = await listTemplates()
+      const listAfter = await listTemplates(network)
       expect(listAfter.length).toEqual(2)
       expect(listAfter[1]).toMatchObject(templateTwo)
     })
   })
   describe('update template', () => {
-    it('allows moderators to update a template by id', async () => {
+    it('allows moderators to update a template by id', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.ozone.getAgent()
       const { data } = await agent.tools.ozone.communication.updateTemplate(
         { id: '1', updatedBy: sc.dids.bob, name: '1 Test template' },
         {
@@ -118,7 +111,8 @@ describe('communication-templates', () => {
     })
   })
   describe('delete template', () => {
-    it('allows admins to remove a template by id', async () => {
+    it('allows admins to remove a template by id', async ({ network }) => {
+      const agent = network.ozone.getAgent()
       const modReq = agent.tools.ozone.communication.deleteTemplate(
         { id: '1' },
         {
@@ -144,7 +138,7 @@ describe('communication-templates', () => {
           ),
         },
       )
-      const list = await listTemplates()
+      const list = await listTemplates(network)
       expect(list.length).toEqual(1)
     })
   })

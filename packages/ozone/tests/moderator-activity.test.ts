@@ -1,18 +1,9 @@
-import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import { sql } from 'kysely'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import {
-  type AtpAgent,
-  type ToolsOzoneReportQueryModeratorActivity,
-  ids,
-} from '@atproto/api'
-import {
-  ADMIN_PASSWORD,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { type ToolsOzoneReportQueryModeratorActivity, ids } from '@atproto/api'
+import { ADMIN_PASSWORD } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { asDatetimeString } from '@atproto/lex-schema'
 import type { ModerationEvent } from '../src/db/schema/moderation_event.js'
 import { tools } from '../src/lexicons/index.js'
@@ -30,108 +21,120 @@ function deferred<T>() {
 type Params = ToolsOzoneReportQueryModeratorActivity.QueryParams
 type Row = ToolsOzoneReportQueryModeratorActivity.ActivityRow
 
-describe('moderator activity history', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let reportId: number
-  let template: Omit<Selectable<ModerationEvent>, 'id'>
-  let params: Params
-  let day = 0
-  const ctx = () => network.ozone.ctx
-  const db = () => ctx().db.db
-  const query = async (
-    overrides: Partial<Params> = {},
-    role: 'admin' | 'moderator' | 'triage' = 'admin',
-  ) =>
-    (
-      await agent.tools.ozone.report.queryModeratorActivity(
-        { ...params, ...overrides },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneReportQueryModeratorActivity,
-            role,
-          ),
-        },
-      )
-    ).data
-  const event = async (createdAt = params.createdAfter, automated = false) =>
-    db()
-      .insertInto('moderation_event')
-      .values({
-        ...template,
-        createdBy: sc.dids.alice,
-        createdAt: asDatetimeString(createdAt),
-        modTool: automated
-          ? { name: 'example-tool', meta: { isAutomated: true } }
-          : null,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-  const activityValues = (createdAt = params.createdAfter) => ({
-    reportId,
-    activityType: 'noteActivity',
-    previousStatus: null,
-    internalNote: 'Private review note',
-    publicNote: null,
-    meta: null,
-    createdBy: sc.dids.alice,
-    createdAt: asDatetimeString(createdAt),
-    isAutomated: false,
-  })
-  const activity = (createdAt = params.createdAfter) =>
-    db()
-      .insertInto('report_activity')
-      .values(activityValues(createdAt))
-      .returning('id')
-      .executeTakeFirstOrThrow()
-  const identity = (r: Row) => `${r.source}:${r.id}`
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: `moderator_activity_${randomUUID().replace(/[^a-f]/g, '')}`,
-      }),
-    )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
+const it = usersTest
+  // A report on bob, and a comment event modeled on its report event.
+  .extend('report', { scope: 'file' }, async ({ network, sc }) => {
     const reported = await sc.createReport({
       subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.bob },
       reportedBy: sc.dids.alice,
       reasonType: 'com.atproto.moderation.defs#reasonSpam',
     })
     await network.processAll()
-    reportId = (await reportForEvent(network.ozone.getModClient(), reported.id))
-      .id
-    const original = await db()
+    const reportId = (
+      await reportForEvent(network.ozone.getModClient(), reported.id)
+    ).id
+    const original = await network.ozone.ctx.db.db
       .selectFrom('moderation_event')
       .selectAll()
       .where('id', '=', reported.id)
       .executeTakeFirstOrThrow()
     const { id: _id, ...rest } = original
-    template = {
+    const template: Omit<Selectable<ModerationEvent>, 'id'> = {
       ...rest,
       action: tools.ozone.moderation.defs.modEventComment.$type,
       comment: 'Example review',
     }
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return { reportId, template }
   })
-  beforeEach(() => {
-    day += 2
-    // @NOTE Each test owns a separate interval even when the local database is retained.
-    const year = 2026
-    params = {
-      moderator: sc.dids.alice,
-      createdAfter: `${year}-01-${String(day).padStart(2, '0')}T00:00:00.000Z`,
-      createdBefore: `${year}-01-${String(day + 1).padStart(2, '0')}T00:00:00.000Z`,
-      limit: 50,
-    }
-  })
+  .extend('days', { scope: 'file' }, async () => ({ day: 0 }))
+  // Each test gets a day of its own, and helpers that work in it.
+  .extend(
+    'history',
+    async ({ network, sc, report: { reportId, template }, days }) => {
+      days.day += 2
+      const { day } = days
+      // @NOTE Each test owns a separate interval even when the local database is retained.
+      const year = 2026
+      const params: Params = {
+        moderator: sc.dids.alice,
+        createdAfter: `${year}-01-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+        createdBefore: `${year}-01-${String(day + 1).padStart(2, '0')}T00:00:00.000Z`,
+        limit: 50,
+      }
+      const agent = network.ozone.getAgent()
+      const ctx = () => network.ozone.ctx
+      const db = () => ctx().db.db
+      const query = async (
+        overrides: Partial<Params> = {},
+        role: 'admin' | 'moderator' | 'triage' = 'admin',
+      ) =>
+        (
+          await agent.tools.ozone.report.queryModeratorActivity(
+            { ...params, ...overrides },
+            {
+              headers: await network.ozone.modHeaders(
+                ids.ToolsOzoneReportQueryModeratorActivity,
+                role,
+              ),
+            },
+          )
+        ).data
+      const event = async (
+        createdAt = params.createdAfter,
+        automated = false,
+      ) =>
+        db()
+          .insertInto('moderation_event')
+          .values({
+            ...template,
+            createdBy: sc.dids.alice,
+            createdAt: asDatetimeString(createdAt),
+            modTool: automated
+              ? { name: 'example-tool', meta: { isAutomated: true } }
+              : null,
+          })
+          .returning('id')
+          .executeTakeFirstOrThrow()
+      const activityValues = (createdAt = params.createdAfter) => ({
+        reportId,
+        activityType: 'noteActivity',
+        previousStatus: null,
+        internalNote: 'Private review note',
+        publicNote: null,
+        meta: null,
+        createdBy: sc.dids.alice,
+        createdAt: asDatetimeString(createdAt),
+        isAutomated: false,
+      })
+      const activity = (createdAt = params.createdAfter) =>
+        db()
+          .insertInto('report_activity')
+          .values(activityValues(createdAt))
+          .returning('id')
+          .executeTakeFirstOrThrow()
+      return {
+        day,
+        params,
+        reportId,
+        template,
+        ctx,
+        db,
+        query,
+        event,
+        activityValues,
+        activity,
+      }
+    },
+  )
 
-  it('allows admin JWT and basic credentials and denies other roles', async () => {
+describe('moderator activity history', () => {
+  const identity = (r: Row) => `${r.source}:${r.id}`
+
+  it('allows admin JWT and basic credentials and denies other roles', async ({
+    network,
+    history: { params, query, event, activity },
+  }) => {
+    const agent = network.ozone.getAgent()
     const e = await event()
     const a = await activity()
     const expected = [`event:${e.id}`, `activity:${a.id}`]
@@ -169,7 +172,10 @@ describe('moderator activity history', () => {
     ).rejects.toThrow('missing jwt')
   })
 
-  it('interleaves tied timestamps with stable identities and no read effects', async () => {
+  it('interleaves tied timestamps with stable identities and no read effects', async ({
+    sc,
+    history: { db, query, event, activity },
+  }) => {
     const e = await event()
     const a = await activity()
     const a2 = await activity()
@@ -198,7 +204,10 @@ describe('moderator activity history', () => {
     expect((await counts()).rows).toEqual(before)
   })
 
-  it('filters human activity, UTC bounds, actor and types before pagination', async () => {
+  it('filters human activity, UTC bounds, actor and types before pagination', async ({
+    sc,
+    history: { params, template, db, query, event, activityValues, activity },
+  }) => {
     const human = await event()
     await event(params.createdAfter, true)
     const a = await activity()
@@ -228,7 +237,11 @@ describe('moderator activity history', () => {
     await expect(query({ createdAfter: 'bad-date' })).rejects.toThrow()
   })
 
-  it('includes restricted-queue activity and private details for admins', async () => {
+  it('includes restricted-queue activity and private details for admins', async ({
+    network,
+    history: { day, reportId, db, query, event, activity },
+  }) => {
+    const agent = network.ozone.getAgent()
     const { data } = await agent.tools.ozone.queue.createQueue(
       {
         name: `Restricted ${day}`,
@@ -280,7 +293,9 @@ describe('moderator activity history', () => {
     }
   })
 
-  it('rejects malformed ordering cursors and reapplies permissions for continuations', async () => {
+  it('rejects malformed ordering cursors and reapplies permissions for continuations', async ({
+    history: { params, query, event, activity },
+  }) => {
     await activity()
     await event()
     const initial = await query({ limit: 1 })
@@ -304,7 +319,9 @@ describe('moderator activity history', () => {
     ).rejects.toThrow('Unauthorized')
   })
 
-  it('preserves submillisecond ordering and refreshes with an ordinary first-page request', async () => {
+  it('preserves submillisecond ordering and refreshes with an ordinary first-page request', async ({
+    history: { params, query, event, activity },
+  }) => {
     const first = await event(
       params.createdAfter.replace('00:00:00.000Z', '01:00:00.123001Z'),
     )
@@ -324,7 +341,10 @@ describe('moderator activity history', () => {
     ])
   })
 
-  it('preserves distinct closure and action authors', async () => {
+  it('preserves distinct closure and action authors', async ({
+    sc,
+    history: { db, query, event, activityValues },
+  }) => {
     const e = await event()
     const a = await db()
       .insertInto('report_activity')
@@ -345,7 +365,9 @@ describe('moderator activity history', () => {
     expect(closerRows[0].actionEventId).toBe(e.id)
   })
 
-  it('cancels a blocked listing query without waiting for its table lock', async () => {
+  it('cancels a blocked listing query without waiting for its table lock', async ({
+    history: { params, ctx, db },
+  }) => {
     const locked = deferred<void>()
     const release = deferred<void>()
     const holder = db()

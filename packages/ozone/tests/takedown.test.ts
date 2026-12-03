@@ -1,48 +1,21 @@
 import assert from 'node:assert'
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  type AtpAgent,
-  ComAtprotoAdminDefs,
-  ToolsOzoneModerationDefs,
-} from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { ComAtprotoAdminDefs, ToolsOzoneModerationDefs } from '@atproto/api'
+import { usersTest } from '@atproto/dev-infra/fixtures'
+
+const it = usersTest
 
 describe('moderation', () => {
-  let network: TestNetwork
-
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let pdsAgent: AtpAgent
-  let bskyAgent: AtpAgent
-
   const repoSubject = (did: string) => ({
     $type: 'com.atproto.admin.defs#repoRef',
     did,
   })
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_takedown',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    pdsAgent = network.pds.getAgent()
-    bskyAgent = network.bsky.getAgent()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('allows specifying policy for takedown actions.', async () => {
+  it('allows specifying policy for takedown actions.', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     await modClient.performTakedown({
       subject: repoSubject(sc.dids.bob),
       policies: ['trolling'],
@@ -71,7 +44,13 @@ describe('moderation', () => {
     expect(subject.did).toEqual(sc.dids.bob)
   })
 
-  it('applies takedown only to specified service when targetServices is set', async () => {
+  it('applies takedown only to specified service when targetServices is set', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
+    const pdsAgent = network.pds.getAgent()
+    const bskyAgent = network.bsky.getAgent()
     await modClient.emitEvent({
       event: {
         $type: 'tools.ozone.moderation.defs#modEventTakedown',

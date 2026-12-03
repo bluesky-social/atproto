@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely'
-import { beforeAll, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { usersSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import {
   down,
@@ -14,26 +15,13 @@ import {
 import { tools } from '../src/lexicons/index.js'
 import { inboxHeaders, resetInbox } from './_inbox.js'
 
-describe('viewer notification routes', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_notification_routes_body',
-      }),
-    )
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await resetInbox(network.ozone.ctx.db)
-    await network.ozone.addModeratorDid(sc.dids.alice)
-    await network.ozone.addTriageDid(sc.dids.dan)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  await usersSeed(sc)
+  await resetInbox(network.ozone.ctx.db)
+  await network.ozone.addModeratorDid(sc.dids.alice)
+  await network.ozone.addTriageDid(sc.dids.dan)
+}).extend('inbox', { scope: 'file' }, async ({ network, sc }) => {
   function query(did: DidString, method: string, params: object = {}) {
     return sc.agent.call(method, params, undefined, {
       headers: inboxHeaders(network, sc, did),
@@ -45,7 +33,14 @@ describe('viewer notification routes', () => {
     })
   }
 
-  it('migrates existing global values without backfilling and can roll back the schema', async () => {
+  return { query, procedure }
+})
+
+describe('viewer notification routes', () => {
+  it('migrates existing global values without backfilling and can roll back the schema', async ({
+    network,
+    sc,
+  }) => {
     await network.ozone.ctx.db.transaction(async (tx) => {
       // @NOTE A temporary table shadows the live table for this transaction.
       await sql`create temporary table inbox_notification_preference (
@@ -98,7 +93,11 @@ describe('viewer notification routes', () => {
     })
   })
 
-  it('lists only recipient notifications with a stable cursor and idempotent source key', async () => {
+  it('lists only recipient notifications with a stable cursor and idempotent source key', async ({
+    network,
+    sc,
+    inbox: { query },
+  }) => {
     const db = network.ozone.ctx.db
     const target = tools.ozone.inbox.defs.standingRef.$build({
       standing: 'warning',
@@ -150,7 +149,7 @@ describe('viewer notification routes', () => {
     ).rejects.toMatchObject({ error: 'InvalidRequest' })
   })
 
-  it('advertises the in-app capability', async () => {
+  it('advertises the in-app capability', async ({ sc, inbox: { query } }) => {
     const { data } = await query(
       sc.dids.bob,
       'tools.ozone.server.getCapabilities',
@@ -158,7 +157,10 @@ describe('viewer notification routes', () => {
     expect(data.notifications.channels).toContain('inApp')
   })
 
-  it('applies section watermarks and preferences only to the authenticated account', async () => {
+  it('applies section watermarks and preferences only to the authenticated account', async ({
+    sc,
+    inbox: { query, procedure },
+  }) => {
     const before = await query(sc.dids.bob, 'tools.ozone.inbox.getUnreadCount')
     expect(before.data.unreadCounts.accountStatus).toBe(1)
     const seen = await procedure(sc.dids.bob, 'tools.ozone.inbox.updateSeen', {
@@ -218,7 +220,10 @@ describe('viewer notification routes', () => {
     expect(carolPrefs.data.preferences).toEqual(initial.data.preferences)
   })
 
-  it('retains independent toggles during concurrent updates and can re-enable them', async () => {
+  it('retains independent toggles during concurrent updates and can re-enable them', async ({
+    sc,
+    inbox: { query, procedure },
+  }) => {
     await Promise.all([
       procedure(
         sc.dids.bob,
@@ -256,7 +261,11 @@ describe('viewer notification routes', () => {
     })
   })
 
-  it('preserves global opt-outs for unset categories and permits independent overrides', async () => {
+  it('preserves global opt-outs for unset categories and permits independent overrides', async ({
+    network,
+    sc,
+    inbox: { query, procedure },
+  }) => {
     // @NOTE This legacy row cannot be created through the category-only endpoint.
     await network.ozone.ctx.db.db
       .insertInto('inbox_notification_preference')
@@ -291,7 +300,10 @@ describe('viewer notification routes', () => {
     ).toEqual(changed.data.preferences)
   })
 
-  it('rejects missing categories and invalid boolean values without changing preferences', async () => {
+  it('rejects missing categories and invalid boolean values without changing preferences', async ({
+    sc,
+    inbox: { query, procedure },
+  }) => {
     const before = await query(
       sc.dids.bob,
       tools.ozone.inbox.getNotificationPreferences.$lxm,
@@ -320,7 +332,11 @@ describe('viewer notification routes', () => {
     ).toEqual(before.data.preferences)
   })
 
-  it('filters by section and reason, and keeps section read state independent', async () => {
+  it('filters by section and reason, and keeps section read state independent', async ({
+    network,
+    sc,
+    inbox: { query, procedure },
+  }) => {
     const db = network.ozone.ctx.db
     await createInboxNotification(db, {
       recipientDid: sc.dids.bob,
@@ -367,7 +383,10 @@ describe('viewer notification routes', () => {
     })
   })
 
-  it('clamps future timestamps and keeps concurrent seen updates monotonic', async () => {
+  it('clamps future timestamps and keeps concurrent seen updates monotonic', async ({
+    sc,
+    inbox: { procedure },
+  }) => {
     const future = toDatetimeString(Date.now() + 60_000)
     const past = toDatetimeString(Date.now() - 60_000)
     const [first, second] = await Promise.all([
@@ -401,7 +420,11 @@ describe('viewer notification routes', () => {
     }
   })
 
-  it('allows staff to preview recipient data without changing read state or preferences', async () => {
+  it('allows staff to preview recipient data without changing read state or preferences', async ({
+    network,
+    sc,
+    inbox: { query, procedure },
+  }) => {
     await createInboxNotification(network.ozone.ctx.db, {
       recipientDid: sc.dids.carol,
       reason: 'actionTaken',
@@ -446,7 +469,10 @@ describe('viewer notification routes', () => {
     }
   })
 
-  it('never applies writes to a preview DID supplied by staff', async () => {
+  it('never applies writes to a preview DID supplied by staff', async ({
+    sc,
+    inbox: { query, procedure },
+  }) => {
     const before = await query(
       sc.dids.carol,
       'tools.ozone.inbox.listNotifications',

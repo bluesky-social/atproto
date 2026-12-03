@@ -1,87 +1,102 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import type { TestNetwork } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 
 const DEFS = 'tools.ozone.report.defs'
 
-describe('report-activity', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+const it = usersTest.extend(
+  'reportActivity',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const agent = network.ozone.getAgent()
 
-  const modHeaders = async (nsid: string) =>
-    network.ozone.modHeaders(nsid, 'admin')
+    const modHeaders = async (nsid: string) =>
+      network.ozone.modHeaders(nsid, 'admin')
 
-  const createReport = async (subjectDid: string) => {
-    await sc.createReport({
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: subjectDid,
+    const createReport = async (subjectDid: string) => {
+      await sc.createReport({
+        reasonType: ComAtprotoModerationDefs.REASONSPAM,
+        subject: {
+          $type: 'com.atproto.admin.defs#repoRef',
+          did: subjectDid,
+        },
+        reportedBy: sc.dids.bob,
+      })
+      await network.processAll()
+
+      const { data } = await agent.tools.ozone.report.queryReports(
+        { status: 'open', subject: subjectDid },
+        { headers: await modHeaders(ids.ToolsOzoneReportQueryReports) },
+      )
+      const report = data.reports[0]
+      if (!report) throw new Error(`No report found for subject ${subjectDid}`)
+      return report
+    }
+
+    const createActivity = async (
+      input: {
+        reportId?: number
+        eventId?: number
+        activity: { $type: string; [k: string]: unknown }
+        internalNote?: string
+        publicNote?: string
+        isAutomated?: boolean
       },
-      reportedBy: sc.dids.bob,
-    })
-    await network.processAll()
+      role: 'admin' | 'triage' = 'admin',
+    ) => {
+      return agent.tools.ozone.report.createActivity(input, {
+        encoding: 'application/json',
+        headers: await network.ozone.modHeaders(
+          ids.ToolsOzoneReportCreateActivity,
+          role,
+        ),
+      })
+    }
 
-    const { data } = await agent.tools.ozone.report.queryReports(
-      { status: 'open', subject: subjectDid },
-      { headers: await modHeaders(ids.ToolsOzoneReportQueryReports) },
-    )
-    const report = data.reports[0]
-    if (!report) throw new Error(`No report found for subject ${subjectDid}`)
-    return report
-  }
+    const listActivities = async (
+      params: { reportId: number; limit?: number; cursor?: string },
+      role: 'admin' | 'triage' = 'admin',
+    ) => {
+      return agent.tools.ozone.report.listActivities(params, {
+        headers: await network.ozone.modHeaders(
+          ids.ToolsOzoneReportListActivities,
+          role,
+        ),
+      })
+    }
 
-  const createActivity = async (
-    input: {
-      reportId?: number
-      eventId?: number
-      activity: { $type: string; [k: string]: unknown }
-      internalNote?: string
-      publicNote?: string
-      isAutomated?: boolean
-    },
-    role: 'admin' | 'triage' = 'admin',
-  ) => {
-    return agent.tools.ozone.report.createActivity(input, {
-      encoding: 'application/json',
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneReportCreateActivity,
-        role,
-      ),
-    })
-  }
+    return { modHeaders, createReport, createActivity, listActivities }
+  },
+)
 
-  const listActivities = async (
-    params: { reportId: number; limit?: number; cursor?: string },
-    role: 'admin' | 'triage' = 'admin',
-  ) => {
-    return agent.tools.ozone.report.listActivities(params, {
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneReportListActivities,
-        role,
-      ),
-    })
-  }
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_report_activity',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+const queryActivities = async (
+  network: TestNetwork,
+  params: {
+    activityTypes?: string[]
+    createdAfter?: string
+    createdBefore?: string
+    sortDirection?: 'asc' | 'desc'
+    limit?: number
+    cursor?: string
+  },
+  role: 'admin' | 'triage' = 'admin',
+) => {
+  const agent = network.ozone.getAgent()
+  return agent.tools.ozone.report.queryActivities(params, {
+    headers: await network.ozone.modHeaders(
+      ids.ToolsOzoneReportQueryActivities,
+      role,
+    ),
   })
+}
 
+describe('report-activity', () => {
   describe('createActivity — noteActivity', () => {
-    it('creates an internal note', async () => {
+    it('creates an internal note', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -101,7 +116,10 @@ describe('report-activity', () => {
       expect(data.activity.id).toBeDefined()
     })
 
-    it('creates a public note', async () => {
+    it('creates a public note', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -114,7 +132,10 @@ describe('report-activity', () => {
       expect(data.activity.internalNote).toBeUndefined()
     })
 
-    it('creates a note without text', async () => {
+    it('creates a note without text', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -126,7 +147,12 @@ describe('report-activity', () => {
       expect(data.activity.publicNote).toBeUndefined()
     })
 
-    it('does not change report status', async () => {
+    it('does not change report status', async ({
+      network,
+      sc,
+      reportActivity: { modHeaders, createReport, createActivity },
+    }) => {
+      const agent = network.ozone.getAgent()
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -143,7 +169,12 @@ describe('report-activity', () => {
   })
 
   describe('createActivity — state-change activities (valid transitions)', () => {
-    it('open → closed (closeActivity)', async () => {
+    it('open → closed (closeActivity)', async ({
+      network,
+      sc,
+      reportActivity: { modHeaders, createReport, createActivity },
+    }) => {
+      const agent = network.ozone.getAgent()
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -162,7 +193,10 @@ describe('report-activity', () => {
       expect(updated.status).toBe('closed')
     })
 
-    it('open → escalated (escalationActivity)', async () => {
+    it('open → escalated (escalationActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -175,7 +209,10 @@ describe('report-activity', () => {
       }
     })
 
-    it('open → queued (queueActivity)', async () => {
+    it('open → queued (queueActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -188,7 +225,10 @@ describe('report-activity', () => {
       }
     })
 
-    it('open → assigned (assignmentActivity)', async () => {
+    it('open → assigned (assignmentActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -201,7 +241,10 @@ describe('report-activity', () => {
       }
     })
 
-    it('queued → assigned (assignmentActivity)', async () => {
+    it('queued → assigned (assignmentActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -217,7 +260,10 @@ describe('report-activity', () => {
       }
     })
 
-    it('escalated → closed (closeActivity)', async () => {
+    it('escalated → closed (closeActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -233,7 +279,10 @@ describe('report-activity', () => {
       }
     })
 
-    it('assigned → closed (closeActivity)', async () => {
+    it('assigned → closed (closeActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -249,7 +298,10 @@ describe('report-activity', () => {
       }
     })
 
-    it('assigned → escalated (escalationActivity)', async () => {
+    it('assigned → escalated (escalationActivity)', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -265,7 +317,12 @@ describe('report-activity', () => {
       }
     })
 
-    it('closed → open (reopenActivity)', async () => {
+    it('closed → open (reopenActivity)', async ({
+      network,
+      sc,
+      reportActivity: { modHeaders, createReport, createActivity },
+    }) => {
+      const agent = network.ozone.getAgent()
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -288,7 +345,10 @@ describe('report-activity', () => {
       expect(updated.status).toBe('open')
     })
 
-    it('attaches internalNote and publicNote alongside a state-change', async () => {
+    it('attaches internalNote and publicNote alongside a state-change', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         reportId: report.id,
@@ -304,7 +364,10 @@ describe('report-activity', () => {
   })
 
   describe('createActivity — AlreadyInTargetState', () => {
-    it('rejects when report is already in the target status', async () => {
+    it('rejects when report is already in the target status', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       // Report starts as 'open', closeActivity targets 'closed'
       await createActivity({
@@ -319,7 +382,10 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'AlreadyInTargetState' })
     })
 
-    it('does not record an activity when AlreadyInTargetState is thrown', async () => {
+    it('does not record an activity when AlreadyInTargetState is thrown', async ({
+      sc,
+      reportActivity: { createReport, createActivity, listActivities },
+    }) => {
       const report = await createReport(sc.dids.alice)
       // queueActivity targets 'queued' — report already starts 'open' so first one works
       await createActivity({
@@ -339,7 +405,10 @@ describe('report-activity', () => {
   })
 
   describe('createActivity — InvalidStateTransition', () => {
-    it('rejects closed → escalated', async () => {
+    it('rejects closed → escalated', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -353,7 +422,10 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'InvalidStateTransition' })
     })
 
-    it('rejects closed → queued', async () => {
+    it('rejects closed → queued', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -367,7 +439,10 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'InvalidStateTransition' })
     })
 
-    it('rejects escalated → queued', async () => {
+    it('rejects escalated → queued', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -381,7 +456,12 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'InvalidStateTransition' })
     })
 
-    it('allows queued → closed', async () => {
+    it('allows queued → closed', async ({
+      network,
+      sc,
+      reportActivity: { modHeaders, createReport, createActivity },
+    }) => {
+      const agent = network.ozone.getAgent()
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -404,7 +484,10 @@ describe('report-activity', () => {
       expect(updated.status).toBe('closed')
     })
 
-    it('rejects reopenActivity on open report', async () => {
+    it('rejects reopenActivity on open report', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       // report starts as 'open', reopenActivity only valid from 'closed'
       await expect(
@@ -415,7 +498,10 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'InvalidStateTransition' })
     })
 
-    it('rejects reopenActivity on escalated report', async () => {
+    it('rejects reopenActivity on escalated report', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
@@ -431,7 +517,10 @@ describe('report-activity', () => {
   })
 
   describe('createActivity — input validation errors', () => {
-    it('rejects unknown activity type', async () => {
+    it('rejects unknown activity type', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await expect(
         createActivity({
@@ -441,7 +530,9 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'InvalidActivityType' })
     })
 
-    it('rejects unknown reportId', async () => {
+    it('rejects unknown reportId', async ({
+      reportActivity: { createActivity },
+    }) => {
       await expect(
         createActivity({
           reportId: 999999,
@@ -451,7 +542,9 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'ReportNotFound' })
     })
 
-    it('rejects input with neither reportId nor eventId', async () => {
+    it('rejects input with neither reportId nor eventId', async ({
+      reportActivity: { createActivity },
+    }) => {
       await expect(
         createActivity({
           activity: { $type: `${DEFS}#noteActivity` },
@@ -459,7 +552,10 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'InvalidRequest' })
     })
 
-    it('rejects input with both reportId and eventId', async () => {
+    it('rejects input with both reportId and eventId', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await expect(
         createActivity({
@@ -472,7 +568,12 @@ describe('report-activity', () => {
   })
 
   describe('createActivity — eventId targeting', () => {
-    it('closes a report by the id of its report event', async () => {
+    it('closes a report by the id of its report event', async ({
+      network,
+      sc,
+      reportActivity: { modHeaders, createReport, createActivity },
+    }) => {
+      const agent = network.ozone.getAgent()
       const report = await createReport(sc.dids.alice)
       const { data } = await createActivity({
         eventId: report.eventId,
@@ -493,7 +594,9 @@ describe('report-activity', () => {
       expect(updated.status).toBe('closed')
     })
 
-    it('rejects unknown eventId', async () => {
+    it('rejects unknown eventId', async ({
+      reportActivity: { createActivity },
+    }) => {
       await expect(
         createActivity({
           eventId: 999999,
@@ -502,7 +605,10 @@ describe('report-activity', () => {
       ).rejects.toMatchObject({ error: 'ReportNotFound' })
     })
 
-    it('enforces state transitions when targeting by eventId', async () => {
+    it('enforces state transitions when targeting by eventId', async ({
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         eventId: report.eventId,
@@ -518,7 +624,10 @@ describe('report-activity', () => {
   })
 
   describe('listActivities', () => {
-    it('returns empty list for report with no activities', async () => {
+    it('returns empty list for report with no activities', async ({
+      sc,
+      reportActivity: { createReport, listActivities },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const { data } = await listActivities({ reportId: report.id })
 
@@ -526,7 +635,10 @@ describe('report-activity', () => {
       expect(data.cursor).toBeUndefined()
     })
 
-    it('returns activities sorted most-recent-first', async () => {
+    it('returns activities sorted most-recent-first', async ({
+      sc,
+      reportActivity: { createReport, createActivity, listActivities },
+    }) => {
       const report = await createReport(sc.dids.alice)
 
       await createActivity({
@@ -553,7 +665,10 @@ describe('report-activity', () => {
       expect(data.activities[2].internalNote).toBe('First note')
     })
 
-    it('returns correct shape for each activity type', async () => {
+    it('returns correct shape for each activity type', async ({
+      sc,
+      reportActivity: { createReport, createActivity, listActivities },
+    }) => {
       const report = await createReport(sc.dids.alice)
 
       await createActivity({
@@ -581,7 +696,10 @@ describe('report-activity', () => {
       expect(noteAct.internalNote).toBe('n')
     })
 
-    it('paginates correctly', async () => {
+    it('paginates correctly', async ({
+      sc,
+      reportActivity: { createReport, createActivity, listActivities },
+    }) => {
       const report = await createReport(sc.dids.alice)
 
       for (let i = 0; i < 5; i++) {
@@ -620,7 +738,10 @@ describe('report-activity', () => {
       expect(new Set(allIds).size).toBe(5)
     })
 
-    it('only returns activities for the requested report', async () => {
+    it('only returns activities for the requested report', async ({
+      sc,
+      reportActivity: { createReport, createActivity, listActivities },
+    }) => {
       const reportA = await createReport(sc.dids.alice)
       const reportB = await createReport(sc.dids.bob)
 
@@ -642,33 +763,18 @@ describe('report-activity', () => {
   })
 
   describe('queryActivities', () => {
-    const queryActivities = async (
-      params: {
-        activityTypes?: string[]
-        createdAfter?: string
-        createdBefore?: string
-        sortDirection?: 'asc' | 'desc'
-        limit?: number
-        cursor?: string
-      },
-      role: 'admin' | 'triage' = 'admin',
-    ) => {
-      return agent.tools.ozone.report.queryActivities(params, {
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneReportQueryActivities,
-          role,
-        ),
-      })
-    }
-
-    it('hydrates the report on each activity', async () => {
+    it('hydrates the report on each activity', async ({
+      network,
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await createActivity({
         reportId: report.id,
         activity: { $type: `${DEFS}#closeActivity` },
       })
 
-      const { data } = await queryActivities({
+      const { data } = await queryActivities(network, {
         activityTypes: ['closeActivity'],
         sortDirection: 'desc',
         limit: 100,
@@ -680,7 +786,11 @@ describe('report-activity', () => {
       expect(hit!.report!.subject).toBeDefined()
     })
 
-    it('filters by activity types across reports', async () => {
+    it('filters by activity types across reports', async ({
+      network,
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const reportA = await createReport(sc.dids.alice)
       const reportB = await createReport(sc.dids.bob)
       await createActivity({
@@ -697,7 +807,7 @@ describe('report-activity', () => {
         activity: { $type: `${DEFS}#escalationActivity` },
       })
 
-      const { data } = await queryActivities({
+      const { data } = await queryActivities(network, {
         activityTypes: ['closeActivity', 'escalationActivity'],
         sortDirection: 'asc',
       })
@@ -711,7 +821,11 @@ describe('report-activity', () => {
       expect(reportIds.has(reportB.id)).toBe(true)
     })
 
-    it('paginates ascending across multiple reports with stable cursor', async () => {
+    it('paginates ascending across multiple reports with stable cursor', async ({
+      network,
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const reportA = await createReport(sc.dids.alice)
       const reportB = await createReport(sc.dids.bob)
       const created: number[] = []
@@ -729,7 +843,7 @@ describe('report-activity', () => {
       let cursor: string | undefined
       let pages = 0
       do {
-        const { data } = await queryActivities({
+        const { data } = await queryActivities(network, {
           sortDirection: 'asc',
           limit: 2,
           cursor,
@@ -748,7 +862,11 @@ describe('report-activity', () => {
       expect(seenForCreated).toEqual(sortedCreated)
     })
 
-    it('respects createdBefore and createdAfter bounds', async () => {
+    it('respects createdBefore and createdAfter bounds', async ({
+      network,
+      sc,
+      reportActivity: { createReport, createActivity },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const before = await createActivity({
         reportId: report.id,
@@ -765,7 +883,7 @@ describe('report-activity', () => {
         internalNote: 'after',
       })
 
-      const beforeRes = await queryActivities({
+      const beforeRes = await queryActivities(network, {
         createdBefore: cutoff,
         sortDirection: 'asc',
         limit: 100,
@@ -774,7 +892,7 @@ describe('report-activity', () => {
       expect(beforeIds.has(before.data.activity.id)).toBe(true)
       expect(beforeIds.has(after.data.activity.id)).toBe(false)
 
-      const afterRes = await queryActivities({
+      const afterRes = await queryActivities(network, {
         createdAfter: cutoff,
         sortDirection: 'asc',
         limit: 100,

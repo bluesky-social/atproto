@@ -1,60 +1,49 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import type { ModeratorClient } from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, jsonToLex, toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
 import { MessageSubject } from '../src/mod-service/subject.js'
 
+const it = postsTest.extend(
+  'inbox',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const mod = network.ozone.getModClient()
+    function call(did: DidString, method: string, params: object = {}) {
+      return sc.agent.call(method, params, undefined, {
+        headers: {
+          ...sc.getHeaders(did),
+          'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+        },
+      })
+    }
+    function label(
+      subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
+      vals = ['spam'],
+      negate: string[] = [],
+    ) {
+      return mod.emitEvent({
+        subject,
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventLabel',
+          createLabelVals: vals,
+          negateLabelVals: negate,
+          comment: 'PRIVATE MODERATOR COMMENT',
+        },
+        meta: { privateAudit: 'PRIVATE METADATA' },
+      })
+    }
+    return { call, label }
+  },
+)
+
 describe('viewer inbox subjects', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_subject_reads',
-      }),
-    )
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  function call(did: DidString, method: string, params: object = {}) {
-    return sc.agent.call(method, params, undefined, {
-      headers: {
-        ...sc.getHeaders(did),
-        'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
-      },
-    })
-  }
-  function label(
-    subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
-    vals = ['spam'],
-    negate: string[] = [],
-  ) {
-    return mod.emitEvent({
-      subject,
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventLabel',
-        createLabelVals: vals,
-        negateLabelVals: negate,
-        comment: 'PRIVATE MODERATOR COMMENT',
-      },
-      meta: { privateAudit: 'PRIVATE METADATA' },
-    })
-  }
-
-  it('pages only owned actioned subjects with a fixed query count', async () => {
+  it('pages only owned actioned subjects with a fixed query count', async ({
+    network,
+    sc,
+    inbox: { call, label },
+  }) => {
     const record = sc.posts[sc.dids.alice][0].ref
     await label({
       $type: 'com.atproto.repo.strongRef',
@@ -128,7 +117,11 @@ describe('viewer inbox subjects', () => {
     ).toBe(true)
   })
 
-  it('returns only public history and a de-identified report summary', async () => {
+  it('returns only public history and a de-identified report summary', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
     await sc.createReport({
       reasonType: 'com.atproto.moderation.defs#reasonSpam',
       subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
@@ -163,7 +156,11 @@ describe('viewer inbox subjects', () => {
     expect(validation).toEqual(expect.objectContaining({ success: true }))
   })
 
-  it('hides other accounts and permits authorized detail previews', async () => {
+  it('hides other accounts and permits authorized detail previews', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
     for (const subject of [
       sc.dids.alice,
       sc.posts[sc.dids.alice][0].ref.uriStr,
@@ -192,7 +189,12 @@ describe('viewer inbox subjects', () => {
     expect(unauthenticated.status).toBe(401)
   })
 
-  it('returns best-effort account profile information after an app takedown', async () => {
+  it('returns best-effort account profile information after an app takedown', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
+    const mod = network.ozone.getModClient()
     const account = await sc.createAccount('preview', {
       handle: 'preview.test',
       email: 'preview@test.com',
@@ -233,7 +235,12 @@ describe('viewer inbox subjects', () => {
     expect(fallback.account?.profile).toBeUndefined()
   })
 
-  it('preserves reversal dates across history pages', async () => {
+  it('preserves reversal dates across history pages', async ({
+    network,
+    sc,
+    inbox: { call, label },
+  }) => {
+    const mod = network.ozone.getModClient()
     const post = sc.posts[sc.dids.bob][0].ref
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
@@ -290,7 +297,10 @@ describe('viewer inbox subjects', () => {
     ).rejects.toMatchObject({ error: 'InvalidRequest' })
   })
 
-  it('bounds the default history page and continues without duplicates', async () => {
+  it('bounds the default history page and continues without duplicates', async ({
+    sc,
+    inbox: { call, label },
+  }) => {
     const subject = {
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did: sc.dids.dan,
@@ -315,7 +325,11 @@ describe('viewer inbox subjects', () => {
     ).toBe(51)
   })
 
-  it('keeps chat events out of the account list and detail', async () => {
+  it('keeps chat events out of the account list and detail', async ({
+    network,
+    sc,
+    inbox: { call, label },
+  }) => {
     const did = sc.dids.carol
     const accountAction = await label({
       $type: 'com.atproto.admin.defs#repoRef',

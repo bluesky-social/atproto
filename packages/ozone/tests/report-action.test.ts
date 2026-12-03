@@ -1,39 +1,18 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { tools } from '../src/lexicons/index.js'
 
+const it = postsTest
+
 describe('report-action', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_report_action',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ network }) => {
     await network.processAll()
   })
 
   describe('emitEvent with reportAction', () => {
-    it('actions only the selected message report', async () => {
+    it('actions only the selected message report', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const did = sc.dids.carol
       const message = {
         $type: 'chat.bsky.convo.defs#messageRef',
@@ -247,7 +226,11 @@ describe('report-action', () => {
       )
     })
 
-    it('actions specific report IDs and updates status to closed', async () => {
+    it('actions specific report IDs and updates status to closed', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Create 3 reports on bob's account
       const bobsAccount = {
         $type: 'com.atproto.admin.defs#repoRef',
@@ -315,7 +298,11 @@ describe('report-action', () => {
       expect(report3?.actionEventIds).toBeFalsy()
     })
 
-    it('actions reports by type and associates multiple events', async () => {
+    it('actions reports by type and associates multiple events', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Create mixed reports on alice's account
       const alicesAccount = {
         $type: 'com.atproto.admin.defs#repoRef',
@@ -393,7 +380,11 @@ describe('report-action', () => {
       })
     })
 
-    it('actions all reports on a subject and dismisses with comment event', async () => {
+    it('actions all reports on a subject and dismisses with comment event', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Create a post with multiple reports (use Carol's post to avoid conflicts)
       const carolsPost = {
         $type: 'com.atproto.repo.strongRef',
@@ -453,7 +444,11 @@ describe('report-action', () => {
       })
     })
 
-    it('validates report IDs belong to the subject and throws error for mismatches', async () => {
+    it('validates report IDs belong to the subject and throws error for mismatches', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Create reports on two different subjects (use carol and dan to avoid conflicts)
       const carolsAccount = {
         $type: 'com.atproto.admin.defs#repoRef',

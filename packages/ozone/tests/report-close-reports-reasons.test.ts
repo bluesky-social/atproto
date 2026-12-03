@@ -1,31 +1,32 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   CHAT_CONVO_COLLECTION,
   CHAT_MESSAGE_COLLECTION,
 } from '../src/mod-service/subject.js'
-import { setupCloseReports } from './_close-reports.js'
+import { closeReportsTest } from './_close-reports.js'
 import type { ReportRow } from './_inbox.js'
 
-describe('report-close-reports reasons', () => {
-  const t = setupCloseReports('ozone_report_close_reports_reasons')
-  const {
-    closeReports,
-    listActivities,
-    fixture,
-    reports,
-    detail,
-    inbox,
-    setStatus,
-    snapshotReports,
-    expectUnchanged,
-    modHeaders,
-  } = t
+const it = closeReportsTest()
 
-  it.each(['all', 'types', 'exclusions'] as const)(
+describe('report-close-reports reasons', () => {
+  it.for(['all', 'types', 'exclusions'] as const)(
     'protects active review across owned subjects with %s targeting',
-    async (selector) => {
+    async (
+      selector,
+      {
+        closing: {
+          closeReports,
+          fixture,
+          reports,
+          detail,
+          setStatus,
+          snapshotReports,
+          expectUnchanged,
+        },
+      },
+    ) => {
       const f = await fixture()
       const created = await reports(
         [f.account, f.record, f.message, f.conversation].flatMap((subject) => [
@@ -85,7 +86,9 @@ describe('report-close-reports reasons', () => {
     },
   )
 
-  it('retains optional reason filtering across all owned subjects', async () => {
+  it('retains optional reason filtering across all owned subjects', async ({
+    closing: { closeReports, fixture, reports, detail },
+  }) => {
     const f = await fixture()
     const [s1, s2, s3, s4, other] = await reports([
       f.account,
@@ -114,9 +117,12 @@ describe('report-close-reports reasons', () => {
     ).toEqual([other.id])
   })
 
-  it.each(['account', 'record', 'message', 'conversation'] as const)(
+  it.for(['account', 'record', 'message', 'conversation'] as const)(
     'excludes reasons without widening the exact %s subject scope',
-    async (kind) => {
+    async (
+      kind,
+      { closing: { closeReports, listActivities, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const foreign = await fixture()
       const [selected, excluded, ...untouched] = await reports([
@@ -152,7 +158,19 @@ describe('report-close-reports reasons', () => {
     },
   )
 
-  it('excludes multiple reasons across owned subjects and preserves their history', async () => {
+  it('excludes multiple reasons across owned subjects and preserves their history', async ({
+    closing: {
+      agent,
+      modHeaders,
+      closeReports,
+      listActivities,
+      fixture,
+      reports,
+      detail,
+      inbox,
+      snapshotReports,
+    },
+  }) => {
     const f = await fixture()
     const foreign = await fixture()
     const subjects = [f.account, f.record, f.message, f.conversation]
@@ -170,7 +188,7 @@ describe('report-close-reports reasons', () => {
     const selected = created.slice(0, 4)
     const excluded = created.slice(4, 12)
     const untouched = created.slice(12)
-    await t.agent.tools.ozone.report.createActivity(
+    await agent.tools.ozone.report.createActivity(
       {
         reportId: excluded[0].id,
         activity: tools.ozone.report.defs.escalationActivity.$build({}),
@@ -215,13 +233,16 @@ describe('report-close-reports reasons', () => {
     })
   })
 
-  it.each([
+  it.for([
     { reportTypes: undefined },
     { reportTypes: [] },
     { reportTypes: [com.atproto.moderation.defs.ReasonSpam] },
   ])(
     'preserves existing selection with empty exclusions and reportTypes $reportTypes',
-    async ({ reportTypes }) => {
+    async (
+      { reportTypes },
+      { closing: { closeReports, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const [selected, other] = await reports([
         f.account,
@@ -243,13 +264,16 @@ describe('report-close-reports reasons', () => {
     },
   )
 
-  it.each([
+  it.for([
     { reportTypes: undefined },
     { reportTypes: [] },
     { reportTypes: [com.atproto.moderation.defs.ReasonSpam] },
   ])(
     'applies exclusions with reportTypes $reportTypes',
-    async ({ reportTypes }) => {
+    async (
+      { reportTypes },
+      { closing: { closeReports, listActivities, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const [selected, excluded] = await reports([
         f.account,
@@ -272,9 +296,12 @@ describe('report-close-reports reasons', () => {
     },
   )
 
-  it.each([false, true])(
+  it.for([false, true])(
     'gives exclusions precedence over inclusions with all reasons excluded: %s',
-    async (excludeAll) => {
+    async (
+      excludeAll,
+      { closing: { closeReports, listActivities, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const [selected, excluded, outside] = await reports([
         f.account,
@@ -309,7 +336,9 @@ describe('report-close-reports reasons', () => {
     },
   )
 
-  it('matches custom report reasons exactly', async () => {
+  it('matches custom report reasons exactly', async ({
+    closing: { closeReports, listActivities, fixture, reports, detail },
+  }) => {
     const f = await fixture()
     const excludedType = 'example.moderation.reason#custom'
     const [excluded, selected] = await reports([

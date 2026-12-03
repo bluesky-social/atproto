@@ -1,24 +1,15 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type { ModeratorClient, TestNetwork } from '@atproto/dev-env'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   label,
-  setupReportActionMatching,
+  reportActionMatchingTest,
   takedown,
 } from './_report-action-matching.js'
 
+const it = reportActionMatchingTest
+
 describe('report action matching closure', () => {
-  const t = setupReportActionMatching('ozone_report_action_no_matches_closure')
-  const { fixture, reports, getReport, activities, state, setStatus } = t
-  let mod: ModeratorClient
-  let network: TestNetwork
-
-  beforeAll(() => {
-    mod = t.mod
-    network = t.network
-  })
-
   describe.each(['account', 'record'] as const)('%s', (kind) => {
     describe.each(['types', 'all'] as const)('%s closure', (selector) => {
       const broadSelection = () =>
@@ -26,7 +17,10 @@ describe('report action matching closure', () => {
           ? { all: true, types: [com.atproto.moderation.defs.ReasonSpam] }
           : { types: [com.atproto.moderation.defs.ReasonSpam] }
 
-      it('protects permanent assignments independently of report status', async () => {
+      it('protects permanent assignments independently of report status', async ({
+        network,
+        matching: { mod, fixture, reports, getReport, activities, setStatus },
+      }) => {
         const f = await fixture()
         const [p1, p2, temporary, ended, unassigned, explicit] = await reports([
           f[kind],
@@ -116,9 +110,21 @@ describe('report action matching closure', () => {
         }
       })
 
-      it.each(['assigned', 'escalated'] as const)(
+      it.for(['assigned', 'escalated'] as const)(
         'includes the explicitly selected %s report and preserves other active reviews',
-        async (currentStatus) => {
+        async (
+          currentStatus,
+          {
+            matching: {
+              mod,
+              fixture,
+              reports,
+              getReport,
+              activities,
+              setStatus,
+            },
+          },
+        ) => {
           const f = await fixture()
           const misleading = com.atproto.moderation.defs.ReasonMisleading
           const [current, open, queued, assigned, escalated, unrelated] =
@@ -176,7 +182,17 @@ describe('report action matching closure', () => {
         },
       )
 
-      it('commits enforcement without closing assigned or escalated matches', async () => {
+      it('commits enforcement without closing assigned or escalated matches', async ({
+        matching: {
+          mod,
+          fixture,
+          reports,
+          getReport,
+          activities,
+          state,
+          setStatus,
+        },
+      }) => {
         const f = await fixture()
         const existing = await reports([f[kind], f[kind]])
         await setStatus(existing[0].id, 'assigned')
@@ -198,9 +214,12 @@ describe('report action matching closure', () => {
         }
       })
 
-      it.each(['missing', 'wrong-subject', 'closed'] as const)(
+      it.for(['missing', 'wrong-subject', 'closed'] as const)(
         'rolls back enforcement for %s explicit IDs despite valid broad matches',
-        async (invalid) => {
+        async (
+          invalid,
+          { matching: { mod, fixture, reports, getReport, activities, state } },
+        ) => {
           const f = await fixture()
           const [matching, selected] = await reports([
             f[kind],

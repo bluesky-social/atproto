@@ -1,65 +1,46 @@
 import { sql } from 'kysely'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { usersSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { com, tools } from '../src/lexicons/index.js'
 
 const spam = com.atproto.moderation.defs.ReasonSpam
 const threat = tools.ozone.report.defs.ReasonViolenceThreats
 
-describe('report stat details', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let queueId: number
-  let otherQueueId: number
+const it = seedTest(async (sc) => {
+  await usersSeed(sc)
+  const { network } = sc
+  await network.processAll()
+  // @NOTE Fixture queue assignments must remain stable between requests.
+  await network.ozone.daemon.ctx.queueRouter.destroy()
+  const db = network.ozone.ctx.db.db
+  await db.deleteFrom('report_activity').execute()
+  await db.deleteFrom('moderator_assignment').execute()
+  await db.deleteFrom('report').execute()
+  await db.deleteFrom('report_stat').execute()
+  await db.deleteFrom('report_queue').execute()
+}).extend('statDetails', { scope: 'file' }, async ({ network, sc }) => {
+  const agent = network.ozone.getAgent()
+  let queueId!: number
+  let otherQueueId!: number
 
   const headers = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_report_stat_group_details',
-      }),
+  for (const name of ['Report type counts', 'Other report type counts']) {
+    const { data } = await agent.tools.ozone.queue.createQueue(
+      {
+        name,
+        subjectTypes: ['account'],
+        reportTypes: name === 'Report type counts' ? [spam] : [],
+      },
+      {
+        encoding: 'application/json',
+        headers: await headers(tools.ozone.queue.createQueue.$lxm),
+      },
     )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    // @NOTE Fixture queue assignments must remain stable between requests.
-    await network.ozone.daemon.ctx.queueRouter.destroy()
-    const db = network.ozone.ctx.db.db
-    await db.deleteFrom('report_activity').execute()
-    await db.deleteFrom('moderator_assignment').execute()
-    await db.deleteFrom('report').execute()
-    await db.deleteFrom('report_stat').execute()
-    await db.deleteFrom('report_queue').execute()
-    for (const name of ['Report type counts', 'Other report type counts']) {
-      const { data } = await agent.tools.ozone.queue.createQueue(
-        {
-          name,
-          subjectTypes: ['account'],
-          reportTypes: name === 'Report type counts' ? [spam] : [],
-        },
-        {
-          encoding: 'application/json',
-          headers: await headers(tools.ozone.queue.createQueue.$lxm),
-        },
-      )
-      if (queueId === undefined) queueId = data.queue.id
-      else otherQueueId = data.queue.id
-    }
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
-    const db = network.ozone.ctx.db.db
-    await db.deleteFrom('report_activity').execute()
-    await db.deleteFrom('report').execute()
-    await db.deleteFrom('report_stat').execute()
-  })
+    if (queueId === undefined) queueId = data.queue.id
+    else otherQueueId = data.queue.id
+  }
 
   async function createReport(
     opts: {
@@ -118,7 +99,20 @@ describe('report stat details', () => {
     return data
   }
 
-  it('counts actual inbound reasons across all statuses, excluding muted reports and other queues', async () => {
+  return { queueId, otherQueueId, headers, createReport, live, details }
+})
+
+describe('report stat details', () => {
+  it.beforeEach(async ({ network }) => {
+    const db = network.ozone.ctx.db.db
+    await db.deleteFrom('report_activity').execute()
+    await db.deleteFrom('report').execute()
+    await db.deleteFrom('report_stat').execute()
+  })
+
+  it('counts actual inbound reasons across all statuses, excluding muted reports and other queues', async ({
+    statDetails: { otherQueueId, createReport, live },
+  }) => {
     for (const status of [
       'open',
       'queued',
@@ -147,7 +141,10 @@ describe('report stat details', () => {
     })
   })
 
-  it('returns fresh counts without materialization, including empty queues', async () => {
+  it('returns fresh counts without materialization, including empty queues', async ({
+    network,
+    statDetails: { queueId, createReport, live },
+  }) => {
     expect((await live()).reportTypeBreakdown).toMatchObject({
       totalCount: 0,
       stats: [],
@@ -168,7 +165,10 @@ describe('report stat details', () => {
     })
   })
 
-  it('uses inclusive UTC calendar days and excludes reports outside the selected range', async () => {
+  it('uses inclusive UTC calendar days and excludes reports outside the selected range', async ({
+    network,
+    statDetails: { queueId, createReport, live },
+  }) => {
     const fixtures = [
       ['2026-10-31T23:59:59.999Z', spam],
       ['2026-11-01T00:00:00.000Z', threat],
@@ -204,7 +204,9 @@ describe('report stat details', () => {
     )
   })
 
-  it('rejects invalid ranges and absent queues', async () => {
+  it('rejects invalid ranges and absent queues', async ({
+    statDetails: { queueId, live },
+  }) => {
     await expect(
       live(queueId, {
         startDate: '2026-11-02T00:00:00.000Z',
@@ -222,7 +224,11 @@ describe('report stat details', () => {
     })
   })
 
-  it('requires queue access and permits active queue members', async () => {
+  it('requires queue access and permits active queue members', async ({
+    network,
+    statDetails: { queueId, headers, createReport, live },
+  }) => {
+    const agent = network.ozone.getAgent()
     await createReport({})
     const setStrictAccess = async (strictAccess: boolean) =>
       agent.tools.ozone.queue.updateQueue(
@@ -260,7 +266,10 @@ describe('report stat details', () => {
     }
   })
 
-  it('supports aggregate and report-type groups without combining selectors', async () => {
+  it('supports aggregate and report-type groups without combining selectors', async ({
+    sc,
+    statDetails: { queueId, otherQueueId, createReport, details },
+  }) => {
     await createReport()
     await createReport({ queue: otherQueueId, reason: threat })
     await createReport({ muted: true })
@@ -283,7 +292,10 @@ describe('report stat details', () => {
     }
   })
 
-  it('matches moderator groups by assignment and requires administrator access', async () => {
+  it('matches moderator groups by assignment and requires administrator access', async ({
+    sc,
+    statDetails: { createReport, details },
+  }) => {
     await createReport({ assignedTo: sc.dids.alice })
     await createReport({ assignedTo: sc.dids.bob, reason: threat })
     await createReport()
@@ -297,7 +309,9 @@ describe('report stat details', () => {
     })
   })
 
-  it('includes both null and -1 queue IDs in the unqueued group', async () => {
+  it('includes both null and -1 queue IDs in the unqueued group', async ({
+    statDetails: { createReport, details },
+  }) => {
     await createReport({ queue: -1, reason: threat })
     await createReport()
     // @NOTE Later fixture creation runs the router and would assign null queues.
@@ -311,7 +325,11 @@ describe('report stat details', () => {
     })
   })
 
-  it('excludes inaccessible queues from aggregate and report-type details, while retaining unqueued reports', async () => {
+  it('excludes inaccessible queues from aggregate and report-type details, while retaining unqueued reports', async ({
+    network,
+    statDetails: { otherQueueId, headers, createReport, details },
+  }) => {
+    const agent = network.ozone.getAgent()
     await createReport()
     await createReport({ queue: otherQueueId, reason: threat })
     await createReport({

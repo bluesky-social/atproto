@@ -1,11 +1,6 @@
-import { beforeAll } from 'vitest'
 import { type ToolsOzoneReportDefs, ids } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import { type ReportSubject, createReports, pooled } from './_inbox.js'
 
@@ -22,23 +17,22 @@ export const label = () =>
     negateLabelVals: [],
   })
 
-/** Boot a network for an account/content report linkage suite and expose its shared helpers. */
-export function setupAccountActions(dbPostgresSchema: string) {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
-  let fixtureNumber = 0
+/**
+ * The test of an account/content report linkage suite: `accountActions` (file)
+ * holds its shared helpers.
+ */
+export const accountActionsTest = usersTest.extend(
+  'accountActions',
+  { scope: 'file' },
+  ({ network, sc }) => createAccountActions(network, sc),
+)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(await TestNetwork.create({ dbPostgresSchema }))
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+function createAccountActions(
+  network: TestNetwork,
+  sc: SeedClient<TestNetwork>,
+) {
+  const mod = network.ozone.getModClient()
+  let fixtureNumber = 0
 
   const fixture = pooled(createFixture, () => network.processAll())
 
@@ -134,12 +128,7 @@ export function setupAccountActions(dbPostgresSchema: string) {
   }
 
   return {
-    get network() {
-      return network
-    },
-    get mod() {
-      return mod
-    },
+    mod,
     fixture,
     reports,
     report,

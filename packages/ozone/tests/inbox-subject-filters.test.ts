@@ -1,51 +1,37 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
-import type { DatetimeString, DidString } from '@atproto/lex'
+import { describe, expect } from 'vitest'
+import type { ModeratorClient } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
+import type { DidString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
 import { reportForEvent } from './_inbox.js'
 
-describe('viewer inbox subject filters', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
-  let did: DidString
-  let actionWatermark: DatetimeString
-  const resolvedPaths: string[] = []
+const it = usersTest.extend(
+  'inbox',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const mod = network.ozone.getModClient()
+    const ozoneAgent = network.ozone.getAgent()
+    const did: DidString = sc.dids.alice
+    const resolvedPaths: string[] = []
 
-  function call(method: string, params: object, owner = did) {
-    return sc.agent.call(method, params, undefined, {
-      headers: {
-        ...sc.getHeaders(owner),
-        'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
-      },
-    })
-  }
+    function call(method: string, params: object, owner = did) {
+      return sc.agent.call(method, params, undefined, {
+        headers: {
+          ...sc.getHeaders(owner),
+          'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+        },
+      })
+    }
 
-  async function list(
-    params: Partial<tools.ozone.inbox.listActionedSubjects.$Params> = {},
-    owner = did,
-  ): Promise<tools.ozone.inbox.listActionedSubjects.$OutputBody> {
-    return (
-      await call(tools.ozone.inbox.listActionedSubjects.$lxm, params, owner)
-    ).data
-  }
+    async function list(
+      params: Partial<tools.ozone.inbox.listActionedSubjects.$Params> = {},
+      owner = did,
+    ): Promise<tools.ozone.inbox.listActionedSubjects.$OutputBody> {
+      return (
+        await call(tools.ozone.inbox.listActionedSubjects.$lxm, params, owner)
+      ).data
+    }
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_subject_filters',
-      }),
-    )
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await usersSeed(sc)
-    did = sc.dids.alice
     for (let i = 0; i < 6; i++) await sc.post(did, `Filter fixture ${i}`)
     await network.processAll()
     const subjects = sc.posts[did].slice(-6).map(({ ref }) => ({
@@ -66,7 +52,7 @@ describe('viewer inbox subject filters', () => {
         }),
       )
     }
-    actionWatermark = (await list()).subjects[0].updatedAt
+    const actionWatermark = (await list()).subjects[0].updatedAt
 
     for (const [i, subject] of subjects.entries()) {
       if (i === 5) continue
@@ -97,7 +83,7 @@ describe('viewer inbox subject filters', () => {
       const report = await reportForEvent(mod, events[0].id)
       // Exercise both directions of disagreement with the subject flag.
       if (i !== 4) {
-        await network.ozone.getAgent().tools.ozone.report.createActivity(
+        await ozoneAgent.tools.ozone.report.createActivity(
           {
             reportId: report.id,
             activity: { $type: tools.ozone.report.defs.closeActivity.$type },
@@ -127,18 +113,20 @@ describe('viewer inbox subject filters', () => {
       .where('recordPath', '=', resolvedPaths[0])
       .set({ appealed: null })
       .execute()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
 
-  it.each([
+    return { did, actionWatermark, call, list }
+  },
+)
+
+describe('viewer inbox subject filters', () => {
+  it.for([
     ['createdAt', 'asc'],
     ['createdAt', 'desc'],
     ['updatedAt', 'asc'],
     ['updatedAt', 'desc'],
   ] as const)(
     'filters before paging with %s %s',
-    async (sortField, sortDirection) => {
+    async ([sortField, sortDirection], { inbox: { list } }) => {
       const params = { sortField, sortDirection }
       const all = await list(params)
       expect(all.subjects).toHaveLength(6)
@@ -184,7 +172,10 @@ describe('viewer inbox subject filters', () => {
     },
   )
 
-  it('matches the public unread timestamp for both sorts and the exact watermark boundary', async () => {
+  it('matches the public unread timestamp for both sorts and the exact watermark boundary', async ({
+    network,
+    inbox: { did, actionWatermark, list },
+  }) => {
     await network.ozone.ctx.db.db
       .insertInto('inbox_seen')
       .values({ did, section: 'subjects', seenAt: actionWatermark })
@@ -227,7 +218,10 @@ describe('viewer inbox subject filters', () => {
     expect((await list()).subjects.every((s) => s.isRead)).toBe(true)
   })
 
-  it('keeps ownership checks and validates the filter', async () => {
+  it('keeps ownership checks and validates the filter', async ({
+    sc,
+    inbox: { did, call, list },
+  }) => {
     for (const filter of ['pending', 'resolved', 'unread'] as const) {
       expect((await list({ filter }, sc.dids.bob)).subjects).toEqual([])
       await expect(list({ filter, did }, sc.dids.bob)).rejects.toMatchObject({
@@ -239,7 +233,12 @@ describe('viewer inbox subject filters', () => {
     ).rejects.toMatchObject({ error: 'InvalidRequest' })
   })
 
-  it('reflects reopening a report in list, detail, and unread state without a subject event', async () => {
+  it('reflects reopening a report in list, detail, and unread state without a subject event', async ({
+    network,
+    inbox: { call, list },
+  }) => {
+    const mod = network.ozone.getModClient()
+    const ozoneAgent = network.ozone.getAgent()
     const before = await list({ filter: 'resolved' })
     const subject = before.subjects[0].subject
     if (!com.atproto.repo.strongRef.$isTypeOf(subject))
@@ -250,7 +249,7 @@ describe('viewer inbox subject filters', () => {
       reportTypes: [tools.ozone.report.defs.ReasonAppeal],
     })
     const report = await reportForEvent(mod, events[0].id)
-    await network.ozone.getAgent().tools.ozone.report.createActivity(
+    await ozoneAgent.tools.ozone.report.createActivity(
       {
         reportId: report.id,
         activity: { $type: tools.ozone.report.defs.reopenActivity.$type },

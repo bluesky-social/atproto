@@ -1,26 +1,10 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { TOOLS_OZONE_TEAM, ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import { TestNetwork } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 
-describe('get-config', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_server_config',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const getConfig = async (role: 'moderator' | 'admin' | 'triage') => {
+const it = networkTest.extend('getConfig', { scope: 'file' }, ({ network }) => {
+  const agent = network.ozone.getAgent()
+  return async (role: 'moderator' | 'admin' | 'triage') => {
     const { data } = await agent.api.tools.ozone.server.getConfig(
       {},
       {
@@ -32,8 +16,10 @@ describe('get-config', () => {
     )
     return data
   }
+})
 
-  it('returns server config', async () => {
+describe('get-config', () => {
+  it('returns server config', async ({ network, getConfig }) => {
     const moderatorConfig = await getConfig('moderator')
     expect(moderatorConfig.appview?.url).toBe(network.ozone.ctx.cfg.appview.url)
     expect(moderatorConfig.pds?.url).toBe(network.ozone.ctx.cfg.pds?.url)
@@ -46,7 +32,7 @@ describe('get-config', () => {
     )
   })
 
-  it('returns the right role for the viewer', async () => {
+  it('returns the right role for the viewer', async ({ getConfig }) => {
     const adminConfig = await getConfig('admin')
     expect(adminConfig.viewer?.role).toBe(TOOLS_OZONE_TEAM.DefsRoleAdmin)
   })

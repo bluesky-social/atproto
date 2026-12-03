@@ -1,27 +1,19 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { ModeratorClient } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
 import { chat, com, tools } from '../src/lexicons/index.js'
-import { label, setupAccountActions, takedown } from './_account-actions.js'
+import { accountActionsTest, label, takedown } from './_account-actions.js'
+
+const it = accountActionsTest
 
 describe('report linkage between accounts and content', () => {
-  const t = setupAccountActions('ozone_report_account_actions')
-  const { fixture, reports, detail, activities, snapshots } = t
-  let mod: ModeratorClient
-
-  beforeAll(() => {
-    mod = t.mod
-  })
-
   describe.each(['account', 'record', 'message', 'conversation'] as const)(
     'default %s targeting',
     (kind) => {
-      it.each([
-        { subjects: undefined },
-        { subjects: [] },
-        { subjectTypes: [] },
-      ])(
+      it.for([{ subjects: undefined }, { subjects: [] }, { subjectTypes: [] }])(
         'keeps the current subject when additional subjects are %j',
-        async (targeting) => {
+        async (
+          targeting,
+          { accountActions: { mod, fixture, reports, detail, snapshots } },
+        ) => {
           const f = await fixture()
           const subject = kind === 'record' ? f.records[0] : f[kind]
           const [current, ...untouched] = await reports([
@@ -53,9 +45,21 @@ describe('report linkage between accounts and content', () => {
     },
   )
 
-  it.each(['label', 'takedown'] as const)(
+  it.for(['label', 'takedown'] as const)(
     'closes matching types on the account and one exact record with an account %s',
-    async (kind) => {
+    async (
+      kind,
+      {
+        accountActions: {
+          mod,
+          fixture,
+          reports,
+          detail,
+          activities,
+          snapshots,
+        },
+      },
+    ) => {
       const f = await fixture()
       const other = await fixture()
       const rude = com.atproto.moderation.defs.ReasonRude
@@ -108,9 +112,21 @@ describe('report linkage between accounts and content', () => {
     },
   )
 
-  it.each(['message', 'conversation'] as const)(
+  it.for(['message', 'conversation'] as const)(
     'closes the account and exact %s reports without widening or duplicate activities',
-    async (kind) => {
+    async (
+      kind,
+      {
+        accountActions: {
+          mod,
+          fixture,
+          reports,
+          detail,
+          activities,
+          snapshots,
+        },
+      },
+    ) => {
       const f = await fixture()
       const other = await fixture()
       const created = await reports([
@@ -152,7 +168,9 @@ describe('report linkage between accounts and content', () => {
     },
   )
 
-  it('combines exact records and messages while always retaining the account subject', async () => {
+  it('combines exact records and messages while always retaining the account subject', async ({
+    accountActions: { mod, fixture, reports, detail, snapshots },
+  }) => {
     const f = await fixture()
     const created = await reports([
       f.account,

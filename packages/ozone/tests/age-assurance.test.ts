@@ -1,33 +1,12 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
+const it = postsTest
+
 describe('age assurance events', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_age_assurance',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('handles age assurance events from user', async () => {
+  it('handles age assurance events from user', async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
     const aliceSubject = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.alice,
@@ -134,7 +113,11 @@ describe('age assurance events', () => {
     })
   })
 
-  it('purge event removes ageAssuranceEvents but keeps overrides, and resets status', async () => {
+  it('purge event removes ageAssuranceEvents but keeps overrides, and resets status', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const danSubject = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.dan,
@@ -207,7 +190,8 @@ describe('age assurance events', () => {
     expect(afterPurge[0].ageAssuranceUpdatedBy).toBeFalsy()
   })
 
-  it('purge event fails for record subjects', async () => {
+  it('purge event fails for record subjects', async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
     const postSubject = {
       $type: 'com.atproto.repo.strongRef',
       uri: sc.posts[sc.dids.alice][0].ref.uriStr,
@@ -225,7 +209,11 @@ describe('age assurance events', () => {
     ).rejects.toThrow('Invalid subject type')
   })
 
-  it('purge event only removes ageAssuranceEvents, not overrides or other events', async () => {
+  it('purge event only removes ageAssuranceEvents, not overrides or other events', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const carolSubject = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.carol,
@@ -281,7 +269,11 @@ describe('age assurance events', () => {
     expect(afterPurge.some((e) => e.id === commentEvent.id)).toBe(true)
   })
 
-  it('admin override behavior for age assurance states', async () => {
+  it('admin override behavior for age assurance states', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const carolSubject = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.carol,

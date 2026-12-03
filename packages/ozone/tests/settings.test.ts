@@ -1,11 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type {
   ToolsOzoneSettingListOptions,
   ToolsOzoneSettingUpsertOption,
 } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { TestNetwork } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { SettingScope } from '../dist/db/schema/setting.js'
 import { com, tools } from '../src/lexicons/index.js'
 import {
@@ -15,9 +14,8 @@ import {
 } from '../src/setting/constants.js'
 import { forSnapshot } from './_util.js'
 
-describe('ozone-settings', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
+const it = networkTest.extend('settings', { scope: 'file' }, ({ network }) => {
+  const agent = network.ozone.getAgent()
 
   const upsertOption = async (
     setting: ToolsOzoneSettingUpsertOption.InputSchema,
@@ -64,27 +62,20 @@ describe('ozone-settings', () => {
     return data
   }
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_settings',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+  return { upsertOption, removeOptions, listOptions }
+})
 
+describe('ozone-settings', () => {
   describe('upsertOption', () => {
-    afterAll(async () => {
+    it.afterAll(async ({ settings: { removeOptions } }) => {
       await removeOptions(
         ['tools.ozone.setting.upsertTest.labelers'],
         'personal',
       )
     })
-    it('only allows managerRole to update instance settings', async () => {
+    it('only allows managerRole to update instance settings', async ({
+      settings: { upsertOption, listOptions },
+    }) => {
       await upsertOption({
         scope: 'instance',
         key: 'tools.ozone.setting.upsertTest.labelers',
@@ -161,11 +152,13 @@ describe('ozone-settings', () => {
       managerRole: tools.ozone.team.defs.RoleAdmin,
     })
 
-    afterAll(async () => removeOptions([SeverityLevelSettingKey], 'instance'))
+    it.afterAll(async ({ settings: { removeOptions } }) =>
+      removeOptions([SeverityLevelSettingKey], 'instance'),
+    )
 
-    it.each([undefined, 0, 180, 365])(
+    it.for([undefined, 0, 180, 365])(
       'persists canonical expiry (%s) and permanent severities',
-      async (expiryInDays) => {
+      async (expiryInDays, { settings: { upsertOption, listOptions } }) => {
         const value = {
           'sev-1': {
             strikeCount: 1,
@@ -183,9 +176,14 @@ describe('ozone-settings', () => {
       },
     )
 
-    it.each([-1, 1.5, '365', null, true, Number.MAX_SAFE_INTEGER + 1, 1e20])(
+    // @NOTE Each case is wrapped: `it.for` names a bare `null` case "undefined".
+    it.for(
+      [-1, 1.5, '365', null, true, Number.MAX_SAFE_INTEGER + 1, 1e20].map(
+        (expiryInDays) => [expiryInDays],
+      ),
+    )(
       'rejects invalid canonical expiry (%s) without replacing the setting',
-      async (expiryInDays) => {
+      async ([expiryInDays], { settings: { upsertOption, listOptions } }) => {
         const original = { 'sev-1': { strikeCount: 1, expiryInDays: 365 } }
         await upsertOption(setting(original))
         await expect(
@@ -201,15 +199,18 @@ describe('ozone-settings', () => {
       },
     )
 
-    it.each([
+    it.for([
       { expiresInDays: 365 },
       { expiresInDays: 365, expiryInDays: 365 },
       { expiresInDays: 365, expiryInDays: 180 },
-    ])('rejects the obsolete expiry property (%#)', async (expiry) => {
-      await expect(
-        upsertOption(setting({ 'sev-1': { strikeCount: 1, ...expiry } })),
-      ).rejects.toThrow('Use expiryInDays instead of expiresInDays')
-    })
+    ])(
+      'rejects the obsolete expiry property (%#)',
+      async (expiry, { settings: { upsertOption } }) => {
+        await expect(
+          upsertOption(setting({ 'sev-1': { strikeCount: 1, ...expiry } })),
+        ).rejects.toThrow('Use expiryInDays instead of expiresInDays')
+      },
+    )
   })
 
   describe('report priority settings', () => {
@@ -224,12 +225,19 @@ describe('ozone-settings', () => {
       managerRole: tools.ozone.team.defs.RoleAdmin,
     })
 
-    beforeEach(async () => removeOptions([levelsKey, mappingsKey], 'instance'))
-    afterAll(async () => removeOptions([levelsKey, mappingsKey], 'instance'))
+    it.beforeEach(async ({ settings: { removeOptions } }) =>
+      removeOptions([levelsKey, mappingsKey], 'instance'),
+    )
+    it.afterAll(async ({ settings: { removeOptions } }) =>
+      removeOptions([levelsKey, mappingsKey], 'instance'),
+    )
 
-    it.each(['moderator', 'triage'] as const)(
+    it.for(['moderator', 'triage'] as const)(
       'only admins can create, update, or delete priorities (%s)',
-      async (role) => {
+      async (
+        role,
+        { settings: { upsertOption, removeOptions, listOptions } },
+      ) => {
         for (const key of [levelsKey, mappingsKey]) {
           await expect(upsertOption(setting(key, {}), role)).rejects.toThrow(
             'Only admins',
@@ -253,7 +261,9 @@ describe('ozone-settings', () => {
       },
     )
 
-    it('rejects personal scope', async () => {
+    it('rejects personal scope', async ({
+      settings: { upsertOption, removeOptions },
+    }) => {
       for (const key of [levelsKey, mappingsKey]) {
         await expect(
           upsertOption({ ...setting(key, {}), scope: 'personal' }),
@@ -264,7 +274,9 @@ describe('ozone-settings', () => {
       }
     })
 
-    it('requires an admin manager role on creation and update', async () => {
+    it('requires an admin manager role on creation and update', async ({
+      settings: { upsertOption, listOptions },
+    }) => {
       for (const key of [levelsKey, mappingsKey]) {
         for (const managerRole of [
           undefined,
@@ -298,7 +310,7 @@ describe('ozone-settings', () => {
       ])
     })
 
-    it.each([
+    it.for<[Record<string, unknown>, RegExp]>([
       [{ ' ': level }, /Invalid priority level/],
       [{ ' padded ': level }, /Invalid priority level/],
       [{ urgent: null }, /Invalid priority level/],
@@ -322,13 +334,18 @@ describe('ozone-settings', () => {
         { urgent: { ...level, targetResolutionMinutes: 2_147_483_648 } },
         /positive integer/,
       ],
-    ])('rejects invalid level definitions (%#)', async (value, message) => {
-      await expect(upsertOption(setting(levelsKey, value))).rejects.toThrow(
-        message,
-      )
-    })
+    ])(
+      'rejects invalid level definitions (%#)',
+      async ([value, message], { settings: { upsertOption } }) => {
+        await expect(upsertOption(setting(levelsKey, value))).rejects.toThrow(
+          message,
+        )
+      },
+    )
 
-    it('accepts empty and partial configuration and boundary values', async () => {
+    it('accepts empty and partial configuration and boundary values', async ({
+      settings: { upsertOption },
+    }) => {
       await upsertOption(setting(mappingsKey, {}))
       await expect(
         upsertOption(setting(mappingsKey, { [reason]: 'urgent' })),
@@ -349,21 +366,26 @@ describe('ozone-settings', () => {
       await upsertOption(setting(levelsKey, {}))
     })
 
-    it.each([
+    it.for([
       { '': 'urgent' },
       { [reason]: '' },
       { [reason]: 100 },
       { [reason]: 'missing' },
       { [reason]: 'constructor' },
       { [reason]: '__proto__' },
-    ])('rejects invalid reason mappings (%#)', async (value) => {
-      await upsertOption(setting(levelsKey, { urgent: level }))
-      await expect(upsertOption(setting(mappingsKey, value))).rejects.toThrow(
-        /Invalid priority mapping|Unknown priority levels/,
-      )
-    })
+    ])(
+      'rejects invalid reason mappings (%#)',
+      async (value, { settings: { upsertOption } }) => {
+        await upsertOption(setting(levelsKey, { urgent: level }))
+        await expect(upsertOption(setting(mappingsKey, value))).rejects.toThrow(
+          /Invalid priority mapping|Unknown priority levels/,
+        )
+      },
+    )
 
-    it('requires removing references before deleting or renaming a level', async () => {
+    it('requires removing references before deleting or renaming a level', async ({
+      settings: { upsertOption, removeOptions, listOptions },
+    }) => {
       await upsertOption(setting(levelsKey, { urgent: level }))
       await upsertOption(setting(mappingsKey, { [reason]: 'urgent' }))
       await expect(upsertOption(setting(levelsKey, {}))).rejects.toThrow(
@@ -389,18 +411,17 @@ describe('ozone-settings', () => {
   })
 
   describe('listOptions', () => {
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      stack.defer(() =>
-        removeOptions(
-          [
-            'tools.ozone.setting.client.queues',
-            'tools.ozone.setting.client.queueHash',
-            'tools.ozone.setting.client.externalLabelers',
-          ],
-          'instance',
-        ),
-      )
+    it.afterAll(async ({ settings: { removeOptions } }) =>
+      removeOptions(
+        [
+          'tools.ozone.setting.client.queues',
+          'tools.ozone.setting.client.queueHash',
+          'tools.ozone.setting.client.externalLabelers',
+        ],
+        'instance',
+      ),
+    )
+    it.beforeAll(async ({ settings: { upsertOption } }) => {
       await upsertOption({
         scope: 'instance',
         key: 'tools.ozone.setting.client.queues',
@@ -425,18 +446,18 @@ describe('ozone-settings', () => {
           'List of external labelers that will be plugged into the client views',
         managerRole: 'tools.ozone.team.defs#roleAdmin',
       })
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
     })
 
-    it('returns all personal settings', async () => {
+    it('returns all personal settings', async ({
+      settings: { listOptions },
+    }) => {
       const result = await listOptions({ prefix: 'tools.ozone.setting.client' })
       expect(result.options.length).toBe(3)
 
       expect(forSnapshot(result.options)).toMatchSnapshot()
     })
 
-    it('allows paginating options', async () => {
+    it('allows paginating options', async ({ settings: { listOptions } }) => {
       const params = { prefix: 'tools.ozone.setting.client', limit: 1 }
       const pageOne = await listOptions(params)
       const pageTwo = await listOptions({
@@ -458,7 +479,7 @@ describe('ozone-settings', () => {
   })
 
   describe('removeOptions', () => {
-    afterAll(async () => {
+    it.afterAll(async ({ settings: { removeOptions } }) => {
       await Promise.all([
         removeOptions(['tools.ozone.setting.personal.labelers'], 'personal'),
         removeOptions(
@@ -468,7 +489,9 @@ describe('ozone-settings', () => {
       ])
     })
 
-    it('only allows the owner to delete personal setting', async () => {
+    it('only allows the owner to delete personal setting', async ({
+      settings: { upsertOption, removeOptions, listOptions },
+    }) => {
       await upsertOption({
         scope: 'personal',
         key: 'tools.ozone.setting.personal.labelers',
@@ -493,7 +516,9 @@ describe('ozone-settings', () => {
       expect(listAfterRemoval.options.length).toBe(0)
     })
 
-    it('only allows managerRole to delete instance setting', async () => {
+    it('only allows managerRole to delete instance setting', async ({
+      settings: { upsertOption, removeOptions, listOptions },
+    }) => {
       await Promise.all([
         upsertOption({
           scope: 'instance',

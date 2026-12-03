@@ -1,11 +1,7 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { AtpAgent, ToolsOzoneQueueCreateQueue } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import type { ToolsOzoneQueueCreateQueue } from '@atproto/api'
+import { type ModeratorClient, postsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
 import { jsonb } from '../src/db/types.js'
@@ -24,231 +20,414 @@ import {
 } from '../src/mod-service/subject.js'
 import { reportForEvent, reportsForEvents } from './_inbox.js'
 
-describe('appealActionedSubject', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let ozoneAgent: AtpAgent
-  let proxyHeader: string
+// Match the client's own subject union rather than `object`, so a malformed
+// literal in a test fails at build time instead of at request time.
+type EmitSubject = Parameters<ModeratorClient['emitEvent']>[0]['subject']
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_appeal_actioned_subject',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    ozoneAgent = network.ozone.getAgent()
-    // @NOTE Queues survive the fixture's ordinary row cleanup. Remove this
-    // suite's old queues through the API so repeated local runs stay isolated.
-    for (;;) {
-      const { data } = await ozoneAgent.tools.ozone.queue.listQueues(
-        { limit: 100 },
-        {
-          headers: await network.ozone.modHeaders(
-            'tools.ozone.queue.listQueues',
-            'admin',
-          ),
-        },
-      )
-      if (!data.queues.length) break
-      for (const queue of data.queues) {
-        await ozoneAgent.tools.ozone.queue.deleteQueue(
-          { queueId: queue.id },
-          {
-            headers: await network.ozone.modHeaders(
-              'tools.ozone.queue.deleteQueue',
-              'admin',
-            ),
-            encoding: 'application/json',
-          },
-        )
-      }
-    }
-    // tools.ozone.inbox.* has no default route in the PDS, so every call from a
-    // regular user has to name the labeler explicitly.
-    proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+// The inbox start date of the tests 'with an inbox start date'.
+const startAt = toDatetimeString(Date.now() - 60_000)
+const startMs = Date.parse(startAt)
 
-  async function callAppeal(body: object, did: DidString) {
-    return sc.agent.call(
-      'tools.ozone.inbox.appealActionedSubject',
-      undefined,
-      { reason: 'Please reconsider this decision', ...body },
-      {
-        encoding: 'application/json',
-        headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader },
-      },
-    )
-  }
-
-  async function getAccountView(did: DidString) {
-    const { data } = await sc.agent.call(
-      'tools.ozone.inbox.listActionedSubjects',
-      {},
-      undefined,
-      {
-        headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader },
-      },
-    )
-    const view = data.subjects.find(
-      (view: { subject: { did?: string } }) => view.subject.did === did,
-    )
-    if (!view) throw new Error('No account view returned')
-    return view
-  }
-
-  async function appeal(actionId: number, did: DidString) {
-    let event:
-      | Awaited<ReturnType<ModeratorClient['queryEvents']>>['events'][number]
-      | undefined
-    let cursor: string | undefined
-    do {
-      const page = await modClient.queryEvents({ limit: 100, cursor })
-      event = page.events.find((event) => event.id === actionId)
-      cursor = page.cursor
-    } while (!event && cursor)
-    const subject = event?.subject ?? {
-      $type: 'com.atproto.admin.defs#repoRef' as const,
-      did,
-    }
-    return callAppeal(
-      {
-        action: {
-          $type: 'tools.ozone.inbox.appealActionedSubject#actionRef',
-          id: actionId,
-        },
-        subject,
-      },
-      did,
-    )
-  }
-
-  async function legacyAppeal(did: DidString) {
-    return callAppeal(
-      { subject: { $type: 'com.atproto.admin.defs#repoRef', did } },
-      did,
-    )
-  }
-
-  async function appealRecord(
-    ref: { uriStr: string; cidStr: string },
-    did: DidString,
-  ) {
-    return callAppeal(
-      {
-        subject: {
-          $type: 'com.atproto.repo.strongRef',
-          uri: ref.uriStr,
-          cid: ref.cidStr,
-        },
-      },
-      did,
-    )
-  }
-
-  async function appealLabel(
-    val: string,
-    subject: EmitSubject,
-    did: DidString,
-  ) {
-    return callAppeal(
-      {
-        action: {
-          $type: 'tools.ozone.inbox.appealActionedSubject#labelRef',
-          val,
-        },
-        subject,
-      },
-      did,
-    )
-  }
-
-  async function appealTakedown(subject: EmitSubject, did: DidString) {
-    return callAppeal(
-      {
-        action: {
-          $type: 'tools.ozone.inbox.appealActionedSubject#takedownRef',
-        },
-        subject,
-      },
-      did,
-    )
-  }
-
-  // The response deliberately withholds the appeal report ID, so tests that
-  // need the underlying row look it up the way a moderator surface would.
-  async function latestAppealReport(did: DidString) {
-    const { events } = await modClient.queryEvents({
-      subject: did,
-      includeAllUserRecords: true,
-      types: [tools.ozone.moderation.defs.modEventReport.$type],
-      limit: 100,
-      reportTypes: [APPEAL_REASON_TYPE],
-    })
-    const appealEvent = events[0]
-    if (!appealEvent) throw new Error('No appeal event returned')
-    const [report] = await reportsForEvents(modClient, [
-      { eventId: appealEvent.id, did },
-    ])
-    return { ...report, did }
-  }
-
-  async function closeLatestAppeal(did: DidString) {
-    const report = await latestAppealReport(did)
-    await ozoneAgent.tools.ozone.report.createActivity(
-      {
-        reportId: report.id,
-        activity: { $type: 'tools.ozone.report.defs#closeActivity' },
-      },
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  const ozoneAgent = network.ozone.getAgent()
+  // @NOTE Queues survive the fixture's ordinary row cleanup. Remove this
+  // suite's old queues through the API so repeated local runs stay isolated.
+  for (;;) {
+    const { data } = await ozoneAgent.tools.ozone.queue.listQueues(
+      { limit: 100 },
       {
         headers: await network.ozone.modHeaders(
-          'tools.ozone.report.createActivity',
+          'tools.ozone.queue.listQueues',
           'admin',
         ),
-        encoding: 'application/json',
       },
     )
-    return report.id
+    if (!data.queues.length) break
+    for (const queue of data.queues) {
+      await ozoneAgent.tools.ozone.queue.deleteQueue(
+        { queueId: queue.id },
+        {
+          headers: await network.ozone.modHeaders(
+            'tools.ozone.queue.deleteQueue',
+            'admin',
+          ),
+          encoding: 'application/json',
+        },
+      )
+    }
   }
+  await postsSeed(sc)
+})
+  // Helpers shared by the file's tests.
+  .extend('appeals', { scope: 'file' }, ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+    const ozoneAgent = network.ozone.getAgent()
+    // tools.ozone.inbox.* has no default route in the PDS, so every call from a
+    // regular user has to name the labeler explicitly.
+    const proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
 
-  // Match the client's own subject union rather than `object`, so a malformed
-  // literal in a test fails at build time instead of at request time.
-  type EmitSubject = Parameters<ModeratorClient['emitEvent']>[0]['subject']
+    async function callAppeal(body: object, did: DidString) {
+      return sc.agent.call(
+        'tools.ozone.inbox.appealActionedSubject',
+        undefined,
+        { reason: 'Please reconsider this decision', ...body },
+        {
+          encoding: 'application/json',
+          headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader },
+        },
+      )
+    }
 
-  const seededRecordSubject = (name: string, did = sc.dids.alice) => ({
-    $type: 'com.atproto.repo.strongRef' as const,
-    uri: `at://${did}/app.bsky.feed.post/${name}`,
-    cid: sc.posts[did][0].ref.cidStr,
+    async function getAccountView(did: DidString) {
+      const { data } = await sc.agent.call(
+        'tools.ozone.inbox.listActionedSubjects',
+        {},
+        undefined,
+        {
+          headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader },
+        },
+      )
+      const view = data.subjects.find(
+        (view: { subject: { did?: string } }) => view.subject.did === did,
+      )
+      if (!view) throw new Error('No account view returned')
+      return view
+    }
+
+    async function appeal(actionId: number, did: DidString) {
+      let event:
+        | Awaited<ReturnType<ModeratorClient['queryEvents']>>['events'][number]
+        | undefined
+      let cursor: string | undefined
+      do {
+        const page = await modClient.queryEvents({ limit: 100, cursor })
+        event = page.events.find((event) => event.id === actionId)
+        cursor = page.cursor
+      } while (!event && cursor)
+      const subject = event?.subject ?? {
+        $type: 'com.atproto.admin.defs#repoRef' as const,
+        did,
+      }
+      return callAppeal(
+        {
+          action: {
+            $type: 'tools.ozone.inbox.appealActionedSubject#actionRef',
+            id: actionId,
+          },
+          subject,
+        },
+        did,
+      )
+    }
+
+    async function legacyAppeal(did: DidString) {
+      return callAppeal(
+        { subject: { $type: 'com.atproto.admin.defs#repoRef', did } },
+        did,
+      )
+    }
+
+    async function appealRecord(
+      ref: { uriStr: string; cidStr: string },
+      did: DidString,
+    ) {
+      return callAppeal(
+        {
+          subject: {
+            $type: 'com.atproto.repo.strongRef',
+            uri: ref.uriStr,
+            cid: ref.cidStr,
+          },
+        },
+        did,
+      )
+    }
+
+    async function appealLabel(
+      val: string,
+      subject: EmitSubject,
+      did: DidString,
+    ) {
+      return callAppeal(
+        {
+          action: {
+            $type: 'tools.ozone.inbox.appealActionedSubject#labelRef',
+            val,
+          },
+          subject,
+        },
+        did,
+      )
+    }
+
+    async function appealTakedown(subject: EmitSubject, did: DidString) {
+      return callAppeal(
+        {
+          action: {
+            $type: 'tools.ozone.inbox.appealActionedSubject#takedownRef',
+          },
+          subject,
+        },
+        did,
+      )
+    }
+
+    // The response deliberately withholds the appeal report ID, so tests that
+    // need the underlying row look it up the way a moderator surface would.
+    async function latestAppealReport(did: DidString) {
+      const { events } = await modClient.queryEvents({
+        subject: did,
+        includeAllUserRecords: true,
+        types: [tools.ozone.moderation.defs.modEventReport.$type],
+        limit: 100,
+        reportTypes: [APPEAL_REASON_TYPE],
+      })
+      const appealEvent = events[0]
+      if (!appealEvent) throw new Error('No appeal event returned')
+      const [report] = await reportsForEvents(modClient, [
+        { eventId: appealEvent.id, did },
+      ])
+      return { ...report, did }
+    }
+
+    async function closeLatestAppeal(did: DidString) {
+      const report = await latestAppealReport(did)
+      await ozoneAgent.tools.ozone.report.createActivity(
+        {
+          reportId: report.id,
+          activity: { $type: 'tools.ozone.report.defs#closeActivity' },
+        },
+        {
+          headers: await network.ozone.modHeaders(
+            'tools.ozone.report.createActivity',
+            'admin',
+          ),
+          encoding: 'application/json',
+        },
+      )
+      return report.id
+    }
+
+    const seededRecordSubject = (name: string, did = sc.dids.alice) => ({
+      $type: 'com.atproto.repo.strongRef' as const,
+      uri: `at://${did}/app.bsky.feed.post/${name}`,
+      cid: sc.posts[did][0].ref.cidStr,
+    })
+
+    async function takedown(subject: EmitSubject, reportIds?: number[]) {
+      return modClient.emitEvent({
+        event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
+        subject,
+        reportAction: reportIds ? { ids: reportIds } : undefined,
+      })
+    }
+
+    async function label(subject: EmitSubject, reportIds?: number[]) {
+      return modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventLabel',
+          createLabelVals: ['!warn'],
+          negateLabelVals: [],
+        },
+        subject,
+        reportAction: reportIds ? { ids: reportIds } : undefined,
+      })
+    }
+
+    return {
+      proxyHeader,
+      callAppeal,
+      getAccountView,
+      appeal,
+      legacyAppeal,
+      appealRecord,
+      appealLabel,
+      appealTakedown,
+      latestAppealReport,
+      closeLatestAppeal,
+      seededRecordSubject,
+      takedown,
+      label,
+    }
   })
+  // Helpers of the tag-based queue routing tests. They record the queues and
+  // tags they create, which the tests' afterEach removes.
+  .extend(
+    'tagRouting',
+    { scope: 'file' },
+    ({ network, sc, appeals: { seededRecordSubject } }) => {
+      const modClient = network.ozone.getModClient()
+      const ozoneAgent = network.ozone.getAgent()
+      let sequence = 0
+      const createdQueues: number[] = []
+      const taggedSubjects: { subject: EmitSubject; tags: string[] }[] = []
 
-  async function takedown(subject: EmitSubject, reportIds?: number[]) {
-    return modClient.emitEvent({
-      event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
-      subject,
-      reportAction: reportIds ? { ids: reportIds } : undefined,
-    })
-  }
+      async function createQueue(
+        input: Partial<ToolsOzoneQueueCreateQueue.InputSchema>,
+      ) {
+        const { data } = await ozoneAgent.tools.ozone.queue.createQueue(
+          {
+            name: `Appeal tag routing ${++sequence}`,
+            subjectTypes: ['account', 'record'],
+            reportTypes: [APPEAL_REASON_TYPE],
+            ...input,
+          },
+          {
+            headers: await network.ozone.modHeaders(
+              tools.ozone.queue.createQueue.$lxm,
+              'admin',
+            ),
+          },
+        )
+        createdQueues.push(data.queue.id)
+        return data.queue
+      }
 
-  async function label(subject: EmitSubject, reportIds?: number[]) {
-    return modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventLabel',
-        createLabelVals: ['!warn'],
-        negateLabelVals: [],
-      },
-      subject,
-      reportAction: reportIds ? { ids: reportIds } : undefined,
-    })
-  }
+      async function tagSubject(
+        subject: EmitSubject,
+        add: string[],
+        remove: string[] = [],
+      ) {
+        await modClient.emitEvent({
+          subject,
+          event: tools.ozone.moderation.defs.modEventTag.$build({
+            add,
+            remove,
+          }),
+        })
+        if (add.length) taggedSubjects.push({ subject, tags: add })
+      }
 
-  it('creates a linked appeal in the original report queue', async () => {
+      async function tagAccount(did: DidString, tags: string[]) {
+        await tagSubject(com.atproto.admin.defs.repoRef.$build({ did }), tags)
+      }
+
+      async function routingSubject(subjectType: 'account' | 'record') {
+        const name = `tag-appeal-${++sequence}`
+        if (subjectType === 'record') {
+          return { subject: seededRecordSubject(name), did: sc.dids.alice }
+        }
+        const account = await sc.createAccount(name, {
+          handle: `${name}.test`,
+          email: `${name}@test.com`,
+          password: 'tag-appeal-password',
+        })
+        return {
+          subject: com.atproto.admin.defs.repoRef.$build({ did: account.did }),
+          did: account.did,
+        }
+      }
+
+      async function activities(reportId: number) {
+        return (
+          await ozoneAgent.tools.ozone.report.listActivities(
+            { reportId },
+            {
+              headers: await network.ozone.modHeaders(
+                tools.ozone.report.listActivities.$lxm,
+                'admin',
+              ),
+            },
+          )
+        ).data.activities
+      }
+
+      return {
+        createdQueues,
+        taggedSubjects,
+        createQueue,
+        tagSubject,
+        tagAccount,
+        routingSubject,
+        activities,
+      }
+    },
+  )
+  // Helpers of the tests 'with an inbox start date'.
+  .extend(
+    'inbox',
+    { scope: 'file' },
+    ({ network, sc, appeals: { proxyHeader } }) => {
+      const modClient = network.ozone.getModClient()
+
+      async function createSubject(name: string) {
+        const account = await sc.createAccount(name, {
+          handle: `${name}.test`,
+          email: `${name}@test.com`,
+          password: `${name}-pass`,
+        })
+        return {
+          $type: 'com.atproto.admin.defs#repoRef' as const,
+          did: account.did,
+        }
+      }
+
+      // Move an account's history behind the inbox start, as for any subject
+      // actioned before the inbox launched.
+      async function backdate(
+        did: DidString,
+        eventIds: number[],
+        msBefore = 1,
+      ) {
+        const createdAt = toDatetimeString(startMs - msBefore)
+        const { db } = network.ozone.ctx.db
+        await db
+          .updateTable('moderation_event')
+          .set({ createdAt })
+          .where('id', 'in', eventIds)
+          .execute()
+        await db
+          .updateTable('moderation_subject_status')
+          .set({ createdAt })
+          .where('did', '=', did)
+          .execute()
+      }
+
+      async function notify(subject: EmitSubject) {
+        return modClient.emitEvent({
+          subject,
+          event: {
+            $type: tools.ozone.moderation.defs.modEventEmail.$type,
+            subjectLine: 'Update',
+          },
+        })
+      }
+
+      async function detail(did: DidString, subject: string) {
+        return sc.agent.call(
+          tools.ozone.inbox.getActionedSubject.$lxm,
+          { subject },
+          undefined,
+          { headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader } },
+        )
+      }
+
+      async function tag(
+        subject: EmitSubject,
+        add: string[],
+        remove: string[] = [],
+      ) {
+        return modClient.emitEvent({
+          subject,
+          event: tools.ozone.moderation.defs.modEventTag.$build({
+            add,
+            remove,
+          }),
+        })
+      }
+
+      return { createSubject, backdate, notify, detail, tag }
+    },
+  )
+
+describe('appealActionedSubject', () => {
+  it('creates a linked appeal in the original report queue', async ({
+    network,
+    sc,
+    appeals: { appeal, latestAppealReport, takedown },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
       uri: sc.posts[sc.dids.bob][0].ref.uriStr,
@@ -311,7 +490,12 @@ describe('appealActionedSubject', () => {
     expect(subjectStatuses[0].tags).not.toContain('report:appeal')
   })
 
-  it('does not reveal actions belonging to another user', async () => {
+  it('does not reveal actions belonging to another user', async ({
+    network,
+    sc,
+    appeals: { appeal },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const action = await modClient.emitEvent({
       event: {
         $type: 'tools.ozone.moderation.defs#modEventTakedown',
@@ -327,9 +511,14 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it.each(['admin', 'moderator', 'triage'] as const)(
+  it.for(['admin', 'moderator', 'triage'] as const)(
     'lets an %s file an appeal on behalf of a user',
-    async (role) => {
+    async (
+      role,
+      { network, sc, appeals: { latestAppealReport, takedown } },
+    ) => {
+      const modClient = network.ozone.getModClient()
+      const ozoneAgent = network.ozone.getAgent()
       const subject = {
         $type: 'com.atproto.repo.strongRef' as const,
         uri: `at://${sc.dids.alice}/app.bsky.feed.post/mod-appeal-${role}`,
@@ -383,7 +572,12 @@ describe('appealActionedSubject', () => {
     },
   )
 
-  it('routes a labelRef through the report actioned by that label event', async () => {
+  it('routes a labelRef through the report actioned by that label event', async ({
+    network,
+    sc,
+    appeals: { appealLabel, latestAppealReport, seededRecordSubject, label },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = seededRecordSubject('label-ref')
     const sourceReport = await modClient.emitEvent({
       event: {
@@ -412,7 +606,17 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('routes a takedownRef through the report actioned by the takedown event', async () => {
+  it('routes a takedownRef through the report actioned by the takedown event', async ({
+    network,
+    sc,
+    appeals: {
+      appealTakedown,
+      latestAppealReport,
+      seededRecordSubject,
+      takedown,
+    },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = seededRecordSubject('takedown-ref')
     const sourceReport = await modClient.emitEvent({
       event: {
@@ -433,7 +637,12 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('routes a missing label event through the configured label mapping', async () => {
+  it('routes a missing label event through the configured label mapping', async ({
+    network,
+    sc,
+    appeals: { appealLabel, latestAppealReport, seededRecordSubject },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = seededRecordSubject('missing-label-ref')
     const queue = await network.ozone.ctx
       .queueService(network.ozone.ctx.db)
@@ -466,99 +675,50 @@ describe('appealActionedSubject', () => {
   })
 
   describe('tag-based queue routing', () => {
-    let sequence = 0
     const reporterTag = 'appeal-reporter'
     const accountTag = 'appeal-account'
-    const createdQueues: number[] = []
-    const taggedSubjects: { subject: EmitSubject; tags: string[] }[] = []
 
-    async function createQueue(
-      input: Partial<ToolsOzoneQueueCreateQueue.InputSchema>,
-    ) {
-      const { data } = await ozoneAgent.tools.ozone.queue.createQueue(
-        {
-          name: `Appeal tag routing ${++sequence}`,
-          subjectTypes: ['account', 'record'],
-          reportTypes: [APPEAL_REASON_TYPE],
-          ...input,
-        },
-        {
-          headers: await network.ozone.modHeaders(
-            tools.ozone.queue.createQueue.$lxm,
-            'admin',
-          ),
-        },
-      )
-      createdQueues.push(data.queue.id)
-      return data.queue
-    }
+    it.afterEach(
+      async ({
+        network,
+        tagRouting: { taggedSubjects, createdQueues, tagSubject },
+      }) => {
+        const ozoneAgent = network.ozone.getAgent()
+        for (const { subject, tags } of taggedSubjects.splice(0)) {
+          await tagSubject(subject, [], tags)
+        }
+        for (const queueId of createdQueues.splice(0)) {
+          await ozoneAgent.tools.ozone.queue.deleteQueue(
+            { queueId },
+            {
+              headers: await network.ozone.modHeaders(
+                tools.ozone.queue.deleteQueue.$lxm,
+                'admin',
+              ),
+            },
+          )
+        }
+      },
+    )
 
-    async function tagSubject(
-      subject: EmitSubject,
-      add: string[],
-      remove: string[] = [],
-    ) {
-      await modClient.emitEvent({
-        subject,
-        event: tools.ozone.moderation.defs.modEventTag.$build({ add, remove }),
-      })
-      if (add.length) taggedSubjects.push({ subject, tags: add })
-    }
-
-    async function tagAccount(did: DidString, tags: string[]) {
-      await tagSubject(com.atproto.admin.defs.repoRef.$build({ did }), tags)
-    }
-
-    async function routingSubject(subjectType: 'account' | 'record') {
-      const name = `tag-appeal-${++sequence}`
-      if (subjectType === 'record') {
-        return { subject: seededRecordSubject(name), did: sc.dids.alice }
-      }
-      const account = await sc.createAccount(name, {
-        handle: `${name}.test`,
-        email: `${name}@test.com`,
-        password: 'tag-appeal-password',
-      })
-      return {
-        subject: com.atproto.admin.defs.repoRef.$build({ did: account.did }),
-        did: account.did,
-      }
-    }
-
-    async function activities(reportId: number) {
-      return (
-        await ozoneAgent.tools.ozone.report.listActivities(
-          { reportId },
-          {
-            headers: await network.ozone.modHeaders(
-              tools.ozone.report.listActivities.$lxm,
-              'admin',
-            ),
-          },
-        )
-      ).data.activities
-    }
-
-    afterEach(async () => {
-      for (const { subject, tags } of taggedSubjects.splice(0)) {
-        await tagSubject(subject, [], tags)
-      }
-      for (const queueId of createdQueues.splice(0)) {
-        await ozoneAgent.tools.ozone.queue.deleteQueue(
-          { queueId },
-          {
-            headers: await network.ozone.modHeaders(
-              tools.ozone.queue.deleteQueue.$lxm,
-              'admin',
-            ),
-          },
-        )
-      }
-    })
-
-    it.each(['reporterTags', 'accountTags'] as const)(
+    it.for(['reporterTags', 'accountTags'] as const)(
       'inherits a %s source queue ahead of current tags and preserves it on replay',
-      async (criterion) => {
+      async (
+        criterion,
+        {
+          network,
+          sc,
+          appeals: { appeal, latestAppealReport, takedown },
+          tagRouting: {
+            createQueue,
+            tagSubject,
+            tagAccount,
+            routingSubject,
+            activities,
+          },
+        },
+      ) => {
+        const modClient = network.ozone.getModClient()
         const { subject, did } = await routingSubject('record')
         const sourceTag = 'appeal-source'
         const sourceDid = criterion === 'reporterTags' ? sc.dids.bob : did
@@ -609,9 +769,15 @@ describe('appealActionedSubject', () => {
       },
     )
 
-    it.each(['account', 'record'] as const)(
+    it.for(['account', 'record'] as const)(
       'routes a %s appeal to its label mapping ahead of automatic tag matches',
-      async (subjectType) => {
+      async (
+        subjectType,
+        {
+          appeals: { appealLabel, latestAppealReport },
+          tagRouting: { createQueue, tagAccount, routingSubject, activities },
+        },
+      ) => {
         const { subject, did } = await routingSubject(subjectType)
         await createQueue({})
         const mapped = await createQueue({
@@ -634,9 +800,17 @@ describe('appealActionedSubject', () => {
       },
     )
 
-    it.each([false, true])(
+    it.for([false, true])(
       'uses the affected account for delegated reporter-tag matching (tagged: %s)',
-      async (affectedTagged) => {
+      async (
+        affectedTagged,
+        {
+          network,
+          appeals: { latestAppealReport, takedown },
+          tagRouting: { createQueue, tagAccount, routingSubject, activities },
+        },
+      ) => {
+        const ozoneAgent = network.ozone.getAgent()
         const { subject, did } = await routingSubject('record')
         const submitterTag = 'appeal-submitter'
         const ordinary = await createQueue({})
@@ -689,14 +863,20 @@ describe('appealActionedSubject', () => {
       },
     )
 
-    it.each([
+    it.for([
       { reportTypes: undefined },
       { reportTypes: [] },
       { reportTypes: [com.atproto.moderation.defs.ReasonSpam] },
       { reportTypes: [APPEAL_REASON_TYPE] },
     ])(
       'requires all automatic appeal criteria to match (reportTypes: %j)',
-      async ({ reportTypes }) => {
+      async (
+        { reportTypes },
+        {
+          appeals: { callAppeal, latestAppealReport },
+          tagRouting: { createQueue, tagAccount, routingSubject, activities },
+        },
+      ) => {
         const { subject, did } = await routingSubject('record')
         const ordinary = await createQueue({})
         const tagged = await createQueue({
@@ -720,7 +900,10 @@ describe('appealActionedSubject', () => {
       },
     )
 
-    it('routes an appeal through an untagged queue with an explicitly selected appeal reason', async () => {
+    it('routes an appeal through an untagged queue with an explicitly selected appeal reason', async ({
+      appeals: { callAppeal, latestAppealReport },
+      tagRouting: { createQueue, routingSubject },
+    }) => {
       const { subject, did } = await routingSubject('account')
       const queue = await createQueue({
         subjectTypes: ['account'],
@@ -730,7 +913,10 @@ describe('appealActionedSubject', () => {
       expect((await latestAppealReport(did)).queueId).toBe(queue.id)
     })
 
-    it('keeps label mapping ahead of ordinary matching when tags do not match', async () => {
+    it('keeps label mapping ahead of ordinary matching when tags do not match', async ({
+      appeals: { appealLabel, latestAppealReport },
+      tagRouting: { createQueue, tagSubject, routingSubject },
+    }) => {
       const { subject, did } = await routingSubject('record')
       await createQueue({})
       await createQueue({ accountTags: [accountTag] })
@@ -746,7 +932,10 @@ describe('appealActionedSubject', () => {
       expect((await latestAppealReport(did)).queueId).toBe(mapped.id)
     })
 
-    it('uses ordinary appeal matching when no tags or label destination match', async () => {
+    it('uses ordinary appeal matching when no tags or label destination match', async ({
+      appeals: { callAppeal, latestAppealReport },
+      tagRouting: { createQueue, routingSubject },
+    }) => {
       const { subject, did } = await routingSubject('record')
       const ordinary = await createQueue({})
       await createQueue({ accountTags: [accountTag] })
@@ -756,7 +945,12 @@ describe('appealActionedSubject', () => {
       expect((await latestAppealReport(did)).queueId).toBe(ordinary.id)
     })
 
-    it('skips disabled and deleted tag queues before falling back to a label mapping', async () => {
+    it('skips disabled and deleted tag queues before falling back to a label mapping', async ({
+      network,
+      appeals: { appealLabel, latestAppealReport },
+      tagRouting: { createdQueues, createQueue, tagAccount, routingSubject },
+    }) => {
+      const ozoneAgent = network.ozone.getAgent()
       const { subject, did } = await routingSubject('record')
       const disabled = await createQueue({ accountTags: [accountTag] })
       const deleted = await createQueue({
@@ -793,7 +987,12 @@ describe('appealActionedSubject', () => {
       expect((await latestAppealReport(did)).queueId).toBe(mapped.id)
     })
 
-    it('uses tag fallback when linked source reports disagree and retains the action link', async () => {
+    it('uses tag fallback when linked source reports disagree and retains the action link', async ({
+      network,
+      appeals: { appeal, latestAppealReport, takedown },
+      tagRouting: { createQueue, tagAccount, routingSubject },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const { subject, did } = await routingSubject('record')
       const sourceIds: number[] = []
       for (let count = 0; count < 2; count++) {
@@ -822,7 +1021,10 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('files an actionRef through fallback when its event cannot be found', async () => {
+  it('files an actionRef through fallback when its event cannot be found', async ({
+    sc,
+    appeals: { callAppeal, latestAppealReport, seededRecordSubject },
+  }) => {
     const subject = seededRecordSubject('missing-action-ref')
 
     await callAppeal(
@@ -841,7 +1043,17 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('links a semantic reference to the latest matching action', async () => {
+  it('links a semantic reference to the latest matching action', async ({
+    network,
+    sc,
+    appeals: {
+      appealTakedown,
+      latestAppealReport,
+      seededRecordSubject,
+      takedown,
+    },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = seededRecordSubject('ambiguous-ref')
     await takedown(subject)
     await modClient.emitEvent({
@@ -861,7 +1073,10 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('creates an unlinked subject appeal when action is omitted', async () => {
+  it('creates an unlinked subject appeal when action is omitted', async ({
+    sc,
+    appeals: { legacyAppeal, latestAppealReport },
+  }) => {
     const response = await legacyAppeal(sc.dids.carol)
     const report = await latestAppealReport(sc.dids.carol)
 
@@ -876,13 +1091,18 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('requires an appeal subject', async () => {
+  it('requires an appeal subject', async ({ sc, appeals: { callAppeal } }) => {
     await expect(callAppeal({}, sc.dids.alice)).rejects.toMatchObject({
       error: 'InvalidRequest',
     })
   })
 
-  it('rejects duplicate active appeals for the same action', async () => {
+  it('rejects duplicate active appeals for the same action', async ({
+    network,
+    sc,
+    appeals: { appeal },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const action = await modClient.emitEvent({
       event: {
         $type: 'tools.ozone.moderation.defs#modEventLabel',
@@ -901,7 +1121,12 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('rejects moderation events that are not public decisions', async () => {
+  it('rejects moderation events that are not public decisions', async ({
+    network,
+    sc,
+    appeals: { appeal },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const action = await modClient.emitEvent({
       event: {
         $type: 'tools.ozone.moderation.defs#modEventComment',
@@ -918,7 +1143,10 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('allows a new post action to be appealed after a previous appeal closes', async () => {
+  it('allows a new post action to be appealed after a previous appeal closes', async ({
+    sc,
+    appeals: { proxyHeader, appeal, closeLatestAppeal, takedown, label },
+  }) => {
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
       uri: sc.posts[sc.dids.dan][0].ref.uriStr,
@@ -949,7 +1177,12 @@ describe('appealActionedSubject', () => {
     expect(result.data.appeal.state).toBe('pending')
   })
 
-  it('offers a takedown appeal after an earlier label appeal is approved', async () => {
+  it('offers a takedown appeal after an earlier label appeal is approved', async ({
+    network,
+    sc,
+    appeals: { proxyHeader, appeal, latestAppealReport, takedown, label },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const account = await sc.createAccount('repeatpost', {
       handle: 'repeatpost.test',
       email: 'repeatpost@test.com',
@@ -1013,7 +1246,12 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('keeps a reopened older appeal pending after a newer one closes', async () => {
+  it('keeps a reopened older appeal pending after a newer one closes', async ({
+    network,
+    sc,
+    appeals: { getAccountView, appeal, closeLatestAppeal, takedown, label },
+  }) => {
+    const ozoneAgent = network.ozone.getAgent()
     const account = await sc.createAccount('reopenappeal', {
       handle: 'reopenappeal.test',
       email: 'reopenappeal@test.com',
@@ -1053,7 +1291,12 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('finds an appealable action beyond the public event window', async () => {
+  it('finds an appealable action beyond the public event window', async ({
+    network,
+    sc,
+    appeals: { proxyHeader, getAccountView, appeal, label },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const account = await sc.createAccount('appealhistory', {
       handle: 'appealhistory.test',
       email: 'appealhistory@test.com',
@@ -1088,7 +1331,17 @@ describe('appealActionedSubject', () => {
     await appeal(first.id, account.did)
   })
 
-  it('requires a new action for a subsequent subject-only appeal', async () => {
+  it('requires a new action for a subsequent subject-only appeal', async ({
+    sc,
+    appeals: {
+      getAccountView,
+      appeal,
+      legacyAppeal,
+      closeLatestAppeal,
+      takedown,
+      label,
+    },
+  }) => {
     const account = await sc.createAccount('subjectappeal', {
       handle: 'subjectappeal.test',
       email: 'subjectappeal@test.com',
@@ -1106,7 +1359,10 @@ describe('appealActionedSubject', () => {
     expect((await getAccountView(account.did)).appeal.state).toBe('pending')
   })
 
-  it('serializes concurrent inbox appeals on the same subject', async () => {
+  it('serializes concurrent inbox appeals on the same subject', async ({
+    sc,
+    appeals: { appeal, takedown },
+  }) => {
     const account = await sc.createAccount('appealrace', {
       handle: 'appealrace.test',
       email: 'appealrace@test.com',
@@ -1125,7 +1381,10 @@ describe('appealActionedSubject', () => {
     expect(failed).toMatchObject({ reason: { error: 'AlreadyAppealed' } })
   })
 
-  it('matches an existing appeal by subject rather than by action', async () => {
+  it('matches an existing appeal by subject rather than by action', async ({
+    sc,
+    appeals: { appeal, appealRecord, takedown },
+  }) => {
     const post = sc.posts[sc.dids.dan][1].ref
     const action = await takedown({
       $type: 'com.atproto.repo.strongRef',
@@ -1140,7 +1399,10 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('lets an account appeal a later action once the previous appeal closes', async () => {
+  it('lets an account appeal a later action once the previous appeal closes', async ({
+    sc,
+    appeals: { appeal, latestAppealReport, closeLatestAppeal, takedown, label },
+  }) => {
     const subject = {
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did: sc.dids.dan,
@@ -1163,7 +1425,11 @@ describe('appealActionedSubject', () => {
     expect(secondReport.id).not.toBe(firstReportId)
   })
 
-  it('returns a subject view that satisfies the published lexicon', async () => {
+  it('returns a subject view that satisfies the published lexicon', async ({
+    network,
+    sc,
+    appeals: { appeal, takedown },
+  }) => {
     const subject = {
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did: sc.dids.bob,
@@ -1203,7 +1469,12 @@ describe('appealActionedSubject', () => {
     expect(data.isRead).toBe(false)
   })
 
-  it('derives a suspension, its expiry, and the six-month appeal window', async () => {
+  it('derives a suspension, its expiry, and the six-month appeal window', async ({
+    network,
+    sc,
+    appeals: { appeal },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const post = sc.posts[sc.dids.alice][0].ref
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
@@ -1241,7 +1512,10 @@ describe('appealActionedSubject', () => {
     )
   })
 
-  it('lets a takedown outrank a label while still listing it', async () => {
+  it('lets a takedown outrank a label while still listing it', async ({
+    sc,
+    appeals: { appeal, takedown, label },
+  }) => {
     const post = sc.posts[sc.dids.alice][1].ref
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
@@ -1259,7 +1533,12 @@ describe('appealActionedSubject', () => {
     expect(data.actionCount).toBe(2)
   })
 
-  it('folds a reversal into the action it undid rather than counting it', async () => {
+  it('folds a reversal into the action it undid rather than counting it', async ({
+    network,
+    sc,
+    appeals: { appeal, takedown },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const post = sc.posts[sc.dids.alice][2].ref
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
@@ -1283,7 +1562,12 @@ describe('appealActionedSubject', () => {
     expect(data.latestAction).not.toHaveProperty('reversedAt')
   })
 
-  it('never leaks moderator-only text', async () => {
+  it('never leaks moderator-only text', async ({
+    network,
+    sc,
+    appeals: { appeal },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const post = sc.posts[sc.dids.carol][0].ref
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
@@ -1301,7 +1585,10 @@ describe('appealActionedSubject', () => {
 
     expect(JSON.stringify(data)).not.toContain('MODERATOR-ONLY-REASONING')
   })
-  it('refuses an unauthenticated caller', async () => {
+  it('refuses an unauthenticated caller', async ({
+    sc,
+    appeals: { proxyHeader },
+  }) => {
     await expect(
       sc.agent.call(
         'tools.ozone.inbox.appealActionedSubject',
@@ -1325,7 +1612,10 @@ describe('appealActionedSubject', () => {
     ).rejects.toMatchObject({ status: 401 })
   })
 
-  it("refuses to appeal another user's content", async () => {
+  it("refuses to appeal another user's content", async ({
+    sc,
+    appeals: { appeal, takedown },
+  }) => {
     const post = sc.posts[sc.dids.bob][1].ref
     const action = await takedown({
       $type: 'com.atproto.repo.strongRef',
@@ -1338,7 +1628,10 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('rejects an actionRef paired with a different subject', async () => {
+  it('rejects an actionRef paired with a different subject', async ({
+    sc,
+    appeals: { callAppeal },
+  }) => {
     await expect(
       callAppeal(
         {
@@ -1356,7 +1649,12 @@ describe('appealActionedSubject', () => {
     ).rejects.toMatchObject({ error: 'NotAppealable' })
   })
 
-  it('writes nothing when the appeal is rejected', async () => {
+  it('writes nothing when the appeal is rejected', async ({
+    network,
+    sc,
+    appeals: { appeal, takedown },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const account = await sc.createAccount('rollback', {
       handle: 'rollback.test',
       email: 'rollback@test.com',
@@ -1384,7 +1682,11 @@ describe('appealActionedSubject', () => {
     expect(await eventIds()).toEqual(before)
   })
 
-  it('leaves the appeal unassigned when the source reports disagree', async () => {
+  it('leaves the appeal unassigned when the source reports disagree', async ({
+    network,
+    sc,
+    appeals: { appeal, latestAppealReport, takedown },
+  }) => {
     const account = await sc.createAccount('ambiguous', {
       handle: 'ambiguous.test',
       email: 'ambiguous@test.com',
@@ -1443,7 +1745,11 @@ describe('appealActionedSubject', () => {
     expect(report.queuedAt).toBeUndefined()
   })
 
-  it('uses fallback routing instead of inheriting from another appeal', async () => {
+  it('uses fallback routing instead of inheriting from another appeal', async ({
+    network,
+    sc,
+    appeals: { appeal, latestAppealReport, takedown, label },
+  }) => {
     const account = await sc.createAccount('appealsource', {
       handle: 'appealsource.test',
       email: 'appealsource@test.com',
@@ -1487,7 +1793,12 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('accepts an appeal from a reporting-muted user and marks it muted', async () => {
+  it('accepts an appeal from a reporting-muted user and marks it muted', async ({
+    network,
+    sc,
+    appeals: { appeal, latestAppealReport, takedown },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const account = await sc.createAccount('muted', {
       handle: 'muted.test',
       email: 'muted@test.com',
@@ -1515,7 +1826,11 @@ describe('appealActionedSubject', () => {
     })
   })
 
-  it('closes the appeal window six months after the action', async () => {
+  it('closes the appeal window six months after the action', async ({
+    network,
+    sc,
+    appeals: { appeal, takedown, label },
+  }) => {
     const account = await sc.createAccount('stale', {
       handle: 'stale.test',
       email: 'stale@test.com',
@@ -1546,7 +1861,13 @@ describe('appealActionedSubject', () => {
     await expect(appeal(fresh.id, account.did)).resolves.toBeDefined()
   })
 
-  it('shows a resolved appeal without exposing moderator note text', async () => {
+  it('shows a resolved appeal without exposing moderator note text', async ({
+    network,
+    sc,
+    appeals: { getAccountView, appeal, latestAppealReport, takedown },
+  }) => {
+    const modClient = network.ozone.getModClient()
+    const ozoneAgent = network.ozone.getAgent()
     const account = await sc.createAccount('resolved', {
       handle: 'resolved.test',
       email: 'resolved@test.com',
@@ -1601,7 +1922,10 @@ describe('appealActionedSubject', () => {
     expect(serialized).not.toContain('MODERATOR-ONLY-COMMENT')
   })
 
-  it('returns nothing for a subject with no moderation history', async () => {
+  it('returns nothing for a subject with no moderation history', async ({
+    sc,
+    appeals: { proxyHeader },
+  }) => {
     await expect(
       sc.agent.call(
         'tools.ozone.inbox.getActionedSubject',
@@ -1616,7 +1940,10 @@ describe('appealActionedSubject', () => {
       ),
     ).rejects.toMatchObject({ error: 'NotFound' })
   })
-  it('rejects a malformed appeal subject or action reference', async () => {
+  it('rejects a malformed appeal subject or action reference', async ({
+    sc,
+    appeals: { callAppeal },
+  }) => {
     // Below the lexicon's minimum.
     await expect(
       callAppeal(
@@ -1642,7 +1969,10 @@ describe('appealActionedSubject', () => {
     ).rejects.toThrow()
   })
 
-  it('accepts a legacy appeal for a subject with no action history', async () => {
+  it('accepts a legacy appeal for a subject with no action history', async ({
+    sc,
+    appeals: { appealRecord, latestAppealReport },
+  }) => {
     const account = await sc.createAccount('legacyrec', {
       handle: 'legacyrec.test',
       email: 'legacyrec@test.com',
@@ -1672,7 +2002,11 @@ describe('appealActionedSubject', () => {
     // No source report to inherit from leaves the appeal unassigned.
     expect(await latestAppealReport(account.did)).toMatchObject({ queueId: -1 })
   })
-  it('loads subjects without leaking one subject into another', async () => {
+  it('loads subjects without leaking one subject into another', async ({
+    network,
+    sc,
+    appeals: { takedown, label },
+  }) => {
     const account = await sc.createAccount('batch', {
       handle: 'batch.test',
       email: 'batch@test.com',
@@ -1717,7 +2051,11 @@ describe('appealActionedSubject', () => {
       appealReport: null,
     })
   })
-  it("keeps an account's chat moderation out of its account history", async () => {
+  it("keeps an account's chat moderation out of its account history", async ({
+    network,
+    sc,
+    appeals: { takedown, label },
+  }) => {
     const account = await sc.createAccount('chatty', {
       handle: 'chatty.test',
       email: 'chatty@test.com',
@@ -1760,7 +2098,12 @@ describe('appealActionedSubject', () => {
       actionCount: 1,
     })
   })
-  it('distinguishes appeals for the same message ID in different conversations', async () => {
+  it('distinguishes appeals for the same message ID in different conversations', async ({
+    network,
+    sc,
+    appeals: { callAppeal, takedown },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const account = await sc.createAccount('chatcollision', {
       handle: 'chatcollision.test',
       email: 'chatcollision@test.com',
@@ -1817,7 +2160,10 @@ describe('appealActionedSubject', () => {
     )
     expect(events).toHaveLength(2)
   })
-  it('never offers an appeal that submission would refuse', async () => {
+  it('never offers an appeal that submission would refuse', async ({
+    sc,
+    appeals: { getAccountView, appeal, takedown, label },
+  }) => {
     const account = await sc.createAccount('superseded', {
       handle: 'superseded.test',
       email: 'superseded@test.com',
@@ -1842,7 +2188,12 @@ describe('appealActionedSubject', () => {
       error: 'AlreadyAppealed',
     })
   })
-  it('shows a moderator email in the history but does not let it be appealed', async () => {
+  it('shows a moderator email in the history but does not let it be appealed', async ({
+    network,
+    sc,
+    appeals: { getAccountView, appeal },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const account = await sc.createAccount('emailed', {
       handle: 'emailed.test',
       email: 'emailed@test.com',
@@ -1875,7 +2226,10 @@ describe('appealActionedSubject', () => {
     expect(view?.appeal).toEqual({ state: 'none' })
     expect(view?.availableActions).toEqual([])
   })
-  it('accepts an appeal with no explanation', async () => {
+  it('accepts an appeal with no explanation', async ({
+    sc,
+    appeals: { proxyHeader, latestAppealReport, takedown },
+  }) => {
     const account = await sc.createAccount('terse', {
       handle: 'terse.test',
       email: 'terse@test.com',
@@ -1919,9 +2273,7 @@ describe('appealActionedSubject', () => {
   })
 
   describe('with an inbox start date', () => {
-    const startAt = toDatetimeString(Date.now() - 60_000)
-    const startMs = Date.parse(startAt)
-    beforeAll(() => {
+    it.beforeAll(({ network }) => {
       const previousStartAt = network.ozone.ctx.cfg.inbox.startAt
       network.ozone.ctx.cfg.inbox.startAt = startAt
       return () => {
@@ -1929,56 +2281,8 @@ describe('appealActionedSubject', () => {
       }
     })
 
-    async function createSubject(name: string) {
-      const account = await sc.createAccount(name, {
-        handle: `${name}.test`,
-        email: `${name}@test.com`,
-        password: `${name}-pass`,
-      })
-      return {
-        $type: 'com.atproto.admin.defs#repoRef' as const,
-        did: account.did,
-      }
-    }
-
-    // Move an account's history behind the inbox start, as for any subject
-    // actioned before the inbox launched.
-    async function backdate(did: DidString, eventIds: number[], msBefore = 1) {
-      const createdAt = toDatetimeString(startMs - msBefore)
-      const { db } = network.ozone.ctx.db
-      await db
-        .updateTable('moderation_event')
-        .set({ createdAt })
-        .where('id', 'in', eventIds)
-        .execute()
-      await db
-        .updateTable('moderation_subject_status')
-        .set({ createdAt })
-        .where('did', '=', did)
-        .execute()
-    }
-
-    async function notify(subject: EmitSubject) {
-      return modClient.emitEvent({
-        subject,
-        event: {
-          $type: tools.ozone.moderation.defs.modEventEmail.$type,
-          subjectLine: 'Update',
-        },
-      })
-    }
-
-    async function detail(did: DidString, subject: string) {
-      return sc.agent.call(
-        tools.ozone.inbox.getActionedSubject.$lxm,
-        { subject },
-        undefined,
-        { headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader } },
-      )
-    }
-
     describe('configured appealable tags', () => {
-      beforeAll(() => {
+      it.beforeAll(({ network }) => {
         const previousTags = network.ozone.ctx.cfg.inbox.appealableTags
         network.ozone.ctx.cfg.inbox.appealableTags = [
           'appealable-test-tag',
@@ -1989,21 +2293,12 @@ describe('appealActionedSubject', () => {
         }
       })
 
-      async function tag(
-        subject: EmitSubject,
-        add: string[],
-        remove: string[] = [],
-      ) {
-        return modClient.emitEvent({
-          subject,
-          event: tools.ozone.moderation.defs.modEventTag.$build({
-            add,
-            remove,
-          }),
-        })
-      }
-
-      it('only accepts configured, active tags without revealing them', async () => {
+      it('only accepts configured, active tags without revealing them', async ({
+        network,
+        sc,
+        appeals: { callAppeal, appeal, legacyAppeal, latestAppealReport },
+        inbox: { createSubject, tag },
+      }) => {
         const subject = await createSubject('appealtagactive')
         const unlisted = await tag(subject, ['private-note'])
         await expect(legacyAppeal(subject.did)).rejects.toMatchObject({
@@ -2048,7 +2343,11 @@ describe('appealActionedSubject', () => {
         expect(data.createdAt).toBe(report.createdAt)
       })
 
-      it('rejects removed tags and ignores tags on a different subject', async () => {
+      it('rejects removed tags and ignores tags on a different subject', async ({
+        sc,
+        appeals: { callAppeal, appeal, legacyAppeal },
+        inbox: { createSubject, tag },
+      }) => {
         const account = await createSubject('appealtagscope')
         const post = await sc.post(account.did, 'a post')
         const record = com.atproto.repo.strongRef.$build({
@@ -2075,7 +2374,10 @@ describe('appealActionedSubject', () => {
         })
       })
 
-      it('rechecks a tag before committing the appeal', async () => {
+      it('rechecks a tag before committing the appeal', async ({
+        network,
+        inbox: { createSubject, tag },
+      }) => {
         const subject = await createSubject('appealtagrace')
         await tag(subject, ['appealable-test-tag'])
         const guard = () =>
@@ -2091,7 +2393,10 @@ describe('appealActionedSubject', () => {
         await expect(guard()).rejects.toMatchObject({ error: 'NotAppealable' })
       })
 
-      it('keeps tag history private even when it predates the inbox', async () => {
+      it('keeps tag history private even when it predates the inbox', async ({
+        appeals: { appeal, legacyAppeal },
+        inbox: { createSubject, backdate, tag },
+      }) => {
         const subject = await createSubject('appealtagprecut')
         const action = await tag(subject, ['appealable-test-tag'])
         await backdate(subject.did, [action.id], 200 * 24 * 60 * 60 * 1000)
@@ -2104,7 +2409,11 @@ describe('appealActionedSubject', () => {
         expect(JSON.stringify(data)).not.toContain('appealable-test-tag')
       })
 
-      it('accepts a configured current tag without an addition event', async () => {
+      it('accepts a configured current tag without an addition event', async ({
+        network,
+        appeals: { legacyAppeal },
+        inbox: { createSubject, tag },
+      }) => {
         const subject = await createSubject('appealtagstatus')
         const action = await tag(subject, ['other-restriction'])
         await network.ozone.ctx.db.db
@@ -2117,7 +2426,11 @@ describe('appealActionedSubject', () => {
         })
       })
 
-      it('permits another appeal only after a new eligible tag addition', async () => {
+      it('permits another appeal only after a new eligible tag addition', async ({
+        network,
+        appeals: { legacyAppeal, closeLatestAppeal },
+        inbox: { createSubject, tag },
+      }) => {
         const subject = await createSubject('appealtagrepeat')
         const first = await tag(subject, ['appealable-test-tag'])
         await network.ozone.ctx.db.db
@@ -2158,7 +2471,11 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('keeps subject-only appeals for a subject with only an email at the cutoff', async () => {
+    it('keeps subject-only appeals for a subject with only an email at the cutoff', async ({
+      network,
+      appeals: { legacyAppeal, latestAppealReport },
+      inbox: { createSubject, notify },
+    }) => {
       const subject = await createSubject('subjectonlyemail')
       const email = await notify(subject)
       await network.ozone.ctx.db.db
@@ -2180,7 +2497,13 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('accepts subject-only appeals for a record with only a visible label removal', async () => {
+    it('accepts subject-only appeals for a record with only a visible label removal', async ({
+      network,
+      sc,
+      appeals: { callAppeal, latestAppealReport },
+      inbox: { createSubject },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const account = await createSubject('subjectonlyrecord')
       const post = await sc.post(account.did, 'a post')
       const subject = com.atproto.repo.strongRef.$build({
@@ -2203,7 +2526,11 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('does not use pre-cutoff or another subject’s public activity for the carve-out', async () => {
+    it('does not use pre-cutoff or another subject’s public activity for the carve-out', async ({
+      sc,
+      appeals: { callAppeal, legacyAppeal },
+      inbox: { createSubject, backdate, notify },
+    }) => {
       const account = await createSubject('subjectonlyscope')
       const oldEmail = await notify(account)
       await backdate(account.did, [oldEmail.id])
@@ -2222,7 +2549,11 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('does not treat a visible reversal alone as a public action', async () => {
+    it('does not treat a visible reversal alone as a public action', async ({
+      network,
+      appeals: { legacyAppeal },
+      inbox: { createSubject, notify },
+    }) => {
       const subject = await createSubject('onlyreversal')
       const email = await notify(subject)
       await network.ozone.ctx.db.db
@@ -2238,7 +2569,10 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('offers an appeal for a hidden takedown when a later email is visible', async () => {
+    it('offers an appeal for a hidden takedown when a later email is visible', async ({
+      appeals: { getAccountView, appealTakedown, takedown },
+      inbox: { createSubject, backdate, notify, detail },
+    }) => {
       const subject = await createSubject('precutvisible')
       const action = await takedown(subject)
       await backdate(subject.did, [action.id])
@@ -2260,7 +2594,13 @@ describe('appealActionedSubject', () => {
       )
     })
 
-    it('finds a hidden applied label behind a visible label removal', async () => {
+    it('finds a hidden applied label behind a visible label removal', async ({
+      network,
+      sc,
+      appeals: { proxyHeader, appeal, label },
+      inbox: { createSubject, backdate, detail },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const account = await createSubject('precutrecord')
       const post = await sc.post(account.did, 'a labeled post')
       const subject = com.atproto.repo.strongRef.$build({
@@ -2304,7 +2644,17 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('does not offer another appeal for an old action when its appeal is closed', async () => {
+    it('does not offer another appeal for an old action when its appeal is closed', async ({
+      network,
+      appeals: {
+        getAccountView,
+        appeal,
+        legacyAppeal,
+        closeLatestAppeal,
+        label,
+      },
+      inbox: { createSubject, backdate, notify, detail },
+    }) => {
       const subject = await createSubject('precutclosed')
       const action = await label(subject)
       await appeal(action.id, subject.did)
@@ -2327,7 +2677,10 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('appeals a takedown applied before the inbox start without showing it', async () => {
+    it('appeals a takedown applied before the inbox start without showing it', async ({
+      appeals: { appealTakedown, latestAppealReport, takedown },
+      inbox: { createSubject, backdate },
+    }) => {
       const subject = await createSubject('precuttakedown')
       const action = await takedown(subject)
       await backdate(subject.did, [action.id])
@@ -2355,7 +2708,10 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('appeals a label applied before the inbox start', async () => {
+    it('appeals a label applied before the inbox start', async ({
+      appeals: { appealLabel, latestAppealReport, label },
+      inbox: { createSubject, backdate },
+    }) => {
       const subject = await createSubject('precutlabel')
       const action = await label(subject)
       await backdate(subject.did, [action.id])
@@ -2375,7 +2731,10 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('accepts a subject appeal when every action predates the inbox start', async () => {
+    it('accepts a subject appeal when every action predates the inbox start', async ({
+      appeals: { legacyAppeal, latestAppealReport, takedown },
+      inbox: { createSubject, backdate },
+    }) => {
       const subject = await createSubject('precutsubject')
       const action = await takedown(subject)
       await backdate(subject.did, [action.id])
@@ -2388,7 +2747,10 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('retains the existing window difference for old action and subject-only appeals', async () => {
+    it('retains the existing window difference for old action and subject-only appeals', async ({
+      appeals: { legacyAppeal, appealTakedown, takedown },
+      inbox: { createSubject, backdate, notify, detail },
+    }) => {
       const subject = await createSubject('precutoldwindow')
       const action = await takedown(subject)
       await backdate(subject.did, [action.id], 200 * 24 * 60 * 60 * 1000)
@@ -2406,7 +2768,12 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('accepts a subject appeal for a suspension that ended before the inbox start', async () => {
+    it('accepts a subject appeal for a suspension that ended before the inbox start', async ({
+      network,
+      appeals: { legacyAppeal },
+      inbox: { createSubject, backdate },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subject = await createSubject('precutended')
       const suspension = await modClient.emitEvent({
         event: {
@@ -2431,7 +2798,18 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('finds a new action before the inbox start for a repeat appeal', async () => {
+    it('finds a new action before the inbox start for a repeat appeal', async ({
+      network,
+      appeals: {
+        getAccountView,
+        appeal,
+        legacyAppeal,
+        closeLatestAppeal,
+        takedown,
+        label,
+      },
+      inbox: { createSubject, backdate, notify, detail },
+    }) => {
       const subject = await createSubject('precutrepeat')
       const first = await label(subject)
       await appeal(first.id, subject.did)
@@ -2460,7 +2838,10 @@ describe('appealActionedSubject', () => {
       expect(data.appeal).toMatchObject({ state: 'pending' })
     })
 
-    it('still shows an appealed action taken after the inbox start', async () => {
+    it('still shows an appealed action taken after the inbox start', async ({
+      appeals: { appealTakedown, takedown },
+      inbox: { createSubject },
+    }) => {
       const subject = await createSubject('postcut')
       const action = await takedown(subject)
 
@@ -2475,7 +2856,12 @@ describe('appealActionedSubject', () => {
       })
     })
 
-    it('refuses an appeal when the subject has no moderation action', async () => {
+    it('refuses an appeal when the subject has no moderation action', async ({
+      network,
+      appeals: { legacyAppeal, appealTakedown },
+      inbox: { createSubject },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subject = await createSubject('precutnone')
 
       await expect(legacyAppeal(subject.did)).rejects.toMatchObject({

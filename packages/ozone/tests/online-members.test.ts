@@ -1,8 +1,7 @@
 import type { CompiledQuery, Kysely } from 'kysely'
 import { sql } from 'kysely'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import {
   down,
@@ -10,28 +9,80 @@ import {
 } from '../src/db/migrations/20261026T154047943Z-add-report-activity-member-created-index.js'
 import { com, tools } from '../src/lexicons/index.js'
 
+const it = usersTest.extend(
+  'team',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const agent = network.ozone.getAgent()
+    let sequence = 0
+
+    async function online(
+      params: { limit?: number } = {},
+      role: 'admin' | 'moderator' | 'triage' = 'admin',
+    ) {
+      const { data } = await agent.tools.ozone.team.listOnlineMembers(params, {
+        headers: await network.ozone.modHeaders(
+          tools.ozone.team.listOnlineMembers.$lxm,
+          role,
+        ),
+      })
+      return data
+    }
+
+    async function member() {
+      const did: DidString = `did:example:online${++sequence}`
+      await agent.tools.ozone.team.addMember(
+        { did, role: tools.ozone.team.defs.RoleModerator },
+        {
+          encoding: 'application/json',
+          headers: await network.ozone.modHeaders(
+            tools.ozone.team.addMember.$lxm,
+            'admin',
+          ),
+        },
+      )
+      return did
+    }
+
+    // @NOTE historical timestamps cannot be supplied through activity APIs.
+    async function event(did: DidString, createdAt: number) {
+      await network.ozone.ctx.db.db
+        .insertInto('moderation_event')
+        .values({
+          action: tools.ozone.moderation.defs.modEventComment.$type,
+          subjectType: com.atproto.admin.defs.repoRef.$type,
+          subjectDid: sc.dids.alice,
+          createdBy: did,
+          createdAt: toDatetimeString(createdAt),
+          comment: 'Private event text',
+        })
+        .execute()
+    }
+
+    async function activity(
+      did: DidString,
+      createdAt: number,
+      isAutomated = false,
+    ) {
+      await network.ozone.ctx.db.db
+        .insertInto('report_activity')
+        .values({
+          reportId: 1,
+          activityType: 'closeActivity',
+          isAutomated,
+          createdBy: did,
+          createdAt: toDatetimeString(createdAt),
+          internalNote: 'Private report text',
+        })
+        .execute()
+    }
+
+    return { online, member, event, activity }
+  },
+)
+
 describe('online team members', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let sequence = 0
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_online_members',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ network }) => {
     network.ozone.ctx.cfg.onlineMembers = {
       excludedDids: [],
       activeWindowMs: 5 * 60 * 1000,
@@ -43,72 +94,15 @@ describe('online team members', () => {
     await db.deleteFrom('moderation_event').execute()
   })
 
-  async function online(
-    params: { limit?: number } = {},
-    role: 'admin' | 'moderator' | 'triage' = 'admin',
-  ) {
-    const { data } = await agent.tools.ozone.team.listOnlineMembers(params, {
-      headers: await network.ozone.modHeaders(
-        tools.ozone.team.listOnlineMembers.$lxm,
-        role,
-      ),
-    })
-    return data
-  }
-
-  async function member() {
-    const did: DidString = `did:example:online${++sequence}`
-    await agent.tools.ozone.team.addMember(
-      { did, role: tools.ozone.team.defs.RoleModerator },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          tools.ozone.team.addMember.$lxm,
-          'admin',
-        ),
-      },
-    )
-    return did
-  }
-
-  // @NOTE historical timestamps cannot be supplied through activity APIs.
-  async function event(did: DidString, createdAt: number) {
-    await network.ozone.ctx.db.db
-      .insertInto('moderation_event')
-      .values({
-        action: tools.ozone.moderation.defs.modEventComment.$type,
-        subjectType: com.atproto.admin.defs.repoRef.$type,
-        subjectDid: sc.dids.alice,
-        createdBy: did,
-        createdAt: toDatetimeString(createdAt),
-        comment: 'Private event text',
-      })
-      .execute()
-  }
-
-  async function activity(
-    did: DidString,
-    createdAt: number,
-    isAutomated = false,
-  ) {
-    await network.ozone.ctx.db.db
-      .insertInto('report_activity')
-      .values({
-        reportId: 1,
-        activityType: 'closeActivity',
-        isAutomated,
-        createdBy: did,
-        createdAt: toDatetimeString(createdAt),
-        internalNote: 'Private report text',
-      })
-      .execute()
-  }
-
-  it('returns an empty list when no members have recent activity', async () => {
+  it('returns an empty list when no members have recent activity', async ({
+    team: { online },
+  }) => {
     expect(await online()).toEqual({ members: [] })
   })
 
-  it('combines both sources, deduplicates members, and returns only presence fields', async () => {
+  it('combines both sources, deduplicates members, and returns only presence fields', async ({
+    team: { online, member, event, activity },
+  }) => {
     const eventOnly = await member()
     const activityOnly = await member()
     const both = await member()
@@ -133,9 +127,10 @@ describe('online team members', () => {
     })
   })
 
-  it.each(['single', 'bulk'] as const)(
+  it.for(['single', 'bulk'] as const)(
     'includes a member who only closes reports as no-action through the %s API',
-    async (mode) => {
+    async (mode, { network, sc, team: { online } }) => {
+      const agent = network.ozone.getAgent()
       await sc.createReport({
         reasonType: com.atproto.moderation.defs.ReasonSpam,
         subject: {
@@ -183,7 +178,9 @@ describe('online team members', () => {
     },
   )
 
-  it('ignores automated report activity without hiding older human activity', async () => {
+  it('ignores automated report activity without hiding older human activity', async ({
+    team: { online, member, activity },
+  }) => {
     const human = await member()
     const automated = await member()
     const now = Date.now()
@@ -195,7 +192,12 @@ describe('online team members', () => {
     })
   })
 
-  it('excludes disabled, deleted, nonmember, and service DIDs from both sources', async () => {
+  it('excludes disabled, deleted, nonmember, and service DIDs from both sources', async ({
+    network,
+    sc,
+    team: { online, member, event, activity },
+  }) => {
+    const agent = network.ozone.getAgent()
     const disabled = await member()
     const deleted = await member()
     const serviceDid = network.ozone.ctx.cfg.service.did
@@ -226,7 +228,10 @@ describe('online team members', () => {
     expect(await online()).toEqual({ members: [] })
   })
 
-  it('applies server exclusions to both sources before the user limit', async () => {
+  it('applies server exclusions to both sources before the user limit', async ({
+    network,
+    team: { online, member, event, activity },
+  }) => {
     const excludedEvent = await member()
     const excludedActivity = await member()
     const included = await member()
@@ -244,9 +249,9 @@ describe('online team members', () => {
     expect((await online()).members.map((m) => m.did)).toEqual([included])
   })
 
-  it.each(['event', 'activity'] as const)(
+  it.for(['event', 'activity'] as const)(
     'includes exact time bounds and ignores old and future %s records',
-    async (source) => {
+    async (source, { team: { online, member, event, activity } }) => {
       const lower = await member()
       const upper = await member()
       const old = await member()
@@ -262,14 +267,17 @@ describe('online team members', () => {
     },
   )
 
-  it.each([
+  it.for([
     ['event', 60 * 1000],
     ['activity', 60 * 1000],
     ['event', 10 * 60 * 1000],
     ['activity', 10 * 60 * 1000],
   ] as const)(
     'applies the configured %s activity window of %i ms',
-    async (source, activeWindowMs) => {
+    async (
+      [source, activeWindowMs],
+      { network, team: { online, member, event, activity } },
+    ) => {
       network.ozone.ctx.cfg.onlineMembers.activeWindowMs = activeWindowMs
       const lower = await member()
       const old = await member()
@@ -286,7 +294,9 @@ describe('online team members', () => {
     },
   )
 
-  it('orders timestamp ties by DID and does not let event volume crowd out users', async () => {
+  it('orders timestamp ties by DID and does not let event volume crowd out users', async ({
+    team: { online, member, event, activity },
+  }) => {
     const first = await member()
     const second = await member()
     const time = Date.now() - 1000
@@ -297,14 +307,14 @@ describe('online team members', () => {
     )
   })
 
-  it.each(['admin', 'moderator', 'triage'] as const)(
+  it.for(['admin', 'moderator', 'triage'] as const)(
     'allows %s access',
-    async (role) => {
+    async (role, { team: { online } }) => {
       expect(await online({}, role)).toEqual({ members: [] })
     },
   )
 
-  it('requires moderator authentication', async () => {
+  it('requires moderator authentication', async ({ network }) => {
     const response = await fetch(
       `${network.ozone.url}/xrpc/${tools.ozone.team.listOnlineMembers.$lxm}`,
     )
@@ -312,9 +322,9 @@ describe('online team members', () => {
     await response.json()
   })
 
-  it.each(['limit=0', 'limit=101'])(
+  it.for(['limit=0', 'limit=101'])(
     'rejects invalid parameters: %s',
-    async (params) => {
+    async (params, { network }) => {
       const response = await fetch(
         `${network.ozone.url}/xrpc/${tools.ozone.team.listOnlineMembers.$lxm}?${params}`,
         {
@@ -328,7 +338,10 @@ describe('online team members', () => {
     },
   )
 
-  it('uses creator/time indexes with one-row lateral limits', async () => {
+  it('uses creator/time indexes with one-row lateral limits', async ({
+    network,
+    team: { online, member, event, activity },
+  }) => {
     const did = await member()
     await event(did, Date.now() - 1000)
     await activity(did, Date.now() - 1000)
@@ -382,7 +395,9 @@ describe('online team members', () => {
     ).toBeGreaterThanOrEqual(2)
   })
 
-  it('creates a valid partial index and supports migration reruns and rollback', async () => {
+  it('creates a valid partial index and supports migration reruns and rollback', async ({
+    network,
+  }) => {
     const db = network.ozone.ctx.db
     await db.transaction(async (txn) => {
       const migrationDb = txn.db as unknown as Kysely<unknown>

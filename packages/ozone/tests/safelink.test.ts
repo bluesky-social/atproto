@@ -1,40 +1,25 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ToolsOzoneSafelinkAddRule,
   ToolsOzoneSafelinkUpdateRule,
   ids,
 } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import { TestNetwork } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
-describe('safelink management', () => {
-  let network: TestNetwork
-  let adminAgent: AtpAgent
-  let modAgent: AtpAgent
-  let triageAgent: AtpAgent
-
-  const getAdminHeaders = async (route: string) => {
-    return {
-      headers: await network.ozone.modHeaders(route, 'admin'),
+const it = networkTest
+  .extend('getAdminHeaders', { scope: 'file' }, ({ network }) => {
+    return async (route: string) => {
+      return {
+        headers: await network.ozone.modHeaders(route, 'admin'),
+      }
     }
-  }
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_safelink_test',
-      }),
-    )
-    adminAgent = network.ozone.getAgent()
-    modAgent = network.ozone.getAgent()
-    triageAgent = network.ozone.getAgent()
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+  })
+  .extend('syncHeaders', { scope: 'file' }, ({ getAdminHeaders }) => {
+    return () => getAdminHeaders(ids.ToolsOzoneSafelinkSyncSource)
   })
 
+describe('safelink management', () => {
   describe('addRule', () => {
     const testRule = {
       url: 'https://malicious-site.com',
@@ -44,7 +29,8 @@ describe('safelink management', () => {
       comment: 'Known phishing domain targeting users',
     }
 
-    it('allows admins to add rules', async () => {
+    it('allows admins to add rules', async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: adminRule } = await adminAgent.tools.ozone.safelink.addRule(
         testRule,
         await getAdminHeaders(ids.ToolsOzoneSafelinkAddRule),
@@ -52,7 +38,8 @@ describe('safelink management', () => {
       expect(forSnapshot(adminRule)).toMatchSnapshot()
     })
 
-    it('rejects triage role from adding rules', async () => {
+    it('rejects triage role from adding rules', async ({ network }) => {
+      const triageAgent = network.ozone.getAgent()
       await expect(
         triageAgent.tools.ozone.safelink.addRule(testRule, {
           headers: await network.ozone.modHeaders(
@@ -63,7 +50,11 @@ describe('safelink management', () => {
       ).rejects.toThrow('Must be a moderator to add URL rules')
     })
 
-    it('validates invalid pattern types', async () => {
+    it('validates invalid pattern types', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       await expect(
         adminAgent.tools.ozone.safelink.addRule(
           {
@@ -76,7 +67,11 @@ describe('safelink management', () => {
       ).rejects.toThrow('Invalid safelink pattern type')
     })
 
-    it('validates invalid action types', async () => {
+    it('validates invalid action types', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       await expect(
         adminAgent.tools.ozone.safelink.addRule(
           {
@@ -89,7 +84,11 @@ describe('safelink management', () => {
       ).rejects.toThrow('Invalid safelink action type')
     })
 
-    it('validates invalid reason types', async () => {
+    it('validates invalid reason types', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       await expect(
         adminAgent.tools.ozone.safelink.addRule(
           {
@@ -112,14 +111,19 @@ describe('safelink management', () => {
       comment: 'Initially marked as spam',
     }
 
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       await adminAgent.tools.ozone.safelink.addRule(
         updateTestRule,
         await getAdminHeaders(ids.ToolsOzoneSafelinkAddRule),
       )
     })
 
-    it('allows updating existing rules', async () => {
+    it('allows updating existing rules', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const modAgent = network.ozone.getAgent()
       const updatedData = {
         url: updateTestRule.url,
         pattern: updateTestRule.pattern,
@@ -140,7 +144,8 @@ describe('safelink management', () => {
       expect(queried.rules[0]).toMatchObject(updatedData)
     })
 
-    it('rejects triage role from updating rules', async () => {
+    it('rejects triage role from updating rules', async ({ network }) => {
+      const triageAgent = network.ozone.getAgent()
       await expect(
         triageAgent.tools.ozone.safelink.updateRule(updateTestRule, {
           headers: await network.ozone.modHeaders(
@@ -151,7 +156,11 @@ describe('safelink management', () => {
       ).rejects.toThrow('Must be a moderator to update URL rules')
     })
 
-    it('throws error when updating non-existent rule', async () => {
+    it('throws error when updating non-existent rule', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       await expect(
         adminAgent.tools.ozone.safelink.updateRule(
           {
@@ -173,14 +182,19 @@ describe('safelink management', () => {
       comment: 'Rule to be removed',
     }
 
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       await adminAgent.tools.ozone.safelink.addRule(
         removeTestRule,
         await getAdminHeaders(ids.ToolsOzoneSafelinkAddRule),
       )
     })
 
-    it('allows admins to remove existing rules', async () => {
+    it('allows admins to remove existing rules', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: removed } =
         await adminAgent.tools.ozone.safelink.removeRule(
           {
@@ -196,7 +210,12 @@ describe('safelink management', () => {
       expect(removed.comment).toEqual('Removing rule - false positive')
     })
 
-    it('rejects triage role from removing rules', async () => {
+    it('rejects triage role from removing rules', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
+      const triageAgent = network.ozone.getAgent()
       await adminAgent.tools.ozone.safelink.addRule(
         {
           url: 'https://remove-test2.com',
@@ -223,7 +242,11 @@ describe('safelink management', () => {
       ).rejects.toThrow('Must be a moderator to remove URL rules')
     })
 
-    it('throws error when removing non-existent rule', async () => {
+    it('throws error when removing non-existent rule', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       await expect(
         adminAgent.tools.ozone.safelink.removeRule(
           {
@@ -237,7 +260,8 @@ describe('safelink management', () => {
   })
 
   describe('queryRules', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       await adminAgent.tools.ozone.safelink.addRule(
         {
           url: 'https://query-test1.com',
@@ -258,7 +282,11 @@ describe('safelink management', () => {
       )
     })
 
-    it('allows querying all active rules', async () => {
+    it('allows querying all active rules', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const modAgent = network.ozone.getAgent()
       const { data: result } = await modAgent.tools.ozone.safelink.queryRules(
         {},
         await getAdminHeaders(ids.ToolsOzoneSafelinkQueryRules),
@@ -268,7 +296,11 @@ describe('safelink management', () => {
       expect(forSnapshot(result.rules)).toMatchSnapshot()
     })
 
-    it('allows filtering rules by action', async () => {
+    it('allows filtering rules by action', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: blocked } =
         await adminAgent.tools.ozone.safelink.queryRules(
           {
@@ -288,7 +320,11 @@ describe('safelink management', () => {
       expect(warned.rules.every((rule) => rule.action === 'warn')).toBe(true)
     })
 
-    it('allows filtering rules by reason', async () => {
+    it('allows filtering rules by reason', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: phishing } =
         await adminAgent.tools.ozone.safelink.queryRules(
           {
@@ -310,7 +346,8 @@ describe('safelink management', () => {
       expect(spam.rules.every((rule) => rule.reason === 'spam')).toBe(true)
     })
 
-    it('allows searching by URL', async () => {
+    it('allows searching by URL', async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } = await adminAgent.tools.ozone.safelink.queryRules(
         {
           urls: ['https://query-test1.com'],
@@ -322,7 +359,8 @@ describe('safelink management', () => {
       expect(result.rules[0]?.url).toEqual('https://query-test1.com')
     })
 
-    it('supports pagination', async () => {
+    it('supports pagination', async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       const headers = await getAdminHeaders(ids.ToolsOzoneSafelinkQueryRules)
       const { data: page1 } = await adminAgent.tools.ozone.safelink.queryRules(
         { limit: 4 },
@@ -344,7 +382,8 @@ describe('safelink management', () => {
   })
 
   describe('queryEvents', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       await adminAgent.tools.ozone.safelink.addRule(
         {
           url: 'https://events-test.com',
@@ -367,7 +406,11 @@ describe('safelink management', () => {
       )
     })
 
-    it('allows querying safelink events', async () => {
+    it('allows querying safelink events', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const modAgent = network.ozone.getAgent()
       const { data: result } = await modAgent.tools.ozone.safelink.queryEvents(
         {},
         await getAdminHeaders(ids.ToolsOzoneSafelinkQueryEvents),
@@ -377,7 +420,11 @@ describe('safelink management', () => {
       expect(forSnapshot(result.events)).toMatchSnapshot()
     })
 
-    it('allows filtering events by URL', async () => {
+    it('allows filtering events by URL', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } =
         await adminAgent.tools.ozone.safelink.queryEvents(
           {
@@ -392,7 +439,8 @@ describe('safelink management', () => {
       expect(result.events.length).toBeGreaterThanOrEqual(2)
     })
 
-    it('supports pagination', async () => {
+    it('supports pagination', async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       const headers = await getAdminHeaders(ids.ToolsOzoneSafelinkQueryEvents)
       const { data: page1 } = await adminAgent.tools.ozone.safelink.queryEvents(
         {
@@ -424,7 +472,12 @@ describe('safelink management', () => {
   })
 
   describe('event history over time', () => {
-    it('maintains audit trail through rule lifecycle', async () => {
+    it('maintains audit trail through rule lifecycle', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
+      const modAgent = network.ozone.getAgent()
       const testUrl = 'https://lifecycle-test.com'
       const pattern = 'domain'
       const source = 'sourceA/'
@@ -518,7 +571,11 @@ describe('safelink management', () => {
       expect(queryResult.rules.length).toEqual(0)
     })
 
-    it('handles domain vs URL pattern precedence correctly', async () => {
+    it('handles domain vs URL pattern precedence correctly', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const domain = 'precedence-test.com'
       const specificUrl = 'https://precedence-test.com/safe-page'
       const headers = await getAdminHeaders(ids.ToolsOzoneSafelinkAddRule)
@@ -567,9 +624,13 @@ describe('safelink management', () => {
     const source = 'sourceA/'
     const overlapUrl = 'source-overlap.example.test'
     const replacementUrl = 'source-replacement.example.test/photo.jpg'
-    const syncHeaders = () => getAdminHeaders(ids.ToolsOzoneSafelinkSyncSource)
 
-    it('rejects duplicate keys without changing stored rules', async () => {
+    it('rejects duplicate keys without changing stored rules', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const source = 'sourceA/duplicates'
       const url = 'source-duplicate.example.test/photo.jpg'
       const existing = { url, pattern: 'url', action: 'block', reason: 'spam' }
@@ -613,7 +674,8 @@ describe('safelink management', () => {
       ])
     })
 
-    it('rejects triage role from replacing a source', async () => {
+    it('rejects triage role from replacing a source', async ({ network }) => {
+      const triageAgent = network.ozone.getAgent()
       await expect(
         triageAgent.tools.ozone.safelink.syncSource(
           { source, rules: [] },
@@ -627,7 +689,12 @@ describe('safelink management', () => {
       ).rejects.toThrow('Must be a moderator to sync URL rules')
     })
 
-    it('keeps an existing rule when another source syncs the same key', async () => {
+    it('keeps an existing rule when another source syncs the same key', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       await adminAgent.tools.ozone.safelink.addRule(
         {
           url: overlapUrl,
@@ -745,7 +812,12 @@ describe('safelink management', () => {
       })
     })
 
-    it('rejects an add from another source at an existing key', async () => {
+    it('rejects an add from another source at an existing key', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const url = 'source-existing.example.test/photo.jpg'
       await adminAgent.tools.ozone.safelink.syncSource(
         {
@@ -799,7 +871,12 @@ describe('safelink management', () => {
       expect(active.rules[0]).toMatchObject({ source, action: 'block' })
     })
 
-    it('keeps a manual full URL alongside a scheme-less feed rule', async () => {
+    it('keeps a manual full URL alongside a scheme-less feed rule', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const feedUrl = 'source-manual-priority.example.test/photo.jpg'
       const manualUrl = `https://${feedUrl}`
       const listed = {
@@ -853,7 +930,11 @@ describe('safelink management', () => {
       expect(active.rules).toHaveLength(2)
     })
 
-    it('keeps scheme variants separate during source replacement', async () => {
+    it('keeps scheme variants separate during source replacement', async ({
+      network,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const variantSource = 'sourceA/scheme-variants'
       const httpsRule = {
         url: 'https://duplicate.example.test/Image.jpg',
@@ -903,7 +984,12 @@ describe('safelink management', () => {
       })
     })
 
-    it('preserves submitted URL and domain strings across source syncs', async () => {
+    it('preserves submitted URL and domain strings across source syncs', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const source = 'sourceA/raw-urls'
       const rules = [
         {
@@ -945,7 +1031,11 @@ describe('safelink management', () => {
       expect(retried.data.events).toBe(0)
     })
 
-    it('reconciles changes in a larger source snapshot', async () => {
+    it('reconciles changes in a larger source snapshot', async ({
+      network,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const batchSource = 'sourceA/batch'
       const rules = Array.from({ length: 251 }, (_, index) => ({
         url: `batch.example.test/file-${index}.jpg`,
@@ -987,7 +1077,12 @@ describe('safelink management', () => {
       expect(retried.data.events).toBe(0)
     })
 
-    it('preserves path and query case in URL rule keys', async () => {
+    it('preserves path and query case in URL rule keys', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const source = 'sourceA/case'
       const urls = [
         'case.example.test/Image.jpg?Token=A',
@@ -1018,7 +1113,11 @@ describe('safelink management', () => {
       }
     })
 
-    it('updates a stored feed rule and emits only effective changes', async () => {
+    it('updates a stored feed rule and emits only effective changes', async ({
+      network,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const url = 'source-update.example.test/image.jpg'
       const initial = { url, pattern: 'url', action: 'block', reason: 'csam' }
       await adminAgent.tools.ozone.safelink.syncSource(
@@ -1050,7 +1149,11 @@ describe('safelink management', () => {
       expect(retried.data.events).toBe(0)
     })
 
-    it('accepts existing scheme-qualified ozone/default rules', async () => {
+    it('accepts existing scheme-qualified ozone/default rules', async ({
+      network,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const rows = await network.ozone.ctx.db.db
         .selectFrom('safelink_rule')
         .select(['url', 'pattern', 'action', 'reason'])
@@ -1092,7 +1195,12 @@ describe('safelink management', () => {
       })
     })
 
-    it('filters source rules and events by stored URL', async () => {
+    it('filters source rules and events by stored URL', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const url = 'source-filter.example.test/image.jpg'
       await adminAgent.tools.ozone.safelink.syncSource(
         {
@@ -1124,7 +1232,12 @@ describe('safelink management', () => {
       ])
     })
 
-    it('keeps a final slash distinct for URL rules', async () => {
+    it('keeps a final slash distinct for URL rules', async ({
+      network,
+      getAdminHeaders,
+      syncHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const withSlash = 'slash.example.test/album/'
       const withoutSlash = 'slash.example.test/album'
       const source = 'sourceA/slash'
@@ -1157,7 +1270,10 @@ describe('safelink management', () => {
       ])
     })
 
-    it('allows moderators to manage rules and synchronize a source', async () => {
+    it('allows moderators to manage rules and synchronize a source', async ({
+      network,
+    }) => {
+      const modAgent = network.ozone.getAgent()
       const url = 'https://moderator-access.example.test/photo.jpg'
       const headers = async (route: string) => ({
         headers: await network.ozone.modHeaders(route, 'moderator'),
@@ -1198,7 +1314,11 @@ describe('safelink management', () => {
       expect(synced.data).toMatchObject({ added: 1, events: 1 })
     })
 
-    it('updates an existing rule from the same source', async () => {
+    it('updates an existing rule from the same source', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const url = 'source-update-through-add.example.test/photo.jpg'
       const initial = { url, pattern: 'url', action: 'block', reason: 'csam' }
       await adminAgent.tools.ozone.safelink.addRule(
@@ -1248,14 +1368,19 @@ describe('safelink management', () => {
       url: `https://query-source-${index}.example.test`,
     }))
 
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, getAdminHeaders }) => {
+      const adminAgent = network.ozone.getAgent()
       const headers = await getAdminHeaders(ids.ToolsOzoneSafelinkAddRule)
       for (const rule of fixtures) {
         await adminAgent.tools.ozone.safelink.addRule(rule, headers)
       }
     })
 
-    it('matches the exact source and includes all sources when omitted', async () => {
+    it('matches the exact source and includes all sources when omitted', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const headers = await getAdminHeaders(ids.ToolsOzoneSafelinkQueryRules)
       const { data: filtered } =
         await adminAgent.tools.ozone.safelink.queryRules({ source }, headers)
@@ -1282,7 +1407,11 @@ describe('safelink management', () => {
       }
     })
 
-    it('combines source with other rule filters', async () => {
+    it('combines source with other rule filters', async ({
+      network,
+      getAdminHeaders,
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data } = await adminAgent.tools.ozone.safelink.queryRules(
         {
           source,
@@ -1296,9 +1425,10 @@ describe('safelink management', () => {
       expect(data.rules).toEqual([expect.objectContaining(fixtures[4])])
     })
 
-    it.each(['asc', 'desc'])(
+    it.for(['asc', 'desc'])(
       'filters before pagination in %s order',
-      async (sortDirection) => {
+      async (sortDirection, { network }) => {
+        const modAgent = network.ozone.getAgent()
         const headers = {
           headers: await network.ozone.modHeaders(
             ids.ToolsOzoneSafelinkQueryRules,

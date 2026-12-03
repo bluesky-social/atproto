@@ -1,84 +1,60 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  type TestOzone,
-  usersSeed,
-} from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  const pdsAgent = network.pds.getAgent()
+  const modClient = network.ozone.getModClient()
+  await usersSeed(sc)
+  await pdsAgent.com.atproto.server.deactivateAccount(
+    {},
+    { encoding: 'application/json', headers: sc.getHeaders(sc.dids.dan) },
+  )
+  await network.processAll()
+  await modClient.emitEvent({
+    event: { $type: 'tools.ozone.moderation.defs#modEventAcknowledge' },
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await sc.createReport({
+    reportedBy: sc.dids.bob,
+    reasonType: ComAtprotoModerationDefs.REASONSPAM,
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await sc.createReport({
+    reportedBy: sc.dids.carol,
+    reasonType: ComAtprotoModerationDefs.REASONOTHER,
+    reason: 'defamation',
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await modClient.emitEvent({
+    event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+})
+
 describe('admin get repo view', () => {
-  let network: TestNetwork
-  let ozone: TestOzone
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_admin_get_repo',
-      }),
-    )
-    ozone = network.ozone
-    agent = ozone.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    modClient = ozone.getModClient()
-    await usersSeed(sc)
-    await pdsAgent.com.atproto.server.deactivateAccount(
-      {},
-      { encoding: 'application/json', headers: sc.getHeaders(sc.dids.dan) },
-    )
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ network }) => {
     await network.processAll()
   })
 
-  beforeAll(async () => {
-    await modClient.emitEvent({
-      event: { $type: 'tools.ozone.moderation.defs#modEventAcknowledge' },
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await sc.createReport({
-      reportedBy: sc.dids.bob,
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await sc.createReport({
-      reportedBy: sc.dids.carol,
-      reasonType: ComAtprotoModerationDefs.REASONOTHER,
-      reason: 'defamation',
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await modClient.emitEvent({
-      event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-  })
-
-  it('gets a repo by did, even when taken down.', async () => {
+  it('gets a repo by did, even when taken down.', async ({ network, sc }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const result = await agent.api.tools.ozone.moderation.getRepo(
       { did: sc.dids.alice },
       { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepo) },
@@ -86,7 +62,12 @@ describe('admin get repo view', () => {
     expect(forSnapshot(result.data)).toMatchSnapshot()
   })
 
-  it('does not include account emails for triage mods.', async () => {
+  it('does not include account emails for triage mods.', async ({
+    network,
+    sc,
+  }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const { data: admin } = await agent.api.tools.ozone.moderation.getRepo(
       { did: sc.dids.bob },
       { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepo) },
@@ -115,7 +96,10 @@ describe('admin get repo view', () => {
     expect(triage).toEqual({ ...admin, email: undefined })
   })
 
-  it('includes emailConfirmedAt timestamp', async () => {
+  it('includes emailConfirmedAt timestamp', async ({ network, sc }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const { data: beforeEmailVerification } =
       await agent.api.tools.ozone.moderation.getRepo(
         { did: sc.dids.bob },
@@ -150,7 +134,9 @@ describe('admin get repo view', () => {
     ).toBeGreaterThan(timestampBeforeVerification)
   })
 
-  it('returns deactivation state', async () => {
+  it('returns deactivation state', async ({ network, sc }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const res = await agent.api.tools.ozone.moderation.getRepo(
       { did: sc.dids.dan },
       { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepo) },
@@ -159,7 +145,9 @@ describe('admin get repo view', () => {
     expect(res.data.deactivatedAt).toBeDefined()
   })
 
-  it('fails when repo does not exist.', async () => {
+  it('fails when repo does not exist.', async ({ network }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const promise = agent.api.tools.ozone.moderation.getRepo(
       { did: 'did:plc:doesnotexist' },
       { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepo) },

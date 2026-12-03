@@ -1,12 +1,8 @@
 import { sql } from 'kysely'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import {
-  ADMIN_PASSWORD,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { ADMIN_PASSWORD } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { putNotificationPreferences } from '../src/inbox/preferences.js'
@@ -17,38 +13,37 @@ import {
 import { com, tools } from '../src/lexicons/index.js'
 import { reportForEvent, resetInbox } from './_inbox.js'
 
-describe('inbox push outbox', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_push_outbox',
-        ozone: { inboxPushEnabled: true },
-      }),
-    )
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-  beforeEach(async () => resetInbox(network.ozone.ctx.db))
-
-  function notification(sourceKey: string) {
-    return {
-      recipientDid: sc.dids.bob,
-      reason: 'standingChanged' as const,
-      target: tools.ozone.inbox.defs.standingRef.$build({
-        standing: 'warning',
-      }),
-      sourceKey,
-      createdAt: toDatetimeString(new Date()),
+const it = usersTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      ozone: { inboxPushEnabled: true },
+    },
+  )
+  .extend('inbox', { scope: 'file' }, async ({ sc }) => {
+    function notification(sourceKey: string) {
+      return {
+        recipientDid: sc.dids.bob,
+        reason: 'standingChanged' as const,
+        target: tools.ozone.inbox.defs.standingRef.$build({
+          standing: 'warning',
+        }),
+        sourceKey,
+        createdAt: toDatetimeString(new Date()),
+      }
     }
-  }
 
-  it('enqueues pushes from real report and moderation actions', async () => {
+    return { notification }
+  })
+
+describe('inbox push outbox', () => {
+  it.beforeEach(async ({ network }) => resetInbox(network.ozone.ctx.db))
+
+  it('enqueues pushes from real report and moderation actions', async ({
+    network,
+    sc,
+  }) => {
     const subject = {
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did: sc.dids.alice,
@@ -104,7 +99,10 @@ describe('inbox push outbox', () => {
     )
   })
 
-  it('enqueues report pushes when a moderation event actions multiple reports', async () => {
+  it('enqueues report pushes when a moderation event actions multiple reports', async ({
+    network,
+    sc,
+  }) => {
     const subject = com.atproto.admin.defs.repoRef.$build({
       did: sc.dids.alice,
     })
@@ -148,7 +146,10 @@ describe('inbox push outbox', () => {
     )
   })
 
-  it('enqueues report pushes for an account action cascade', async () => {
+  it('enqueues report pushes for an account action cascade', async ({
+    network,
+    sc,
+  }) => {
     const post = await sc.post(sc.dids.alice, 'Cascade report target')
     const subject = com.atproto.repo.strongRef.$build({
       uri: post.ref.uriStr,
@@ -187,7 +188,10 @@ describe('inbox push outbox', () => {
     )
   })
 
-  it('enqueues report pushes for a scheduled account action cascade', async () => {
+  it('enqueues report pushes for a scheduled account action cascade', async ({
+    network,
+    sc,
+  }) => {
     const { did } = await sc.createAccount('pushcascade', {
       handle: 'pushcascade.test',
       email: 'pushcascade@example.com',
@@ -253,7 +257,11 @@ describe('inbox push outbox', () => {
     )
   })
 
-  it('enqueues once for newly inserted notifications and respects preferences', async () => {
+  it('enqueues once for newly inserted notifications and respects preferences', async ({
+    network,
+    sc,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     const input = notification('test:one')
     await createInboxNotification(db, input, undefined, true)
@@ -283,7 +291,10 @@ describe('inbox push outbox', () => {
     ).toBe('suppressed')
   })
 
-  it('uses the correct preference for each produced reason and preserves history', async () => {
+  it('uses the correct preference for each produced reason and preserves history', async ({
+    network,
+    sc,
+  }) => {
     const db = network.ozone.ctx.db
     const subject = com.atproto.admin.defs.repoRef.$build({ did: sc.dids.bob })
     const cases = [
@@ -368,7 +379,10 @@ describe('inbox push outbox', () => {
     ])
   })
 
-  it('fences concurrent claims and safely retries acknowledgement', async () => {
+  it('fences concurrent claims and safely retries acknowledgement', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     await createInboxNotification(
       db,
@@ -413,7 +427,10 @@ describe('inbox push outbox', () => {
     ).toEqual([item.id])
   })
 
-  it('rejects an acknowledgement whose lease expires while waiting for its row lock', async () => {
+  it('rejects an acknowledgement whose lease expires while waiting for its row lock', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     await createInboxNotification(
       db,
@@ -461,7 +478,10 @@ describe('inbox push outbox', () => {
     }
   })
 
-  it('skips locked retention rows while claiming new work', async () => {
+  it('skips locked retention rows while claiming new work', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     await createInboxNotification(
       db,
@@ -522,7 +542,10 @@ describe('inbox push outbox', () => {
     }
   })
 
-  it('expires stale work without changing inbox history', async () => {
+  it('expires stale work without changing inbox history', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     await createInboxNotification(
       db,
@@ -548,7 +571,10 @@ describe('inbox push outbox', () => {
     ).toHaveLength(1)
   })
 
-  it('reports a full expired batch so the consumer can immediately reach newer work', async () => {
+  it('reports a full expired batch so the consumer can immediately reach newer work', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     await createInboxNotification(
       db,
@@ -571,7 +597,10 @@ describe('inbox push outbox', () => {
     expect(next.notifications).toHaveLength(1)
   })
 
-  it('retains inbox history when an outbox insert fails', async () => {
+  it('retains inbox history when an outbox insert fails', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     await sql`create function fail_inbox_push() returns trigger language plpgsql as $$ begin raise exception 'push test failure'; end $$`.execute(
       db.db,
@@ -600,7 +629,10 @@ describe('inbox push outbox', () => {
     }
   })
 
-  it('bounds outbox lock waits and restores the source transaction setting', async () => {
+  it('bounds outbox lock waits and restores the source transaction setting', async ({
+    network,
+    inbox: { notification },
+  }) => {
     const db = network.ozone.ctx.db
     let release!: () => void
     let locked!: () => void
@@ -644,7 +676,11 @@ describe('inbox push outbox', () => {
     ).toHaveLength(0)
   })
 
-  it('restricts cross-account push endpoints to moderators and admins', async () => {
+  it('restricts cross-account push endpoints to moderators and admins', async ({
+    network,
+    sc,
+    inbox: { notification },
+  }) => {
     const basic = (user: string, password: string) =>
       `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`
     await createInboxNotification(

@@ -1,6 +1,5 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
-  type AtpAgent,
   ChatBskyConvoDefs,
   ComAtprotoModerationDefs,
   ToolsOzoneModerationDefs,
@@ -8,15 +7,8 @@ import {
   ids,
 } from '@atproto/api'
 import { HOUR } from '@atproto/common'
-import {
-  type ImageRef,
-  type ModeratorClient,
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  type TestOzone,
-  postsSeed,
-} from '@atproto/dev-env'
+import type { RecordRef } from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { AtUri, type UriString } from '@atproto/syntax'
 import type { ImageInvalidator } from '../src/image-invalidator.js'
 import { EventReverser } from '../src/index.js'
@@ -24,66 +16,156 @@ import { TAKEDOWN_LABEL } from '../src/mod-service/index.js'
 import type { VideoInvalidator } from '../src/video-invalidator.js'
 import { forSnapshot, identity } from './_util.js'
 
-describe('moderation', () => {
-  let network: TestNetwork
-  let ozone: TestOzone
-  let mockInvalidator: MockInvalidator
-  let mockVideoInvalidator: MockVideoInvalidator
-  let agent: AtpAgent
-  let bskyAgent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
+const repoSubject = (did: string) => ({
+  $type: 'com.atproto.admin.defs#repoRef',
+  did,
+})
 
-  const repoSubject = (did: string) => ({
-    $type: 'com.atproto.admin.defs#repoRef',
-    did,
-  })
+const recordSubject = (ref: RecordRef) => ({
+  $type: 'com.atproto.repo.strongRef',
+  uri: ref.uriStr,
+  cid: ref.cidStr,
+})
 
-  const recordSubject = (ref: RecordRef) => ({
-    $type: 'com.atproto.repo.strongRef',
-    uri: ref.uriStr,
-    cid: ref.cidStr,
-  })
+const it = postsTest
+  .extend(
+    'mockInvalidator',
+    { scope: 'file' },
+    async () => new MockInvalidator(),
+  )
+  .extend(
+    'mockVideoInvalidator',
+    { scope: 'file' },
+    async () => new MockVideoInvalidator(),
+  )
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    async ({ mockInvalidator, mockVideoInvalidator }) => ({
+      ozone: {
+        imgInvalidator: mockInvalidator,
+        videoInvalidator: mockVideoInvalidator,
+        cdnPaths: ['/path1/%s/%s', '/path2/%s/%s'],
+      },
+    }),
+  )
+  .extend('moderation', { scope: 'file' }, async ({ network }) => {
+    const { ozone } = network
+    const agent = network.ozone.getAgent()
+    const modClient = network.ozone.getModClient()
 
-  const getLabel = async (uri: UriString, val: string, neg = false) => {
-    return ozone.ctx.db.db
-      .selectFrom('label')
-      .selectAll()
-      .where('uri', '=', uri)
-      .where('val', '=', val)
-      .where('neg', '=', neg)
-      .executeTakeFirst()
-  }
+    const getLabel = async (uri: UriString, val: string, neg = false) => {
+      return ozone.ctx.db.db
+        .selectFrom('label')
+        .selectAll()
+        .where('uri', '=', uri)
+        .where('val', '=', val)
+        .where('neg', '=', neg)
+        .executeTakeFirst()
+    }
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    mockInvalidator = new MockInvalidator()
-    mockVideoInvalidator = new MockVideoInvalidator()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_moderation',
-        ozone: {
-          imgInvalidator: mockInvalidator,
-          videoInvalidator: mockVideoInvalidator,
-          cdnPaths: ['/path1/%s/%s', '/path2/%s/%s'],
+    async function emitLabelEvent(
+      opts: Partial<ToolsOzoneModerationEmitEvent.InputSchema> & {
+        subject: ToolsOzoneModerationEmitEvent.InputSchema['subject']
+        createLabelVals: ToolsOzoneModerationDefs.ModEventLabel['createLabelVals']
+        negateLabelVals: ToolsOzoneModerationDefs.ModEventLabel['negateLabelVals']
+        durationInHours?: ToolsOzoneModerationDefs.ModEventLabel['durationInHours']
+      },
+    ) {
+      const { createLabelVals, negateLabelVals, durationInHours } = opts
+      const event = await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventLabel',
+          createLabelVals,
+          negateLabelVals,
+          durationInHours,
         },
-      }),
-    )
-    ozone = network.ozone
-    agent = network.ozone.getAgent()
-    bskyAgent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+        createdBy: 'did:example:admin',
+        reason: 'Y',
+        ...opts,
+      })
+      return event
+    }
+
+    async function reverse(
+      opts: Partial<ToolsOzoneModerationEmitEvent.InputSchema> & {
+        subject: ToolsOzoneModerationEmitEvent.InputSchema['subject']
+      },
+    ) {
+      await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReverseTakedown',
+        },
+        createdBy: 'did:example:admin',
+        reason: 'Y',
+        ...opts,
+      })
+    }
+
+    async function getRecordLabels(uri: string) {
+      const result = await agent.tools.ozone.moderation.getRecord(
+        { uri },
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneModerationGetRecord,
+          ),
+        },
+      )
+      const labels = result.data.labels ?? []
+      return labels.map((l) => l.val)
+    }
+
+    async function getRepo(did: string) {
+      const result = await agent.tools.ozone.moderation.getRepo(
+        { did },
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneModerationGetRepo,
+          ),
+        },
+      )
+      return result.data
+    }
+
+    async function getRepoLabels(did: string) {
+      const result = await getRepo(did)
+      const labels = result.labels ?? []
+      return labels.map((l) => l.val)
+    }
+
+    return {
+      getLabel,
+      emitLabelEvent,
+      reverse,
+      getRecordLabels,
+      getRepo,
+      getRepoLabels,
+    }
+  })
+  // Takes down a blob of carol's first post, once its image is cached.
+  .extend('blobTakedown', { scope: 'file' }, async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+    const { ctx } = network.bsky
+    const post = sc.posts[sc.dids.carol][0]
+    const blob = post.images[1]
+    const imageUri = ctx.views.imgUriBuilder
+      .getPresetUri('feed_thumbnail', sc.dids.carol, blob.image.ref.toString())
+      .replace(ctx.cfg.publicUrl || '', network.bsky.url)
+    // Warm image server cache
+    await fetch(imageUri)
+    const cached = await fetch(imageUri)
+    expect(cached.headers.get('x-cache')).toEqual('hit')
+    await modClient.performTakedown({
+      subject: recordSubject(post.ref),
+      subjectBlobCids: [blob.image.ref.toString()],
+    })
+    await network.ozone.processAll()
+    return { post, blob, imageUri }
   })
 
+describe('moderation', () => {
   describe('reporting', () => {
-    it('creates reports of a repo.', async () => {
+    it('creates reports of a repo.', async ({ sc }) => {
       const reportA = await sc.createReport({
         reasonType: ComAtprotoModerationDefs.REASONSPAM,
         subject: repoSubject(sc.dids.bob),
@@ -98,7 +180,7 @@ describe('moderation', () => {
       expect(forSnapshot([reportA, reportB])).toMatchSnapshot()
     })
 
-    it("allows reporting a repo that doesn't exist.", async () => {
+    it("allows reporting a repo that doesn't exist.", async ({ sc }) => {
       const promise = sc.createReport({
         reasonType: ComAtprotoModerationDefs.REASONSPAM,
         subject: repoSubject('did:plc:unknown'),
@@ -107,7 +189,7 @@ describe('moderation', () => {
       await expect(promise).resolves.toBeDefined()
     })
 
-    it('creates reports of a record.', async () => {
+    it('creates reports of a record.', async ({ sc }) => {
       const postA = sc.posts[sc.dids.bob][0].ref
       const postB = sc.posts[sc.dids.bob][1].ref
       const reportA = await sc.createReport({
@@ -124,7 +206,7 @@ describe('moderation', () => {
       expect(forSnapshot([reportA, reportB])).toMatchSnapshot()
     })
 
-    it("allows reporting a record that doesn't exist.", async () => {
+    it("allows reporting a record that doesn't exist.", async ({ sc }) => {
       const postA = sc.posts[sc.dids.bob][0].ref
       const postB = sc.posts[sc.dids.bob][1].ref
       const postUriBad = new AtUri(postA.uriStr)
@@ -154,7 +236,8 @@ describe('moderation', () => {
       await expect(promiseB).resolves.toBeDefined()
     })
 
-    it('creates reports of a DM chat.', async () => {
+    it('creates reports of a DM chat.', async ({ network, sc }) => {
+      const { ozone } = network
       const messageId1 = 'testmessageid1'
       const messageId2 = 'testmessageid2'
       const reportA = await sc.createReport({
@@ -196,7 +279,7 @@ describe('moderation', () => {
       ).toBe(true)
     })
 
-    it('creates reports of convo', async () => {
+    it('creates reports of convo', async ({ sc }) => {
       const convoId1 = 'convoId1'
       const convoId2 = 'convoId2'
       const reportA = await sc.createReport({
@@ -245,7 +328,8 @@ describe('moderation', () => {
   })
 
   describe('actioning', () => {
-    it('resolves reports on repos and records.', async () => {
+    it('resolves reports on repos and records.', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const post = sc.posts[sc.dids.bob][1].ref
 
       await Promise.all([
@@ -286,7 +370,8 @@ describe('moderation', () => {
       })
     })
 
-    it('supports escalating a subject', async () => {
+    it('supports escalating a subject', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const alicesPostRef = sc.posts[sc.dids.alice][0].ref
       const alicesPostSubject = {
         $type: 'com.atproto.repo.strongRef',
@@ -316,7 +401,11 @@ describe('moderation', () => {
       })
     })
 
-    it('adds persistent comment on subject through comment event', async () => {
+    it('adds persistent comment on subject through comment event', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const alicesPostRef = sc.posts[sc.dids.alice][0].ref
       const alicesPostSubject = {
         $type: 'com.atproto.repo.strongRef',
@@ -345,7 +434,11 @@ describe('moderation', () => {
       )
     })
 
-    it('reverses status when revert event is triggered.', async () => {
+    it('reverses status when revert event is triggered.', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const alicesPostRef = sc.posts[sc.dids.alice][0].ref
       const emitModEvent = async (
         event: ToolsOzoneModerationEmitEvent.InputSchema['event'],
@@ -428,7 +521,12 @@ describe('moderation', () => {
       ).toBeTruthy()
     })
 
-    it('negates an existing label.', async () => {
+    it('negates an existing label.', async ({
+      network,
+      sc,
+      moderation: { emitLabelEvent, getRecordLabels },
+    }) => {
+      const { ozone } = network
       const { ctx } = ozone
       const post = sc.posts[sc.dids.bob][0].ref
       const bobsPostSubject = {
@@ -459,7 +557,12 @@ describe('moderation', () => {
       })
     })
 
-    it('no-ops when negating an already-negated label and reverses.', async () => {
+    it('no-ops when negating an already-negated label and reverses.', async ({
+      network,
+      sc,
+      moderation: { emitLabelEvent, getRecordLabels },
+    }) => {
+      const { ozone } = network
       const { ctx } = ozone
       const post = sc.posts[sc.dids.bob][0].ref
       const modService = ctx.modService(ctx.db)
@@ -489,7 +592,10 @@ describe('moderation', () => {
       })
     })
 
-    it('creates non-existing labels and reverses.', async () => {
+    it('creates non-existing labels and reverses.', async ({
+      sc,
+      moderation: { emitLabelEvent, getRecordLabels },
+    }) => {
       const post = sc.posts[sc.dids.bob][0].ref
       await emitLabelEvent({
         createLabelVals: ['puppies', 'doggies'],
@@ -516,7 +622,10 @@ describe('moderation', () => {
       await expect(getRecordLabels(post.uriStr)).resolves.toEqual([])
     })
 
-    it('creates labels on a repo and reverses.', async () => {
+    it('creates labels on a repo and reverses.', async ({
+      sc,
+      moderation: { emitLabelEvent, getRepoLabels },
+    }) => {
       await emitLabelEvent({
         createLabelVals: ['puppies', 'doggies'],
         negateLabelVals: [],
@@ -540,7 +649,12 @@ describe('moderation', () => {
       await expect(getRepoLabels(sc.dids.bob)).resolves.toEqual([])
     })
 
-    it('creates and negates labels on a repo and reverses.', async () => {
+    it('creates and negates labels on a repo and reverses.', async ({
+      network,
+      sc,
+      moderation: { emitLabelEvent, getRepoLabels },
+    }) => {
+      const { ozone } = network
       const { ctx } = ozone
       const modService = ctx.modService(ctx.db)
       await modService.formatAndCreateLabels(sc.dids.bob, null, {
@@ -567,7 +681,10 @@ describe('moderation', () => {
       await expect(getRepoLabels(sc.dids.bob)).resolves.toEqual(['kittens'])
     })
 
-    it('creates expiring label', async () => {
+    it('creates expiring label', async ({
+      sc,
+      moderation: { emitLabelEvent, getRepo },
+    }) => {
       await emitLabelEvent({
         createLabelVals: ['temp'],
         negateLabelVals: [],
@@ -585,7 +702,11 @@ describe('moderation', () => {
       ).toBeTruthy()
     })
 
-    it('does not allow triage moderators to label.', async () => {
+    it('does not allow triage moderators to label.', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const attemptLabel = modClient.emitEvent(
         {
           event: {
@@ -607,7 +728,11 @@ describe('moderation', () => {
       )
     })
 
-    it('does not allow take down event on takendown post or reverse takedown on available post.', async () => {
+    it('does not allow take down event on takendown post or reverse takedown on available post.', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.performTakedown({
         subject: repoSubject(sc.dids.bob),
       })
@@ -628,7 +753,15 @@ describe('moderation', () => {
       ).rejects.toThrow('Subject is not taken down')
     })
 
-    it('fans out repo takedowns', async () => {
+    it('fans out repo takedowns', async ({
+      network,
+      sc,
+      moderation: { getLabel },
+    }) => {
+      const { ozone } = network
+      const bskyAgent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
+      const modClient = network.ozone.getModClient()
       await modClient.performTakedown({
         subject: repoSubject(sc.dids.bob),
       })
@@ -679,7 +812,12 @@ describe('moderation', () => {
       expect(takedownLabel2).toBeUndefined()
     })
 
-    it('allows full moderators to takedown.', async () => {
+    it('allows full moderators to takedown.', async ({
+      network,
+      sc,
+      moderation: { reverse },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.emitEvent(
         {
           event: {
@@ -702,7 +840,11 @@ describe('moderation', () => {
       })
     })
 
-    it('does not allow non-full moderators to takedown.', async () => {
+    it('does not allow non-full moderators to takedown.', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const attemptTakedownTriage = modClient.emitEvent(
         {
           event: {
@@ -721,7 +863,12 @@ describe('moderation', () => {
       )
     })
 
-    it('automatically reverses actions marked with duration', async () => {
+    it('automatically reverses actions marked with duration', async ({
+      network,
+      sc,
+    }) => {
+      const { ozone } = network
+      const modClient = network.ozone.getModClient()
       await sc.createReport({
         reasonType: ComAtprotoModerationDefs.REASONSPAM,
         subject: repoSubject(sc.dids.bob),
@@ -773,7 +920,8 @@ describe('moderation', () => {
       })
     })
 
-    it('allows conversation escalate', async () => {
+    it('allows conversation escalate', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subject = {
         $type: 'chat.bsky.convo.defs#convoRef',
         did: sc.dids.bob,
@@ -800,104 +948,14 @@ describe('moderation', () => {
         ToolsOzoneModerationDefs.REVIEWESCALATED,
       )
     })
-
-    async function emitLabelEvent(
-      opts: Partial<ToolsOzoneModerationEmitEvent.InputSchema> & {
-        subject: ToolsOzoneModerationEmitEvent.InputSchema['subject']
-        createLabelVals: ToolsOzoneModerationDefs.ModEventLabel['createLabelVals']
-        negateLabelVals: ToolsOzoneModerationDefs.ModEventLabel['negateLabelVals']
-        durationInHours?: ToolsOzoneModerationDefs.ModEventLabel['durationInHours']
-      },
-    ) {
-      const { createLabelVals, negateLabelVals, durationInHours } = opts
-      const event = await modClient.emitEvent({
-        event: {
-          $type: 'tools.ozone.moderation.defs#modEventLabel',
-          createLabelVals,
-          negateLabelVals,
-          durationInHours,
-        },
-        createdBy: 'did:example:admin',
-        reason: 'Y',
-        ...opts,
-      })
-      return event
-    }
-
-    async function reverse(
-      opts: Partial<ToolsOzoneModerationEmitEvent.InputSchema> & {
-        subject: ToolsOzoneModerationEmitEvent.InputSchema['subject']
-      },
-    ) {
-      await modClient.emitEvent({
-        event: {
-          $type: 'tools.ozone.moderation.defs#modEventReverseTakedown',
-        },
-        createdBy: 'did:example:admin',
-        reason: 'Y',
-        ...opts,
-      })
-    }
-
-    async function getRecordLabels(uri: string) {
-      const result = await agent.tools.ozone.moderation.getRecord(
-        { uri },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneModerationGetRecord,
-          ),
-        },
-      )
-      const labels = result.data.labels ?? []
-      return labels.map((l) => l.val)
-    }
-
-    async function getRepo(did: string) {
-      const result = await agent.tools.ozone.moderation.getRepo(
-        { did },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneModerationGetRepo,
-          ),
-        },
-      )
-      return result.data
-    }
-
-    async function getRepoLabels(did: string) {
-      const result = await getRepo(did)
-      const labels = result.labels ?? []
-      return labels.map((l) => l.val)
-    }
   })
 
   describe('blob takedown', () => {
-    let post: { ref: RecordRef; images: ImageRef[] }
-    let blob: ImageRef
-    let imageUri: string
-    beforeAll(async () => {
-      const { ctx } = network.bsky
-      post = sc.posts[sc.dids.carol][0]
-      blob = post.images[1]
-      imageUri = ctx.views.imgUriBuilder
-        .getPresetUri(
-          'feed_thumbnail',
-          sc.dids.carol,
-          blob.image.ref.toString(),
-        )
-        .replace(ctx.cfg.publicUrl || '', network.bsky.url)
-      // Warm image server cache
-      await fetch(imageUri)
-      const cached = await fetch(imageUri)
-      expect(cached.headers.get('x-cache')).toEqual('hit')
-      await modClient.performTakedown({
-        subject: recordSubject(post.ref),
-        subjectBlobCids: [blob.image.ref.toString()],
-      })
-      await ozone.processAll()
-    })
-
-    it('sets blobCids in moderation status', async () => {
+    it('sets blobCids in moderation status', async ({
+      network,
+      blobTakedown: { post, blob },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const { subjectStatuses } = await modClient.queryStatuses({
         subject: post.ref.uriStr,
       })
@@ -907,7 +965,11 @@ describe('moderation', () => {
       ])
     })
 
-    it('prevents resolution of blob', async () => {
+    it('prevents resolution of blob', async ({
+      network,
+      sc,
+      blobTakedown: { blob },
+    }) => {
       const blobPath = `/blob/${sc.dids.carol}/${blob.image.ref.toString()}`
       const resolveBlob = await fetch(`${network.bsky.url}${blobPath}`)
       expect(resolveBlob.status).toEqual(404)
@@ -918,7 +980,9 @@ describe('moderation', () => {
     })
 
     // @TODO add back in with image invalidation, see bluesky-social/atproto#2087
-    it.skip('prevents image blob from being served, even when cached.', async () => {
+    it.skip('prevents image blob from being served, even when cached.', async ({
+      blobTakedown: { imageUri },
+    }) => {
       const fetchImage = await fetch(imageUri)
       expect(fetchImage.status).toEqual(404)
       expect(await fetchImage.json()).toMatchObject({
@@ -926,7 +990,11 @@ describe('moderation', () => {
       })
     })
 
-    it('invalidates the image in the cdn', async () => {
+    it('invalidates the image in the cdn', async ({
+      sc,
+      mockInvalidator,
+      blobTakedown: { blob },
+    }) => {
       const blobCid = blob.image.ref.toString()
       expect(mockInvalidator.invalidated.length).toBe(1)
       expect(mockInvalidator.invalidated.at(0)?.subject).toBe(blobCid)
@@ -938,14 +1006,23 @@ describe('moderation', () => {
       )
     })
 
-    it('invalidates video renditions', async () => {
+    it('invalidates video renditions', async ({
+      sc,
+      mockVideoInvalidator,
+      blobTakedown: { blob },
+    }) => {
       const blobCid = blob.image.ref.toString()
       expect(mockVideoInvalidator.invalidated).toEqual([
         { did: sc.dids.carol, cid: blobCid },
       ])
     })
 
-    it('fans takedown out to pds', async () => {
+    it('fans takedown out to pds', async ({
+      network,
+      sc,
+      blobTakedown: { blob },
+    }) => {
+      const pdsAgent = network.pds.getAgent()
       const res = await pdsAgent.api.com.atproto.admin.getSubjectStatus(
         {
           did: sc.dids.carol,
@@ -956,7 +1033,13 @@ describe('moderation', () => {
       expect(res.data.takedown?.applied).toBe(true)
     })
 
-    it('restores blob when action is reversed.', async () => {
+    it('restores blob when action is reversed.', async ({
+      network,
+      sc,
+      blobTakedown: { post, blob, imageUri },
+    }) => {
+      const { ozone } = network
+      const modClient = network.ozone.getModClient()
       await modClient.performReverseTakedown({
         subject: recordSubject(post.ref),
         subjectBlobCids: [blob.image.ref.toString()],
@@ -976,7 +1059,12 @@ describe('moderation', () => {
       expect(size).toBeGreaterThan(9000)
     })
 
-    it('fans reversal out to pds', async () => {
+    it('fans reversal out to pds', async ({
+      network,
+      sc,
+      blobTakedown: { blob },
+    }) => {
+      const pdsAgent = network.pds.getAgent()
       const res = await pdsAgent.api.com.atproto.admin.getSubjectStatus(
         {
           did: sc.dids.carol,

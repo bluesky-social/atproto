@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ComAtprotoAdminDefs,
   ComAtprotoModerationDefs,
@@ -7,20 +7,18 @@ import {
   ToolsOzoneModerationDefs,
 } from '@atproto/api'
 import type { ToolsOzoneModerationQueryStatuses } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsSeed } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
-describe('moderation-statuses', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  const seedEvents = async () => {
+// @NOTE auto: the first tests count statuses the seed's reports create.
+const it = networkTest.extend(
+  'sc',
+  { scope: 'file', auto: true },
+  async ({ network }) => {
+    const sc = network.getSeedClient()
+    await postsSeed(sc)
+    await network.processAll()
     const bobsAccount = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
@@ -59,30 +57,20 @@ describe('moderation-statuses', () => {
         reportedBy: i % 2 ? sc.dids.alice : sc.dids.bob,
       })
     }
-  }
+    return sc
+  },
+)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_moderation_statuses',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    await seedEvents()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+describe('moderation-statuses', () => {
+  it.beforeEach(async ({ network }) => {
     await network.processAll()
   })
 
   describe('query statuses', () => {
-    it('omits retired statistics and ignores count-based filters', async () => {
+    it('omits retired statistics and ignores count-based filters', async ({
+      network,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const response = await modClient.queryStatuses({})
       expect(response.subjectStatuses.length).toBeGreaterThan(0)
       for (const status of response.subjectStatuses) {
@@ -140,13 +128,20 @@ describe('moderation-statuses', () => {
       expect((await queryLegacy('sortField=unknown')).status).toBe(400)
     })
 
-    it('returns statuses for subjects that received moderation events', async () => {
+    it('returns statuses for subjects that received moderation events', async ({
+      network,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const response = await modClient.queryStatuses({})
 
       expect(forSnapshot(response.subjectStatuses)).toMatchSnapshot()
     })
 
-    it('returns statuses filtered by subject language', async () => {
+    it('returns statuses filtered by subject language', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const klingonQueue = await modClient.queryStatuses({
         tags: ['lang:i'],
       })
@@ -190,7 +185,8 @@ describe('moderation-statuses', () => {
         })
     })
 
-    it('returns paginated statuses', async () => {
+    it('returns paginated statuses', async ({ network }) => {
+      const modClient = network.ozone.getModClient()
       // We know there will be exactly 4 statuses in db
       const getPaginatedStatuses = async (
         params: ToolsOzoneModerationQueryStatuses.QueryParams,
@@ -236,7 +232,11 @@ describe('moderation-statuses', () => {
       expect(listReviewedFirst.length).toEqual(list.length)
     })
 
-    it('returns statuses for specified collections', async () => {
+    it('returns statuses for specified collections', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const sp = await sc.createStarterPack(
         sc.dids.alice,
         "alice's about to get blocked starter pack",
@@ -299,7 +299,8 @@ describe('moderation-statuses', () => {
       expect(onlyPostStatuses.subjectStatuses.length).toEqual(2)
     })
 
-    it('returns statuses for account or records', async () => {
+    it('returns statuses for account or records', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const [
         onlyAccountStatuses,
         onlyRecordStatuses,
@@ -341,7 +342,8 @@ describe('moderation-statuses', () => {
       )
     })
 
-    it('returns statuses for conversations', async () => {
+    it('returns statuses for conversations', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const convoId1 = 'test-convo-123'
       const convoId2 = 'test-convo-456'
 
@@ -425,7 +427,11 @@ describe('moderation-statuses', () => {
       expect(convoStatuses.length).toBeGreaterThanOrEqual(2)
     })
 
-    it('includes message statuses in conversation filtering', async () => {
+    it('includes message statuses in conversation filtering', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const did = sc.dids.carol
       const convoId = 'filter-messages-convo'
       const conversation = {
@@ -476,7 +482,11 @@ describe('moderation-statuses', () => {
   })
 
   describe('reviewState changes', () => {
-    it('only sets state to #reviewNone on first non-impactful event', async () => {
+    it('only sets state to #reviewNone on first non-impactful event', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const bobsAccount = {
         $type: 'com.atproto.admin.defs#repoRef',
         did: sc.dids.bob,
@@ -564,7 +574,8 @@ describe('moderation-statuses', () => {
   })
 
   describe('blobs', () => {
-    it('are tracked on takendown subject', async () => {
+    it('are tracked on takendown subject', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const post = sc.posts[sc.dids.carol][0]
       assert(post.images.length > 1)
       await modClient.emitEvent({
@@ -589,7 +600,11 @@ describe('moderation-statuses', () => {
       })
     })
 
-    it('are tracked on reverse-takendown subject based on previous status', async () => {
+    it('are tracked on reverse-takendown subject based on previous status', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const post = sc.posts[sc.dids.carol][0]
       await modClient.emitEvent({
         event: {

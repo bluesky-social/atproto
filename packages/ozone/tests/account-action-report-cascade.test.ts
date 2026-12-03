@@ -1,22 +1,15 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   ComAtprotoRepoStrongRef,
   ToolsOzoneModerationDefs,
   ids,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { reportForEvent } from './_inbox.js'
 
-describe('account action report cascade', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
+const it = usersTest.extend('cascade', { scope: 'file' }, ({ network, sc }) => {
+  const mod = network.ozone.getModClient()
   let fixtureNumber = 0
 
   const headers = async (nsid: string) => ({
@@ -94,22 +87,15 @@ describe('account action report cascade', () => {
     ).data.activities
   }
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_account_action_report_cascade',
-      }),
-    )
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+  return { headers, fixture, report, activities }
+})
 
-  it('links eligible account and owned reports to the takedown, preserving active reviews', async () => {
+describe('account action report cascade', () => {
+  it('links eligible account and owned reports to the takedown, preserving active reviews', async ({
+    network,
+    cascade: { headers, fixture, report, activities },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const other = await fixture()
     const account = await report(f.account)
@@ -202,7 +188,11 @@ describe('account action report cascade', () => {
     }
   })
 
-  it('links the account acknowledgement to owned reports only when requested', async () => {
+  it('links the account acknowledgement to owned reports only when requested', async ({
+    network,
+    cascade: { fixture, report },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const record = await report(f.record)
     await mod.emitEvent({
@@ -233,7 +223,11 @@ describe('account action report cascade', () => {
     })
   })
 
-  it('links reports to a scheduled account takedown', async () => {
+  it('links reports to a scheduled account takedown', async ({
+    network,
+    cascade: { headers, fixture, report, activities },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const account = await report(f.account)
     const record = await report(f.record)

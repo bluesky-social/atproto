@@ -1,171 +1,169 @@
 import type { CompiledQuery } from 'kysely'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { com, tools } from '../src/lexicons/index.js'
 import { inboxHeaders } from './_inbox.js'
 
-describe('viewer appeal outcomes', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
+const it = usersTest.extend(
+  'appeals',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const mod = network.ozone.getModClient()
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_appeal_outcomes',
-      }),
-    )
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  async function startAppeal(
-    kind: 'label' | 'takedown' = 'label',
-    scope: 'record' | 'account' = 'record',
-  ) {
-    const post =
-      scope === 'record' ? await sc.post(sc.dids.alice, 'Appeal outcome') : null
-    const subject = post
-      ? com.atproto.repo.strongRef.$build({
-          uri: post.ref.uriStr,
-          cid: post.ref.cidStr,
-        })
-      : com.atproto.admin.defs.repoRef.$build({ did: sc.dids.alice })
-    await network.processAll()
-    const action = await mod.emitEvent({
-      subject,
-      event:
-        kind === 'label'
-          ? {
-              $type: tools.ozone.moderation.defs.modEventLabel.$type,
-              createLabelVals: ['spam'],
-              negateLabelVals: [],
-            }
-          : { $type: tools.ozone.moderation.defs.modEventTakedown.$type },
-    })
-    const { data: pending } =
-      await sc.agent.tools.ozone.inbox.appealActionedSubject(
-        {
-          subject,
-          action: {
-            $type: tools.ozone.inbox.appealActionedSubject.actionRef.$type,
-            id: action.id,
+    async function startAppeal(
+      kind: 'label' | 'takedown' = 'label',
+      scope: 'record' | 'account' = 'record',
+    ) {
+      const post =
+        scope === 'record'
+          ? await sc.post(sc.dids.alice, 'Appeal outcome')
+          : null
+      const subject = post
+        ? com.atproto.repo.strongRef.$build({
+            uri: post.ref.uriStr,
+            cid: post.ref.cidStr,
+          })
+        : com.atproto.admin.defs.repoRef.$build({ did: sc.dids.alice })
+      await network.processAll()
+      const action = await mod.emitEvent({
+        subject,
+        event:
+          kind === 'label'
+            ? {
+                $type: tools.ozone.moderation.defs.modEventLabel.$type,
+                createLabelVals: ['spam'],
+                negateLabelVals: [],
+              }
+            : { $type: tools.ozone.moderation.defs.modEventTakedown.$type },
+      })
+      const { data: pending } =
+        await sc.agent.tools.ozone.inbox.appealActionedSubject(
+          {
+            subject,
+            action: {
+              $type: tools.ozone.inbox.appealActionedSubject.actionRef.$type,
+              id: action.id,
+            },
+            reason: 'PRIVATE APPEAL TEXT',
           },
-          reason: 'PRIVATE APPEAL TEXT',
-        },
+          { headers: inboxHeaders(network, sc, sc.dids.alice) },
+        )
+      expect(pending.appeal?.state).toBe('pending')
+      expect(pending.appeal).not.toHaveProperty('outcome')
+      const subjectId = post?.ref.uriStr ?? sc.dids.alice
+      const reports = (
+        await Promise.all(
+          ['open', 'queued', 'assigned', 'escalated'].map((status) =>
+            mod.queryReports({
+              subject: subjectId,
+              status,
+              reportTypes: [tools.ozone.report.defs.ReasonAppeal],
+            }),
+          ),
+        )
+      )
+        .flatMap((page) => page.reports)
+        .sort((a, b) => b.id - a.id)
+      if (!reports[0]) throw new Error('Appeal report not found')
+      expect(reports[0].actionEventIds).toEqual([action.id])
+      return { subject, subjectId, reportId: reports[0].id, action }
+    }
+
+    function matchesSubject(subject: unknown, subjectId: string) {
+      if (com.atproto.repo.strongRef.$matches(subject))
+        return subject.uri === subjectId
+      if (com.atproto.admin.defs.repoRef.$matches(subject))
+        return subject.did === subjectId
+      return false
+    }
+
+    async function detail(subjectId: string) {
+      return (
+        await sc.agent.tools.ozone.inbox.getActionedSubject(
+          { subject: subjectId },
+          { headers: inboxHeaders(network, sc, sc.dids.alice) },
+        )
+      ).data
+    }
+
+    async function resolutionNotifications(subjectId: string) {
+      const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
+        { reasons: ['appealResolved'] },
         { headers: inboxHeaders(network, sc, sc.dids.alice) },
       )
-    expect(pending.appeal?.state).toBe('pending')
-    expect(pending.appeal).not.toHaveProperty('outcome')
-    const subjectId = post?.ref.uriStr ?? sc.dids.alice
-    const reports = (
-      await Promise.all(
-        ['open', 'queued', 'assigned', 'escalated'].map((status) =>
-          mod.queryReports({
-            subject: subjectId,
-            status,
-            reportTypes: [tools.ozone.report.defs.ReasonAppeal],
-          }),
-        ),
+      return data.notifications.filter(
+        (notification) =>
+          tools.ozone.inbox.defs.subjectRef.$matches(notification.target) &&
+          matchesSubject(notification.target.subject, subjectId),
       )
-    )
-      .flatMap((page) => page.reports)
-      .sort((a, b) => b.id - a.id)
-    if (!reports[0]) throw new Error('Appeal report not found')
-    expect(reports[0].actionEventIds).toEqual([action.id])
-    return { subject, subjectId, reportId: reports[0].id, action }
-  }
+    }
 
-  function matchesSubject(subject: unknown, subjectId: string) {
-    if (com.atproto.repo.strongRef.$matches(subject))
-      return subject.uri === subjectId
-    if (com.atproto.admin.defs.repoRef.$matches(subject))
-      return subject.did === subjectId
-    return false
-  }
-
-  async function detail(subjectId: string) {
-    return (
-      await sc.agent.tools.ozone.inbox.getActionedSubject(
-        { subject: subjectId },
+    async function assertOutcome(
+      subjectId: string,
+      outcome: 'approved' | 'denied',
+    ) {
+      const view = await detail(subjectId)
+      expect(view.appeal).toMatchObject({
+        state: 'resolved',
+        outcome,
+        resolvedAt: expect.any(String),
+      })
+      const { data } = await sc.agent.tools.ozone.inbox.listActionedSubjects(
+        { filter: 'resolved', limit: 100 },
         { headers: inboxHeaders(network, sc, sc.dids.alice) },
       )
-    ).data
-  }
+      expect(
+        data.subjects.find((view) => matchesSubject(view.subject, subjectId))
+          ?.appeal,
+      ).toEqual(view.appeal)
+      const notifications = await resolutionNotifications(subjectId)
+      expect(notifications[0]?.target).toMatchObject({ appealOutcome: outcome })
+      expect(JSON.stringify({ view, notifications })).not.toMatch(/PRIVATE/)
+      return notifications[0]
+    }
 
-  async function resolutionNotifications(subjectId: string) {
-    const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
-      { reasons: ['appealResolved'] },
-      { headers: inboxHeaders(network, sc, sc.dids.alice) },
-    )
-    return data.notifications.filter(
-      (notification) =>
-        tools.ozone.inbox.defs.subjectRef.$matches(notification.target) &&
-        matchesSubject(notification.target.subject, subjectId),
-    )
-  }
-
-  async function assertOutcome(
-    subjectId: string,
-    outcome: 'approved' | 'denied',
-  ) {
-    const view = await detail(subjectId)
-    expect(view.appeal).toMatchObject({
-      state: 'resolved',
-      outcome,
-      resolvedAt: expect.any(String),
-    })
-    const { data } = await sc.agent.tools.ozone.inbox.listActionedSubjects(
-      { filter: 'resolved', limit: 100 },
-      { headers: inboxHeaders(network, sc, sc.dids.alice) },
-    )
-    expect(
-      data.subjects.find((view) => matchesSubject(view.subject, subjectId))
-        ?.appeal,
-    ).toEqual(view.appeal)
-    const notifications = await resolutionNotifications(subjectId)
-    expect(notifications[0]?.target).toMatchObject({ appealOutcome: outcome })
-    expect(JSON.stringify({ view, notifications })).not.toMatch(/PRIVATE/)
-    return notifications[0]
-  }
-
-  async function activity(
-    reportId: number,
-    type: 'closeActivity' | 'reopenActivity',
-  ) {
-    return network.ozone.getAgent().tools.ozone.report.createActivity(
-      {
-        reportId,
-        activity: {
-          $type:
-            type === 'closeActivity'
-              ? tools.ozone.report.defs.closeActivity.$type
-              : tools.ozone.report.defs.reopenActivity.$type,
+    async function activity(
+      reportId: number,
+      type: 'closeActivity' | 'reopenActivity',
+    ) {
+      return network.ozone.getAgent().tools.ozone.report.createActivity(
+        {
+          reportId,
+          activity: {
+            $type:
+              type === 'closeActivity'
+                ? tools.ozone.report.defs.closeActivity.$type
+                : tools.ozone.report.defs.reopenActivity.$type,
+          },
+          internalNote: 'PRIVATE MODERATOR NOTE',
+          publicNote: 'PRIVATE PUBLIC NOTE',
         },
-        internalNote: 'PRIVATE MODERATOR NOTE',
-        publicNote: 'PRIVATE PUBLIC NOTE',
-      },
-      {
-        headers: await network.ozone.modHeaders(
-          tools.ozone.report.createActivity.$lxm,
-        ),
-      },
-    )
-  }
+        {
+          headers: await network.ozone.modHeaders(
+            tools.ozone.report.createActivity.$lxm,
+          ),
+        },
+      )
+    }
 
-  it.each(['record', 'account'] as const)(
+    return {
+      startAppeal,
+      detail,
+      resolutionNotifications,
+      assertOutcome,
+      activity,
+    }
+  },
+)
+
+describe('viewer appeal outcomes', () => {
+  it.for(['record', 'account'] as const)(
     'exposes denial for a %s appeal closed as no-action',
-    async (scope) => {
+    async (
+      scope,
+      { network, appeals: { startAppeal, assertOutcome, activity } },
+    ) => {
+      const mod = network.ozone.getModClient()
       const appeal = await startAppeal('label', scope)
       await mod.emitEvent({
         subject: appeal.subject,
@@ -178,7 +176,10 @@ describe('viewer appeal outcomes', () => {
     },
   )
 
-  it('exposes denial for appeals closed in bulk', async () => {
+  it('exposes denial for appeals closed in bulk', async ({
+    network,
+    appeals: { startAppeal, assertOutcome },
+  }) => {
     const appeal = await startAppeal()
     await network.ozone.getAgent().tools.ozone.report.closeReports(
       {
@@ -195,9 +196,17 @@ describe('viewer appeal outcomes', () => {
     await assertOutcome(appeal.subjectId, 'denied')
   })
 
-  it.each(['emitEvent', 'closeReports', 'accountCascade'] as const)(
+  it.for(['emitEvent', 'closeReports', 'accountCascade'] as const)(
     'does not infer a record appeal outcome from an account event via %s',
-    async (method) => {
+    async (
+      method,
+      {
+        network,
+        sc,
+        appeals: { startAppeal, detail, resolutionNotifications },
+      },
+    ) => {
+      const mod = network.ozone.getModClient()
       const appeal = await startAppeal()
       const accountEvent = await mod.emitEvent({
         subject: com.atproto.admin.defs.repoRef.$build({ did: sc.dids.alice }),
@@ -240,7 +249,12 @@ describe('viewer appeal outcomes', () => {
     },
   )
 
-  it('rejects linking a content correction to an account appeal', async () => {
+  it('rejects linking a content correction to an account appeal', async ({
+    network,
+    sc,
+    appeals: { startAppeal, detail, resolutionNotifications, activity },
+  }) => {
+    const mod = network.ozone.getModClient()
     const appeal = await startAppeal('label', 'account')
     const notificationsBefore = await resolutionNotifications(appeal.subjectId)
     const post = await sc.post(sc.dids.alice, 'Content correction')
@@ -291,7 +305,10 @@ describe('viewer appeal outcomes', () => {
     await activity(appeal.reportId, 'closeActivity')
   })
 
-  it('does not infer an appeal outcome from the action being appealed', async () => {
+  it('does not infer an appeal outcome from the action being appealed', async ({
+    network,
+    appeals: { startAppeal, detail, resolutionNotifications },
+  }) => {
     const appeal = await startAppeal()
     await network.ozone.getAgent().tools.ozone.report.closeReports(
       { subject: appeal.subjectId, actionEventId: appeal.action.id },
@@ -309,9 +326,10 @@ describe('viewer appeal outcomes', () => {
     expect(notifications[0].target).not.toHaveProperty('appealOutcome')
   })
 
-  it.each(['record', 'account'] as const)(
+  it.for(['record', 'account'] as const)(
     'exposes approval for a %s label appeal closed by label removal',
-    async (scope) => {
+    async (scope, { network, appeals: { startAppeal, assertOutcome } }) => {
+      const mod = network.ozone.getModClient()
       const appeal = await startAppeal('label', scope)
       await mod.emitEvent({
         subject: appeal.subject,
@@ -329,9 +347,10 @@ describe('viewer appeal outcomes', () => {
     },
   )
 
-  it.each(['record', 'account'] as const)(
+  it.for(['record', 'account'] as const)(
     'closes and attaches the reversal for an approved %s takedown appeal',
-    async (scope) => {
+    async (scope, { network, appeals: { startAppeal, assertOutcome } }) => {
+      const mod = network.ozone.getModClient()
       const appeal = await startAppeal('takedown', scope)
       const reversed = await mod.emitEvent({
         subject: appeal.subject,
@@ -351,7 +370,11 @@ describe('viewer appeal outcomes', () => {
     },
   )
 
-  it('does not infer approval from a new label applied while closing an appeal', async () => {
+  it('does not infer approval from a new label applied while closing an appeal', async ({
+    network,
+    appeals: { startAppeal, assertOutcome },
+  }) => {
+    const mod = network.ozone.getModClient()
     const appeal = await startAppeal()
     await mod.emitEvent({
       subject: appeal.subject,
@@ -365,7 +388,17 @@ describe('viewer appeal outcomes', () => {
     await assertOutcome(appeal.subjectId, 'denied')
   })
 
-  it('uses the latest closure after reopen and preserves earlier notification outcomes', async () => {
+  it('uses the latest closure after reopen and preserves earlier notification outcomes', async ({
+    network,
+    appeals: {
+      startAppeal,
+      detail,
+      resolutionNotifications,
+      assertOutcome,
+      activity,
+    },
+  }) => {
+    const mod = network.ozone.getModClient()
     const appeal = await startAppeal()
     await mod.emitEvent({
       subject: appeal.subject,
@@ -393,7 +426,12 @@ describe('viewer appeal outcomes', () => {
     ).toMatchObject({ appealOutcome: 'approved' })
   })
 
-  it('bounds latest-appeal and closure lookups by the subject page despite repeated appeals', async () => {
+  it('bounds latest-appeal and closure lookups by the subject page despite repeated appeals', async ({
+    network,
+    sc,
+    appeals: { startAppeal, assertOutcome, activity },
+  }) => {
+    const mod = network.ozone.getModClient()
     let subjectId = ''
     for (let i = 0; i < 6; i++) {
       const appeal = await startAppeal('label', 'account')
@@ -469,9 +507,9 @@ describe('viewer appeal outcomes', () => {
     expect(closureScan?.['Actual Loops']).toBe(subjectCount)
   })
 
-  it.each(['legacy', 'challenged action', 'malformed action'] as const)(
+  it.for(['legacy', 'challenged action', 'malformed action'] as const)(
     'omits outcomes for a %s closure without trustworthy resolution evidence',
-    async (kind) => {
+    async (kind, { network, appeals: { startAppeal, detail, activity } }) => {
       const appeal = await startAppeal()
       const closed = await activity(appeal.reportId, 'closeActivity')
       // @NOTE Historical/malformed metadata cannot be written by the current API.

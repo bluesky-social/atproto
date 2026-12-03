@@ -1,72 +1,48 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  type TestOzone,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
+const it = seedTest(async (sc) => {
+  await postsSeed(sc)
+  const { network } = sc
+  const modClient = network.ozone.getModClient()
+  await sc.createReport({
+    reportedBy: sc.dids.bob,
+    reasonType: ComAtprotoModerationDefs.REASONSPAM,
+    subject: {
+      $type: 'com.atproto.repo.strongRef',
+      uri: sc.posts[sc.dids.alice][0].ref.uriStr,
+      cid: sc.posts[sc.dids.alice][0].ref.cidStr,
+    },
+  })
+  await sc.createReport({
+    reportedBy: sc.dids.carol,
+    reasonType: ComAtprotoModerationDefs.REASONOTHER,
+    reason: 'defamation',
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await modClient.emitEvent({
+    event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+})
+
 describe('admin get multiple subjects with all relevant details', () => {
-  let network: TestNetwork
-  let ozone: TestOzone
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_admin_get_subjects',
-      }),
-    )
-    ozone = network.ozone
-    agent = ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ network }) => {
     await network.processAll()
   })
 
-  beforeAll(async () => {
-    await sc.createReport({
-      reportedBy: sc.dids.bob,
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'com.atproto.repo.strongRef',
-        uri: sc.posts[sc.dids.alice][0].ref.uriStr,
-        cid: sc.posts[sc.dids.alice][0].ref.cidStr,
-      },
-    })
-    await sc.createReport({
-      reportedBy: sc.dids.carol,
-      reasonType: ComAtprotoModerationDefs.REASONOTHER,
-      reason: 'defamation',
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await modClient.emitEvent({
-      event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-  })
-
-  it('gets multiple subjects with records', async () => {
+  it('gets multiple subjects with records', async ({ network, sc }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const {
       data: { subjects },
     } = await agent.tools.ozone.moderation.getSubjects(

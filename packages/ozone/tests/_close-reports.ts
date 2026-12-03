@@ -1,12 +1,12 @@
-import { beforeAll, expect } from 'vitest'
+import { expect } from 'vitest'
 import {
   type ToolsOzoneInboxGetReport,
   type ToolsOzoneReportCloseReports,
   type ToolsOzoneReportDefs,
   ids,
 } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { type SeedClient, type TestNetwork, usersSeed } from '@atproto/dev-env'
+import { type Seed, seedTest } from '@atproto/dev-infra/fixtures'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import {
   type ReportSubject,
@@ -19,28 +19,20 @@ type ReportInput =
   ReportSubject | { subject: ReportSubject; reasonType: string }
 
 /**
- * Boot a network for a closeReports suite, seeded with `seed`, and expose its
- * shared helpers.
+ * The test of a closeReports suite, seeded with `seed`: `closing` (file) holds
+ * its shared helpers.
  */
-export function setupCloseReports(
-  dbPostgresSchema: string,
-  seed: (sc: SeedClient) => Promise<unknown> = usersSeed,
-) {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let fixtureNumber = 0
+export function closeReportsTest(seed: Seed = usersSeed) {
+  return seedTest(seed).extend(
+    'closing',
+    { scope: 'file' },
+    ({ network, sc }) => createCloseReports(network, sc),
+  )
+}
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(await TestNetwork.create({ dbPostgresSchema }))
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await seed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+function createCloseReports(network: TestNetwork, sc: SeedClient<TestNetwork>) {
+  const agent = network.ozone.getAgent()
+  let fixtureNumber = 0
 
   const modHeaders = async (nsid: string) =>
     network.ozone.modHeaders(nsid, 'admin')
@@ -219,15 +211,7 @@ export function setupCloseReports(
   }
 
   return {
-    get network() {
-      return network
-    },
-    get agent() {
-      return agent
-    },
-    get sc() {
-      return sc
-    },
+    agent,
     modHeaders,
     closeReports,
     listActivities,

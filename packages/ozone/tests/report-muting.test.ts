@@ -1,47 +1,31 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   ToolsOzoneModerationDefs,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import type { ModeratorClient } from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
+
+const it = postsTest
+
+const assertSubjectStatus = async (
+  modClient: ModeratorClient,
+  subject: string,
+  status?: string,
+): Promise<ToolsOzoneModerationDefs.SubjectStatusView | undefined> => {
+  const res = await modClient.queryStatuses({
+    subject,
+  })
+  expect(res.subjectStatuses[0]?.reviewState).toEqual(status)
+  return res.subjectStatuses[0]
+}
 
 describe('report-muting', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_report_muting',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const assertSubjectStatus = async (
-    subject: string,
-    status?: string,
-  ): Promise<ToolsOzoneModerationDefs.SubjectStatusView | undefined> => {
-    const res = await modClient.queryStatuses({
-      subject,
-    })
-    expect(res.subjectStatuses[0]?.reviewState).toEqual(status)
-    return res.subjectStatuses[0]
-  }
-
-  it('does not change reviewState when muted reporter reports', async () => {
+  it('does not change reviewState when muted reporter reports', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const bobsPostSubject = {
       $type: 'com.atproto.repo.strongRef',
       uri: sc.posts[sc.dids.bob][1].ref.uriStr,
@@ -68,6 +52,7 @@ describe('report-muting', () => {
 
     // Verify that a subject status was not created for bob's post since the reporter was muted
     await assertSubjectStatus(
+      modClient,
       bobsPostSubject.uri,
       ToolsOzoneModerationDefs.REVIEWNONE,
     )
@@ -78,6 +63,7 @@ describe('report-muting', () => {
 
     // Verify that reporting mute duration is stored for the reporter
     const carolsStatus = await assertSubjectStatus(
+      modClient,
       sc.dids.carol,
       ToolsOzoneModerationDefs.REVIEWNONE,
     )
@@ -100,6 +86,7 @@ describe('report-muting', () => {
 
     // Verify that a subject status was created for bob's post since the reporter was no longer muted
     await assertSubjectStatus(
+      modClient,
       bobsPostSubject.uri,
       ToolsOzoneModerationDefs.REVIEWOPEN,
     )

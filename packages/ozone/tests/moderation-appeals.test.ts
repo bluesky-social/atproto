@@ -1,49 +1,27 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   ToolsOzoneModerationDefs,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 
-describe('moderation-appeals', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_moderation_appeals',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const assertSubjectStatus = async (
-    subject: string,
-    status: string,
-    appealed: boolean | undefined,
-  ): Promise<ToolsOzoneModerationDefs.SubjectStatusView | undefined> => {
-    const res = await modClient.queryStatuses({
-      subject,
-    })
-    expect(res.subjectStatuses[0]?.reviewState).toEqual(status)
-    expect(res.subjectStatuses[0]?.appealed).toEqual(appealed)
-    return res.subjectStatuses[0]
-  }
-
-  describe('appeals from users', () => {
+const it = postsTest.extend(
+  'appeals',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+    const assertSubjectStatus = async (
+      subject: string,
+      status: string,
+      appealed: boolean | undefined,
+    ): Promise<ToolsOzoneModerationDefs.SubjectStatusView | undefined> => {
+      const res = await modClient.queryStatuses({
+        subject,
+      })
+      expect(res.subjectStatuses[0]?.reviewState).toEqual(status)
+      expect(res.subjectStatuses[0]?.appealed).toEqual(appealed)
+      return res.subjectStatuses[0]
+    }
     const getBobsPostSubject = () => ({
       $type: 'com.atproto.repo.strongRef',
       uri: sc.posts[sc.dids.bob][1].ref.uriStr,
@@ -58,8 +36,34 @@ describe('moderation-appeals', () => {
       status: string,
       appealed: boolean | undefined,
     ) => assertSubjectStatus(getBobsPostSubject().uri, status, appealed)
+    const getAlicesPostSubject = () => ({
+      $type: 'com.atproto.repo.strongRef',
+      uri: sc.posts[sc.dids.alice][1].ref.uriStr,
+      cid: sc.posts[sc.dids.alice][1].ref.cidStr,
+    })
+    return {
+      assertSubjectStatus,
+      getBobsPostSubject,
+      getCarolPostSubject,
+      assertBobsPostStatus,
+      getAlicesPostSubject,
+    }
+  },
+)
 
-    it('only changes subject status if original author of the content or a moderator is appealing', async () => {
+describe('moderation-appeals', () => {
+  describe('appeals from users', () => {
+    it('only changes subject status if original author of the content or a moderator is appealing', async ({
+      network,
+      sc,
+      appeals: {
+        assertSubjectStatus,
+        getBobsPostSubject,
+        getCarolPostSubject,
+        assertBobsPostStatus,
+      },
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Create a report by alice
       await modClient.emitEvent({
         event: {
@@ -131,7 +135,11 @@ describe('moderation-appeals', () => {
       )
       expect(carolStatus?.tags).toContain('report:appeal')
     })
-    it('allows multiple appeals and updates last appealed timestamp', async () => {
+    it('allows multiple appeals and updates last appealed timestamp', async ({
+      network,
+      appeals: { getBobsPostSubject, assertBobsPostStatus },
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Resolve appeal with acknowledge
       await modClient.emitEvent({
         event: {
@@ -165,12 +173,11 @@ describe('moderation-appeals', () => {
   })
 
   describe('appeal resolution', () => {
-    const getAlicesPostSubject = () => ({
-      $type: 'com.atproto.repo.strongRef',
-      uri: sc.posts[sc.dids.alice][1].ref.uriStr,
-      cid: sc.posts[sc.dids.alice][1].ref.cidStr,
-    })
-    it('appeal status is maintained while review state changes based on incoming events', async () => {
+    it('appeal status is maintained while review state changes based on incoming events', async ({
+      network,
+      appeals: { assertSubjectStatus, getAlicesPostSubject },
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Bob reports alice's post
       await modClient.emitEvent({
         event: {

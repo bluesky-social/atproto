@@ -1,154 +1,156 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 
 const DEFS = 'tools.ozone.report.defs'
 
-describe('report-reassign-queue', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+const it = usersTest.extend(
+  'reassign',
+  async ({ network, sc }, { onCleanup }) => {
+    const agent = network.ozone.getAgent()
 
-  // Track queue IDs created during each test so afterEach can soft-delete them.
-  // Soft-deleted queues are filtered out of `checkConflict`, so tests are free
-  // to reuse the same queue configuration without tripping ConflictingQueue.
-  const createdQueueIds: number[] = []
+    // Track queue IDs created during each test so they are soft-deleted once
+    // it ends. Soft-deleted queues are filtered out of `checkConflict`, so
+    // tests are free to reuse the same queue configuration without tripping
+    // ConflictingQueue.
+    const createdQueueIds: number[] = []
 
-  const modHeaders = async (
-    nsid: string,
-    role: 'admin' | 'moderator' | 'triage' = 'admin',
-  ) => network.ozone.modHeaders(nsid, role)
+    const modHeaders = async (
+      nsid: string,
+      role: 'admin' | 'moderator' | 'triage' = 'admin',
+    ) => network.ozone.modHeaders(nsid, role)
 
-  const createReport = async (subjectDid: string) => {
-    await sc.createReport({
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: subjectDid,
-      },
-      reportedBy: sc.dids.bob,
-    })
-    await network.processAll()
+    const createReport = async (subjectDid: string) => {
+      await sc.createReport({
+        reasonType: ComAtprotoModerationDefs.REASONSPAM,
+        subject: {
+          $type: 'com.atproto.admin.defs#repoRef',
+          did: subjectDid,
+        },
+        reportedBy: sc.dids.bob,
+      })
+      await network.processAll()
 
-    const { data } = await agent.tools.ozone.report.queryReports(
-      { status: 'open', subject: subjectDid },
-      { headers: await modHeaders(ids.ToolsOzoneReportQueryReports) },
-    )
-    const report = data.reports[0]
-    if (!report) throw new Error(`No report found for subject ${subjectDid}`)
-    return report
-  }
-
-  const createQueue = async (
-    overrides: {
-      name?: string
-      subjectTypes?: string[]
-      reportTypes?: string[]
-    } = {},
-  ) => {
-    const name = overrides.name ?? `q-${Date.now()}-${Math.random()}`
-    const input = {
-      name,
-      subjectTypes: overrides.subjectTypes ?? ['account'],
-      reportTypes: overrides.reportTypes ?? [
-        'com.atproto.moderation.defs#reasonSpam',
-      ],
+      const { data } = await agent.tools.ozone.report.queryReports(
+        { status: 'open', subject: subjectDid },
+        { headers: await modHeaders(ids.ToolsOzoneReportQueryReports) },
+      )
+      const report = data.reports[0]
+      if (!report) throw new Error(`No report found for subject ${subjectDid}`)
+      return report
     }
-    const { data } = await agent.tools.ozone.queue.createQueue(input, {
-      encoding: 'application/json',
-      headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
+
+    const createQueue = async (
+      overrides: {
+        name?: string
+        subjectTypes?: string[]
+        reportTypes?: string[]
+      } = {},
+    ) => {
+      const name = overrides.name ?? `q-${Date.now()}-${Math.random()}`
+      const input = {
+        name,
+        subjectTypes: overrides.subjectTypes ?? ['account'],
+        reportTypes: overrides.reportTypes ?? [
+          'com.atproto.moderation.defs#reasonSpam',
+        ],
+      }
+      const { data } = await agent.tools.ozone.queue.createQueue(input, {
+        encoding: 'application/json',
+        headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
+      })
+      createdQueueIds.push(data.queue.id)
+      return data
+    }
+
+    const deleteQueue = async (queueId: number) =>
+      agent.tools.ozone.queue.deleteQueue(
+        { queueId },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneQueueDeleteQueue),
+        },
+      )
+
+    const closeReport = async (reportId: number) => {
+      await agent.tools.ozone.report.createActivity(
+        {
+          reportId,
+          activity: { $type: `${DEFS}#closeActivity` },
+        },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneReportCreateActivity),
+        },
+      )
+    }
+
+    const disableQueue = async (queueId: number) => {
+      return agent.tools.ozone.queue.updateQueue(
+        { queueId, enabled: false },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneQueueUpdateQueue),
+        },
+      )
+    }
+
+    const escalateReport = async (reportId: number) => {
+      await agent.tools.ozone.report.createActivity(
+        {
+          reportId,
+          activity: { $type: `${DEFS}#escalationActivity` },
+        },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneReportCreateActivity),
+        },
+      )
+    }
+
+    const reassignQueue = async (
+      input: { reportId: number; queueId: number; comment?: string },
+      role: 'admin' | 'moderator' | 'triage' = 'admin',
+    ) => {
+      return agent.tools.ozone.report.reassignQueue(input, {
+        encoding: 'application/json',
+        headers: await modHeaders(ids.ToolsOzoneReportReassignQueue, role),
+      })
+    }
+
+    const listActivities = async (reportId: number) => {
+      const { data } = await agent.tools.ozone.report.listActivities(
+        { reportId },
+        { headers: await modHeaders(ids.ToolsOzoneReportListActivities) },
+      )
+      return data
+    }
+
+    onCleanup(async () => {
+      await Promise.all(
+        createdQueueIds.splice(0).map((id) => deleteQueue(id).catch(() => {})),
+      )
     })
-    createdQueueIds.push(data.queue.id)
-    return data
-  }
 
-  const deleteQueue = async (queueId: number) =>
-    agent.tools.ozone.queue.deleteQueue(
-      { queueId },
-      {
-        encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneQueueDeleteQueue),
-      },
-    )
+    return {
+      createReport,
+      createQueue,
+      deleteQueue,
+      closeReport,
+      disableQueue,
+      escalateReport,
+      reassignQueue,
+      listActivities,
+    }
+  },
+)
 
-  const closeReport = async (reportId: number) => {
-    await agent.tools.ozone.report.createActivity(
-      {
-        reportId,
-        activity: { $type: `${DEFS}#closeActivity` },
-      },
-      {
-        encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneReportCreateActivity),
-      },
-    )
-  }
-
-  const disableQueue = async (queueId: number) => {
-    return agent.tools.ozone.queue.updateQueue(
-      { queueId, enabled: false },
-      {
-        encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneQueueUpdateQueue),
-      },
-    )
-  }
-
-  const escalateReport = async (reportId: number) => {
-    await agent.tools.ozone.report.createActivity(
-      {
-        reportId,
-        activity: { $type: `${DEFS}#escalationActivity` },
-      },
-      {
-        encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneReportCreateActivity),
-      },
-    )
-  }
-
-  const reassignQueue = async (
-    input: { reportId: number; queueId: number; comment?: string },
-    role: 'admin' | 'moderator' | 'triage' = 'admin',
-  ) => {
-    return agent.tools.ozone.report.reassignQueue(input, {
-      encoding: 'application/json',
-      headers: await modHeaders(ids.ToolsOzoneReportReassignQueue, role),
-    })
-  }
-
-  const listActivities = async (reportId: number) => {
-    const { data } = await agent.tools.ozone.report.listActivities(
-      { reportId },
-      { headers: await modHeaders(ids.ToolsOzoneReportListActivities) },
-    )
-    return data
-  }
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_report_reassign_queue',
-      }),
-    )
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  afterEach(async () => {
-    await Promise.all(
-      createdQueueIds.splice(0).map((id) => deleteQueue(id).catch(() => {})),
-    )
-  })
-
+describe('report-reassign-queue', () => {
   describe('happy path: assigning to a real queue', () => {
-    it('transitions open → queued and writes an activity row', async () => {
+    it('transitions open → queued and writes an activity row', async ({
+      sc,
+      reassign: { createReport, createQueue, reassignQueue, listActivities },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const queue = await createQueue()
 
@@ -179,7 +181,10 @@ describe('report-reassign-queue', () => {
   })
 
   describe('queue-to-queue reassignment', () => {
-    it('keeps status queued and records fromQueueId correctly', async () => {
+    it('keeps status queued and records fromQueueId correctly', async ({
+      sc,
+      reassign: { createReport, createQueue, reassignQueue, listActivities },
+    }) => {
       const report = await createReport(sc.dids.carol)
       const queueA = await createQueue()
       // Second queue needs a distinct config to avoid ConflictingQueue.
@@ -212,7 +217,10 @@ describe('report-reassign-queue', () => {
   })
 
   describe('unassignment (queueId = -1)', () => {
-    it('transitions queued → open and clears queuedAt', async () => {
+    it('transitions queued → open and clears queuedAt', async ({
+      sc,
+      reassign: { createReport, createQueue, reassignQueue, listActivities },
+    }) => {
       const report = await createReport(sc.dids.dan)
       const queue = await createQueue()
 
@@ -239,7 +247,10 @@ describe('report-reassign-queue', () => {
   })
 
   describe('errors', () => {
-    it('throws ReportClosed when report is closed', async () => {
+    it('throws ReportClosed when report is closed', async ({
+      sc,
+      reassign: { createReport, createQueue, closeReport, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await closeReport(report.id)
       const queue = await createQueue()
@@ -249,7 +260,10 @@ describe('report-reassign-queue', () => {
       ).rejects.toThrow(/ReportClosed|closed/)
     })
 
-    it('throws AlreadyInTargetQueue when target equals current queue', async () => {
+    it('throws AlreadyInTargetQueue when target equals current queue', async ({
+      sc,
+      reassign: { createReport, createQueue, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const queue = await createQueue()
       await reassignQueue({ reportId: report.id, queueId: queue.queue.id })
@@ -259,7 +273,10 @@ describe('report-reassign-queue', () => {
       ).rejects.toThrow(/AlreadyInTargetQueue|already/)
     })
 
-    it('throws AlreadyInTargetQueue when unassigning a never-queued report', async () => {
+    it('throws AlreadyInTargetQueue when unassigning a never-queued report', async ({
+      sc,
+      reassign: { createReport, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
 
       await expect(
@@ -267,7 +284,10 @@ describe('report-reassign-queue', () => {
       ).rejects.toThrow(/AlreadyInTargetQueue|already/)
     })
 
-    it('throws QueueNotFound when target queue does not exist', async () => {
+    it('throws QueueNotFound when target queue does not exist', async ({
+      sc,
+      reassign: { createReport, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
 
       await expect(
@@ -275,7 +295,10 @@ describe('report-reassign-queue', () => {
       ).rejects.toThrow(/QueueNotFound|not found/)
     })
 
-    it('throws QueueNotFound when target queue is soft-deleted', async () => {
+    it('throws QueueNotFound when target queue is soft-deleted', async ({
+      sc,
+      reassign: { createReport, createQueue, deleteQueue, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const queue = await createQueue()
       await deleteQueue(queue.queue.id)
@@ -285,7 +308,10 @@ describe('report-reassign-queue', () => {
       ).rejects.toThrow(/QueueNotFound|not found/)
     })
 
-    it('throws QueueDisabled when target queue is disabled', async () => {
+    it('throws QueueDisabled when target queue is disabled', async ({
+      sc,
+      reassign: { createReport, createQueue, disableQueue, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const queue = await createQueue()
       await disableQueue(queue.queue.id)
@@ -295,7 +321,9 @@ describe('report-reassign-queue', () => {
       ).rejects.toThrow(/QueueDisabled|disabled/)
     })
 
-    it('throws ReportNotFound when report does not exist', async () => {
+    it('throws ReportNotFound when report does not exist', async ({
+      reassign: { createQueue, reassignQueue },
+    }) => {
       const queue = await createQueue()
 
       await expect(
@@ -305,7 +333,16 @@ describe('report-reassign-queue', () => {
   })
 
   describe('status-preserving cases', () => {
-    it('keeps escalated status when reassigning an escalated report', async () => {
+    it('keeps escalated status when reassigning an escalated report', async ({
+      sc,
+      reassign: {
+        createReport,
+        createQueue,
+        escalateReport,
+        reassignQueue,
+        listActivities,
+      },
+    }) => {
       const report = await createReport(sc.dids.alice)
       await escalateReport(report.id)
       const queue = await createQueue()
@@ -326,7 +363,10 @@ describe('report-reassign-queue', () => {
   })
 
   describe('auth', () => {
-    it('allows triage role to reassign', async () => {
+    it('allows triage role to reassign', async ({
+      sc,
+      reassign: { createReport, createQueue, reassignQueue },
+    }) => {
       const report = await createReport(sc.dids.alice)
       const queue = await createQueue()
 

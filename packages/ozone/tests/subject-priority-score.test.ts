@@ -1,27 +1,12 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 
-describe('moderation', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_priority_score',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await postsSeed(sc)
+// The tests read the reports through the subject statuses only.
+const it = postsTest.extend(
+  'reports',
+  { scope: 'file', auto: true },
+  async ({ network, sc }) => {
     await Promise.all([
       sc.createReport({
         reasonType: ComAtprotoModerationDefs.REASONSPAM,
@@ -50,11 +35,12 @@ describe('moderation', () => {
       }),
     ])
     await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+  },
+)
 
-  it('allows setting a priority score.', async () => {
+describe('moderation', () => {
+  it('allows setting a priority score.', async ({ network }) => {
+    const modClient = network.ozone.getModClient()
     const { subjectStatuses: before } = await modClient.queryStatuses({})
     await Promise.all([
       modClient.emitEvent({
@@ -84,7 +70,8 @@ describe('moderation', () => {
     expect(after[1].subject).toMatchObject(before[before.length - 2].subject)
   })
 
-  it('allows setting a priority score.', async () => {
+  it('allows setting a priority score.', async ({ network }) => {
+    const modClient = network.ozone.getModClient()
     const { subjectStatuses } = await modClient.queryStatuses({
       minPriorityScore: 6,
       sortDirection: 'desc',

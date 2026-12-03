@@ -1,59 +1,66 @@
 import { sql } from 'kysely'
-import { describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import { postsSeed } from '@atproto/dev-env'
+import { type SeedClient, type TestNetwork, postsSeed } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import {
   CHAT_CONVO_COLLECTION,
   CHAT_MESSAGE_COLLECTION,
 } from '../src/mod-service/subject.js'
-import { setupCloseReports } from './_close-reports.js'
+import { closeReportsTest } from './_close-reports.js'
 
 const DEFS = 'tools.ozone.report.defs'
 
-describe('report-close-reports links', () => {
-  const t = setupCloseReports('ozone_report_close_reports_links', postsSeed)
-  const {
-    closeReports,
-    listActivities,
-    fixture,
-    reports,
-    report,
-    detail,
-    reopen,
-    inbox,
-    setStatus,
-    snapshotReports,
-    expectUnchanged,
-    modHeaders,
-  } = t
+const it = closeReportsTest(postsSeed)
 
-  const reportSubject = async (
-    subject:
-      | { $type: 'com.atproto.admin.defs#repoRef'; did: string }
-      | { $type: 'com.atproto.repo.strongRef'; uri: string; cid: string },
-    reasonType: string = ComAtprotoModerationDefs.REASONSPAM,
-  ) => {
-    await t.sc.createReport({
-      reasonType,
-      subject,
-      reportedBy: t.sc.dids.bob,
-    })
-    await t.network.processAll()
-  }
+const reportSubject = async (
+  sc: SeedClient<TestNetwork>,
+  subject:
+    | { $type: 'com.atproto.admin.defs#repoRef'; did: string }
+    | { $type: 'com.atproto.repo.strongRef'; uri: string; cid: string },
+  reasonType: string = ComAtprotoModerationDefs.REASONSPAM,
+) => {
+  await sc.createReport({
+    reasonType,
+    subject,
+    reportedBy: sc.dids.bob,
+  })
+  await sc.network.processAll()
+}
 
-  const queryReports = async (params: {
+const queryReports = async (
+  network: TestNetwork,
+  params: {
     status: string
     subject?: string
     did?: string
-  }) => {
-    const { data } = await t.agent.tools.ozone.report.queryReports(params, {
-      headers: await modHeaders(ids.ToolsOzoneReportQueryReports),
-    })
-    return data.reports
-  }
+  },
+) => {
+  const agent = network.ozone.getAgent()
+  const { data } = await agent.tools.ozone.report.queryReports(params, {
+    headers: await network.ozone.modHeaders(
+      ids.ToolsOzoneReportQueryReports,
+      'admin',
+    ),
+  })
+  return data.reports
+}
 
-  it('links an account action to eligible closures across all owned subjects', async () => {
+describe('report-close-reports links', () => {
+  it('links an account action to eligible closures across all owned subjects', async ({
+    network,
+    closing: {
+      closeReports,
+      listActivities,
+      fixture,
+      reports,
+      detail,
+      reopen,
+      inbox,
+      setStatus,
+    },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const foreign = await fixture()
     const [s1, s2, s3, s4, assigned, other, untouched] = await reports([
@@ -67,7 +74,7 @@ describe('report-close-reports links', () => {
     ])
     const selected = [s1, s2, s3, s4]
     await setStatus(assigned.id, 'assigned')
-    const action = await t.network.ozone.getModClient().emitEvent({
+    const action = await mod.emitEvent({
       subject: f.account,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
         createLabelVals: ['spam'],
@@ -114,18 +121,28 @@ describe('report-close-reports links', () => {
     expect((await detail(selected[1].id)).actionEventIds).toEqual([action.id])
   })
 
-  it('rejects missing, unrelated, and non-closing action events without closing reports', async () => {
+  it('rejects missing, unrelated, and non-closing action events without closing reports', async ({
+    network,
+    sc,
+    closing: {
+      closeReports,
+      fixture,
+      report,
+      snapshotReports,
+      expectUnchanged,
+    },
+  }) => {
     const f = await fixture()
     const foreign = await fixture()
     const selected = await report(f.record)
     const before = await snapshotReports([selected])
-    const mod = t.network.ozone.getModClient()
+    const mod = network.ozone.getModClient()
     const unrelated = await mod.emitEvent({
       subject: foreign.account,
       event: tools.ozone.moderation.defs.modEventAcknowledge.$build({}),
     })
-    const otherPost = await t.sc.post(f.did, 'Another record')
-    await t.network.processAll()
+    const otherPost = await sc.post(f.did, 'Another record')
+    await network.processAll()
     const wrongRecord = await mod.emitEvent({
       subject: com.atproto.repo.strongRef.$build({
         uri: otherPost.ref.uriStr,
@@ -163,9 +180,15 @@ describe('report-close-reports links', () => {
     await expectUnchanged(before)
   })
 
-  it.each(['message', 'conversation'] as const)(
+  it.for(['message', 'conversation'] as const)(
     'links an event on the exact %s subject',
-    async (kind) => {
+    async (
+      kind,
+      {
+        network,
+        closing: { closeReports, listActivities, fixture, reports, detail },
+      },
+    ) => {
       const f = await fixture()
       const foreign = await fixture()
       const [selected, untouched] = await reports([f[kind], foreign[kind]])
@@ -173,7 +196,7 @@ describe('report-close-reports links', () => {
         kind === 'message'
           ? `at://${f.did}/${CHAT_MESSAGE_COLLECTION}/${f.message.messageId}`
           : `at://${f.did}/${CHAT_CONVO_COLLECTION}/${f.conversation.convoId}`
-      const mod = t.network.ozone.getModClient()
+      const mod = network.ozone.getModClient()
       const wrongSubject =
         kind === 'message'
           ? chat.bsky.convo.defs.messageRef.$build({
@@ -227,7 +250,11 @@ describe('report-close-reports links', () => {
     },
   )
 
-  it('uses the current message report to distinguish conversations', async () => {
+  it('uses the current message report to distinguish conversations', async ({
+    network,
+    closing: { closeReports, fixture, reports, detail, setStatus },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const otherMessage = chat.bsky.convo.defs.messageRef.$build({
       ...f.message,
@@ -242,7 +269,7 @@ describe('report-close-reports links', () => {
       otherMessage,
     ])
     await setStatus(current.id, 'assigned')
-    const action = await t.network.ozone.getModClient().emitEvent({
+    const action = await mod.emitEvent({
       subject: otherMessage,
       event: tools.ozone.moderation.defs.modEventAcknowledge.$build({}),
     })
@@ -262,7 +289,11 @@ describe('report-close-reports links', () => {
     expect((await detail(other.id)).status).toBe('open')
   })
 
-  it('does not link a message event to the same message ID in another conversation', async () => {
+  it('does not link a message event to the same message ID in another conversation', async ({
+    network,
+    closing: { closeReports, listActivities, fixture, reports, detail },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const [selected, other] = await reports([
       f.message,
@@ -271,7 +302,7 @@ describe('report-close-reports links', () => {
         convoId: 'other-conversation',
       }),
     ])
-    const action = await t.network.ozone.getModClient().emitEvent({
+    const action = await mod.emitEvent({
       subject: f.message,
       event: tools.ozone.moderation.defs.modEventAcknowledge.$build({}),
     })
@@ -288,9 +319,12 @@ describe('report-close-reports links', () => {
     expect(await listActivities(other.id)).toHaveLength(0)
   })
 
-  it('links an older action even when it was reversed before the report', async () => {
+  it('links an older action even when it was reversed before the report', async ({
+    network,
+    closing: { closeReports, fixture, report, detail, inbox },
+  }) => {
     const f = await fixture()
-    const mod = t.network.ozone.getModClient()
+    const mod = network.ozone.getModClient()
     const action = await mod.emitEvent({
       subject: f.account,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
@@ -317,7 +351,11 @@ describe('report-close-reports links', () => {
     expect((await inbox(selected.id)).resolution?.outcome).toBe('actionTaken')
   })
 
-  it('links one emitted account event to all owned reports and preserves active review', async () => {
+  it('links one emitted account event to all owned reports and preserves active review', async ({
+    network,
+    closing: { listActivities, fixture, reports, detail, setStatus },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const foreign = await fixture()
     const [s1, s2, s3, s4, explicit, assigned, escalated, untouched] =
@@ -335,7 +373,7 @@ describe('report-close-reports links', () => {
     await setStatus(explicit.id, 'assigned')
     await setStatus(assigned.id, 'assigned')
     await setStatus(escalated.id, 'escalated')
-    const action = await t.network.ozone.getModClient().emitEvent({
+    const action = await mod.emitEvent({
       subject: f.account,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
         createLabelVals: ['spam'],
@@ -358,11 +396,14 @@ describe('report-close-reports links', () => {
     }
   })
 
-  it('rejects allOwned on records and events that do not close reports', async () => {
+  it('rejects allOwned on records and events that do not close reports', async ({
+    network,
+    closing: { fixture, report, snapshotReports, expectUnchanged },
+  }) => {
     const f = await fixture()
     const selected = await report(f.record)
     const before = await snapshotReports([selected])
-    const mod = t.network.ozone.getModClient()
+    const mod = network.ozone.getModClient()
     await expect(
       mod.emitEvent({
         subject: f.record,
@@ -380,10 +421,14 @@ describe('report-close-reports links', () => {
     await expectUnchanged(before)
   })
 
-  it('accepts allOwned as the only target and links record actions on exact subjects', async () => {
+  it('accepts allOwned as the only target and links record actions on exact subjects', async ({
+    network,
+    closing: { closeReports, fixture, report, detail, reopen },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const recordReport = await report(f.record)
-    const recordAction = await t.network.ozone.getModClient().emitEvent({
+    const recordAction = await mod.emitEvent({
       subject: f.record,
       event: tools.ozone.moderation.defs.modEventAcknowledge.$build({}),
     })
@@ -396,7 +441,7 @@ describe('report-close-reports links', () => {
     ])
 
     await reopen(recordReport.id)
-    const accountAction = await t.network.ozone.getModClient().emitEvent({
+    const accountAction = await mod.emitEvent({
       subject: f.account,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
         createLabelVals: ['spam'],
@@ -409,7 +454,11 @@ describe('report-close-reports links', () => {
     expect(view.actionEventIds).toEqual([recordAction.id, accountAction.id])
   })
 
-  it('associates selected reasons with enforcement and excludes reasons from cleanup', async () => {
+  it('associates selected reasons with enforcement and excludes reasons from cleanup', async ({
+    network,
+    closing: { closeReports, listActivities, fixture, reports, detail, inbox },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const [actioned, excluded, ...remaining] = await reports([
       f.account,
@@ -423,7 +472,7 @@ describe('report-close-reports links', () => {
       },
       { subject: f.record, reasonType: com.atproto.moderation.defs.ReasonRude },
     ])
-    const action = await t.network.ozone.getModClient().emitEvent({
+    const action = await mod.emitEvent({
       subject: f.account,
       event: tools.ozone.moderation.defs.modEventTakedown.$build({
         durationInHours: 24,
@@ -452,18 +501,30 @@ describe('report-close-reports links', () => {
     }
   })
 
-  it('preserves old action links while counting the current closure as no-action', async () => {
+  it('preserves old action links while counting the current closure as no-action', async ({
+    network,
+    closing: {
+      agent,
+      modHeaders,
+      closeReports,
+      fixture,
+      report,
+      detail,
+      reopen,
+      inbox,
+    },
+  }) => {
     const f = await fixture()
     const reason = tools.ozone.report.defs.ReasonMisleadingBot
     const r = await report(f.record, reason)
-    const mod = t.network.ozone.getModClient()
+    const mod = network.ozone.getModClient()
     const queue = (
-      await t.agent.tools.ozone.queue.createQueue(
+      await agent.tools.ozone.queue.createQueue(
         { name: 'Closure history', subjectTypes: [], reportTypes: [reason] },
         { headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue) },
       )
     ).data.queue
-    await t.agent.tools.ozone.report.reassignQueue(
+    await agent.tools.ozone.report.reassignQueue(
       { reportId: r.id, queueId: queue.id },
       { headers: await modHeaders(ids.ToolsOzoneReportReassignQueue) },
     )
@@ -482,7 +543,7 @@ describe('report-close-reports links', () => {
     const stats = async () => {
       await mod.computeStats()
       return (
-        await t.agent.tools.ozone.report.getLiveStats(
+        await agent.tools.ozone.report.getLiveStats(
           { queueId: queue.id },
           { headers: await modHeaders(ids.ToolsOzoneReportGetLiveStats) },
         )
@@ -511,7 +572,9 @@ describe('report-close-reports links', () => {
     })
   })
 
-  it('does not duplicate activities during concurrent cleanup', async () => {
+  it('does not duplicate activities during concurrent cleanup', async ({
+    closing: { closeReports, listActivities, fixture, reports },
+  }) => {
     const f = await fixture()
     const created = await reports([f.account, f.record])
     const input = { subject: f.did, includeAllOwned: true }
@@ -525,24 +588,30 @@ describe('report-close-reports links', () => {
     for (const r of created) expect(await listActivities(r.id)).toHaveLength(1)
   })
 
-  it('closes all open reports on an account subject', async () => {
+  it('closes all open reports on an account subject', async ({
+    network,
+    sc,
+    closing: { closeReports, listActivities },
+  }) => {
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.alice },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
       ComAtprotoModerationDefs.REASONSPAM,
     )
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.alice },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
       ComAtprotoModerationDefs.REASONRUDE,
     )
 
-    const openBefore = await queryReports({
+    const openBefore = await queryReports(network, {
       status: 'open',
-      subject: t.sc.dids.alice,
+      subject: sc.dids.alice,
     })
     expect(openBefore.length).toBeGreaterThanOrEqual(2)
 
     const { data } = await closeReports({
-      subject: t.sc.dids.alice,
+      subject: sc.dids.alice,
       internalNote: 'Auto-closed by rules engine.',
       isAutomated: true,
     })
@@ -550,9 +619,9 @@ describe('report-close-reports links', () => {
     expect(data.closedCount).toBe(openBefore.length)
     expect(data.reportIds.sort()).toEqual(openBefore.map((r) => r.id).sort())
 
-    const openAfter = await queryReports({
+    const openAfter = await queryReports(network, {
       status: 'open',
-      subject: t.sc.dids.alice,
+      subject: sc.dids.alice,
     })
     expect(openAfter).toHaveLength(0)
 
@@ -568,25 +637,31 @@ describe('report-close-reports links', () => {
     }
   })
 
-  it('filters by report types', async () => {
+  it('filters by report types', async ({
+    network,
+    sc,
+    closing: { closeReports },
+  }) => {
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.carol },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.carol },
       ComAtprotoModerationDefs.REASONSPAM,
     )
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.carol },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.carol },
       ComAtprotoModerationDefs.REASONMISLEADING,
     )
 
     const { data } = await closeReports({
-      subject: t.sc.dids.carol,
+      subject: sc.dids.carol,
       reportTypes: [ComAtprotoModerationDefs.REASONSPAM],
     })
     expect(data.closedCount).toBe(1)
 
-    const stillOpen = await queryReports({
+    const stillOpen = await queryReports(network, {
       status: 'open',
-      subject: t.sc.dids.carol,
+      subject: sc.dids.carol,
     })
     expect(stillOpen).toHaveLength(1)
     expect(stillOpen[0].reportType).toBe(
@@ -594,9 +669,14 @@ describe('report-close-reports links', () => {
     )
   })
 
-  it('scopes to record-level reports when subject is an AT-URI', async () => {
-    const post = t.sc.posts[t.sc.dids.alice][0].ref
+  it('scopes to record-level reports when subject is an AT-URI', async ({
+    network,
+    sc,
+    closing: { closeReports },
+  }) => {
+    const post = sc.posts[sc.dids.alice][0].ref
     await reportSubject(
+      sc,
       {
         $type: 'com.atproto.repo.strongRef',
         uri: post.uriStr,
@@ -606,52 +686,58 @@ describe('report-close-reports links', () => {
     )
     // account-level report on the same DID should not be touched
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.alice },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
       ComAtprotoModerationDefs.REASONSPAM,
     )
 
     const { data } = await closeReports({ subject: post.uriStr })
     expect(data.closedCount).toBe(1)
 
-    const accountReports = await queryReports({
+    const accountReports = await queryReports(network, {
       status: 'open',
-      subject: t.sc.dids.alice,
+      subject: sc.dids.alice,
     })
     expect(accountReports).toHaveLength(1)
   })
 
-  it('scopes message, conversation, and account reports independently', async () => {
+  it('scopes message, conversation, and account reports independently', async ({
+    network,
+    sc,
+    closing: { closeReports },
+  }) => {
     const convoId = 'close-reports-convo'
     const messageId = 'close-reports-message'
-    const convoUri = `at://${t.sc.dids.dan}/chat.bsky.convo/${convoId}`
-    const messageUri = `at://${t.sc.dids.dan}/chat.bsky.convo.message/${messageId}`
+    const convoUri = `at://${sc.dids.dan}/chat.bsky.convo/${convoId}`
+    const messageUri = `at://${sc.dids.dan}/chat.bsky.convo.message/${messageId}`
 
-    await t.sc.createReport({
+    await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       subject: {
         $type: 'chat.bsky.convo.defs#messageRef',
-        did: t.sc.dids.dan,
+        did: sc.dids.dan,
         convoId,
         messageId,
       },
-      reportedBy: t.sc.dids.bob,
+      reportedBy: sc.dids.bob,
     })
-    await t.sc.createReport({
+    await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       subject: {
         $type: 'chat.bsky.convo.defs#convoRef',
-        did: t.sc.dids.dan,
+        did: sc.dids.dan,
         convoId,
       },
-      reportedBy: t.sc.dids.bob,
+      reportedBy: sc.dids.bob,
     })
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.dan },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.dan },
       ComAtprotoModerationDefs.REASONSPAM,
     )
-    await t.network.processAll()
+    await network.processAll()
 
-    const accountResult = await closeReports({ subject: t.sc.dids.dan })
+    const accountResult = await closeReports({ subject: sc.dids.dan })
     expect(accountResult.data.closedCount).toBe(1)
 
     const messageResult = await closeReports({ subject: messageUri })
@@ -661,7 +747,9 @@ describe('report-close-reports links', () => {
     expect(convoResult.data.closedCount).toBe(1)
   })
 
-  it('returns zero when no reports match', async () => {
+  it('returns zero when no reports match', async ({
+    closing: { closeReports },
+  }) => {
     const { data } = await closeReports({
       subject: 'did:plc:doesnotexistanywhere',
     })
@@ -669,43 +757,54 @@ describe('report-close-reports links', () => {
     expect(data.reportIds).toEqual([])
   })
 
-  it('rejects a subject that is neither a DID nor an AT-URI', async () => {
+  it('rejects a subject that is neither a DID nor an AT-URI', async ({
+    closing: { closeReports },
+  }) => {
     await expect(
       closeReports({ subject: 'https://example.com' }),
     ).rejects.toMatchObject({ error: 'InvalidRequest' })
   })
 
-  it('closes queued reports too', async () => {
+  it('closes queued reports too', async ({
+    network,
+    sc,
+    closing: { agent, closeReports },
+  }) => {
     await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: t.sc.dids.dan },
+      sc,
+      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.dan },
       ComAtprotoModerationDefs.REASONSPAM,
     )
-    const [report] = await queryReports({
+    const [report] = await queryReports(network, {
       status: 'open',
-      subject: t.sc.dids.dan,
+      subject: sc.dids.dan,
     })
-    await t.agent.tools.ozone.report.createActivity(
+    await agent.tools.ozone.report.createActivity(
       {
         reportId: report.id,
         activity: { $type: `${DEFS}#queueActivity` },
       },
       {
         encoding: 'application/json',
-        headers: await t.network.ozone.modHeaders(
+        headers: await network.ozone.modHeaders(
           ids.ToolsOzoneReportCreateActivity,
           'admin',
         ),
       },
     )
 
-    const { data } = await closeReports({ subject: t.sc.dids.dan })
+    const { data } = await closeReports({ subject: sc.dids.dan })
     expect(data.closedCount).toBe(1)
     expect(data.reportIds).toEqual([report.id])
   })
-  it('links account actions across multiple report update batches', async () => {
+  it('links account actions across multiple report update batches', async ({
+    network,
+    closing: { fixture, report },
+  }) => {
+    const mod = network.ozone.getModClient()
     const f = await fixture()
     const template = await report(f.record)
-    const db = t.network.ozone.ctx.db
+    const db = network.ozone.ctx.db
     // @NOTE Bulk fixtures exercise the event-linked update batches directly.
     await sql`
       with events as (
@@ -722,9 +821,9 @@ describe('report-close-reports links', () => {
     // Drain the router's 100-event batches so synthetic events cannot delay
     // routing reports created by subsequent tests.
     for (let i = 0; i < 6; i++) {
-      await t.network.ozone.daemon.ctx.queueRouter.routeReports()
+      await network.ozone.daemon.ctx.queueRouter.routeReports()
     }
-    const action = await t.network.ozone.getModClient().emitEvent({
+    const action = await mod.emitEvent({
       subject: f.account,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
         createLabelVals: ['spam'],
@@ -742,10 +841,13 @@ describe('report-close-reports links', () => {
     expect(counts.rows[0]).toEqual({ reports: 506, activities: 506 })
   })
 
-  it('closes thousands of reports atomically within SQL parameter limits', async () => {
+  it('closes thousands of reports atomically within SQL parameter limits', async ({
+    network,
+    closing: { closeReports, listActivities, fixture, report },
+  }) => {
     const f = await fixture()
     const template = await report(f.record)
-    const db = t.network.ozone.ctx.db
+    const db = network.ozone.ctx.db
     const meta = {
       source: 'example-worker',
       rules: [{ name: 'example/cleanup', version: 1 }],

@@ -1,50 +1,40 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { toDatetimeString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
 import { parseStrikeSuspensionConfig } from '../src/config/strike-suspension.js'
 import { tools } from '../src/lexicons/index.js'
 import { reportForEvent } from './_inbox.js'
 
+const it = postsTest.extend(
+  'inbox',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+    const proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
+
+    function call(did: DidString, method: string, params: object = {}) {
+      return sc.agent.call(method, params, undefined, {
+        headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader },
+      })
+    }
+
+    async function reportIdForEvent(eventId: number) {
+      return (await reportForEvent(modClient, eventId)).id
+    }
+
+    return { call, reportIdForEvent }
+  },
+)
+
 describe('viewer inbox reports', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let proxyHeader: string
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_report_reads',
-      }),
-    )
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  function call(did: DidString, method: string, params: object = {}) {
-    return sc.agent.call(method, params, undefined, {
-      headers: { ...sc.getHeaders(did), 'atproto-proxy': proxyHeader },
-    })
-  }
-
-  async function reportIdForEvent(eventId: number) {
-    return (await reportForEvent(modClient, eventId)).id
-  }
-
-  it("lists only the viewer's reports and uses report IDs for detail links", async () => {
+  it("lists only the viewer's reports and uses report IDs for detail links", async ({
+    network,
+    sc,
+    inbox: { call, reportIdForEvent },
+  }) => {
+    const proxyHeader = `${network.ozone.ctx.cfg.service.did}#atproto_labeler`
     const bobReport = await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       reason: 'Repeated scam links',
@@ -105,7 +95,11 @@ describe('viewer inbox reports', () => {
     expect(forbidden.status).toBe(403)
   })
 
-  it('pages by a stable cursor and derives unread state from the section watermark', async () => {
+  it('pages by a stable cursor and derives unread state from the section watermark', async ({
+    network,
+    sc,
+    inbox: { call, reportIdForEvent },
+  }) => {
     const first = await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.carol },
@@ -167,18 +161,26 @@ describe('viewer inbox reports', () => {
     expect(all.reports.every((r: { isRead: boolean }) => r.isRead)).toBe(true)
   })
 
-  it.each([
+  it.for([
     'bogus',
     '2026-99-99T00:00:00.000Z::1',
     'not-a-date::1',
     '2026-09-29T00:00:00.000Z::9007199254740992',
-  ])('rejects malformed report cursor %s', async (cursor) => {
-    await expect(
-      call(sc.dids.bob, 'tools.ozone.inbox.listReports', { cursor }),
-    ).rejects.toMatchObject({ error: 'InvalidRequest' })
-  })
+  ])(
+    'rejects malformed report cursor %s',
+    async (cursor, { sc, inbox: { call } }) => {
+      await expect(
+        call(sc.dids.bob, 'tools.ozone.inbox.listReports', { cursor }),
+      ).rejects.toMatchObject({ error: 'InvalidRequest' })
+    },
+  )
 
-  it('shows only the action linked to a resolved report', async () => {
+  it('shows only the action linked to a resolved report', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const report = await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.carol },
@@ -237,9 +239,9 @@ describe('viewer inbox reports', () => {
     expect(JSON.stringify(later)).not.toContain('PRIVATE CLOSURE NOTE')
   })
 
-  it.each(['createActivity', 'closeReports'] as const)(
+  it.for(['createActivity', 'closeReports'] as const)(
     'returns noAction for a report closed through %s without a linked action',
-    async (method) => {
+    async (method, { network, sc, inbox: { call, reportIdForEvent } }) => {
       const report = await sc.createReport({
         reasonType: ComAtprotoModerationDefs.REASONSPAM,
         subject: {
@@ -286,7 +288,12 @@ describe('viewer inbox reports', () => {
     },
   )
 
-  it('derives standing from configured strike thresholds and active enforcement through the API', async () => {
+  it('derives standing from configured strike thresholds and active enforcement through the API', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
+    const modClient = network.ozone.getModClient()
     Object.assign(
       network.ozone.ctx.cfg.strikeSuspension,
       parseStrikeSuspensionConfig('3:24,6:72,9:168,15:Infinity'),

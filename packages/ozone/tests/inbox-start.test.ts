@@ -1,29 +1,17 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
 import { reportForEvent } from './_inbox.js'
 
-describe('inbox history cutoff', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let oldReportId: number
-  let visibleReportId: number
-  let oldActionId: number
-  let oldRecordUri: string
-  const startAt = toDatetimeString(Date.now() - 60_000)
-  const beforeStart = toDatetimeString(new Date(startAt).getTime() - 1)
+const startAt = toDatetimeString(Date.now() - 60_000)
+const beforeStart = toDatetimeString(new Date(startAt).getTime() - 1)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_inbox_start',
-      }),
-    )
-    sc = network.getSeedClient()
-    await postsSeed(sc)
-    await network.processAll()
+const it = postsTest
+  // Reports on alice, and actions on her and her first post, dated before the
+  // cutoff or at it, which then applies.
+  .extend('history', { scope: 'file' }, async ({ network, sc }) => {
     const mod = network.ozone.getModClient()
     const subject = com.atproto.admin.defs.repoRef.$build({
       did: sc.dids.alice,
@@ -39,8 +27,8 @@ describe('inbox history cutoff', () => {
       reportedBy: sc.dids.bob,
     })
     await network.processAll()
-    oldReportId = (await reportForEvent(mod, oldReport.id)).id
-    visibleReportId = (await reportForEvent(mod, visibleReport.id)).id
+    const oldReportId = (await reportForEvent(mod, oldReport.id)).id
+    const visibleReportId = (await reportForEvent(mod, visibleReport.id)).id
     const oldAction = await mod.emitEvent({
       subject,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
@@ -48,7 +36,6 @@ describe('inbox history cutoff', () => {
         negateLabelVals: [],
       }),
     })
-    oldActionId = oldAction.id
     const visibleAction = await mod.emitEvent({
       subject,
       event: tools.ozone.moderation.defs.modEventLabel.$build({
@@ -57,7 +44,6 @@ describe('inbox history cutoff', () => {
       }),
     })
     const record = sc.posts[sc.dids.alice][0].ref
-    oldRecordUri = record.uriStr
     const oldRecordAction = await mod.emitEvent({
       subject: com.atproto.repo.strongRef.$build({
         uri: record.uriStr,
@@ -90,29 +76,41 @@ describe('inbox history cutoff', () => {
       .where('id', '=', visibleAction.id)
       .execute()
     network.ozone.ctx.cfg.inbox.startAt = startAt
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-  afterEach(() => {
-    if (network) network.ozone.ctx.cfg.inbox.startAt = startAt
-  })
-
-  function query(did: DidString, method: string, params: object = {}) {
-    return sc.agent.call(method, params, undefined, {
-      headers: inboxHeaders(network, sc, did),
-    })
-  }
-
-  function inboxHeaders(network: TestNetwork, sc: SeedClient, did: DidString) {
     return {
-      ...sc.getHeaders(did),
-      'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+      oldReportId,
+      visibleReportId,
+      oldActionId: oldAction.id,
+      oldRecordUri: record.uriStr,
     }
-  }
+  })
+  .extend('inbox', { scope: 'file' }, async ({ network, sc }) => {
+    function query(did: DidString, method: string, params: object = {}) {
+      return sc.agent.call(method, params, undefined, {
+        headers: inboxHeaders(network, sc, did),
+      })
+    }
 
-  it.each(['createdAt', 'updatedAt'])(
+    return { query }
+  })
+
+function inboxHeaders(network: TestNetwork, sc: SeedClient, did: DidString) {
+  return {
+    ...sc.getHeaders(did),
+    'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+  }
+}
+
+describe('inbox history cutoff', () => {
+  it.afterEach(({ network }) => {
+    network.ozone.ctx.cfg.inbox.startAt = startAt
+  })
+
+  it.for(['createdAt', 'updatedAt'])(
     'includes the boundary and hides older reports sorted by %s',
-    async (sortField) => {
+    async (
+      sortField,
+      { sc, inbox: { query }, history: { oldReportId, visibleReportId } },
+    ) => {
       for (const sortDirection of ['asc', 'desc']) {
         const { data } = await query(
           sc.dids.bob,
@@ -144,7 +142,12 @@ describe('inbox history cutoff', () => {
     },
   )
 
-  it('hides old subjects, action history and report summaries on direct detail reads', async () => {
+  it('hides old subjects, action history and report summaries on direct detail reads', async ({
+    network,
+    sc,
+    inbox: { query },
+    history: { oldActionId, oldRecordUri },
+  }) => {
     const { data } = await query(
       sc.dids.alice,
       tools.ozone.inbox.listActionedSubjects.$lxm,
@@ -189,7 +192,12 @@ describe('inbox history cutoff', () => {
     })
   })
 
-  it('returns empty history before a future launch and prevents appeals', async () => {
+  it('returns empty history before a future launch and prevents appeals', async ({
+    network,
+    sc,
+    inbox: { query },
+    history: { visibleReportId },
+  }) => {
     network.ozone.ctx.cfg.inbox.startAt = toDatetimeString(Date.now() + 60_000)
     const reports = await query(sc.dids.bob, tools.ozone.inbox.listReports.$lxm)
     expect(reports.data.reports).toEqual([])
@@ -228,7 +236,12 @@ describe('inbox history cutoff', () => {
     ).toBeDefined()
   })
 
-  it('rejects corrupt source ownership before applying the page limit', async () => {
+  it('rejects corrupt source ownership before applying the page limit', async ({
+    network,
+    sc,
+    inbox: { query },
+    history: { visibleReportId },
+  }) => {
     const mod = network.ozone.getModClient()
     const other = await sc.createReport({
       reasonType: com.atproto.moderation.defs.ReasonSpam,

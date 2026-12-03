@@ -1,27 +1,18 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type { ModeratorClient, TestNetwork } from '@atproto/dev-env'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   type ReportSubjectTypes,
+  accountActionsTest,
   label,
-  setupAccountActions,
   takedown,
 } from './_account-actions.js'
 import type { ReportRow, ReportSubject } from './_inbox.js'
 
+const it = accountActionsTest
+
 describe('report linkage scope between accounts and content', () => {
-  const t = setupAccountActions('ozone_report_account_actions_scope')
-  const { fixture, reports, detail, snapshots } = t
-  let mod: ModeratorClient
-  let network: TestNetwork
-
-  beforeAll(() => {
-    mod = t.mod
-    network = t.network
-  })
-
-  it.each<{ subjectTypes: ReportSubjectTypes }>([
+  it.for<{ subjectTypes: ReportSubjectTypes }>([
     { subjectTypes: ['account'] },
     { subjectTypes: ['record'] },
     { subjectTypes: ['message'] },
@@ -29,7 +20,10 @@ describe('report linkage scope between accounts and content', () => {
     { subjectTypes: ['record', 'message'] },
   ])(
     'closes matching report types on the account and owned $subjectTypes subjects',
-    async ({ subjectTypes }) => {
+    async (
+      { subjectTypes },
+      { accountActions: { mod, fixture, reports, detail, snapshots } },
+    ) => {
       const f = await fixture()
       const other = await fixture()
       const candidates: [ReportSubjectTypes[number], ReportSubject][] = [
@@ -79,14 +73,17 @@ describe('report linkage scope between accounts and content', () => {
     },
   )
 
-  it.each([
+  it.for([
     { selector: 'types', targeting: 'subjects' },
     { selector: 'all', targeting: 'subjects' },
     { selector: 'types', targeting: 'subjectTypes' },
     { selector: 'all', targeting: 'subjectTypes' },
   ])(
     'protects active reviews for $selector with $targeting and permits explicit account IDs',
-    async ({ selector, targeting }) => {
+    async (
+      { selector, targeting },
+      { network, accountActions: { mod, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const protectedReports: ReportRow[] = []
       const selected: ReportRow[] = []
@@ -179,9 +176,12 @@ describe('report linkage scope between accounts and content', () => {
     },
   )
 
-  it.each(['owned', 'foreign', 'subjectTypes'] as const)(
+  it.for(['owned', 'foreign', 'subjectTypes'] as const)(
     'lets allOwned override %s targeting',
-    async (kind) => {
+    async (
+      kind,
+      { accountActions: { mod, fixture, reports, detail, snapshots } },
+    ) => {
       const f = await fixture()
       const other = await fixture()
       const created = await reports([

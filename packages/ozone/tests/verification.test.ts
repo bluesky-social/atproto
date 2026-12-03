@@ -1,36 +1,28 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import { AppBskyActorDefs, type AtpAgent, asPredicate } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { AppBskyActorDefs, asPredicate } from '@atproto/api'
+import { usersSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot } from './_util.js'
 
 const isValidProfile = asPredicate(AppBskyActorDefs.validateProfileViewDetailed)
 
-describe('verification', () => {
-  let network: TestNetwork
-  let adminAgent: AtpAgent
-  let triageAgent: AtpAgent
-  let sc: SeedClient
+const it = seedTest(async (sc) => {
+  await usersSeed(sc)
+  const { network } = sc
+  await network.processAll()
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_verification_test',
-      }),
-    )
-    adminAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-
-    await network.ozone.addAdminDid(sc.dids.alice)
-    await network.ozone.addModeratorDid(sc.dids.bob)
-    await network.ozone.addTriageDid(sc.dids.carol)
+  await network.ozone.addAdminDid(sc.dids.alice)
+  await network.ozone.addModeratorDid(sc.dids.bob)
+  await network.ozone.addTriageDid(sc.dids.carol)
+})
+  // Alice verifies through ozone with an app password of hers.
+  .extend('agents', { scope: 'file' }, async ({ network, sc }) => {
+    const adminAgent = network.pds.getAgent()
     await adminAgent.login({
       identifier: sc.accounts[sc.dids.alice].handle,
       password: sc.accounts[sc.dids.alice].password,
     })
-    triageAgent = network.pds.getAgent()
+    const triageAgent = network.pds.getAgent()
     await triageAgent.login({
       identifier: sc.accounts[sc.dids.carol].handle,
       password: sc.accounts[sc.dids.carol].password,
@@ -52,13 +44,17 @@ describe('verification', () => {
       .set({ trustedVerifier: true })
       .where('did', 'in', [sc.dids.alice])
       .execute()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return { adminAgent, triageAgent }
   })
 
+describe('verification', () => {
   describe('list', () => {
     // @TODO: This tests encapsulates the entire grant->revoke->list flow. we should have more detailed test for each path
-    it('returns paginated list of verifications', async () => {
+    it('returns paginated list of verifications', async ({
+      network,
+      sc,
+      agents: { adminAgent },
+    }) => {
       const {
         data: { verifications },
       } = await adminAgent.tools.ozone.verification.grantVerifications({
@@ -119,7 +115,10 @@ describe('verification', () => {
   })
 
   describe('grant', () => {
-    it('fails for non-admins and non-verifiers', async () => {
+    it('fails for non-admins and non-verifiers', async ({
+      sc,
+      agents: { triageAgent },
+    }) => {
       const attemptAsAdmin =
         triageAgent.tools.ozone.verification.grantVerifications({
           verifications: [
@@ -135,7 +134,10 @@ describe('verification', () => {
       )
     })
 
-    it('fails if the handle is invalid', async () => {
+    it('fails if the handle is invalid', async ({
+      sc,
+      agents: { adminAgent },
+    }) => {
       const {
         data: { verifications, failedVerifications },
       } = await adminAgent.tools.ozone.verification.grantVerifications({
@@ -156,7 +158,10 @@ describe('verification', () => {
     })
   })
 
-  it('does not publish record if a valid one already exists', async () => {
+  it('does not publish record if a valid one already exists', async ({
+    sc,
+    agents: { adminAgent },
+  }) => {
     const { data: beforePublish } =
       await adminAgent.tools.ozone.verification.listVerifications({
         subjects: [sc.dids.bob],

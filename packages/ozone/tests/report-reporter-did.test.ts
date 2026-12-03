@@ -1,42 +1,22 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  postsSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { postsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { currentDatetimeString } from '@atproto/lex'
 import {
   REPORT_REPORTER_DID_BACKFILL_JOB,
   ReportReporterDidBackfiller,
 } from '../src/daemon/report-reporter-did-backfiller.js'
-import type { Database } from '../src/db/index.js'
 import { APPEAL_REASON_TYPE } from '../src/inbox/appeal.js'
 
+const it = seedTest(async (sc) => {
+  await sc.network.ozone.daemon.ctx.reportReporterDidBackfiller.destroy()
+  await postsSeed(sc)
+})
+
 describe('report reporter DID backfill', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let db: Database
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'ozone_report_reporter_did',
-      }),
-    )
-    await network.ozone.daemon.ctx.reportReporterDidBackfiller.destroy()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    db = network.ozone.ctx.db
-    await postsSeed(sc)
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('backfills in resumable batches', async () => {
+  it('backfills in resumable batches', async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+    const { db } = network.ozone.ctx
     const userReports = await Promise.all([
       sc.createReport({
         reasonType: 'com.atproto.moderation.defs#reasonSpam',
