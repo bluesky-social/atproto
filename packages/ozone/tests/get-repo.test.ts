@@ -85,7 +85,7 @@ describe('admin get repo view', () => {
     expect(forSnapshot(result.data)).toMatchSnapshot()
   })
 
-  it('does not include account emails for triage mods.', async () => {
+  it('does not include private account info for triage mods.', async () => {
     const { data: admin } = await agent.api.tools.ozone.moderation.getRepo(
       { did: sc.dids.bob },
       { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepo) },
@@ -110,8 +110,22 @@ describe('admin get repo view', () => {
     )
     expect(admin.email).toEqual('bob@test.com')
     expect(moderator.email).toEqual('bob@test.com')
-    expect(triage.email).toBeUndefined()
-    expect(triage).toEqual({ ...admin, email: undefined })
+    expect(admin.invites).toEqual([])
+    expect(admin.invitesDisabled).toBe(false)
+
+    const expected = { ...admin }
+    for (const field of [
+      'email',
+      'invitedBy',
+      'invites',
+      'invitesDisabled',
+      'inviteNote',
+      'threatSignatures',
+    ] as const) {
+      delete expected[field]
+      expect(triage).not.toHaveProperty(field)
+    }
+    expect(triage).toEqual(expected)
   })
 
   it('includes emailConfirmedAt timestamp', async () => {
