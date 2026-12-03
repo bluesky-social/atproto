@@ -1,28 +1,21 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import type { AtpAgent } from '@atproto/api'
 import {
   type AtmosphereFixture,
-  type AtmosphereSeed,
-  TestNetwork,
+  type TestNetwork,
   seedAtmosphere,
 } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import { lexParseJsonBytes } from '@atproto/lex-json'
 import { app, site, social } from '../../src/lexicons/index.js'
 import { RecordLookupStatus } from '../../src/proto/bsky_pb.js'
 
 const endpoint = app.bsky.unspecced.getAtmosphereRecordView
 
-describe('local Atmosphere records and moderation', () => {
-  let network: TestNetwork
-  let author: AtpAgent
-  let reader: AtpAgent
-  let fixtures: AtmosphereSeed
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({ dbPostgresSchema: 'atmosphere_local' }),
-    )
+const it = networkTest.extend(
+  'atmosphere',
+  { scope: 'file' },
+  async ({ network }) => {
     const agents: AtpAgent[] = []
     for (const handle of ['alice', 'bob', 'carla', 'dan']) {
       const agent = network.pds.getAgent()
@@ -33,36 +26,47 @@ describe('local Atmosphere records and moderation', () => {
       })
       agents.push(agent)
     }
-    ;[author, , , reader] = agents
-    fixtures = await seedAtmosphere(network, {
+    const [author, , , reader] = agents
+    const fixtures = await seedAtmosphere(network, {
       author,
       photographer: agents[1],
       streamer: agents[2],
       reporter: reader,
     })
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  }, 60000)
 
-  function fixture(title: string): AtmosphereFixture {
-    const found = fixtures.records.find((record) => record.title === title)
-    if (!found) throw new Error(`Missing fixture: ${title}`)
-    return found
-  }
+    function fixture(title: string): AtmosphereFixture {
+      const found = fixtures.records.find((record) => record.title === title)
+      if (!found) throw new Error(`Missing fixture: ${title}`)
+      return found
+    }
 
-  async function view(record: AtmosphereFixture, exact = false) {
-    return network.ozone.getClient().call(
-      endpoint,
-      {
-        uri: record.uri as app.bsky.unspecced.getAtmosphereRecordView.$Params['uri'],
-        ...(exact ? { cid: record.cid } : {}),
-      },
-      { headers: await network.ozone.modHeaders(endpoint.$lxm) },
-    )
-  }
+    return { author, reader, fixtures, fixture }
+  },
+)
 
-  it('routes every fixture report into its collection queue', async () => {
-    const { reports } = await network.ozone.getModClient().queryReports({
+async function view(
+  network: TestNetwork,
+  record: AtmosphereFixture,
+  exact = false,
+) {
+  const client = network.ozone.getClient()
+  return client.call(
+    endpoint,
+    {
+      uri: record.uri as app.bsky.unspecced.getAtmosphereRecordView.$Params['uri'],
+      ...(exact ? { cid: record.cid } : {}),
+    },
+    { headers: await network.ozone.modHeaders(endpoint.$lxm) },
+  )
+}
+
+describe('local Atmosphere records and moderation', () => {
+  it('routes every fixture report into its collection queue', async ({
+    network,
+    atmosphere: { fixtures },
+  }) => {
+    const modClient = network.ozone.getModClient()
+    const { reports } = await modClient.queryReports({
       status: 'queued',
       limit: 100,
     })
@@ -78,8 +82,11 @@ describe('local Atmosphere records and moderation', () => {
     }
   })
 
-  it('hydrates real records and dependencies through the Ozone proxy', async () => {
-    const article = await view(fixture('Complete article'), true)
+  it('hydrates real records and dependencies through the Ozone proxy', async ({
+    network,
+    atmosphere: { fixture },
+  }) => {
+    const article = await view(network, fixture('Complete article'), true)
     expect(app.bsky.embed.external.viewArticle.$matches(article.view)).toBe(
       true,
     )
@@ -88,7 +95,7 @@ describe('local Atmosphere records and moderation', () => {
       uri: fixture('Complete article').uri,
       cid: fixture('Complete article').cid,
     })
-    const gallery = await view(fixture('Gallery with three photos'))
+    const gallery = await view(network, fixture('Gallery with three photos'))
     expect(app.bsky.embed.external.viewGallery.$matches(gallery.view)).toBe(
       true,
     )
@@ -107,32 +114,36 @@ describe('local Atmosphere records and moderation', () => {
     expect(gallery.associatedRecords).toHaveLength(7)
     expect(
       app.bsky.embed.external.viewArticlePublication.$matches(
-        (await view(fixture('Publication with icon and description'))).view,
+        (await view(network, fixture('Publication with icon and description')))
+          .view,
       ),
     ).toBe(true)
     expect(
       app.bsky.embed.external.viewLivestream.$matches(
-        (await view(fixture('Livestream with announcement'))).view,
+        (await view(network, fixture('Livestream with announcement'))).view,
       ),
     ).toBe(true)
     expect(
-      (await view(fixture('Unavailable-publication article'))).view,
+      (await view(network, fixture('Unavailable-publication article'))).view,
     ).toBeUndefined()
     expect(
-      (await view(fixture('Generic record fallback'))).associatedRecords,
+      (await view(network, fixture('Generic record fallback')))
+        .associatedRecords,
     ).toHaveLength(1)
   })
 
-  it('requires a moderator or admin to use the Ozone proxy', async () => {
+  it('requires a moderator or admin to use the Ozone proxy', async ({
+    network,
+    atmosphere: { reader, fixture },
+  }) => {
+    const client = network.ozone.getClient()
     const params = {
       uri: fixture('Complete article')
         .uri as app.bsky.unspecced.getAtmosphereRecordView.$Params['uri'],
     }
+    await expect(client.call(endpoint, params)).rejects.toThrow()
     await expect(
-      network.ozone.getClient().call(endpoint, params),
-    ).rejects.toThrow()
-    await expect(
-      network.ozone.getClient().call(endpoint, params, {
+      client.call(endpoint, params, {
         headers: await network.serviceHeaders(
           reader.assertDid,
           endpoint.$lxm,
@@ -140,13 +151,16 @@ describe('local Atmosphere records and moderation', () => {
         ),
       }),
     ).rejects.toThrow('not a moderator account')
-    const result = await network.ozone.getClient().call(endpoint, params, {
+    const result = await client.call(endpoint, params, {
       headers: await network.adminHeaders({}),
     })
     expect(result.view).toBeDefined()
   })
 
-  it('returns positional lookup results and never substitutes another CID', async () => {
+  it('returns positional lookup results and never substitutes another CID', async ({
+    network,
+    atmosphere: { fixture },
+  }) => {
     const record = fixture('Complete article')
     const other = fixture('Standalone HTTPS article')
     const dataplane = network.bsky.ctx.dataplane
@@ -172,7 +186,10 @@ describe('local Atmosphere records and moderation', () => {
     ).rejects.toThrow('At most 100')
   })
 
-  it('looks up backlink counts, pages, and subscriptions by actor', async () => {
+  it('looks up backlink counts, pages, and subscriptions by actor', async ({
+    network,
+    atmosphere: { reader, fixture },
+  }) => {
     const gallery = fixture('Gallery with three photos')
     const publication = fixture('Publication with icon and description')
     const dataplane = network.bsky.ctx.dataplane
@@ -209,7 +226,10 @@ describe('local Atmosphere records and moderation', () => {
     expect(byActor.truncated).toBe(false)
   })
 
-  it('updates and deletes generic records and removes obsolete backlinks', async () => {
+  it('updates and deletes generic records and removes obsolete backlinks', async ({
+    network,
+    atmosphere: { author, fixture },
+  }) => {
     const publication = fixture('Publication with icon and description')
     const { data: created } = await author.com.atproto.repo.createRecord({
       repo: author.assertDid,

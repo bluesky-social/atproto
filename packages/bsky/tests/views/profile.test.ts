@@ -1,107 +1,132 @@
 import assert from 'node:assert'
 import fs from 'node:fs/promises'
 import { Timestamp } from '@bufbuild/protobuf'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   type AppBskyEmbedExternal,
-  type AtpAgent,
   type ComGermnetworkDeclaration,
   ids,
 } from '@atproto/api'
 import { HOUR, MINUTE } from '@atproto/common'
 import {
   type SeedClient,
-  TestNetwork,
+  type TestNetwork,
   assetPath,
   basicSeed,
 } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import { com } from '../../src/lexicons/index.js'
 import { forSnapshot, stripViewer } from '../_util.js'
 
-describe('pds profile views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let labelerDid: DidString
+const it = seedTest(async (sc) => {
+  await basicSeed(sc)
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let dan: DidString
-  let eve: DidString
-  let frank: DidString
-  let noprofile: DidString
+  await sc.createAccount('eve', {
+    handle: 'eve.test',
+    email: 'eve@test.com',
+    password: 'eve-pass',
+  })
+  await sc.createProfile(
+    sc.dids.eve,
+    'eve',
+    `It's me, eve`,
+    undefined,
+    undefined,
+    {
+      pronouns: 'They/them',
+      // Not allowing that to go through, even though is a valid URL.
+      website: 'wss://jetstream1.us-east.bsky.network',
+    },
+  )
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_profile',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
-    await basicSeed(sc)
+  await sc.createAccount('frank', {
+    handle: 'frank.test',
+    email: 'frank@test.com',
+    password: 'frank-pass',
+  })
+  await sc.createProfile(
+    sc.dids.frank,
+    'frank',
+    `It's me, frank`,
+    undefined,
+    undefined,
+    {
+      website: 'https://frank.example.com',
+    },
+  )
 
-    await sc.createAccount('eve', {
-      handle: 'eve.test',
-      email: 'eve@test.com',
-      password: 'eve-pass',
+  await sc.createAccount('noprofile', {
+    handle: 'noprofile.test',
+    email: 'noprofile@test.com',
+    password: 'noprofile-pass',
+  })
+})
+  // The profile links tests' account, and their helpers.
+  .extend('links', { scope: 'file' }, async ({ network, sc }) => {
+    await sc.createAccount('linky', {
+      handle: 'linky.test',
+      email: 'linky@test.com',
+      password: 'linky-pass',
     })
-    await sc.createProfile(
-      sc.dids.eve,
-      'eve',
-      `It's me, eve`,
-      undefined,
-      undefined,
-      {
-        pronouns: 'They/them',
-        // Not allowing that to go through, even though is a valid URL.
-        website: 'wss://jetstream1.us-east.bsky.network',
-      },
-    )
+    const linky = sc.dids.linky
 
-    await sc.createAccount('frank', {
-      handle: 'frank.test',
-      email: 'frank@test.com',
-      password: 'frank-pass',
-    })
-    await sc.createProfile(
-      sc.dids.frank,
-      'frank',
-      `It's me, frank`,
-      undefined,
-      undefined,
-      {
-        website: 'https://frank.example.com',
-      },
-    )
+    const createLink = async (
+      did: DidString,
+      url: string,
+      title?: string,
+      selfLabels?: string[],
+    ) => {
+      const res = await sc.agent.com.atproto.repo.createRecord(
+        {
+          repo: did,
+          collection: 'app.bsky.actor.link',
+          record: {
+            url,
+            title,
+            createdAt: new Date().toISOString(),
+            labels: selfLabels
+              ? com.atproto.label.defs.selfLabels.$build({
+                  values: selfLabels.map((val) => ({ val })),
+                })
+              : undefined,
+          },
+        },
+        { headers: sc.getHeaders(did), encoding: 'application/json' },
+      )
+      return { uri: res.data.uri, cid: res.data.cid }
+    }
 
-    await sc.createAccount('noprofile', {
-      handle: 'noprofile.test',
-      email: 'noprofile@test.com',
-      password: 'noprofile-pass',
-    })
+    const getLinks = async (labelers?: string) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const { data } = await agent.api.app.bsky.actor.getProfile(
+        { actor: linky },
+        {
+          headers: {
+            ...(labelers ? { 'atproto-accept-labelers': labelers } : {}),
+            ...(await network.serviceHeaders(
+              alice,
+              ids.AppBskyActorGetProfile,
+            )),
+          },
+        },
+      )
+      return data.links
+    }
 
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    dan = sc.dids.dan
-    eve = sc.dids.eve
-    frank = sc.dids.frank
-    noprofile = sc.dids.noprofile
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    await network.processAll()
+    return { linky, createLink, getLinks }
   })
 
-  beforeEach(async () => network.processAll())
+describe('pds profile views', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   // @TODO(bsky) blocked by actor takedown via labels.
 
-  it('fetches own profile', async () => {
+  it('fetches own profile', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const aliceForAlice = await agent.api.app.bsky.actor.getProfile(
       { actor: alice },
       {
@@ -115,7 +140,12 @@ describe('pds profile views', () => {
     expect(forSnapshot(aliceForAlice.data)).toMatchSnapshot()
   })
 
-  it('returns empty profile if actor exists but has no profile', async () => {
+  it('returns empty profile if actor exists but has no profile', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, noprofile } = sc.dids
     const res = await agent.app.bsky.actor.getProfile(
       { actor: noprofile },
       {
@@ -129,7 +159,12 @@ describe('pds profile views', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('returns empty profile for actor that exists but has no profile', async () => {
+  it('returns empty profile for actor that exists but has no profile', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, noprofile } = sc.dids
     const res = await agent.app.bsky.actor.getProfiles(
       { actors: [bob, noprofile] },
       {
@@ -146,7 +181,9 @@ describe('pds profile views', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('reflects self-labels', async () => {
+  it('reflects self-labels', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const aliceForBob = await agent.api.app.bsky.actor.getProfile(
       { actor: alice },
       {
@@ -162,7 +199,9 @@ describe('pds profile views', () => {
     expect(labels).toEqual(['self-label-a', 'self-label-b'])
   })
 
-  it("fetches other's profile, with a follow", async () => {
+  it("fetches other's profile, with a follow", async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const aliceForBob = await agent.api.app.bsky.actor.getProfile(
       { actor: alice },
       {
@@ -173,7 +212,9 @@ describe('pds profile views', () => {
     expect(forSnapshot(aliceForBob.data)).toMatchSnapshot()
   })
 
-  it("fetches other's profile, without a follow", async () => {
+  it("fetches other's profile, without a follow", async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { bob, dan } = sc.dids
     const danForBob = await agent.api.app.bsky.actor.getProfile(
       { actor: dan },
       {
@@ -184,7 +225,9 @@ describe('pds profile views', () => {
     expect(forSnapshot(danForBob.data)).toMatchSnapshot()
   })
 
-  it('fetches multiple profiles', async () => {
+  it('fetches multiple profiles', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, dan, eve, frank } = sc.dids
     const {
       data: { profiles },
     } = await agent.api.app.bsky.actor.getProfiles(
@@ -217,7 +260,10 @@ describe('pds profile views', () => {
     expect(forSnapshot(profiles)).toMatchSnapshot()
   })
 
-  it('presents avatars & banners', async () => {
+  it('presents avatars & banners', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice } = sc.dids
     const avatarImg = await fs.readFile(assetPath('key-portrait-small.jpg'))
     const bannerImg = await fs.readFile(assetPath('key-landscape-small.jpg'))
     const avatarRes = await pdsAgent.api.com.atproto.repo.uploadBlob(
@@ -235,7 +281,7 @@ describe('pds profile views', () => {
       },
     )
 
-    await updateProfile(alice, {
+    await updateProfile(sc, alice, {
       displayName: 'ali',
       description: 'new descript',
       avatar: avatarRes.data.blob,
@@ -256,7 +302,9 @@ describe('pds profile views', () => {
     expect(forSnapshot(aliceForAlice.data)).toMatchSnapshot()
   })
 
-  it('fetches profile by handle', async () => {
+  it('fetches profile by handle', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const byDid = await agent.api.app.bsky.actor.getProfile(
       { actor: alice },
       {
@@ -274,7 +322,9 @@ describe('pds profile views', () => {
     expect(byHandle.data).toEqual(byDid.data)
   })
 
-  it('fetches profile unauthed', async () => {
+  it('fetches profile unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: authed } = await agent.api.app.bsky.actor.getProfile(
       { actor: alice },
       {
@@ -287,7 +337,9 @@ describe('pds profile views', () => {
     expect(unauthed).toEqual(stripViewer(authed))
   })
 
-  it('fetches multiple profiles unauthed', async () => {
+  it('fetches multiple profiles unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: authed } = await agent.api.app.bsky.actor.getProfiles(
       {
         actors: [alice, 'bob.test', 'missing.test'],
@@ -303,7 +355,9 @@ describe('pds profile views', () => {
     expect(unauthed.profiles).toEqual(authed.profiles.map(stripViewer))
   })
 
-  it('blocked by actor takedown', async () => {
+  it('blocked by actor takedown', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     await network.bsky.ctx.dataplane.takedownActor({
       did: alice,
     })
@@ -332,7 +386,9 @@ describe('pds profile views', () => {
       },
     }
 
-    it(`omits status if doesn't exist`, async () => {
+    it(`omits status if doesn't exist`, async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const { data } = await agent.api.app.bsky.actor.getProfile(
         { actor: alice },
         {
@@ -345,7 +401,12 @@ describe('pds profile views', () => {
       expect(data.status).toBeUndefined()
     })
 
-    it('returns active status when within the duration', async () => {
+    it('returns active status when within the duration', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       await sc.agent.com.atproto.repo.createRecord(
         {
           repo: alice,
@@ -377,7 +438,9 @@ describe('pds profile views', () => {
       expect(forSnapshot(data.status)).toMatchSnapshot()
     })
 
-    it('limits the minimum duration', async () => {
+    it('limits the minimum duration', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       await sc.agent.com.atproto.repo.putRecord(
         {
           repo: alice,
@@ -413,7 +476,9 @@ describe('pds profile views', () => {
       expect(expiresAt.getTime() - createdAt.getTime()).toBe(5 * MINUTE)
     })
 
-    it('limits the maximum duration', async () => {
+    it('limits the maximum duration', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       await sc.agent.com.atproto.repo.putRecord(
         {
           repo: alice,
@@ -453,7 +518,7 @@ describe('pds profile views', () => {
       const now = '2021-01-01T01:00:00.000Z'
       const nowPlus15M = '2021-01-01T01:15:00.000Z'
 
-      beforeAll(() => {
+      it.beforeAll(() => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date(now))
         return () => {
@@ -461,7 +526,9 @@ describe('pds profile views', () => {
         }
       })
 
-      it('returns inactive status', async () => {
+      it('returns inactive status', async ({ network, sc }) => {
+        const agent = network.bsky.getAgent()
+        const { alice } = sc.dids
         await sc.agent.com.atproto.repo.putRecord(
           {
             repo: alice,
@@ -499,7 +566,9 @@ describe('pds profile views', () => {
     })
 
     describe('labeled', () => {
-      beforeAll(async () => {
+      it.beforeAll(async ({ network, sc }) => {
+        const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
+        const { alice } = sc.dids
         const res = await sc.agent.com.atproto.repo.putRecord(
           {
             repo: alice,
@@ -519,7 +588,7 @@ describe('pds profile views', () => {
         )
         await network.processAll()
 
-        await createLabel({
+        await createLabel(network, {
           src: labelerDid,
           uri: res.data.uri,
           cid: res.data.cid,
@@ -528,7 +597,10 @@ describe('pds profile views', () => {
         await network.processAll()
       })
 
-      it('returns labels on statusView', async () => {
+      it('returns labels on statusView', async ({ network, sc }) => {
+        const agent = network.bsky.getAgent()
+        const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
+        const { alice, bob } = sc.dids
         const { data } = await agent.api.app.bsky.actor.getProfile(
           { actor: alice },
           {
@@ -553,7 +625,8 @@ describe('pds profile views', () => {
      * subsequent hydrations of that record.
      */
     describe('when taken down', () => {
-      beforeAll(async () => {
+      it.beforeAll(async ({ network, sc }) => {
+        const { alice } = sc.dids
         const res = await sc.agent.com.atproto.repo.putRecord(
           {
             repo: alice,
@@ -579,7 +652,12 @@ describe('pds profile views', () => {
         await network.processAll()
       })
 
-      it('it returns the live status with isDisabled=true for status owner', async () => {
+      it('it returns the live status with isDisabled=true for status owner', async ({
+        network,
+        sc,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const { alice } = sc.dids
         const { data } = await agent.api.app.bsky.actor.getProfile(
           { actor: alice },
           {
@@ -594,7 +672,12 @@ describe('pds profile views', () => {
         expect(forSnapshot(data.status)).toMatchSnapshot()
       })
 
-      it('it does not return the live status for non-owner', async () => {
+      it('it does not return the live status for non-owner', async ({
+        network,
+        sc,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const { alice, bob } = sc.dids
         const { data } = await agent.api.app.bsky.actor.getProfile(
           { actor: alice },
           {
@@ -611,7 +694,9 @@ describe('pds profile views', () => {
   })
 
   describe('chat', () => {
-    it('omits chat if no declaration exists', async () => {
+    it('omits chat if no declaration exists', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const { data } = await agent.api.app.bsky.actor.getProfile(
         { actor: alice },
         {
@@ -624,7 +709,12 @@ describe('pds profile views', () => {
       expect(data.associated?.chat).toBeUndefined()
     })
 
-    it('returns allowIncoming when only that field is set', async () => {
+    it('returns allowIncoming when only that field is set', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, dan } = sc.dids
       const { data } = await agent.api.app.bsky.actor.getProfile(
         { actor: dan },
         {
@@ -639,7 +729,12 @@ describe('pds profile views', () => {
       })
     })
 
-    it('returns both allowIncoming and allowGroupInvites when both are set', async () => {
+    it('returns both allowIncoming and allowGroupInvites when both are set', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, eve } = sc.dids
       await sc.agent.com.atproto.repo.putRecord(
         {
           repo: eve,
@@ -675,66 +770,22 @@ describe('pds profile views', () => {
   })
 
   describe('links', () => {
-    let linky: DidString
-
-    const createLink = async (
-      did: DidString,
-      url: string,
-      title?: string,
-      selfLabels?: string[],
-    ) => {
-      const res = await sc.agent.com.atproto.repo.createRecord(
-        {
-          repo: did,
-          collection: 'app.bsky.actor.link',
-          record: {
-            url,
-            title,
-            createdAt: new Date().toISOString(),
-            labels: selfLabels
-              ? com.atproto.label.defs.selfLabels.$build({
-                  values: selfLabels.map((val) => ({ val })),
-                })
-              : undefined,
-          },
-        },
-        { headers: sc.getHeaders(did), encoding: 'application/json' },
-      )
-      return { uri: res.data.uri, cid: res.data.cid }
-    }
-
-    const getLinks = async (labelers?: string) => {
-      const { data } = await agent.api.app.bsky.actor.getProfile(
-        { actor: linky },
-        {
-          headers: {
-            ...(labelers ? { 'atproto-accept-labelers': labelers } : {}),
-            ...(await network.serviceHeaders(
-              alice,
-              ids.AppBskyActorGetProfile,
-            )),
-          },
-        },
-      )
-      return data.links
-    }
-
-    beforeAll(async () => {
-      await sc.createAccount('linky', {
-        handle: 'linky.test',
-        email: 'linky@test.com',
-        password: 'linky-pass',
-      })
-      linky = sc.dids.linky
-    })
-
-    it('omits links for profiles without them', async () => {
-      await updateProfile(linky, { displayName: 'links' })
+    it('omits links for profiles without them', async ({
+      network,
+      sc,
+      links: { linky, getLinks },
+    }) => {
+      await updateProfile(sc, linky, { displayName: 'links' })
       await network.processAll()
       expect(await getLinks()).toBeUndefined()
     })
 
-    it('returns link records in profile order, skipping ones that break the rules', async () => {
+    it('returns link records in profile order, skipping ones that break the rules', async ({
+      network,
+      sc,
+      links: { linky, createLink, getLinks },
+    }) => {
+      const { alice } = sc.dids
       const support = await createLink(
         linky,
         'https://ko-fi.com/linky',
@@ -744,7 +795,7 @@ describe('pds profile views', () => {
       const shortener = await createLink(linky, 'https://bit.ly/abc')
       const insecure = await createLink(linky, 'http://example.org')
       const someoneElses = await createLink(alice, 'https://alice.example')
-      await updateProfile(linky, {
+      await updateProfile(sc, linky, {
         displayName: 'links',
         links: [site, shortener, insecure, someoneElses, support],
       })
@@ -760,7 +811,10 @@ describe('pds profile views', () => {
       })
     })
 
-    it('leaves out a link that was taken down', async () => {
+    it('leaves out a link that was taken down', async ({
+      network,
+      links: { getLinks },
+    }) => {
       const before = await getLinks()
       const takenDown = before?.[0]?.uri
       assert(takenDown)
@@ -773,7 +827,13 @@ describe('pds profile views', () => {
       )
     })
 
-    it('still returns the profile when link records fail to load', async () => {
+    it('still returns the profile when link records fail to load', async ({
+      network,
+      sc,
+      links: { linky },
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       using getLinksSpy = vi.spyOn(
         network.bsky.ctx.dataplane,
         'getProfileLinkRecords',
@@ -792,7 +852,13 @@ describe('pds profile views', () => {
       expect(data.links).toBeUndefined()
     })
 
-    it("does not show another profile's link when profiles are fetched together", async () => {
+    it("does not show another profile's link when profiles are fetched together", async ({
+      network,
+      sc,
+      links: { linky, createLink },
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       await sc.createAccount('pinto', {
         handle: 'pinto.test',
         email: 'pinto@test.com',
@@ -800,9 +866,12 @@ describe('pds profile views', () => {
       })
       const pinto = sc.dids.pinto
       const pintos = await createLink(pinto, 'https://pinto.example')
-      await updateProfile(pinto, { displayName: 'pinto', links: [pintos] })
+      await updateProfile(sc, pinto, { displayName: 'pinto', links: [pintos] })
       const own = await createLink(linky, 'https://linky.example')
-      await updateProfile(linky, { displayName: 'links', links: [own, pintos] })
+      await updateProfile(sc, linky, {
+        displayName: 'links',
+        links: [own, pintos],
+      })
       await network.processAll()
 
       const { data } = await agent.api.app.bsky.actor.getProfiles(
@@ -822,14 +891,23 @@ describe('pds profile views', () => {
       expect(linkUris(pinto)).toEqual([pintos.uri])
     })
 
-    it('exposes labels applied to a link', async () => {
+    it('exposes labels applied to a link', async ({
+      network,
+      sc,
+      links: { linky, createLink, getLinks },
+    }) => {
+      const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
       const labeled = await createLink(linky, 'https://labeled.example')
       const unlabeled = await createLink(linky, 'https://unlabeled.example')
-      await updateProfile(linky, {
+      await updateProfile(sc, linky, {
         displayName: 'links',
         links: [labeled, unlabeled],
       })
-      await createLabel({ uri: labeled.uri, cid: labeled.cid, val: 'spam' })
+      await createLabel(network, {
+        uri: labeled.uri,
+        cid: labeled.cid,
+        val: 'spam',
+      })
       await network.processAll()
 
       const links = await getLinks(labelerDid)
@@ -843,7 +921,11 @@ describe('pds profile views', () => {
       expect(links?.[1].labels).toEqual([])
     })
 
-    it('exposes self-labels saved on a link', async () => {
+    it('exposes self-labels saved on a link', async ({
+      network,
+      sc,
+      links: { linky, createLink, getLinks },
+    }) => {
       const selfLabeled = await createLink(
         linky,
         'https://self-labeled.example',
@@ -851,7 +933,7 @@ describe('pds profile views', () => {
         ['porn'],
       )
       const unlabeled = await createLink(linky, 'https://plain.example')
-      await updateProfile(linky, {
+      await updateProfile(sc, linky, {
         displayName: 'links',
         links: [selfLabeled, unlabeled],
       })
@@ -868,12 +950,17 @@ describe('pds profile views', () => {
       expect(links?.[1].labels).toEqual([])
     })
 
-    it('returns hydrated labels followed by self-labels', async () => {
+    it('returns hydrated labels followed by self-labels', async ({
+      network,
+      sc,
+      links: { linky, createLink, getLinks },
+    }) => {
+      const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
       const both = await createLink(linky, 'https://both.example', undefined, [
         'gore',
       ])
-      await updateProfile(linky, { displayName: 'links', links: [both] })
-      await createLabel({ uri: both.uri, cid: both.cid, val: 'spam' })
+      await updateProfile(sc, linky, { displayName: 'links', links: [both] })
+      await createLabel(network, { uri: both.uri, cid: both.cid, val: 'spam' })
       await network.processAll()
 
       const links = await getLinks(labelerDid)
@@ -885,14 +972,19 @@ describe('pds profile views', () => {
       ])
     })
 
-    it('omits only the link with an actionable takedown label', async () => {
+    it('omits only the link with an actionable takedown label', async ({
+      network,
+      sc,
+      links: { linky, createLink, getLinks },
+    }) => {
+      const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
       const kept = await createLink(linky, 'https://kept.example')
       const removed = await createLink(linky, 'https://removed.example')
-      await updateProfile(linky, {
+      await updateProfile(sc, linky, {
         displayName: 'links',
         links: [removed, kept],
       })
-      await createLabel({
+      await createLabel(network, {
         uri: removed.uri,
         cid: removed.cid,
         val: '!takedown',
@@ -922,7 +1014,9 @@ describe('pds profile views', () => {
       },
     }
 
-    it(`omits germ record if doesn't exist`, async () => {
+    it(`omits germ record if doesn't exist`, async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const { data } = await agent.api.app.bsky.actor.getProfile(
         { actor: alice },
         {
@@ -935,7 +1029,9 @@ describe('pds profile views', () => {
       expect(data.associated?.germ).toBeUndefined()
     })
 
-    it('returns germ record if it does exist', async () => {
+    it('returns germ record if it does exist', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob } = sc.dids
       await sc.agent.com.atproto.repo.createRecord(
         {
           repo: bob,
@@ -964,7 +1060,12 @@ describe('pds profile views', () => {
     })
   })
 
-  it('filters out Go zero-value dates from dataplane', async () => {
+  it('filters out Go zero-value dates from dataplane', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     using getActorsSpy = vi.spyOn(network.bsky.ctx.dataplane, 'getActors')
 
     getActorsSpy.mockImplementationOnce(async (req) => {
@@ -990,40 +1091,45 @@ describe('pds profile views', () => {
     // The hydration layer filters Go zero-values out
     expect(data.createdAt).toBeUndefined()
   })
+})
 
-  async function updateProfile(
-    did: DidString,
-    record: Record<string, unknown>,
-  ) {
-    return await pdsAgent.api.com.atproto.repo.putRecord(
-      {
-        repo: did,
-        collection: ids.AppBskyActorProfile,
-        rkey: 'self',
-        record,
-      },
-      { headers: sc.getHeaders(did), encoding: 'application/json' },
-    )
-  }
+async function updateProfile(
+  sc: SeedClient<TestNetwork>,
+  did: DidString,
+  record: Record<string, unknown>,
+) {
+  const pdsAgent = sc.network.pds.getAgent()
+  return await pdsAgent.api.com.atproto.repo.putRecord(
+    {
+      repo: did,
+      collection: ids.AppBskyActorProfile,
+      rkey: 'self',
+      record,
+    },
+    { headers: sc.getHeaders(did), encoding: 'application/json' },
+  )
+}
 
-  const createLabel = async (opts: {
+const createLabel = async (
+  network: TestNetwork,
+  opts: {
     src?: string
     uri: string
     cid: string
     val: string
     exp?: string
-  }) => {
-    await network.bsky.db.db
-      .insertInto('label')
-      .values({
-        uri: opts.uri,
-        cid: opts.cid,
-        val: opts.val,
-        cts: new Date().toISOString(),
-        exp: opts.exp ?? null,
-        neg: false,
-        src: opts.src ?? labelerDid,
-      })
-      .execute()
-  }
-})
+  },
+) => {
+  await network.bsky.db.db
+    .insertInto('label')
+    .values({
+      uri: opts.uri,
+      cid: opts.cid,
+      val: opts.val,
+      cts: new Date().toISOString(),
+      exp: opts.exp ?? null,
+      neg: false,
+      src: opts.src ?? network.bsky.ctx.cfg.labelsFromIssuerDids[0],
+    })
+    .execute()
+}

@@ -1,7 +1,8 @@
-import { beforeAll, describe, expect, it, vitest } from 'vitest'
+import { describe, expect, vitest } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
 import { cborDecode, cborEncode } from '@atproto/common'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
+import { basicTest } from '@atproto/dev-infra/fixtures'
 import { sequencer } from '@atproto/pds'
 import type { DidString } from '@atproto/syntax'
 import type { DatabaseSchemaType } from '../../src/data-plane/server/db/database-schema.js'
@@ -9,26 +10,11 @@ import { forSnapshot } from '../_util.js'
 
 type Database = TestNetwork['bsky']['db']
 
+const it = basicTest
+
 describe('sync', () => {
-  let network: TestNetwork
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_subscription_repo',
-      }),
-    )
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('indexes permit history being replayed.', async () => {
+  it('indexes permit history being replayed.', async ({ network, sc }) => {
+    const pdsAgent = network.pds.getAgent()
     const { db } = network.bsky
 
     // Generate some modifications and dupes
@@ -39,8 +25,8 @@ describe('sync', () => {
     await sc.follow(dan, bob)
     await sc.like(dan, sc.posts[alice][1].ref) // Identical
     await sc.like(alice, sc.posts[carol][0].ref) // Identical
-    await updateProfile(pdsAgent, alice, { displayName: 'ali!' })
-    await updateProfile(pdsAgent, bob, { displayName: 'robert!' })
+    await updateProfile(sc, pdsAgent, alice, { displayName: 'ali!' })
+    await updateProfile(sc, pdsAgent, bob, { displayName: 'robert!' })
 
     await network.processAll()
 
@@ -70,7 +56,7 @@ describe('sync', () => {
     )
   })
 
-  it('indexes actor when commit is unprocessable.', async () => {
+  it('indexes actor when commit is unprocessable.', async ({ network, sc }) => {
     // mock sequencing to create an unprocessable commit event
     using _ = vitest
       .spyOn(network.pds.ctx.sequencer, 'sequenceCommit')
@@ -97,23 +83,24 @@ describe('sync', () => {
     const actors = await dumpTable(network.bsky.db, 'actor', ['did'])
     expect(actors.map((a) => a.handle)).toContain('jack.test')
   })
-
-  async function updateProfile(
-    agent: AtpAgent,
-    did: DidString,
-    record: Record<string, unknown>,
-  ) {
-    return await agent.api.com.atproto.repo.putRecord(
-      {
-        repo: did,
-        collection: ids.AppBskyActorProfile,
-        rkey: 'self',
-        record,
-      },
-      { headers: sc.getHeaders(did), encoding: 'application/json' },
-    )
-  }
 })
+
+async function updateProfile(
+  sc: SeedClient,
+  agent: AtpAgent,
+  did: DidString,
+  record: Record<string, unknown>,
+) {
+  return await agent.api.com.atproto.repo.putRecord(
+    {
+      repo: did,
+      collection: ids.AppBskyActorProfile,
+      rkey: 'self',
+      record,
+    },
+    { headers: sc.getHeaders(did), encoding: 'application/json' },
+  )
+}
 
 async function dumpTable<T extends keyof DatabaseSchemaType>(
   db: Database,

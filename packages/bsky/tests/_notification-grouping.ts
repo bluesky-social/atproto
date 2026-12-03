@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto'
 import { Timestamp } from '@bufbuild/protobuf'
-import { assert, beforeAll, describe, expect, it, test, vi } from 'vitest'
+import { assert, describe, expect, vi } from 'vitest'
 import { DAY, MINUTE } from '@atproto/common'
-import {
-  RecordRef,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { RecordRef, type SeedClient } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import {
   type AtUriString,
   type DatetimeString,
@@ -35,77 +31,78 @@ import {
  * run them on separate workers.
  */
 export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
-  describe(`${algorithm} spotlight endpoint`, () => {
-    let network: TestNetwork
-    let sc: SeedClient
-    let fixtureIndex = 0
-    const defs = app.bsky.notification.getGroupedNotifications
+  const defs = app.bsky.notification.getGroupedNotifications
 
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      network = stack.use(
-        await TestNetwork.create({
-          dbPostgresSchema: `bsky_spotlight_${algorithm.toLowerCase()}`,
-          bsky: { notificationsV2Algorithm: algorithm },
-        }),
-      )
-      sc = network.getSeedClient()
-      await usersSeed(sc)
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
+  const it = usersTest
+    .extend(
+      'networkOptions',
+      { scope: 'file' },
+      {
+        bsky: { notificationsV2Algorithm: algorithm },
+      },
+    )
+    // Numbers the accounts that the tests create, to keep their names apart.
+    .extend('nextFixtureIndex', { scope: 'file' }, () => {
+      let fixtureIndex = 0
+      return () => fixtureIndex++
     })
+    .extend(
+      'seedSpotlight',
+      { scope: 'file' },
+      ({ network, sc, nextFixtureIndex }) =>
+        async (count = 4) => {
+          const name = `spotlight-${nextFixtureIndex()}`
+          const { did: recipient } = await sc.createAccount(name, {
+            email: `${name}@test.com`,
+            handle: `${name}.test`,
+            password: 'spotlight-pass',
+          })
+          const records: {
+            post: Awaited<ReturnType<SeedClient['post']>>
+            like: AtUriString
+            indexedAt: DatetimeString
+            id: string
+          }[] = []
+          for (let index = 0; index < count; index++) {
+            const post = await sc.post(recipient, `Post ${index}`)
+            const like = (
+              await sc.like(sc.dids.bob, post.ref)
+            ).toString() as AtUriString
+            const indexedAt = Timestamp.fromDate(
+              new Date(now - index * 1000),
+            ).toJson() as DatetimeString
+            records.push({
+              post,
+              like,
+              indexedAt,
+              id: createHash('sha256')
+                .update(`${indexedAt}\0${like}`)
+                .digest('base64url'),
+            })
+          }
+          await network.processAll()
+          for (const { like, indexedAt } of records) {
+            await network.bsky.db.db
+              .updateTable('notification')
+              .set({ sortAt: toDatetimeString(new Date(indexedAt)) })
+              .where('recordUri', '=', like)
+              .where('did', '=', recipient)
+              .execute()
+          }
+          await network.bsky.ctx.dataplane.updateNotificationSeen({
+            actorDid: recipient,
+            timestamp: Timestamp.fromJson(records[1]!.indexedAt),
+          })
+          const headers = await network.serviceHeaders(recipient, defs.$lxm)
+          return { recipient, records, headers }
+        },
+    )
 
-    const seedSpotlight = async (count = 4) => {
-      const name = `spotlight-${fixtureIndex++}`
-      const { did: recipient } = await sc.createAccount(name, {
-        email: `${name}@test.com`,
-        handle: `${name}.test`,
-        password: 'spotlight-pass',
-      })
-      const records: {
-        post: Awaited<ReturnType<SeedClient['post']>>
-        like: AtUriString
-        indexedAt: DatetimeString
-        id: string
-      }[] = []
-      for (let index = 0; index < count; index++) {
-        const post = await sc.post(recipient, `Post ${index}`)
-        const like = (
-          await sc.like(sc.dids.bob, post.ref)
-        ).toString() as AtUriString
-        const indexedAt = Timestamp.fromDate(
-          new Date(now - index * 1000),
-        ).toJson() as DatetimeString
-        records.push({
-          post,
-          like,
-          indexedAt,
-          id: createHash('sha256')
-            .update(`${indexedAt}\0${like}`)
-            .digest('base64url'),
-        })
-      }
-      await network.processAll()
-      for (const { like, indexedAt } of records) {
-        await network.bsky.db.db
-          .updateTable('notification')
-          .set({ sortAt: toDatetimeString(new Date(indexedAt)) })
-          .where('recordUri', '=', like)
-          .where('did', '=', recipient)
-          .execute()
-      }
-      await network.bsky.ctx.dataplane.updateNotificationSeen({
-        actorDid: recipient,
-        timestamp: Timestamp.fromJson(records[1]!.indexedAt),
-      })
-      const headers = await network.serviceHeaders(recipient, defs.$lxm)
-      return { recipient, records, headers }
-    }
-
-    test.each(['all', 'people-i-follow'] as const)(
+  describe(`${algorithm} spotlight endpoint`, () => {
+    it.for(['all', 'people-i-follow'] as const)(
       'omits unsupported subjects without losing supported notifications in %s',
-      async (feed) => {
-        const name = `subject-${fixtureIndex++}`
+      async (feed, { network, sc, nextFixtureIndex }) => {
+        const name = `subject-${nextFixtureIndex()}`
         const { did: recipient } = await sc.createAccount(name, {
           email: `${name}@test.com`,
           handle: `${name}.test`,
@@ -223,7 +220,7 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
         const via =
           reason === NOTIFICATION_REASON.LIKE_VIA_REPOST ||
           reason === NOTIFICATION_REASON.REPOST_VIA_REPOST
-        it.each([
+        it.for([
           { remaining: 12, removal: 'none' },
           { remaining: 3, removal: 'interaction' },
           { remaining: 2, removal: 'subject' },
@@ -231,8 +228,8 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
           { remaining: 0, removal: 'block' },
         ] as const)(
           'renders $remaining surviving items after $removal filtering',
-          async ({ remaining, removal }) => {
-            const name = `rp-spotlight-${fixtureIndex++}`
+          async ({ remaining, removal }, { network, sc, nextFixtureIndex }) => {
+            const name = `rp-spotlight-${nextFixtureIndex()}`
             const { did: recipient } = await sc.createAccount(name, {
               email: `${name}@test.com`,
               handle: `${name}.test`,
@@ -378,7 +375,11 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it('returns basic related profiles with filtered known followers', async () => {
+    it('returns basic related profiles with filtered known followers', async ({
+      network,
+      sc,
+      seedSpotlight,
+    }) => {
       const { recipient, headers } = await seedSpotlight()
       const { bob, carol, dan } = sc.dids
       await sc.follow(bob, recipient)
@@ -427,9 +428,9 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       expect(aggregates).not.toHaveBeenCalled()
     })
 
-    it.each(['all', 'followers'] as const)(
+    it.for(['all', 'followers'] as const)(
       'hydrates known followers for the first ten actors per follow group in the %s feed',
-      async (feed) => {
+      async (feed, { network, sc, seedSpotlight, nextFixtureIndex }) => {
         const { recipient, headers } = await seedSpotlight()
         const { carol, dan } = sc.dids
         await sc.follow(recipient, carol)
@@ -438,7 +439,7 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
         await sc.follow(carol, recipient)
 
         const followers: DidString[] = []
-        const name = `social-proof-${fixtureIndex++}`
+        const name = `social-proof-${nextFixtureIndex()}`
         for (let index = 0; index < 12; index++) {
           const handle: HandleString = `${name}-${index}.test`
           const { did } = await sc.createAccount(`${name}-${index}`, {
@@ -500,7 +501,10 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it('returns all twelve follows with related profiles for only the first ten', async () => {
+    it('returns all twelve follows with related profiles for only the first ten', async ({
+      network,
+      sc,
+    }) => {
       const follows: {
         actor: DidString
         uri: AtUriString
@@ -550,9 +554,9 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       expect(response.cursor).toBeUndefined()
     })
 
-    it.each([undefined, 0, 11])(
+    it.for([undefined, 0, 11])(
       'returns all spotlight items with ten related records when like %s is removed',
-      async (removedIndex) => {
+      async (removedIndex, { network, sc, seedSpotlight }) => {
         const { records, headers } = await seedSpotlight(12)
         if (removedIndex !== undefined) {
           await network.bsky.ctx.dataplane.takedownRecord({
@@ -591,9 +595,9 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it.each(['all', 'activity'] as const)(
+    it.for(['all', 'activity'] as const)(
       'groups subscribed posts across accounts only in all: %s',
-      async (feed) => {
+      async (feed, { network, sc }) => {
         const posts = [
           await sc.post(sc.dids.bob, 'First subscribed post'),
           await sc.post(sc.dids.dan, 'Another account’s subscribed post'),
@@ -654,7 +658,10 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it('returns all subscribed posts with related views for only the first ten of each group', async () => {
+    it('returns all subscribed posts with related views for only the first ten of each group', async ({
+      network,
+      sc,
+    }) => {
       const authors = [sc.dids.bob, sc.dids.dan]
       const postGroups = await Promise.all(
         authors.map(async (actor) => {
@@ -715,7 +722,10 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       expect(response.cursor).toBeUndefined()
     })
 
-    it('names the parent of a subscribed post that is a reply, with its view', async () => {
+    it('names the parent of a subscribed post that is a reply, with its view', async ({
+      network,
+      sc,
+    }) => {
       const root = await sc.post(sc.dids.dan, 'Subscribed root')
       const reply = await sc.reply(
         sc.dids.bob,
@@ -768,9 +778,9 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       ])
     })
 
-    it.each([4, 3, 2, 1, 0])(
+    it.for([4, 3, 2, 1, 0])(
       'renders %i surviving likes with exact metadata and related views after rules filtering',
-      async (remaining) => {
+      async (remaining, { network, sc, seedSpotlight }) => {
         const { records, headers } = await seedSpotlight()
         for (const { like } of records.slice(0, 4 - remaining)) {
           await network.bsky.ctx.dataplane.takedownRecord({ recordUri: like })
@@ -844,7 +854,11 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it('deduplicates profiles and records across mixed notification groups', async () => {
+    it('deduplicates profiles and records across mixed notification groups', async ({
+      network,
+      sc,
+      seedSpotlight,
+    }) => {
       const { recipient, records, headers } = await seedSpotlight(2)
       const generator = await sc.createFeedGen(
         recipient,
@@ -902,9 +916,9 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       )
     })
 
-    it.each(['not found', 'blocked'] as const)(
+    it.for(['not found', 'blocked'] as const)(
       'includes a typed placeholder for a %s reply parent',
-      async (status) => {
+      async (status, { network, sc, seedSpotlight }) => {
         const { recipient, records, headers } = await seedSpotlight(2)
         const root = records[0]!.post.ref
         const parent = await sc.reply(sc.dids.carol, root, root, 'Parent')
@@ -961,13 +975,13 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it.each([
+    it.for([
       { spacing: 15 * MINUTE, eligible: true },
       { spacing: 45 * MINUTE, eligible: algorithm === 'algoGravity' },
       { spacing: DAY, eligible: false },
     ])(
       'uses the configured burst splitter across raw pages: gaps $spacing ms, eligible=$eligible',
-      async ({ spacing, eligible }) => {
+      async ({ spacing, eligible }, { network, sc, seedSpotlight }) => {
         const { recipient, records, headers } = await seedSpotlight()
         const now = Date.now()
         const notifications = records.map(
@@ -1018,7 +1032,11 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       },
     )
 
-    it('builds the spotlight from all fetched pages and hydrates once', async () => {
+    it('builds the spotlight from all fetched pages and hydrates once', async ({
+      network,
+      sc,
+      seedSpotlight,
+    }) => {
       const { records, headers } = await seedSpotlight()
       const dataplane = network.bsky.ctx.hydrator.dataplane
       const getNotifications = dataplane.getNotificationsV2.bind(dataplane)
@@ -1050,7 +1068,11 @@ export function describeSpotlightEndpoint(algorithm: NotificationsV2Algorithm) {
       expect(response.cursor).toBeUndefined()
     })
 
-    it('paginates after trimming and sorts again when rules remove the spotlight’s newest like', async () => {
+    it('paginates after trimming and sorts again when rules remove the spotlight’s newest like', async ({
+      network,
+      sc,
+      seedSpotlight,
+    }) => {
       const { recipient, records, headers } = await seedSpotlight()
       const otherLikes: { uri: AtUriString; indexedAt: DatetimeString }[] = []
       for (const { post, indexedAt } of records) {

@@ -1,40 +1,29 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { TID, cidForCbor } from '@atproto/common'
-import { TestNetwork } from '@atproto/dev-env'
+import type { TestNetwork } from '@atproto/dev-env'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import { WriteOpAction } from '@atproto/repo'
 import { AtUri } from '@atproto/syntax'
 
 type Database = TestNetwork['bsky']['db']
 
+const it = networkTest
+
+const did = 'did:example:alice'
+
+const countRecords = async (db: Database, table: string) => {
+  const got = await db.db
+    .selectFrom(table as any)
+    .selectAll()
+    .where('creator', '=', did)
+    .execute()
+  return got.length
+}
+
 describe('duplicate record', () => {
-  let network: TestNetwork
-  let did: string
-  let db: Database
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_duplicates',
-      }),
-    )
-    db = network.bsky.db
-    did = 'did:example:alice'
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  const countRecords = async (db: Database, table: string) => {
-    const got = await db.db
-      .selectFrom(table as any)
-      .selectAll()
-      .where('creator', '=', did)
-      .execute()
-    return got.length
-  }
-
-  it('dedupes reposts', async () => {
+  it('dedupes reposts', async ({ network }) => {
+    const db = network.bsky.db
     const subject = AtUri.make(did, ids.AppBskyFeedPost, TID.nextStr())
     const subjectCid = await cidForCbor({ test: 'blah' })
     const coll = ids.AppBskyFeedRepost
@@ -74,7 +63,8 @@ describe('duplicate record', () => {
     expect(count).toBe(0)
   })
 
-  it('dedupes like', async () => {
+  it('dedupes like', async ({ network }) => {
+    const db = network.bsky.db
     const subject = AtUri.make(did, ids.AppBskyFeedPost, TID.nextStr())
     const subjectCid = await cidForCbor({ test: 'blah' })
     const coll = ids.AppBskyFeedLike
@@ -120,7 +110,8 @@ describe('duplicate record', () => {
     expect(count).toBe(0)
   })
 
-  it('dedupes follows', async () => {
+  it('dedupes follows', async ({ network }) => {
+    const db = network.bsky.db
     const coll = ids.AppBskyGraphFollow
     const uris: AtUri[] = []
     for (let i = 0; i < 5; i++) {
@@ -155,7 +146,10 @@ describe('duplicate record', () => {
     expect(count).toBe(0)
   })
 
-  it('does not promote duplicate reference-list opt-outs', async () => {
+  it('does not promote duplicate reference-list opt-outs', async ({
+    network,
+  }) => {
+    const db = network.bsky.db
     const subject = AtUri.make(
       'did:example:bob',
       ids.AppBskyGraphList,
@@ -186,7 +180,10 @@ describe('duplicate record', () => {
     expect(await countRecords(db, 'reference_list_opt_out')).toBe(0)
   })
 
-  it('does not index invalid reference-list opt-out subjects', async () => {
+  it('does not index invalid reference-list opt-out subjects', async ({
+    network,
+  }) => {
+    const db = network.bsky.db
     const coll = ids.AppBskyGraphReferencelistoptout
     const subjects = [
       AtUri.make('alice.test', ids.AppBskyGraphList, TID.nextStr()),

@@ -3,9 +3,9 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { TestNetwork } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { Gate } from '../../src/feature-gates/gates.js'
 
 const IRIS_API_KEY = 'test-iris-api-key'
@@ -135,62 +135,84 @@ const routes: Route[] = [
   },
 ]
 
-describe('suggested content routing', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let suggestionsServer: MockSuggestedContentServer
-  let irisServer: MockSuggestedContentServer
-  let aliceDid: string
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    suggestionsServer = new MockSuggestedContentServer()
-    await suggestionsServer.listen()
-    stack.use(suggestionsServer)
-    irisServer = new MockSuggestedContentServer()
+const it = seedTest(async (sc) => {
+  // getSuggestions only calls the skeleton service for an authed viewer, and
+  // getSuggestedFollowsByActor needs a resolvable actor.
+  await sc.createAccount('alice', {
+    handle: 'alice.test',
+    email: 'alice@test.com',
+    password: 'alice-pass',
+  })
+})
+  .extend(
+    'suggestionsServer',
+    { scope: 'file' },
+    // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+    async ({}, { onCleanup }) => {
+      const suggestionsServer = new MockSuggestedContentServer()
+      await suggestionsServer.listen()
+      onCleanup(() => suggestionsServer.stop())
+      return suggestionsServer
+    },
+  )
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('irisServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const irisServer = new MockSuggestedContentServer()
     await irisServer.listen()
-    stack.use(irisServer)
+    onCleanup(() => irisServer.stop())
+    return irisServer
+  })
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    ({ suggestionsServer, irisServer }) => ({
+      bsky: {
+        suggestionsUrl: suggestionsServer.url,
+        irisUrl: irisServer.url,
+        irisApiKey: IRIS_API_KEY,
+      },
+    }),
+  )
+  .extend('routing', { scope: 'file' }, ({ network, sc }) => {
+    const aliceDid = sc.dids.alice
 
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_suggested_content_routing',
-        bsky: {
-          suggestionsUrl: suggestionsServer.url,
-          irisUrl: irisServer.url,
-          irisApiKey: IRIS_API_KEY,
-        },
-      }),
-    )
-    agent = network.bsky.getAgent()
+    const headers = async (route: Route) =>
+      route.lxm ? await network.serviceHeaders(aliceDid, route.lxm) : undefined
 
-    // getSuggestions only calls the skeleton service for an authed viewer, and
-    // getSuggestedFollowsByActor needs a resolvable actor.
-    const sc = network.getSeedClient()
-    await sc.createAccount('alice', {
-      handle: 'alice.test',
-      email: 'alice@test.com',
-      password: 'alice-pass',
-    })
-    await network.processAll()
-    aliceDid = sc.dids.alice
+    function mockGate(enabled?: Gate) {
+      return vi
+        .spyOn(network.bsky.ctx.featureGatesClient, 'scope')
+        .mockImplementation(() => ({
+          Gate,
+          checkGate: (gate) => gate === enabled,
+          checkGates: (gates) =>
+            new Map(gates.map((gate) => [gate, gate === enabled])),
+        }))
+    }
 
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return { headers, mockGate }
   })
 
-  beforeEach(() => {
+describe('suggested content routing', () => {
+  it.beforeEach(({ suggestionsServer, irisServer }) => {
     suggestionsServer.reset()
     irisServer.reset()
   })
 
-  const headers = async (route: Route) =>
-    route.lxm ? await network.serviceHeaders(aliceDid, route.lxm) : undefined
-
   const gatedRoutes = routes.filter((route) => route.gate)
 
-  it.each(gatedRoutes)(
+  it.for(gatedRoutes)(
     '$name calls the legacy backend when its gate is disabled',
-    async (route) => {
+    async (
+      route,
+      {
+        network,
+        suggestionsServer,
+        irisServer,
+        routing: { headers, mockGate },
+      },
+    ) => {
+      const agent = network.bsky.getAgent()
       using _scope = mockGate()
 
       await route.call(agent, await headers(route))
@@ -204,9 +226,18 @@ describe('suggested content routing', () => {
     },
   )
 
-  it.each(routes)(
+  it.for(routes)(
     '$name calls Iris when its gate is enabled (or it has no gate)',
-    async (route) => {
+    async (
+      route,
+      {
+        network,
+        suggestionsServer,
+        irisServer,
+        routing: { headers, mockGate },
+      },
+    ) => {
+      const agent = network.bsky.getAgent()
       using _scope = mockGate(route.gate)
 
       const recIdStr = await route.call(agent, await headers(route))
@@ -224,9 +255,18 @@ describe('suggested content routing', () => {
     },
   )
 
-  it.each(routes)(
+  it.for(routes)(
     '$name handles Iris being selected but unavailable',
-    async (route) => {
+    async (
+      route,
+      {
+        network,
+        suggestionsServer,
+        irisServer,
+        routing: { headers, mockGate },
+      },
+    ) => {
+      const agent = network.bsky.getAgent()
       using _scope = mockGate(route.gate)
       using _irisClient = vi
         .spyOn(network.bsky.ctx, 'irisClient', 'get')
@@ -245,17 +285,6 @@ describe('suggested content routing', () => {
       expect(irisServer.requestCount(route.skeletonMethod)).toBe(0)
     },
   )
-
-  function mockGate(enabled?: Gate) {
-    return vi
-      .spyOn(network.bsky.ctx.featureGatesClient, 'scope')
-      .mockImplementation(() => ({
-        Gate,
-        checkGate: (gate) => gate === enabled,
-        checkGates: (gates) =>
-          new Map(gates.map((gate) => [gate, gate === enabled])),
-      }))
-  }
 })
 
 class MockSuggestedContentServer {

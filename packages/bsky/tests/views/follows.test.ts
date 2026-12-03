@@ -1,42 +1,24 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   type AppBskyGraphGetFollowers,
   type AppBskyGraphGetFollows,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, followsSeed } from '@atproto/dev-env'
+import { followsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot, paginateAll, stripViewer } from '../_util.js'
 
+const it = seedTest(followsSeed)
+
 describe('pds follow views', () => {
-  let agent: AtpAgent
-  let network: TestNetwork
-  let sc: SeedClient
-
-  // account dids, for convenience
-  let alice: string
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_follows',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await followsSeed(sc)
-    alice = sc.dids.alice
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
+  it.beforeEach(({ network }) => network.processAll())
 
   // TODO(bsky) blocks followers by actor takedown via labels
   // TODO(bsky) blocks follows by actor takedown via labels
 
-  it('fetches followers', async () => {
+  it('fetches followers', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const aliceFollowers = await agent.api.app.bsky.graph.getFollowers(
       { actor: sc.dids.alice },
       {
@@ -98,7 +80,9 @@ describe('pds follow views', () => {
     expect(forSnapshot(eveFollowers.data)).toMatchSnapshot()
   })
 
-  it('fetches followers by handle', async () => {
+  it('fetches followers by handle', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const byDid = await agent.api.app.bsky.graph.getFollowers(
       { actor: sc.dids.alice },
       {
@@ -120,7 +104,9 @@ describe('pds follow views', () => {
     expect(byHandle.data).toEqual(byDid.data)
   })
 
-  it('paginates followers', async () => {
+  it('paginates followers', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (results: AppBskyGraphGetFollowers.OutputSchema[]) =>
       results.flatMap((res) => res.followers)
     const paginator = async (cursor?: string) => {
@@ -159,7 +145,11 @@ describe('pds follow views', () => {
     expect(results(paginatedAll)).toEqual(results([full.data]))
   })
 
-  it('getFollowers only returns a cursor when another raw row exists', async () => {
+  it('getFollowers only returns a cursor when another raw row exists', async ({
+    network,
+    sc,
+  }) => {
+    const { alice } = sc.dids
     const exact = await network.bsky.ctx.dataplane.getFollowers({
       actorDid: alice,
       limit: 4,
@@ -174,7 +164,11 @@ describe('pds follow views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
-  it('getFollows only returns a cursor when another raw row exists', async () => {
+  it('getFollows only returns a cursor when another raw row exists', async ({
+    network,
+    sc,
+  }) => {
+    const { alice } = sc.dids
     const exact = await network.bsky.ctx.dataplane.getFollows({
       actorDid: alice,
       limit: 4,
@@ -189,7 +183,8 @@ describe('pds follow views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
-  it('fills a page after filtering followers', async () => {
+  it('fills a page after filtering followers', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const subject = await sc.createAccount('page-fill-subject', {
       handle: 'fill-sub.test',
       email: 'page-fill-subject@example.com',
@@ -249,7 +244,8 @@ describe('pds follow views', () => {
     expect(res.data.cursor).toBeUndefined()
   })
 
-  it('fills a page after filtering follows', async () => {
+  it('fills a page after filtering follows', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const subject = await sc.createAccount('follows-fill-subject', {
       handle: 'follows-fill-sub.test',
       email: 'follows-fill-subject@example.com',
@@ -309,7 +305,9 @@ describe('pds follow views', () => {
     expect(res.data.cursor).toBeUndefined()
   })
 
-  it('fetches followers unauthed', async () => {
+  it('fetches followers unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: authed } = await agent.api.app.bsky.graph.getFollowers(
       { actor: sc.dids.alice },
       {
@@ -326,7 +324,9 @@ describe('pds follow views', () => {
     expect(unauthed.followers).toEqual(authed.followers.map(stripViewer))
   })
 
-  it('blocks followers by actor takedown', async () => {
+  it('blocks followers by actor takedown', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     await network.bsky.ctx.dataplane.takedownActor({
       did: sc.dids.dan,
     })
@@ -350,7 +350,9 @@ describe('pds follow views', () => {
     })
   })
 
-  it('fetches follows', async () => {
+  it('fetches follows', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const aliceFollowers = await agent.api.app.bsky.graph.getFollows(
       { actor: sc.dids.alice },
       {
@@ -412,7 +414,9 @@ describe('pds follow views', () => {
     expect(forSnapshot(eveFollowers.data)).toMatchSnapshot()
   })
 
-  it('fetches follows by handle', async () => {
+  it('fetches follows by handle', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const byDid = await agent.api.app.bsky.graph.getFollows(
       { actor: sc.dids.alice },
       {
@@ -434,7 +438,9 @@ describe('pds follow views', () => {
     expect(byHandle.data).toEqual(byDid.data)
   })
 
-  it('paginates follows', async () => {
+  it('paginates follows', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (results: AppBskyGraphGetFollows.OutputSchema[]) =>
       results.flatMap((res) => res.follows)
     const paginator = async (cursor?: string) => {
@@ -473,7 +479,9 @@ describe('pds follow views', () => {
     expect(results(paginatedAll)).toEqual(results([full.data]))
   })
 
-  it('fetches follows unauthed', async () => {
+  it('fetches follows unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: authed } = await agent.api.app.bsky.graph.getFollows(
       { actor: sc.dids.alice },
       {
@@ -490,7 +498,9 @@ describe('pds follow views', () => {
     expect(unauthed.follows).toEqual(authed.follows.map(stripViewer))
   })
 
-  it('blocks follows by actor takedown', async () => {
+  it('blocks follows by actor takedown', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     await network.bsky.ctx.dataplane.takedownActor({
       did: sc.dids.dan,
     })
@@ -514,7 +524,8 @@ describe('pds follow views', () => {
     })
   })
 
-  it('fetches relationships between users', async () => {
+  it('fetches relationships between users', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const res = await agent.api.app.bsky.graph.getRelationships({
       actor: sc.dids.bob,
       others: [sc.dids.alice, sc.dids.bob, sc.dids.carol],

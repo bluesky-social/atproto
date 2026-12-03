@@ -1,29 +1,19 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { seedTest } from '@atproto/dev-infra/fixtures'
+
+const it = seedTest(async (sc) => {
+  await sc.createAccount('threadop', {
+    handle: 'threadop.test',
+    email: 'threadop@test.com',
+    password: 'threadop-pass',
+  })
+})
 
 describe('data plane OP thread metadata', () => {
-  let network: TestNetwork
-  let sc: SeedClient<TestNetwork>
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_op_thread_metadata',
-      }),
-    )
-    sc = network.getSeedClient()
-    await sc.createAccount('threadop', {
-      handle: 'threadop.test',
-      email: 'threadop@test.com',
-      password: 'threadop-pass',
-    })
-    await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('returns complete canonical threads only when requested', async () => {
+  it('returns complete canonical threads only when requested', async ({
+    network,
+    sc,
+  }) => {
     const op = sc.dids.threadop
     const root = await sc.post(op, 'root')
     const first = await sc.reply(op, root.ref, root.ref, 'first')
@@ -71,7 +61,10 @@ describe('data plane OP thread metadata', () => {
     })
   })
 
-  it('resolves threads with more than 1,000 OP reply rows', async () => {
+  it('resolves threads with more than 1,000 OP reply rows', async ({
+    network,
+    sc,
+  }) => {
     const op = sc.dids.threadop
     const root = await sc.post(op, 'large root')
     const first = await sc.reply(op, root.ref, root.ref, 'first')

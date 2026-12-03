@@ -1,40 +1,24 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { ids } from '@atproto/api'
+import { networkTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
-import {
-  type Users,
-  feedHiddenRepliesSeed,
-} from '../seed/feed-hidden-replies.js'
+import { feedHiddenRepliesSeed } from '../seed/feed-hidden-replies.js'
+
+const it = networkTest
+  // The seed returns the users the tests read.
+  .extend('seed', { scope: 'file' }, async ({ network }) =>
+    feedHiddenRepliesSeed(network.getSeedClient()),
+  )
+  .extend('sc', { scope: 'file' }, ({ seed }) => seed.seedClient)
+  .extend('users', { scope: 'file' }, ({ seed }) => seed.users)
 
 describe('feed hidden replies', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let users: Users
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_tests_feed_hidden_replies',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-
-    const result = await feedHiddenRepliesSeed(sc)
-    users = result.users
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
+  it.beforeEach(({ network }) => network.processAll())
 
   describe(`notifications`, () => {
-    it(`[A] -> [B] : B is hidden`, async () => {
+    it(`[A] -> [B] : B is hidden`, async ({ network, sc, users }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const A = await sc.post(users.poster.did, `A`)
 
       await network.processAll()
@@ -80,7 +64,13 @@ describe('feed hidden replies', () => {
       expect(notificationC).toBeDefined()
     })
 
-    it(`[A] -> [B] -> [C] : B is hidden, C results in no notification for A, notification for B`, async () => {
+    it(`[A] -> [B] -> [C] : B is hidden, C results in no notification for A, notification for B`, async ({
+      network,
+      sc,
+      users,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const A = await sc.post(users.poster.did, `A`)
       await network.processAll()
       const B = await sc.reply(users.replier.did, A.ref, A.ref, `B`)
@@ -145,7 +135,13 @@ describe('feed hidden replies', () => {
       expect(replierNotificationC).toBeDefined()
     })
 
-    it(`[A] -> [B] -> [C] -> [D] : C is hidden, D results in no notification for A or B, notification for C, C exists in B's notifications`, async () => {
+    it(`[A] -> [B] -> [C] -> [D] : C is hidden, D results in no notification for A or B, notification for C, C exists in B's notifications`, async ({
+      network,
+      sc,
+      users,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const A = await sc.post(users.poster.did, `A`)
       await network.processAll()
       const B = await sc.reply(users.replier.did, A.ref, A.ref, `B`)

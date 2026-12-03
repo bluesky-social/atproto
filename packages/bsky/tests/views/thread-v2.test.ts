@@ -1,14 +1,13 @@
 import assert from 'node:assert'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   AppBskyUnspeccedDefs,
   type AppBskyUnspeccedGetPostThreadOtherV2,
   type AppBskyUnspeccedGetPostThreadV2,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, seedThreadV2 } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { type TestNetwork, seedThreadV2 } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import type {
   ThreadItemValuePost,
   ThreadOtherItemValuePost,
@@ -37,35 +36,134 @@ const propsHidden = (
   ...overrides,
 })
 
-describe('appview thread views v2', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let labelerDid: string
-  let sc: SeedClient<TestNetwork>
+// Each describe seeds a thread of its own, from a fixture its tests use.
+const it = seedTest(async () => {})
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      bsky: {
+        maxThreadParents: 15,
+        threadTagsBumpDown: new Set([seedThreadV2.TAG_BUMP_DOWN]),
+        threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
+      },
+    },
+  )
+  .extend('simple', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.simple(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('long', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.long(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('deep', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.deep(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('branchingFactor', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.branchingFactor(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('annotateMoreReplies', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.annotateMoreReplies(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('annotateOP', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.annotateOP(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('opNumbering', { scope: 'file' }, async ({ network, sc }) => {
+    await sc.createAccount('opdel', {
+      handle: 'opdel.test',
+      email: 'opdel@test.com',
+      password: 'opdel-pass',
+    })
+    const op = sc.dids.opdel
+    await network.processAll()
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        bsky: {
-          maxThreadParents: 15,
-          threadTagsBumpDown: new Set([seedThreadV2.TAG_BUMP_DOWN]),
-          threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
+    // Maps the rendered post items to their numbering. Non-post items (e.g. a
+    // deleted parent rendered as a not-found placeholder) are skipped.
+    const getNumbering = async (anchor: string) => {
+      const agent = network.bsky.getAgent()
+      const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
+        { anchor },
+        {
+          headers: await network.serviceHeaders(
+            op,
+            ids.AppBskyUnspeccedGetPostThreadV2,
+          ),
         },
-        dbPostgresSchema: 'bsky_views_thread_v_two',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    labelerDid = network.bsky.ctx.cfg.modServiceDid
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+      )
+      return data.thread.flatMap((item) =>
+        AppBskyUnspeccedDefs.isThreadItemPost(item.value)
+          ? [
+              {
+                uri: item.uri,
+                index: item.value.opThreadPostIndex,
+                count: item.value.opThreadPostCount,
+              },
+            ]
+          : [],
+      )
+    }
+
+    return { op, getNumbering }
+  })
+  .extend('sorting', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.sort(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('bumpGroupSorting', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.bumpGroupSorting(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('bumpOpAndViewer', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.bumpOpAndViewer(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('bumpFollows', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.bumpFollows(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('blockDeletionAuth', { scope: 'file' }, async ({ network, sc }) => {
+    const labelerDid = network.bsky.ctx.cfg.modServiceDid
+    const seed = await seedThreadV2.blockDeletionAuth(sc, labelerDid)
+    await network.processAll()
+    return seed
+  })
+  .extend('mutes', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.mutes(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('threadgated', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.threadgated(sc)
+    await network.processAll()
+    return seed
+  })
+  .extend('tags', { scope: 'file' }, async ({ network, sc }) => {
+    const seed = await seedThreadV2.tags(sc)
+    await network.processAll()
+    return seed
   })
 
-  beforeEach(async () => network.processAll())
+describe('appview thread views v2', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   describe('not found anchor', () => {
-    it('returns not found error', async () => {
+    it('returns not found error', async ({ network }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2({
         anchor: 'at://did:plc:123/app.bsky.feed.post/456',
       })
@@ -83,14 +181,8 @@ describe('appview thread views v2', () => {
   })
 
   describe('simple thread', () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.simple>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.simple(sc)
-      await network.processAll()
-    })
-
-    it('returns thread anchored on root', async () => {
+    it('returns thread anchored on root', async ({ network, simple: seed }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.root.ref.uriStr },
         {
@@ -116,7 +208,8 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns thread anchored on r 0', async () => {
+    it('returns thread anchored on r 0', async ({ network, simple: seed }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.r['0'].ref.uriStr },
         {
@@ -138,7 +231,11 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns thread anchored on r 0.0', async () => {
+    it('returns thread anchored on r 0.0', async ({
+      network,
+      simple: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.r['0.0'].ref.uriStr },
         {
@@ -160,7 +257,8 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns thread anchored on 1', async () => {
+    it('returns thread anchored on 1', async ({ network, simple: seed }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.r['1'].ref.uriStr },
         {
@@ -181,7 +279,8 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns thread anchored on 2', async () => {
+    it('returns thread anchored on 2', async ({ network, simple: seed }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.r['2'].ref.uriStr },
         {
@@ -203,7 +302,8 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns thread anchored on 2.0', async () => {
+    it('returns thread anchored on 2.0', async ({ network, simple: seed }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.r['2.0'].ref.uriStr },
         {
@@ -225,7 +325,8 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns thread anchored on 3', async () => {
+    it('returns thread anchored on 3', async ({ network, simple: seed }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.r['3'].ref.uriStr },
         {
@@ -246,7 +347,12 @@ describe('appview thread views v2', () => {
       expect(forSnapshot(data)).toMatchSnapshot()
     })
 
-    it('returns known likers on the anchor post', async () => {
+    it('returns known likers on the anchor post', async ({
+      network,
+      sc,
+      simple: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       await sc.follow(seed.users.op.did, seed.users.alice.did)
       await sc.like(seed.users.alice.did, seed.root.ref)
       await sc.like(seed.users.bob.did, seed.root.ref)
@@ -274,13 +380,6 @@ describe('appview thread views v2', () => {
   })
 
   describe('long thread', () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.long>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.long(sc)
-      await network.processAll()
-    })
-
     describe('calculating depth', () => {
       type Case = {
         postKey: string
@@ -307,9 +406,10 @@ describe('appview thread views v2', () => {
         { postKey: '7' },
       ]
 
-      it.each(cases)(
+      it.for(cases)(
         'calculates the depths anchored at $postKey',
-        async ({ postKey }) => {
+        async ({ postKey }, { network, long: seed }) => {
+          const agent = network.bsky.getAgent()
           const post = postKey === 'root' ? seed.root : seed.r[postKey]
           const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
             { anchor: post.ref.uriStr },
@@ -343,15 +443,12 @@ describe('appview thread views v2', () => {
   })
 
   describe('deep thread', () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.deep>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.deep(sc)
-      await network.processAll()
-    })
-
     describe('above', () => {
-      it('returns the ancestors above if true (default)', async () => {
+      it('returns the ancestors above if true (default)', async ({
+        network,
+        deep: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           {
             anchor: seed.r['0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0'].ref.uriStr,
@@ -384,7 +481,11 @@ describe('appview thread views v2', () => {
         expect(last!.value.moreParents).toBe(false)
       })
 
-      it(`does not return ancestors if false`, async () => {
+      it(`does not return ancestors if false`, async ({
+        network,
+        deep: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           {
             anchor: seed.r['0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0'].ref.uriStr,
@@ -411,7 +512,8 @@ describe('appview thread views v2', () => {
     })
 
     describe('below', () => {
-      it('limits to the below count', async () => {
+      it('limits to the below count', async ({ network, deep: seed }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           {
             anchor: seed.root.ref.uriStr,
@@ -433,7 +535,11 @@ describe('appview thread views v2', () => {
         expect(first!.uri).toBe(seed.root.ref.uriStr)
       })
 
-      it(`does not fulfill the below count if there are not enough items in the thread`, async () => {
+      it(`does not fulfill the below count if there are not enough items in the thread`, async ({
+        network,
+        deep: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           {
             anchor: seed.r['0.0.0.0.0.0.0.0.0.0.0.0.0.0.0'].ref.uriStr,
@@ -462,13 +568,6 @@ describe('appview thread views v2', () => {
   })
 
   describe('branching factor', () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.branchingFactor>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.branchingFactor(sc)
-      await network.processAll()
-    })
-
     type Case =
       | {
           branchingFactor: number
@@ -607,9 +706,10 @@ describe('appview thread views v2', () => {
       },
     ]
 
-    it.each(cases)(
+    it.for(cases)(
       'returns all top-level replies and limits nested to branching factor of $branchingFactor when sorting by $sort',
-      async (args) => {
+      async (args, { network, branchingFactor: seed }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           {
             anchor: seed.root.ref.uriStr,
@@ -641,14 +741,11 @@ describe('appview thread views v2', () => {
   })
 
   describe('annotate more replies', () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.annotateMoreReplies>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.annotateMoreReplies(sc)
-      await network.processAll()
-    })
-
-    it('annotates correctly both in cases of trimmed replies by depth and by branching factor reached', async () => {
+    it('annotates correctly both in cases of trimmed replies by depth and by branching factor reached', async ({
+      network,
+      annotateMoreReplies: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         {
           anchor: seed.root.ref.uriStr,
@@ -736,13 +833,6 @@ describe('appview thread views v2', () => {
   })
 
   describe(`annotate OP thread`, () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.annotateOP>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.annotateOP(sc)
-      await network.processAll()
-    })
-
     type Case = {
       postKey: string
       length: number
@@ -797,9 +887,13 @@ describe('appview thread views v2', () => {
       },
     ]
 
-    it.each(cases)(
+    it.for(cases)(
       `annotates OP threads correctly anchored at $postKey`,
-      async ({ postKey, length, opThreadPostKeys: opThreadPosts }) => {
+      async (
+        { postKey, length, opThreadPostKeys: opThreadPosts },
+        { network, annotateOP: seed },
+      ) => {
+        const agent = network.bsky.getAgent()
         const post = postKey === 'root' ? seed.root : seed.r[postKey]
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: post.ref.uriStr },
@@ -838,7 +932,11 @@ describe('appview thread views v2', () => {
       },
     )
 
-    it(`preserves the full OP thread count when replies are truncated`, async () => {
+    it(`preserves the full OP thread count when replies are truncated`, async ({
+      network,
+      annotateOP: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.root.ref.uriStr, below: 1 },
         {
@@ -866,7 +964,12 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`does not number a post without an OP thread`, async () => {
+    it(`does not number a post without an OP thread`, async ({
+      network,
+      sc,
+      annotateOP: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const post = await sc.post(seed.users.op.did, 'standalone post')
       await network.processAll()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
@@ -886,9 +989,10 @@ describe('appview thread views v2', () => {
       expect(data.thread[0].value.opThreadPostCount).toBeUndefined()
     })
 
-    it.each(['oldest', 'newest', 'top'] as const)(
+    it.for(['oldest', 'newest', 'top'] as const)(
       `keeps the OP thread reply first beneath its parent under %s sort`,
-      async (sort) => {
+      async (sort, { network, annotateOP: seed }) => {
+        const agent = network.bsky.getAgent()
         // Root's replies include the chain reply 0 (oldest) and the OP fork 2
         // (newest). Under newest/top the fork would otherwise sort above the
         // chain within the OP bump; the chain reply must stay first.
@@ -911,44 +1015,11 @@ describe('appview thread views v2', () => {
   })
 
   describe('OP thread numbering with deleted replies', () => {
-    let op: DidString
-
-    beforeAll(async () => {
-      await sc.createAccount('opdel', {
-        handle: 'opdel.test',
-        email: 'opdel@test.com',
-        password: 'opdel-pass',
-      })
-      op = sc.dids.opdel
-      await network.processAll()
-    })
-
-    // Maps the rendered post items to their numbering. Non-post items (e.g. a
-    // deleted parent rendered as a not-found placeholder) are skipped.
-    const getNumbering = async (anchor: string) => {
-      const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
-        { anchor },
-        {
-          headers: await network.serviceHeaders(
-            op,
-            ids.AppBskyUnspeccedGetPostThreadV2,
-          ),
-        },
-      )
-      return data.thread.flatMap((item) =>
-        AppBskyUnspeccedDefs.isThreadItemPost(item.value)
-          ? [
-              {
-                uri: item.uri,
-                index: item.value.opThreadPostIndex,
-                count: item.value.opThreadPostCount,
-              },
-            ]
-          : [],
-      )
-    }
-
-    it(`keeps a deleted middle reply's slot while replies below it survive`, async () => {
+    it(`keeps a deleted middle reply's slot while replies below it survive`, async ({
+      network,
+      sc,
+      opNumbering: { op, getNumbering },
+    }) => {
       const root = await sc.post(op, 'root')
       await network.processAll()
       const first = await sc.reply(op, root.ref, root.ref, 'first')
@@ -975,7 +1046,11 @@ describe('appview thread views v2', () => {
       })
     })
 
-    it(`frees a deleted tail reply's slot and allows a younger continuation`, async () => {
+    it(`frees a deleted tail reply's slot and allows a younger continuation`, async ({
+      network,
+      sc,
+      opNumbering: { op, getNumbering },
+    }) => {
       const root = await sc.post(op, 'root')
       await network.processAll()
       const first = await sc.reply(op, root.ref, root.ref, 'first')
@@ -1006,7 +1081,11 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`does not let a younger fork re-anchor the chain after a middle delete`, async () => {
+    it(`does not let a younger fork re-anchor the chain after a middle delete`, async ({
+      network,
+      sc,
+      opNumbering: { op, getNumbering },
+    }) => {
       const root = await sc.post(op, 'root')
       await network.processAll()
       const first = await sc.reply(op, root.ref, root.ref, 'first')
@@ -1041,7 +1120,11 @@ describe('appview thread views v2', () => {
       })
     })
 
-    it(`does not promote a reply that predates the deletion it would replace`, async () => {
+    it(`does not promote a reply that predates the deletion it would replace`, async ({
+      network,
+      sc,
+      opNumbering: { op, getNumbering },
+    }) => {
       const root = await sc.post(op, 'root')
       await network.processAll()
       const first = await sc.reply(op, root.ref, root.ref, 'first')
@@ -1064,7 +1147,11 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`yields a fully deleted line only to a reply written after the deletion`, async () => {
+    it(`yields a fully deleted line only to a reply written after the deletion`, async ({
+      network,
+      sc,
+      opNumbering: { op, getNumbering },
+    }) => {
       const root = await sc.post(op, 'root')
       await network.processAll()
       const abandoned = await sc.reply(op, root.ref, root.ref, 'abandoned')
@@ -1109,13 +1196,6 @@ describe('appview thread views v2', () => {
 
   describe('bumping and sorting', () => {
     describe('sorting', () => {
-      let seed: Awaited<ReturnType<typeof seedThreadV2.sort>>
-
-      beforeAll(async () => {
-        seed = await seedThreadV2.sort(sc)
-        await network.processAll()
-      })
-
       type Case = {
         sort: AppBskyUnspeccedGetPostThreadV2.QueryParams['sort']
         postKeys: string[]
@@ -1178,9 +1258,10 @@ describe('appview thread views v2', () => {
         },
       ]
 
-      it.each(cases)(
+      it.for(cases)(
         'sorts by $sort in all levels',
-        async ({ sort: sort, postKeys }) => {
+        async ({ sort: sort, postKeys }, { network, sorting: seed }) => {
+          const agent = network.bsky.getAgent()
           const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
             {
               anchor: seed.root.ref.uriStr,
@@ -1208,13 +1289,6 @@ describe('appview thread views v2', () => {
 
     describe('bumping', () => {
       describe('sorting within bumped post groups', () => {
-        let seed: Awaited<ReturnType<typeof seedThreadV2.bumpGroupSorting>>
-
-        beforeAll(async () => {
-          seed = await seedThreadV2.bumpGroupSorting(sc)
-          await network.processAll()
-        })
-
         type Case = {
           sort: AppBskyUnspeccedGetPostThreadV2.QueryParams['sort']
           postKeys: string[]
@@ -1233,9 +1307,13 @@ describe('appview thread views v2', () => {
           },
         ]
 
-        it.each(cases)(
+        it.for(cases)(
           'sorts by $sort inside each bumped group',
-          async ({ sort: sort, postKeys }) => {
+          async (
+            { sort: sort, postKeys },
+            { network, bumpGroupSorting: seed },
+          ) => {
+            const agent = network.bsky.getAgent()
             const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
               {
                 anchor: seed.root.ref.uriStr,
@@ -1262,13 +1340,6 @@ describe('appview thread views v2', () => {
       })
 
       describe('OP and viewer', () => {
-        let seed: Awaited<ReturnType<typeof seedThreadV2.bumpOpAndViewer>>
-
-        beforeAll(async () => {
-          seed = await seedThreadV2.bumpOpAndViewer(sc)
-          await network.processAll()
-        })
-
         type Case = {
           sort: AppBskyUnspeccedGetPostThreadV2.QueryParams['sort']
           postKeys: string[]
@@ -1385,9 +1456,13 @@ describe('appview thread views v2', () => {
           },
         ]
 
-        it.each(cases)(
+        it.for(cases)(
           'bumps up OP and viewer and sorts by $sort in all levels',
-          async ({ sort: sort, postKeys }) => {
+          async (
+            { sort: sort, postKeys },
+            { network, bumpOpAndViewer: seed },
+          ) => {
+            const agent = network.bsky.getAgent()
             const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
               {
                 anchor: seed.root.ref.uriStr,
@@ -1414,35 +1489,12 @@ describe('appview thread views v2', () => {
       })
 
       describe('followers', () => {
-        let seed: Awaited<ReturnType<typeof seedThreadV2.bumpFollows>>
-
-        beforeAll(async () => {
-          seed = await seedThreadV2.bumpFollows(sc)
-          await network.processAll()
-        })
-
-        const threadForPostAndViewer = async (post: string, viewer: string) => {
-          const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
-            {
-              anchor: post,
-              sort: 'newest',
-            },
-            {
-              headers: await network.serviceHeaders(
-                viewer,
-                ids.AppBskyUnspeccedGetPostThreadV2,
-              ),
-            },
-          )
-          const { thread: t, hasOtherReplies } = data
-
-          assertPosts(t)
-          expect(hasOtherReplies).toBe(false)
-          return t
-        }
-
-        it('bumps up followed users', async () => {
+        it('bumps up followed users', async ({
+          network,
+          bumpFollows: seed,
+        }) => {
           const t1 = await threadForPostAndViewer(
+            network,
             seed.root.ref.uriStr,
             seed.users.viewerF.did,
           )
@@ -1457,6 +1509,7 @@ describe('appview thread views v2', () => {
           ])
 
           const t2 = await threadForPostAndViewer(
+            network,
             seed.root.ref.uriStr,
             seed.users.viewerNoF.did,
           )
@@ -1476,15 +1529,12 @@ describe('appview thread views v2', () => {
   })
 
   describe(`blocks, deletions, no-unauthenticated`, () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.blockDeletionAuth>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.blockDeletionAuth(sc, labelerDid)
-      await network.processAll()
-    })
-
     describe(`1p blocks`, () => {
-      it(`blocked reply is omitted from replies`, async () => {
+      it(`blocked reply is omitted from replies`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1507,7 +1557,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`blocked anchor returns lone blocked view`, async () => {
+      it(`blocked anchor returns lone blocked view`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['0'].ref.uriStr },
           {
@@ -1532,7 +1586,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`blocked parent is replaced by blocked view`, async () => {
+      it(`blocked parent is replaced by blocked view`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['0.0'].ref.uriStr },
           {
@@ -1566,7 +1624,11 @@ describe('appview thread views v2', () => {
     })
 
     describe(`3p blocks`, () => {
-      it(`blocked reply is omitted from replies`, async () => {
+      it(`blocked reply is omitted from replies`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1591,7 +1653,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`blocked anchor returns post with blocked parent and non-blocked descendants`, async () => {
+      it(`blocked anchor returns post with blocked parent and non-blocked descendants`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['1'].ref.uriStr },
           {
@@ -1631,7 +1697,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`blocked parent is replaced by blocked view`, async () => {
+      it(`blocked parent is replaced by blocked view`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['1.0'].ref.uriStr },
           {
@@ -1663,7 +1733,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`blocked root is replaced by blocked view`, async () => {
+      it(`blocked root is replaced by blocked view`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['1.1'].ref.uriStr },
           {
@@ -1704,7 +1778,11 @@ describe('appview thread views v2', () => {
     })
 
     describe(`deleted posts`, () => {
-      it(`deleted reply is omitted from replies`, async () => {
+      it(`deleted reply is omitted from replies`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1728,7 +1806,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`deleted parent is replaced by not found view`, async () => {
+      it(`deleted parent is replaced by not found view`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['2.0'].ref.uriStr },
           {
@@ -1761,7 +1843,12 @@ describe('appview thread views v2', () => {
     })
 
     describe('no-unauthenticated', () => {
-      it(`no-unauthenticated reply is omitted from replies`, async () => {
+      it(`no-unauthenticated reply is omitted from replies`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const labelerDid = network.bsky.ctx.cfg.modServiceDid
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1798,7 +1885,12 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`no-unauthenticated anchor returns no-unauthenticated view without breaking the parent chain`, async () => {
+      it(`no-unauthenticated anchor returns no-unauthenticated view without breaking the parent chain`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const labelerDid = network.bsky.ctx.cfg.modServiceDid
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['3'].ref.uriStr },
           {
@@ -1828,7 +1920,12 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`no-unauthenticated parent is replaced by no-unauthenticated view without breaking the parent chain`, async () => {
+      it(`no-unauthenticated parent is replaced by no-unauthenticated view without breaking the parent chain`, async ({
+        network,
+        blockDeletionAuth: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const labelerDid = network.bsky.ctx.cfg.modServiceDid
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.r['3.0.0'].ref.uriStr },
           {
@@ -1875,15 +1972,12 @@ describe('appview thread views v2', () => {
   })
 
   describe(`mutes`, () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.mutes>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.mutes(sc)
-      await network.processAll()
-    })
-
     describe('omitting muted replies', () => {
-      it(`muted reply is omitted in top-level replies and in nested replies`, async () => {
+      it(`muted reply is omitted in top-level replies and in nested replies`, async ({
+        network,
+        mutes: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1915,7 +2009,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`top-level muted replies are returned when fetching hidden, sorted by newest`, async () => {
+      it(`top-level muted replies are returned when fetching hidden, sorted by newest`, async ({
+        network,
+        mutes: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadOtherV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1942,7 +2040,8 @@ describe('appview thread views v2', () => {
     })
 
     describe('OP mutes', () => {
-      it(`mutes by OP don't mute for 3p`, async () => {
+      it(`mutes by OP don't mute for 3p`, async ({ network, mutes: seed }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1974,7 +2073,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`fetches hidden replies includes own mutes, not OP mutes, sorted by newest`, async () => {
+      it(`fetches hidden replies includes own mutes, not OP mutes, sorted by newest`, async ({
+        network,
+        mutes: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadOtherV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -1999,7 +2102,11 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it(`mutes by OP don't affect the muted user`, async () => {
+      it(`mutes by OP don't affect the muted user`, async ({
+        network,
+        mutes: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           { anchor: seed.root.ref.uriStr },
           {
@@ -2020,14 +2127,11 @@ describe('appview thread views v2', () => {
   })
 
   describe(`threadgated`, () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.threadgated>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.threadgated(sc)
-      await network.processAll()
-    })
-
-    it(`threadgated reply is omitted in top-level replies and in nested replies`, async () => {
+    it(`threadgated reply is omitted in top-level replies and in nested replies`, async ({
+      network,
+      threadgated: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.root.ref.uriStr },
         {
@@ -2063,7 +2167,11 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`top-level threadgated replies are returned to OP when fetching hidden, sorted by newest`, async () => {
+    it(`top-level threadgated replies are returned to OP when fetching hidden, sorted by newest`, async ({
+      network,
+      threadgated: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadOtherV2(
         { anchor: seed.root.ref.uriStr },
         {
@@ -2093,7 +2201,11 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`author of hidden reply does not see it as hidden`, async () => {
+    it(`author of hidden reply does not see it as hidden`, async ({
+      network,
+      threadgated: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.root.ref.uriStr },
         {
@@ -2156,7 +2268,11 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`other viewers are affected by threadgate-hidden replies by OP`, async () => {
+    it(`other viewers are affected by threadgate-hidden replies by OP`, async ({
+      network,
+      threadgated: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
         { anchor: seed.root.ref.uriStr },
         {
@@ -2199,7 +2315,11 @@ describe('appview thread views v2', () => {
       ])
     })
 
-    it(`top-level threadgated replies are returned to other viewers when fetching hidden, sorted by newest`, async () => {
+    it(`top-level threadgated replies are returned to other viewers when fetching hidden, sorted by newest`, async ({
+      network,
+      threadgated: seed,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getPostThreadOtherV2(
         { anchor: seed.root.ref.uriStr },
         {
@@ -2226,15 +2346,12 @@ describe('appview thread views v2', () => {
   })
 
   describe('tags', () => {
-    let seed: Awaited<ReturnType<typeof seedThreadV2.tags>>
-
-    beforeAll(async () => {
-      seed = await seedThreadV2.tags(sc)
-      await network.processAll()
-    })
-
     describe('when prioritizing followed users', () => {
-      it('considers tags for bumping down and hiding', async () => {
+      it('considers tags for bumping down and hiding', async ({
+        network,
+        tags: seed,
+      }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
           {
             anchor: seed.root.ref.uriStr,
@@ -2270,7 +2387,8 @@ describe('appview thread views v2', () => {
         ])
       })
 
-      it('finds the hidden by tag', async () => {
+      it('finds the hidden by tag', async ({ network, tags: seed }) => {
+        const agent = network.bsky.getAgent()
         const { data } = await agent.app.bsky.unspecced.getPostThreadOtherV2(
           {
             anchor: seed.root.ref.uriStr,
@@ -2314,4 +2432,29 @@ function assertHiddenPosts(
       `Expected thread item to have a hidden post as value`,
     )
   })
+}
+
+const threadForPostAndViewer = async (
+  network: TestNetwork,
+  post: string,
+  viewer: string,
+) => {
+  const agent = network.bsky.getAgent()
+  const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
+    {
+      anchor: post,
+      sort: 'newest',
+    },
+    {
+      headers: await network.serviceHeaders(
+        viewer,
+        ids.AppBskyUnspeccedGetPostThreadV2,
+      ),
+    },
+  )
+  const { thread: t, hasOtherReplies } = data
+
+  assertPosts(t)
+  expect(hasOtherReplies).toBe(false)
+  return t
 }

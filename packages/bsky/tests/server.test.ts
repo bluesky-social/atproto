@@ -2,49 +2,29 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { finished } from 'node:stream/promises'
 import { request } from 'undici'
-import {
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-} from 'vitest'
-import { TestNetwork, postsSeed } from '@atproto/dev-env'
+import { describe, expect, onTestFinished } from 'vitest'
+import { postsTest } from '@atproto/dev-infra/fixtures'
+
+const it = postsTest
 
 describe('server', () => {
-  let network: TestNetwork
-  let alice: string
+  it.beforeEach(({ network }) => network.processAll())
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_server',
-      }),
-    )
-    const sc = network.getSeedClient()
-    await postsSeed(sc)
-    alice = sc.dids.alice
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  it('preserves 404s.', async () => {
+  it('preserves 404s.', async ({ network }) => {
     const response = await fetch(`${network.bsky.url}/unknown`)
     expect(response.status).toEqual(404)
   })
 
-  it('healthcheck succeeds when database is available.', async () => {
+  it('healthcheck succeeds when database is available.', async ({
+    network,
+  }) => {
     const response = await fetch(`${network.bsky.url}/xrpc/_health`)
     expect(response.status).toEqual(200)
     await expect(response.json()).resolves.toEqual({ version: 'unknown' })
   })
 
   // TODO(bsky) check on a different endpoint that accepts json, currently none.
-  it.skip('limits size of json input.', async () => {
+  it.skip('limits size of json input.', async ({ network }) => {
     const response = await fetch(
       `${network.bsky.url}/xrpc/com.atproto.repo.createRecord`,
       {
@@ -61,7 +41,8 @@ describe('server', () => {
     })
   })
 
-  it('compresses large json responses', async () => {
+  it('compresses large json responses', async ({ network, sc }) => {
+    const { alice } = sc.dids
     const res = await request(
       `${network.bsky.url}/xrpc/app.bsky.feed.getTimeline`,
       {
@@ -77,7 +58,7 @@ describe('server', () => {
     expect(res.headers['content-encoding']).toEqual('gzip')
   })
 
-  it('does not compress small payloads', async () => {
+  it('does not compress small payloads', async ({ network }) => {
     const res = await request(`${network.bsky.url}/xrpc/_health`, {
       headers: { 'accept-encoding': 'gzip' },
     })
@@ -89,7 +70,7 @@ describe('server', () => {
 
   // @NOTE The handlers are unit tested in src: these check that the app
   // mounts the sitemap router and registers the XRPC method.
-  it('mounts the sitemap router.', async () => {
+  it('mounts the sitemap router.', async ({ network }) => {
     const response = await fetch(
       `${network.bsky.url}/external/sitemap/users.xml.gz`,
     )
@@ -97,12 +78,15 @@ describe('server', () => {
     expect(response.headers.get('content-type')).toEqual('application/gzip')
   })
 
-  it('serves app.bsky.unspecced.getConfig.', async () => {
-    const res = await network.bsky.getAgent().app.bsky.unspecced.getConfig()
+  it('serves app.bsky.unspecced.getConfig.', async ({ network }) => {
+    const agent = network.bsky.getAgent()
+    const res = await agent.app.bsky.unspecced.getConfig()
     expect(res.data).not.toHaveProperty('liveNow')
   })
 
-  it('healthcheck fails when dataplane is unavailable.', async () => {
+  it('healthcheck fails when dataplane is unavailable.', async ({
+    network,
+  }) => {
     const { server } = network.bsky.dataplane
     const { port } = server.address() as AddressInfo
     server.closeAllConnections()

@@ -1,48 +1,28 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import {
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import { ids } from '@atproto/api'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { AtUri } from '@atproto/syntax'
 
-describe('reference-list opt-outs', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let referenceList: RecordRef
-  let curateList: RecordRef
-  let moderationList: RecordRef
-  let malformedList: RecordRef
-  let missingListUri: string
-  let optOutUri: string
-  const starterPackUris: string[] = []
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_reference_list_opt_outs',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-
-    referenceList = await sc.createList(
+const it = usersTest.extend(
+  'lists',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const referenceList = await sc.createList(
       sc.dids.alice,
       'reference list',
       'reference',
     )
-    curateList = await sc.createList(sc.dids.alice, 'curate list', 'curate')
-    moderationList = await sc.createList(
+    const curateList = await sc.createList(
+      sc.dids.alice,
+      'curate list',
+      'curate',
+    )
+    const moderationList = await sc.createList(
       sc.dids.alice,
       'moderation list',
       'mod',
     )
-    malformedList = await sc.createList(
+    const malformedList = await sc.createList(
       sc.dids.alice,
       'malformed list',
       'reference',
@@ -64,8 +44,8 @@ describe('reference-list opt-outs', () => {
       },
       sc.getHeaders(sc.dids.bob),
     )
-    optOutUri = optOut.uri
-    missingListUri = `at://${sc.dids.alice}/${ids.AppBskyGraphList}/missing`
+    const optOutUri = optOut.uri
+    const missingListUri = `at://${sc.dids.alice}/${ids.AppBskyGraphList}/missing`
     for (const subject of [
       curateList.uriStr,
       moderationList.uriStr,
@@ -79,6 +59,7 @@ describe('reference-list opt-outs', () => {
       )
     }
 
+    const starterPackUris: string[] = []
     for (const name of ['shared list pack one', 'shared list pack two']) {
       const pack = await sc.agent.app.bsky.graph.starterpack.create(
         { repo: sc.dids.alice },
@@ -95,11 +76,25 @@ describe('reference-list opt-outs', () => {
     await sc.post(sc.dids.bob, 'opted-out member post')
     await sc.post(sc.dids.carol, 'visible member post')
     await network.processAll()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
+    return {
+      referenceList,
+      curateList,
+      moderationList,
+      malformedList,
+      missingListUri,
+      optOutUri,
+      starterPackUris,
+    }
+  },
+)
 
-  it('filters members for public viewers and annotates them for the owner', async () => {
+describe('reference-list opt-outs', () => {
+  it('filters members for public viewers and annotates them for the owner', async ({
+    network,
+    sc,
+    lists: { referenceList },
+  }) => {
+    const agent = network.bsky.getAgent()
     const owner = await agent.app.bsky.graph.getList(
       { list: referenceList.uriStr },
       {
@@ -143,7 +138,12 @@ describe('reference-list opt-outs', () => {
     expect(limited.data.cursor).toBeUndefined()
   })
 
-  it('hydrates the indexed opt-out URI as viewer state', async () => {
+  it('hydrates the indexed opt-out URI as viewer state', async ({
+    network,
+    sc,
+    lists: { referenceList, optOutUri },
+  }) => {
+    const agent = network.bsky.getAgent()
     const { data } = await agent.app.bsky.graph.getList(
       { list: referenceList.uriStr },
       {
@@ -157,7 +157,12 @@ describe('reference-list opt-outs', () => {
     expect(data.list.viewer?.referenceListOptOut).toBe(optOutUri)
   })
 
-  it('filters reference-list feeds for every viewer without viewer context', async () => {
+  it('filters reference-list feeds for every viewer without viewer context', async ({
+    network,
+    sc,
+    lists: { referenceList },
+  }) => {
+    const agent = network.bsky.getAgent()
     const requests = [
       agent.app.bsky.feed.getListFeed({ list: referenceList.uriStr }),
       agent.app.bsky.feed.getListFeed(
@@ -192,7 +197,12 @@ describe('reference-list opt-outs', () => {
     }
   })
 
-  it('shares owner annotations across starter packs backed by one list', async () => {
+  it('shares owner annotations across starter packs backed by one list', async ({
+    network,
+    sc,
+    lists: { referenceList, starterPackUris },
+  }) => {
+    const agent = network.bsky.getAgent()
     using getListMembers = vi.spyOn(
       network.bsky.ctx.dataplane,
       'getListMembers',
@@ -226,7 +236,12 @@ describe('reference-list opt-outs', () => {
     ).toHaveLength(1)
   })
 
-  it('filters opted-out subjects from non-owner starter-pack samples', async () => {
+  it('filters opted-out subjects from non-owner starter-pack samples', async ({
+    network,
+    sc,
+    lists: { starterPackUris },
+  }) => {
+    const agent = network.bsky.getAgent()
     const { data } = await agent.app.bsky.graph.getStarterPack(
       { starterPack: starterPackUris[0] },
       {
@@ -243,7 +258,12 @@ describe('reference-list opt-outs', () => {
     ).toEqual([sc.dids.carol])
   })
 
-  it('does not apply opt-outs to non-reference lists', async () => {
+  it('does not apply opt-outs to non-reference lists', async ({
+    network,
+    sc,
+    lists: { curateList },
+  }) => {
+    const agent = network.bsky.getAgent()
     const { data: listData } = await agent.app.bsky.graph.getList(
       { list: curateList.uriStr },
       {
@@ -266,7 +286,12 @@ describe('reference-list opt-outs', () => {
     ).toBe(true)
   })
 
-  it('does not expose state for moderation, malformed, or missing lists', async () => {
+  it('does not expose state for moderation, malformed, or missing lists', async ({
+    network,
+    sc,
+    lists: { moderationList, malformedList, missingListUri },
+  }) => {
+    const agent = network.bsky.getAgent()
     for (const list of [moderationList, malformedList]) {
       const { data } = await agent.app.bsky.graph.getList(
         { list: list.uriStr },
@@ -289,7 +314,12 @@ describe('reference-list opt-outs', () => {
     expect(internal.uris).toEqual([''])
   })
 
-  it('restores visibility after deleting the indexed opt-out', async () => {
+  it('restores visibility after deleting the indexed opt-out', async ({
+    network,
+    sc,
+    lists: { referenceList, optOutUri },
+  }) => {
+    const agent = network.bsky.getAgent()
     const uri = new AtUri(optOutUri)
     await sc.agent.app.bsky.graph.referencelistoptout.delete(
       { repo: sc.dids.bob, rkey: uri.rkey },

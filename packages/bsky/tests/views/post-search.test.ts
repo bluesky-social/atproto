@@ -1,92 +1,89 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AppBskyFeedSearchPosts, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { type AppBskyFeedSearchPosts, ids } from '@atproto/api'
+import { type SeedClient, type TestNetwork, usersSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import type { DatabaseSchema } from '../../src/index.js'
 
 const TAG_HIDE = 'hide'
 const TAG_ALWAYS_HIDE = 'always-hide'
 
-describe('appview search', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let ozoneAgent: AtpAgent
-  let sc: SeedClient
-  let post0: Awaited<ReturnType<SeedClient['post']>>
-  let post1: Awaited<ReturnType<SeedClient['post']>>
-  let post2: Awaited<ReturnType<SeedClient['post']>>
-  // 'unicorn' term, kept separate from the 'doggo' posts above so the
-  // always-hide cases don't perturb the existing expectations.
-  let unicornPost: Awaited<ReturnType<SeedClient['post']>>
-  let unicornPostAlwaysHidden: Awaited<ReturnType<SeedClient['post']>>
-  // 'narwhal' term: post is untagged but its author's profile carries an
-  // always-hide moderation tag, so it should be filtered on author grounds.
-  let narwhalPostByTaggedAuthor: Awaited<ReturnType<SeedClient['post']>>
-  let allResults: string[]
-  let nonTaggedResults: string[]
+const it = seedTest(async (sc) => {
+  const { network } = sc
+  await usersSeed(sc)
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
+  const alice = sc.dids.alice
+  const bob = sc.dids.bob
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_search',
-        bsky: {
-          searchTagsHide: new Set([TAG_HIDE]),
-          searchTagsHideAll: new Set([TAG_ALWAYS_HIDE]),
-          searchV2OverrideHeader: 'test',
-        },
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    ozoneAgent = network.ozone.getAgent()
-    await usersSeed(sc)
+  await sc.post(alice, 'good doggo')
+  const post1 = await sc.post(alice, 'bad doggo')
+  await sc.post(alice, 'cute doggo')
+  await network.processAll()
 
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
+  await sc.post(alice, 'a unicorn')
+  const unicornPostAlwaysHidden = await sc.post(alice, 'another unicorn')
+  // Post by an author whose profile carries an always-hide tag. The post
+  // itself is untagged.
+  await sc.post(bob, 'a narwhal')
+  await network.processAll()
 
-    post0 = await sc.post(alice, 'good doggo')
-    post1 = await sc.post(alice, 'bad doggo')
-    post2 = await sc.post(alice, 'cute doggo')
-    await network.processAll()
-
-    unicornPost = await sc.post(alice, 'a unicorn')
-    unicornPostAlwaysHidden = await sc.post(alice, 'another unicorn')
-    // Post by an author whose profile carries an always-hide tag. The post
-    // itself is untagged.
-    narwhalPostByTaggedAuthor = await sc.post(bob, 'a narwhal')
-    await network.processAll()
-
-    await createTag(network.bsky.db.db, {
-      uri: post1.ref.uriStr,
-      val: TAG_HIDE,
-    })
-    await createTag(network.bsky.db.db, {
-      uri: unicornPostAlwaysHidden.ref.uriStr,
-      val: TAG_ALWAYS_HIDE,
-    })
-    // Tag bob's profile record so the always-hide tag applies via the author.
-    await createTag(network.bsky.db.db, {
-      uri: `at://${bob}/app.bsky.actor.profile/self`,
-      val: TAG_ALWAYS_HIDE,
-    })
-
-    allResults = [post2.ref.uriStr, post1.ref.uriStr, post0.ref.uriStr]
-    nonTaggedResults = [post2.ref.uriStr, post0.ref.uriStr]
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+  await createTag(network.bsky.db.db, {
+    uri: post1.ref.uriStr,
+    val: TAG_HIDE,
+  })
+  await createTag(network.bsky.db.db, {
+    uri: unicornPostAlwaysHidden.ref.uriStr,
+    val: TAG_ALWAYS_HIDE,
+  })
+  // Tag bob's profile record so the always-hide tag applies via the author.
+  await createTag(network.bsky.db.db, {
+    uri: `at://${bob}/app.bsky.actor.profile/self`,
+    val: TAG_ALWAYS_HIDE,
+  })
+})
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      bsky: {
+        searchTagsHide: new Set([TAG_HIDE]),
+        searchTagsHideAll: new Set([TAG_ALWAYS_HIDE]),
+        searchV2OverrideHeader: 'test',
+      },
+    },
+  )
+  // The posts the seed created, in this order.
+  .extend('posts', { scope: 'file' }, ({ sc }) => {
+    const [post0, post1, post2, unicornPost, unicornPostAlwaysHidden] =
+      sc.posts[sc.dids.alice]
+    const [narwhalPostByTaggedAuthor] = sc.posts[sc.dids.bob]
+    return {
+      post0,
+      post1,
+      post2,
+      // 'unicorn' term, kept separate from the 'doggo' posts above so the
+      // always-hide cases don't perturb the existing expectations.
+      unicornPost,
+      unicornPostAlwaysHidden,
+      // 'narwhal' term: post is untagged but its author's profile carries an
+      // always-hide moderation tag, so it should be filtered on author grounds.
+      narwhalPostByTaggedAuthor,
+      allResults: [post2.ref.uriStr, post1.ref.uriStr, post0.ref.uriStr],
+      nonTaggedResults: [post2.ref.uriStr, post0.ref.uriStr],
+    }
   })
 
-  beforeEach(async () => network.processAll())
+describe('appview search', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   describe('pagination', () => {
-    it('searchPosts serves a page short of the limit after filtering, and returns a cursor only when more posts are available', async () => {
+    it('searchPosts serves a page short of the limit after filtering, and returns a cursor only when more posts are available', async ({
+      network,
+      sc,
+      posts: { nonTaggedResults },
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, carol } = sc.dids
       const exact = await network.bsky.ctx.dataplane.searchPosts({
         term: 'doggo',
         limit: 3,
@@ -144,7 +141,13 @@ describe('appview search', () => {
       expect(trimmed.data.cursor).toBeDefined()
     })
 
-    it('searchPostsV2 bounds pages and limits unauthenticated search to one request', async () => {
+    it('searchPostsV2 bounds pages and limits unauthenticated search to one request', async ({
+      network,
+      sc,
+      posts: { nonTaggedResults },
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, carol } = sc.dids
       const exact = await network.bsky.ctx.dataplane.searchPostsV2({
         params: { query: 'doggo', limit: 3 },
       })
@@ -236,117 +239,140 @@ describe('appview search', () => {
   })
 
   describe(`post search with 'top' sort`, () => {
+    type Context = {
+      sc: SeedClient<TestNetwork>
+      alice: DidString
+      bob: DidString
+      carol: DidString
+      allResults: string[]
+      nonTaggedResults: string[]
+    }
+
     type TestCase = {
       name: string
-      viewer: () => string
-      queryParams: () => AppBskyFeedSearchPosts.QueryParams
-      expectedPostUris: () => string[]
+      viewer: (ctx: Context) => string
+      queryParams: (ctx: Context) => AppBskyFeedSearchPosts.QueryParams
+      expectedPostUris: (ctx: Context) => string[]
     }
 
     const tests: TestCase[] = [
       // 'top' cases
       {
         name: `with 'top' sort, finds only non-tagged posts`,
-        viewer: () => carol,
+        viewer: ({ carol }) => carol,
         queryParams: () => ({ q: 'doggo', sort: 'top' }),
-        expectedPostUris: () => nonTaggedResults,
+        expectedPostUris: ({ nonTaggedResults }) => nonTaggedResults,
       },
       {
         name: `with 'top' sort, includes tagged posts from the viewer`,
-        viewer: () => alice,
+        viewer: ({ alice }) => alice,
         queryParams: () => ({ q: 'doggo', sort: 'top' }),
-        expectedPostUris: () => allResults,
+        expectedPostUris: ({ allResults }) => allResults,
       },
       {
         name: `with 'top' sort, finds only non-tagged posts, even specifying author`,
-        viewer: () => carol,
-        queryParams: () => ({ q: `doggo`, author: alice, sort: 'top' }),
-        expectedPostUris: () => nonTaggedResults,
+        viewer: ({ carol }) => carol,
+        queryParams: ({ alice }) => ({
+          q: `doggo`,
+          author: alice,
+          sort: 'top',
+        }),
+        expectedPostUris: ({ nonTaggedResults }) => nonTaggedResults,
       },
       {
         name: `with 'top' sort, finds only non-tagged posts, even specifying from:`,
-        viewer: () => carol,
-        queryParams: () => ({
+        viewer: ({ carol }) => carol,
+        queryParams: ({ sc, alice }) => ({
           q: `doggo from:${sc.accounts[alice].handle}`,
           sort: 'top',
         }),
-        expectedPostUris: () => nonTaggedResults,
+        expectedPostUris: ({ nonTaggedResults }) => nonTaggedResults,
       },
       {
         name: `with 'top' sort, finds only non-tagged posts, even specifying DID`,
-        viewer: () => carol,
-        queryParams: () => ({ q: `doggo ${alice}`, sort: 'top' }),
-        expectedPostUris: () => nonTaggedResults,
+        viewer: ({ carol }) => carol,
+        queryParams: ({ alice }) => ({ q: `doggo ${alice}`, sort: 'top' }),
+        expectedPostUris: ({ nonTaggedResults }) => nonTaggedResults,
       },
       {
         name: `with 'top' sort, finds no posts if specifying user who didn't post the term`,
-        viewer: () => carol,
-        queryParams: () => ({ q: `doggo ${bob}`, sort: 'top' }),
+        viewer: ({ carol }) => carol,
+        queryParams: ({ bob }) => ({ q: `doggo ${bob}`, sort: 'top' }),
         expectedPostUris: () => [],
       },
 
       // 'latest' cases
       {
         name: `with 'latest' sort, finds only non-tagged posts`,
-        viewer: () => carol,
+        viewer: ({ carol }) => carol,
         queryParams: () => ({ q: 'doggo', sort: 'latest' }),
-        expectedPostUris: () => nonTaggedResults,
+        expectedPostUris: ({ nonTaggedResults }) => nonTaggedResults,
       },
       {
         name: `with 'latest' sort, includes tagged posts from the viewer`,
-        viewer: () => alice,
+        viewer: ({ alice }) => alice,
         queryParams: () => ({ q: 'doggo', sort: 'latest' }),
-        expectedPostUris: () => allResults,
+        expectedPostUris: ({ allResults }) => allResults,
       },
       {
         name: `with 'latest' sort, finds all posts if specifying author`,
-        viewer: () => carol,
-        queryParams: () => ({
+        viewer: ({ carol }) => carol,
+        queryParams: ({ alice }) => ({
           q: `doggo`,
           author: alice,
           sort: 'latest',
         }),
-        expectedPostUris: () => allResults,
+        expectedPostUris: ({ allResults }) => allResults,
       },
       {
         name: `with 'latest' sort, finds all posts if specifying from:`,
-        viewer: () => carol,
-        queryParams: () => ({
+        viewer: ({ carol }) => carol,
+        queryParams: ({ sc, alice }) => ({
           q: `doggo from:${sc.accounts[alice].handle}`,
           sort: 'latest',
         }),
-        expectedPostUris: () => allResults,
+        expectedPostUris: ({ allResults }) => allResults,
       },
       {
         name: `with 'latest' sort, finds all posts if specifying DID`,
-        viewer: () => carol,
-        queryParams: () => ({ q: `doggo ${alice}`, sort: 'latest' }),
-        expectedPostUris: () => allResults,
+        viewer: ({ carol }) => carol,
+        queryParams: ({ alice }) => ({ q: `doggo ${alice}`, sort: 'latest' }),
+        expectedPostUris: ({ allResults }) => allResults,
       },
       {
         name: `with 'latest' sort, finds no posts if specifying user who didn't post the term`,
-        viewer: () => carol,
-        queryParams: () => ({ q: `doggo ${bob}`, sort: 'latest' }),
+        viewer: ({ carol }) => carol,
+        queryParams: ({ bob }) => ({ q: `doggo ${bob}`, sort: 'latest' }),
         expectedPostUris: () => [],
       },
     ]
 
-    it.each(tests)(
+    it.for(tests)(
       '$name',
-      async ({ viewer, queryParams, expectedPostUris }) => {
-        const res = await agent.app.bsky.feed.searchPosts(queryParams(), {
+      async (
+        { viewer, queryParams, expectedPostUris },
+        { network, sc, posts: { allResults, nonTaggedResults } },
+      ) => {
+        const agent = network.bsky.getAgent()
+        const { alice, bob, carol } = sc.dids
+        const ctx = { sc, alice, bob, carol, allResults, nonTaggedResults }
+        const res = await agent.app.bsky.feed.searchPosts(queryParams(ctx), {
           headers: await network.serviceHeaders(
-            viewer(),
+            viewer(ctx),
             ids.AppBskyFeedSearchPosts,
           ),
         })
         expect(res.data.posts.map((p) => p.uri)).toStrictEqual(
-          expectedPostUris(),
+          expectedPostUris(ctx),
         )
       },
     )
 
-    it('mod service finds even tagged posts', async () => {
+    it('mod service finds even tagged posts', async ({
+      network,
+      posts: { allResults },
+    }) => {
+      const ozoneAgent = network.ozone.getAgent()
       const resTop = await ozoneAgent.app.bsky.feed.searchPosts(
         { q: 'doggo', sort: 'top' },
         { headers: await network.ozone.modHeaders(ids.AppBskyFeedSearchPosts) },
@@ -364,9 +390,11 @@ describe('appview search', () => {
   describe('searchTagsHideAll', () => {
     // Unlike searchTagsHide, an always-hide tag is filtered from every
     // surface: both 'top' and 'latest', and even when an author is specified.
-    it.each(['top', 'latest'] as const)(
+    it.for(['top', 'latest'] as const)(
       `with '%s' sort, hides always-hidden posts`,
-      async (sort) => {
+      async (sort, { network, sc, posts: { unicornPost } }) => {
+        const agent = network.bsky.getAgent()
+        const { carol } = sc.dids
         const res = await agent.app.bsky.feed.searchPosts(
           { q: 'unicorn', sort },
           {
@@ -382,9 +410,11 @@ describe('appview search', () => {
       },
     )
 
-    it.each(['top', 'latest'] as const)(
+    it.for(['top', 'latest'] as const)(
       `with '%s' sort, hides always-hidden posts even when specifying author`,
-      async (sort) => {
+      async (sort, { network, sc, posts: { unicornPost } }) => {
+        const agent = network.bsky.getAgent()
+        const { alice, carol } = sc.dids
         const res = await agent.app.bsky.feed.searchPosts(
           { q: 'unicorn', author: alice, sort },
           {
@@ -400,7 +430,13 @@ describe('appview search', () => {
       },
     )
 
-    it('includes always-hidden posts from the viewer', async () => {
+    it('includes always-hidden posts from the viewer', async ({
+      network,
+      sc,
+      posts: { unicornPost, unicornPostAlwaysHidden },
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const res = await agent.app.bsky.feed.searchPosts(
         { q: 'unicorn', sort: 'latest' },
         {
@@ -416,7 +452,11 @@ describe('appview search', () => {
       ])
     })
 
-    it('mod service finds even always-hidden posts', async () => {
+    it('mod service finds even always-hidden posts', async ({
+      network,
+      posts: { unicornPost, unicornPostAlwaysHidden },
+    }) => {
+      const ozoneAgent = network.ozone.getAgent()
       const res = await ozoneAgent.app.bsky.feed.searchPosts(
         { q: 'unicorn', sort: 'latest' },
         { headers: await network.ozone.modHeaders(ids.AppBskyFeedSearchPosts) },
@@ -431,9 +471,11 @@ describe('appview search', () => {
   describe('hiding by author moderation tags', () => {
     // The post is untagged, but its author's profile carries an always-hide
     // tag, so it is filtered as if the post itself were tagged.
-    it.each(['top', 'latest'] as const)(
+    it.for(['top', 'latest'] as const)(
       `with '%s' sort, hides posts by an always-hidden author`,
-      async (sort) => {
+      async (sort, { network, sc }) => {
+        const agent = network.bsky.getAgent()
+        const { carol } = sc.dids
         const res = await agent.app.bsky.feed.searchPosts(
           { q: 'narwhal', sort },
           {
@@ -447,9 +489,11 @@ describe('appview search', () => {
       },
     )
 
-    it.each(['top', 'latest'] as const)(
+    it.for(['top', 'latest'] as const)(
       `with '%s' sort, hides posts by an always-hidden author even when specifying that author`,
-      async (sort) => {
+      async (sort, { network, sc }) => {
+        const agent = network.bsky.getAgent()
+        const { bob, carol } = sc.dids
         const res = await agent.app.bsky.feed.searchPosts(
           { q: 'narwhal', author: bob, sort },
           {
@@ -463,7 +507,13 @@ describe('appview search', () => {
       },
     )
 
-    it('includes posts by an always-hidden author when they are the viewer', async () => {
+    it('includes posts by an always-hidden author when they are the viewer', async ({
+      network,
+      sc,
+      posts: { narwhalPostByTaggedAuthor },
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { bob } = sc.dids
       const res = await agent.app.bsky.feed.searchPosts(
         { q: 'narwhal', sort: 'latest' },
         {
@@ -478,7 +528,11 @@ describe('appview search', () => {
       ])
     })
 
-    it('mod service finds posts by an always-hidden author', async () => {
+    it('mod service finds posts by an always-hidden author', async ({
+      network,
+      posts: { narwhalPostByTaggedAuthor },
+    }) => {
+      const ozoneAgent = network.ozone.getAgent()
       const res = await ozoneAgent.app.bsky.feed.searchPosts(
         { q: 'narwhal', sort: 'latest' },
         { headers: await network.ozone.modHeaders(ids.AppBskyFeedSearchPosts) },

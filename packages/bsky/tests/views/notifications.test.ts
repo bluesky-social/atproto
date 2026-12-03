@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   type AppBskyActorDefs,
   type AppBskyNotificationDeclaration,
@@ -6,15 +6,10 @@ import {
   type AppBskyNotificationListActivitySubscriptions,
   type AppBskyNotificationListNotifications,
   type AppBskyNotificationPutPreferencesV2,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import {
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-  seedThreadV2,
-} from '@atproto/dev-env'
+import { type TestNetwork, basicSeed, seedThreadV2 } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import type { DidString } from '@atproto/syntax'
 import { NOTIFICATION_REASON } from '../../src/api/app/bsky/notification/constants.js'
 import { NotificationFeed } from '../../src/proto/bsky_pb.js'
@@ -32,85 +27,122 @@ const clearNotificationSeen = async (db: Database, did: DidString) => {
     .execute()
 }
 
-describe('notification views', () => {
-  let network: TestNetwork
-  let db: Database
+const it = seedTest(async (sc) => {
+  await basicSeed(sc)
+  await sc.createAccount('eve', {
+    email: 'eve@test.com',
+    handle: 'eve.test',
+    password: 'eve-pass',
+  })
+  await sc.createAccount('fred', {
+    email: 'fred@test.com',
+    handle: 'fred.test',
+    password: 'fred-pass',
+  })
+  await sc.createAccount('greg', {
+    email: 'greg@test.com',
+    handle: 'greg.test',
+    password: 'greg-pass',
+  })
+  await sc.createAccount('han', {
+    email: 'han@test.com',
+    handle: 'han.test',
+    password: 'han-pass',
+  })
+  await sc.createAccount('blocked', {
+    email: 'blocked@test.com',
+    handle: 'blocked.test',
+    password: 'blocked-pass',
+  })
+})
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      bsky: {
+        threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
+      },
+    },
+  )
+  // Declares, sets and reads activity subscriptions.
+  .extend('activity', { scope: 'file' }, ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
 
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-  let eve: DidString
-  let fred: DidString
-  let greg: DidString
-  let han: DidString
-  let blocked: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_notifications',
-        bsky: {
-          threadTagsHide: new Set([seedThreadV2.TAG_HIDE]),
+    const declare = async (actor: DidString, value: string) => {
+      await pdsAgent.com.atproto.repo.createRecord(
+        {
+          repo: actor,
+          collection: ids.AppBskyNotificationDeclaration,
+          rkey: 'self',
+          record: {
+            allowSubscriptions: value,
+          } as AppBskyNotificationDeclaration.Record,
         },
-      }),
-    )
-    db = network.bsky.db
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.bsky.db.db
-      .updateTable('actor')
-      .set({ trustedVerifier: true })
-      .where('did', '=', alice)
-      .execute()
-    await sc.createAccount('eve', {
-      email: 'eve@test.com',
-      handle: 'eve.test',
-      password: 'eve-pass',
-    })
-    await sc.createAccount('fred', {
-      email: 'fred@test.com',
-      handle: 'fred.test',
-      password: 'fred-pass',
-    })
-    await sc.createAccount('greg', {
-      email: 'greg@test.com',
-      handle: 'greg.test',
-      password: 'greg-pass',
-    })
-    await sc.createAccount('han', {
-      email: 'han@test.com',
-      handle: 'han.test',
-      password: 'han-pass',
-    })
-    await sc.createAccount('blocked', {
-      email: 'blocked@test.com',
-      handle: 'blocked.test',
-      password: 'blocked-pass',
-    })
+        { headers: sc.getHeaders(actor), encoding: 'application/json' },
+      )
+    }
 
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    eve = sc.dids.eve
-    fred = sc.dids.fred
-    greg = sc.dids.greg
-    han = sc.dids.han
-    blocked = sc.dids.blocked
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    const put = async (
+      actor: DidString,
+      subject: DidString,
+      val: AppBskyNotificationDefs.ActivitySubscription,
+    ) =>
+      agent.app.bsky.notification.putActivitySubscription(
+        {
+          subject,
+          activitySubscription: val,
+        },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            'app.bsky.notification.putActivitySubscription',
+          ),
+        },
+      )
+
+    const list = async (
+      actor: DidString,
+      params?: AppBskyNotificationListActivitySubscriptions.QueryParams,
+    ) =>
+      agent.app.bsky.notification.listActivitySubscriptions(params ?? {}, {
+        headers: await network.serviceHeaders(
+          actor,
+          ids.AppBskyNotificationListActivitySubscriptions,
+        ),
+      })
+
+    const associatedAllowSub = async (actor: string, subject: string) => {
+      const { data } = await agent.app.bsky.actor.getProfile(
+        { actor: subject },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            ids.AppBskyActorGetProfile,
+          ),
+        },
+      )
+      return data.associated?.activitySubscription?.allowSubscriptions
+    }
+
+    const viewerActivitySub = async (actor: string, subject: string) => {
+      const { data } = await agent.app.bsky.actor.getProfile(
+        { actor: subject },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            ids.AppBskyActorGetProfile,
+          ),
+        },
+      )
+      return data.viewer?.activitySubscription
+    }
+
+    return { declare, put, list, associatedAllowSub, viewerActivitySub }
   })
 
-  beforeEach(async () => network.processAll())
+describe('notification views', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   const sortNotifs = (
     notifs: AppBskyNotificationListNotifications.Notification[],
@@ -132,7 +164,12 @@ describe('notification views', () => {
     })
   }
 
-  it('fetches notification count without a last-seen', async () => {
+  it('fetches notification count without a last-seen', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const notifCountAlice =
       await agent.api.app.bsky.notification.getUnreadCount(
         {},
@@ -159,7 +196,12 @@ describe('notification views', () => {
     expect(notifCountBob.data.count).toBeGreaterThanOrEqual(3)
   })
 
-  it('generates notifications for all reply ancestors', async () => {
+  it('generates notifications for all reply ancestors', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     // Add to reply chain, post ancestors: alice -> bob -> alice -> carol.
     // Should have added one notification for each of alice and bob.
     await sc.reply(
@@ -196,7 +238,8 @@ describe('notification views', () => {
     expect(notifCountBob.data.count).toBeGreaterThanOrEqual(4)
   })
 
-  it('does not give notifs for a deleted subject', async () => {
+  it('does not give notifs for a deleted subject', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const root = await sc.post(sc.dids.alice, 'root')
     const first = await sc.reply(sc.dids.bob, root.ref, root.ref, 'first')
     await sc.deletePost(sc.dids.alice, root.ref.uri)
@@ -223,7 +266,10 @@ describe('notification views', () => {
     await network.processAll()
   })
 
-  it('preserves follow-back reasons only in V2 notifications', async () => {
+  it('preserves follow-back reasons only in V2 notifications', async ({
+    network,
+    sc,
+  }) => {
     const followbackActor = await sc.createAccount('followback-actor', {
       handle: 'fback1.test',
       email: 'followback-actor@test.com',
@@ -263,7 +309,8 @@ describe('notification views', () => {
     ).toBe(NOTIFICATION_REASON.FOLLOW_BACK)
   })
 
-  it('generates notifications for quotes', async () => {
+  it('generates notifications for quotes', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     // Dan was quoted by alice
     const notifsDan = await agent.api.app.bsky.notification.listNotifications(
       {},
@@ -279,7 +326,9 @@ describe('notification views', () => {
     ).toMatchSnapshot()
   })
 
-  it('generates notifications for likes', async () => {
+  it('generates notifications for likes', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const notifsAlice = await agent.app.bsky.notification.listNotifications(
       {},
       {
@@ -299,7 +348,9 @@ describe('notification views', () => {
     expect(forSnapshot(na)).toMatchSnapshot()
   })
 
-  it('generates notifications for reposts', async () => {
+  it('generates notifications for reposts', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const notifsAlice = await agent.app.bsky.notification.listNotifications(
       {},
       {
@@ -319,7 +370,12 @@ describe('notification views', () => {
     expect(forSnapshot(na)).toMatchSnapshot()
   })
 
-  it('generates notifications for likes via repost', async () => {
+  it('generates notifications for likes via repost', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol, dan } = sc.dids
     const op = dan
     const reposter = carol
     const liker = alice
@@ -367,7 +423,12 @@ describe('notification views', () => {
     expect(forSnapshot(nr)).toMatchSnapshot()
   })
 
-  it('does not generate self notifications for likes via own repost', async () => {
+  it('does not generate self notifications for likes via own repost', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const op = dan
     const reposter = carol
     await sc.like(reposter, sc.posts[op][1].ref, {
@@ -414,7 +475,12 @@ describe('notification views', () => {
     expect(forSnapshot(nr)).toMatchSnapshot()
   })
 
-  it('generates notifications for reposts via repost', async () => {
+  it('generates notifications for reposts via repost', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol, dan } = sc.dids
     const op = dan
     const reposter = carol
     const reReposter = alice
@@ -462,7 +528,11 @@ describe('notification views', () => {
     expect(forSnapshot(nr)).toMatchSnapshot()
   })
 
-  it('generates notifications for verification created and removed', async () => {
+  it('generates notifications for verification created and removed', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     await sc.verify(
       sc.dids.alice,
       sc.dids.bob,
@@ -503,7 +573,9 @@ describe('notification views', () => {
     ).toMatchSnapshot()
   })
 
-  it('fetches notifications without a last-seen', async () => {
+  it('fetches notifications without a last-seen', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const notifRes = await agent.api.app.bsky.notification.listNotifications(
       {},
       {
@@ -523,7 +595,9 @@ describe('notification views', () => {
     expect(forSnapshot(sortNotifs(notifs))).toMatchSnapshot()
   })
 
-  it('paginates', async () => {
+  it('paginates', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (
       results: AppBskyNotificationListNotifications.OutputSchema[],
     ) => sortNotifs(results.flatMap((res) => res.notifications))
@@ -559,7 +633,12 @@ describe('notification views', () => {
     expect(results(paginatedAll)).toEqual(results([full.data]))
   })
 
-  it('returns a cursor only when more notifications are available', async () => {
+  it('returns a cursor only when more notifications are available', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const exact = await network.bsky.ctx.dataplane.getNotifications({
       actorDid: alice,
       limit: 13,
@@ -593,7 +672,10 @@ describe('notification views', () => {
     expect(trimmed.data.cursor).toBeDefined()
   })
 
-  it('fetches notification count with a last-seen', async () => {
+  it('fetches notification count with a last-seen', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const db = network.bsky.db
+    const { alice } = sc.dids
     const full = await agent.api.app.bsky.notification.listNotifications(
       {},
       {
@@ -666,7 +748,10 @@ describe('notification views', () => {
     await clearNotificationSeen(db, alice)
   })
 
-  it('fetches notifications with a last-seen', async () => {
+  it('fetches notifications with a last-seen', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const db = network.bsky.db
+    const { alice } = sc.dids
     const full = await agent.api.app.bsky.notification.listNotifications(
       {},
       {
@@ -705,7 +790,12 @@ describe('notification views', () => {
     await clearNotificationSeen(db, alice)
   })
 
-  it('fetches notifications omitting mentions and replies for taken-down posts', async () => {
+  it('fetches notifications omitting mentions and replies for taken-down posts', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const postRef1 = sc.replies[sc.dids.carol][0].ref // Reply
     const postRef2 = sc.posts[sc.dids.dan][1].ref // Mention
     await Promise.all(
@@ -750,7 +840,8 @@ describe('notification views', () => {
     )
   })
 
-  it('filters notifications by reason', async () => {
+  it('filters notifications by reason', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const res = await agent.app.bsky.notification.listNotifications(
       {
         reasons: [NOTIFICATION_REASON.MENTION],
@@ -766,7 +857,8 @@ describe('notification views', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('filters notifications by multiple reasons', async () => {
+  it('filters notifications by multiple reasons', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const res = await agent.app.bsky.notification.listNotifications(
       {
         reasons: [NOTIFICATION_REASON.MENTION, NOTIFICATION_REASON.REPLY],
@@ -782,7 +874,9 @@ describe('notification views', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('paginates filtered notifications', async () => {
+  it('paginates filtered notifications', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (
       results: AppBskyNotificationListNotifications.OutputSchema[],
     ) => sortNotifs(results.flatMap((res) => res.notifications))
@@ -824,7 +918,8 @@ describe('notification views', () => {
   })
 
   describe('handles hide tag filters', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, sc }) => {
+      const db = network.bsky.db
       const danPost = await sc.post(sc.dids.dan, 'hello friends')
       await network.processAll()
       const eveReply = await sc.reply(
@@ -840,7 +935,9 @@ describe('notification views', () => {
       })
     })
 
-    it('filters posts with hide tag', async () => {
+    it('filters posts with hide tag', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { dan } = sc.dids
       const results = await agent.app.bsky.notification.listNotifications(
         { reasons: [NOTIFICATION_REASON.REPLY] },
         {
@@ -854,7 +951,12 @@ describe('notification views', () => {
       expect(forSnapshot(results.data.notifications)).toMatchSnapshot()
     })
 
-    it('shows posts with hide tag if they are followed', async () => {
+    it('shows posts with hide tag if they are followed', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { dan, eve } = sc.dids
       await sc.follow(dan, eve)
       await network.processAll()
       const results = await agent.app.bsky.notification.listNotifications(
@@ -876,24 +978,22 @@ describe('notification views', () => {
   describe('notifications delay', () => {
     const notificationsDelayMs = 5_000
 
-    beforeAll(async () => {
-      await using stack = new AsyncDisposableStack()
-      stack.use(
-        vi
-          .spyOn(network.bsky.ctx.cfg, 'notificationsDelayMs', 'get')
-          .mockReturnValue(notificationsDelayMs),
-      )
+    it.beforeAll(({ network }) => {
+      const delay = vi
+        .spyOn(network.bsky.ctx.cfg, 'notificationsDelayMs', 'get')
+        .mockReturnValue(notificationsDelayMs)
       // @NOTE: Use fake timers after inserting seed data,
       // to avoid inserting all notifications with the same timestamp.
       vi.useFakeTimers({ toFake: ['Date'] })
-      stack.defer(() => {
+      return () => {
         vi.useRealTimers()
-      })
-      const cleanup = stack.move()
-      return () => cleanup.disposeAsync()
+        delay.mockRestore()
+      }
     })
 
-    it('paginates', async () => {
+    it('paginates', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const firstNotification = await network.bsky.db.db
         .selectFrom('notification')
         .selectAll()
@@ -979,11 +1079,11 @@ describe('notification views', () => {
   })
 
   describe('preferences v2', () => {
-    beforeEach(async () => {
+    it.beforeEach(async ({ network }) => {
       // Drain pending bsync ops before clearing, so a stale op can't land
       // after the reset.
       await network.processAll()
-      await clearPrivateData(db)
+      await clearPrivateData(network.bsky.db)
     })
 
     // Defaults
@@ -1001,7 +1101,12 @@ describe('notification views', () => {
       push: true,
     }
 
-    it('gets preferences filling up with the defaults', async () => {
+    it('gets preferences filling up with the defaults', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const db = network.bsky.db
       const actorDid = sc.dids.carol
 
       const getAndAssert = async (
@@ -1099,7 +1204,11 @@ describe('notification views', () => {
       await getAndAssert(expectedApi1, expectedDb1)
     })
 
-    it('maps legacy priority onto granular preferences', async () => {
+    it('maps legacy priority onto granular preferences', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
       const actorDid = sc.dids.carol
       const headers = await network.serviceHeaders(
         actorDid,
@@ -1145,7 +1254,12 @@ describe('notification views', () => {
       })
     })
 
-    it('stores the preferences setting the defaults', async () => {
+    it('stores the preferences setting the defaults', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const db = network.bsky.db
       const actorDid = sc.dids.carol
 
       const putAndAssert = async (
@@ -1247,76 +1361,8 @@ describe('notification views', () => {
       return profiles.sort((a, b) => (a.handle > b.handle ? 1 : -1))
     }
 
-    const declare = async (actor: DidString, value: string) => {
-      await pdsAgent.com.atproto.repo.createRecord(
-        {
-          repo: actor,
-          collection: ids.AppBskyNotificationDeclaration,
-          rkey: 'self',
-          record: {
-            allowSubscriptions: value,
-          } as AppBskyNotificationDeclaration.Record,
-        },
-        { headers: sc.getHeaders(actor), encoding: 'application/json' },
-      )
-    }
-
-    const put = async (
-      actor: DidString,
-      subject: DidString,
-      val: AppBskyNotificationDefs.ActivitySubscription,
-    ) =>
-      agent.app.bsky.notification.putActivitySubscription(
-        {
-          subject,
-          activitySubscription: val,
-        },
-        {
-          headers: await network.serviceHeaders(
-            actor,
-            'app.bsky.notification.putActivitySubscription',
-          ),
-        },
-      )
-
-    const list = async (
-      actor: DidString,
-      params?: AppBskyNotificationListActivitySubscriptions.QueryParams,
-    ) =>
-      agent.app.bsky.notification.listActivitySubscriptions(params ?? {}, {
-        headers: await network.serviceHeaders(
-          actor,
-          ids.AppBskyNotificationListActivitySubscriptions,
-        ),
-      })
-
-    const associatedAllowSub = async (actor: string, subject: string) => {
-      const { data } = await agent.app.bsky.actor.getProfile(
-        { actor: subject },
-        {
-          headers: await network.serviceHeaders(
-            actor,
-            ids.AppBskyActorGetProfile,
-          ),
-        },
-      )
-      return data.associated?.activitySubscription?.allowSubscriptions
-    }
-
-    const viewerActivitySub = async (actor: string, subject: string) => {
-      const { data } = await agent.app.bsky.actor.getProfile(
-        { actor: subject },
-        {
-          headers: await network.serviceHeaders(
-            actor,
-            ids.AppBskyActorGetProfile,
-          ),
-        },
-      )
-      return data.viewer?.activitySubscription
-    }
-
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, sc, activity: { declare } }) => {
+      const { alice, bob, carol, dan, eve, fred, greg, blocked } = sc.dids
       // 'none' declaration.
       await declare(bob, 'none')
 
@@ -1347,14 +1393,18 @@ describe('notification views', () => {
       await network.processAll()
     })
 
-    beforeEach(async () => {
+    it.beforeEach(async ({ network }) => {
       // Drain pending bsync ops before clearing, so a stale op can't land
       // after the reset.
       await network.processAll()
-      await clearActivitySubscription(db)
+      await clearActivitySubscription(network.bsky.db)
     })
 
-    it('lists an empty list of subscriptions', async () => {
+    it('lists an empty list of subscriptions', async ({
+      sc,
+      activity: { list },
+    }) => {
+      const { alice } = sc.dids
       const actorDid = alice
 
       const { data } = await list(actorDid)
@@ -1363,14 +1413,23 @@ describe('notification views', () => {
       expect(data.subscriptions).toHaveLength(0)
     })
 
-    it('does not allow subscribing to self', async () => {
+    it('does not allow subscribing to self', async ({
+      sc,
+      activity: { put },
+    }) => {
+      const { alice } = sc.dids
       const actorDid = alice
       const promise = put(actorDid, actorDid, { post: true, reply: false })
 
       await expect(promise).rejects.toThrow('Cannot subscribe to own activity')
     })
 
-    it('inserts a subscription entry if it does not exist', async () => {
+    it('inserts a subscription entry if it does not exist', async ({
+      network,
+      sc,
+      activity: { put, list },
+    }) => {
+      const { alice, fred } = sc.dids
       const actorDid = alice
       const subjectDid = fred
       const val = { post: true, reply: false }
@@ -1393,7 +1452,12 @@ describe('notification views', () => {
       })
     })
 
-    it('updates a subscription entry if it exists', async () => {
+    it('updates a subscription entry if it exists', async ({
+      network,
+      sc,
+      activity: { put, list },
+    }) => {
+      const { alice, fred } = sc.dids
       const actorDid = alice
       const subjectDid = fred
       const valCreate = { post: true, reply: false }
@@ -1426,7 +1490,12 @@ describe('notification views', () => {
       })
     })
 
-    it('deletes a subscription entry when all options are turned off', async () => {
+    it('deletes a subscription entry when all options are turned off', async ({
+      network,
+      sc,
+      activity: { put, list },
+    }) => {
+      const { alice, fred } = sc.dids
       const actorDid = alice
       const subjectDid = fred
       const valCreate = { post: true, reply: false }
@@ -1443,7 +1512,8 @@ describe('notification views', () => {
       expect(list1.subscriptions).toHaveLength(0)
     })
 
-    it('paginates', async () => {
+    it('paginates', async ({ network, sc, activity: { put, list } }) => {
+      const { alice, bob, carol, dan, eve, fred, blocked } = sc.dids
       const actorDid = alice
       const limit = 2
       const val = { post: true, reply: false }
@@ -1515,7 +1585,9 @@ describe('notification views', () => {
       expect(results(paginatedAll)).toEqual(results([full.data]))
     })
 
-    it('gets the declaration record', async () => {
+    it('gets the declaration record', async ({ network, sc }) => {
+      const pdsAgent = network.pds.getAgent()
+      const { carol } = sc.dids
       const declaration = await pdsAgent.com.atproto.repo.getRecord({
         repo: carol,
         collection: 'app.bsky.notification.declaration',
@@ -1526,7 +1598,11 @@ describe('notification views', () => {
     })
 
     describe('activity subscription declaration', () => {
-      it('includes the declaration in the profile view', async () => {
+      it('includes the declaration in the profile view', async ({
+        sc,
+        activity: { associatedAllowSub },
+      }) => {
+        const { alice, bob, carol, dan, eve, fred, greg } = sc.dids
         await expect(associatedAllowSub(alice, bob)).resolves.toBe('none')
         await expect(associatedAllowSub(alice, carol)).resolves.toBe('mutuals')
         await expect(associatedAllowSub(alice, dan)).resolves.toBe('mutuals')
@@ -1537,7 +1613,12 @@ describe('notification views', () => {
     })
 
     describe('activity subscription viewer state', () => {
-      it('includes the relationship in the profile view', async () => {
+      it('includes the relationship in the profile view', async ({
+        network,
+        sc,
+        activity: { put, viewerActivitySub },
+      }) => {
+        const { alice, bob, carol, dan, eve, fred, greg, han } = sc.dids
         const viewer = alice
         const val = { post: true, reply: true }
 

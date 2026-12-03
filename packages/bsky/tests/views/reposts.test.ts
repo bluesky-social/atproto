@@ -1,37 +1,17 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AppBskyFeedGetRepostedBy, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, repostsSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { type AppBskyFeedGetRepostedBy, ids } from '@atproto/api'
+import { repostsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot, paginateAll, stripViewer } from '../_util.js'
 
+const it = seedTest(repostsSeed)
+
 describe('pds repost views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_reposts',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await repostsSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  it('fetches reposted-by for a post', async () => {
+  it('fetches reposted-by for a post', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const view = await agent.api.app.bsky.feed.getRepostedBy(
       { uri: sc.posts[alice][2].ref.uriStr },
       {
@@ -45,7 +25,9 @@ describe('pds repost views', () => {
     expect(forSnapshot(view.data.repostedBy)).toMatchSnapshot()
   })
 
-  it('fetches reposted-by for a reply', async () => {
+  it('fetches reposted-by for a reply', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const view = await agent.api.app.bsky.feed.getRepostedBy(
       { uri: sc.replies[bob][0].ref.uriStr },
       {
@@ -59,7 +41,9 @@ describe('pds repost views', () => {
     expect(forSnapshot(view.data.repostedBy)).toMatchSnapshot()
   })
 
-  it('paginates', async () => {
+  it('paginates', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (results: AppBskyFeedGetRepostedBy.OutputSchema[]) =>
       results.flatMap((res) => res.repostedBy)
     const paginator = async (cursor?: string) => {
@@ -127,7 +111,12 @@ describe('pds repost views', () => {
     expect(actorRepostsNonterminal.cursor).not.toBe('')
   })
 
-  it('fills a limited reposted-by page after an entirely filtered page', async () => {
+  it('fills a limited reposted-by page after an entirely filtered page', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const subject = await sc.post(alice, 'repost page fill subject')
     await sc.repost(bob, subject.ref, {
       createdAt: '2030-05-01T00:00:00.000Z',
@@ -165,7 +154,9 @@ describe('pds repost views', () => {
     await sc.unblock(sc.dids.eve, alice)
   })
 
-  it('fetches reposted-by unauthed', async () => {
+  it('fetches reposted-by unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: authed } = await agent.api.app.bsky.feed.getRepostedBy(
       { uri: sc.posts[alice][2].ref.uriStr },
       {

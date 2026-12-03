@@ -1,86 +1,44 @@
 import assert from 'node:assert'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AppBskyActorDefs, type AtpAgent, ids } from '@atproto/api'
+import { describe, expect } from 'vitest'
+import { type AppBskyActorDefs, ids } from '@atproto/api'
 import {
   type SeedClient,
-  TestNetwork,
+  type TestNetwork,
   verificationsSeed,
 } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
+
+type Dids = Record<string, string>
 
 interface ProfileViewTestCase {
   description: string
   // The DIDs are only set during test setup, so data that depends on those DIDs
   // needs to be lazily evaluated by using a function.
-  getDid: () => string
-  getExpected: () => AppBskyActorDefs.VerificationState | undefined
-  getExpectedUrisPrefixes?: () => string[]
+  getDid: (dids: Dids) => string
+  getExpected: (dids: Dids) => AppBskyActorDefs.VerificationState | undefined
+  getExpectedUrisPrefixes?: (dids: Dids) => string[]
 }
 
+const it = seedTest(async (sc) => {
+  await verificationsSeed(sc)
+
+  const { verifier1, verifier2, verifier3 } = sc.dids
+  await sc.network.bsky.db.db
+    .updateTable('actor')
+    .set({ trustedVerifier: true })
+    .where('did', 'in', [verifier1, verifier2, verifier3])
+    .execute()
+})
+
 describe('verification views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let labelerDid: string
-  let sc: SeedClient<TestNetwork>
-
-  // account dids, for convenience
-  let alice: string
-  let bob: string
-  let carol: string
-  let dan: string
-  let eve: string
-  let frank: string
-  let gus: string
-  let impersonator: string
-  let verifier1: string
-  let verifier2: string
-  let verifier3: string
-  let handleinvalid: string
-  let handleempty: string
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_verification',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-
-    await verificationsSeed(sc)
-
-    labelerDid = network.bsky.ctx.cfg.modServiceDid
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    eve = sc.dids.eve
-    frank = sc.dids.frank
-    gus = sc.dids.gus
-    impersonator = sc.dids.impersonator
-    verifier1 = sc.dids.verifier1
-    verifier2 = sc.dids.verifier2
-    verifier3 = sc.dids.verifier3
-    handleinvalid = sc.dids.handleinvalid
-    handleempty = sc.dids.handleempty
-
-    await network.bsky.db.db
-      .updateTable('actor')
-      .set({ trustedVerifier: true })
-      .where('did', 'in', [verifier1, verifier2, verifier3])
-      .execute()
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
+  it.beforeEach(({ network }) => network.processAll())
 
   describe('profile views', () => {
     const testCases: ProfileViewTestCase[] = [
       {
         description: 'returns trusted verifier that has verifications',
-        getDid: () => verifier1,
-        getExpected: () => ({
+        getDid: ({ verifier1 }) => verifier1,
+        getExpected: ({ verifier2 }) => ({
           verifications: [
             {
               createdAt: expect.any(String),
@@ -94,13 +52,13 @@ describe('verification views', () => {
           verifiedStatus: 'valid',
           trustedVerifierStatus: 'valid',
         }),
-        getExpectedUrisPrefixes: () => [
+        getExpectedUrisPrefixes: ({ verifier2 }) => [
           `at://${verifier2}/app.bsky.graph.verification/`,
         ],
       },
       {
         description: 'returns trusted verifier that has no verifications',
-        getDid: () => verifier2,
+        getDid: ({ verifier2 }) => verifier2,
         getExpected: () => ({
           verifications: [],
           verifiedStatus: 'none',
@@ -109,7 +67,7 @@ describe('verification views', () => {
       },
       {
         description: 'returns trusted verifier with impersonation',
-        getDid: () => verifier3,
+        getDid: ({ verifier3 }) => verifier3,
         getExpected: () => ({
           verifications: [],
           verifiedStatus: 'none',
@@ -118,8 +76,8 @@ describe('verification views', () => {
       },
       {
         description: 'returns verified with multiple verifications',
-        getDid: () => bob,
-        getExpected: () => ({
+        getDid: ({ bob }) => bob,
+        getExpected: ({ verifier1, verifier2 }) => ({
           verifications: [
             {
               createdAt: expect.any(String),
@@ -141,15 +99,15 @@ describe('verification views', () => {
           verifiedStatus: 'valid',
           trustedVerifierStatus: 'none',
         }),
-        getExpectedUrisPrefixes: () => [
+        getExpectedUrisPrefixes: ({ verifier1, verifier2 }) => [
           `at://${verifier1}/app.bsky.graph.verification/`,
           `at://${verifier2}/app.bsky.graph.verification/`,
         ],
       },
       {
         description: 'returns verified with mixed valid/invalid verifications',
-        getDid: () => carol,
-        getExpected: () => ({
+        getDid: ({ carol }) => carol,
+        getExpected: ({ verifier1, verifier2 }) => ({
           verifications: [
             {
               createdAt: expect.any(String),
@@ -171,15 +129,15 @@ describe('verification views', () => {
           verifiedStatus: 'valid',
           trustedVerifierStatus: 'none',
         }),
-        getExpectedUrisPrefixes: () => [
+        getExpectedUrisPrefixes: ({ verifier1, verifier2 }) => [
           `at://${verifier1}/app.bsky.graph.verification/`,
           `at://${verifier2}/app.bsky.graph.verification/`,
         ],
       },
       {
         description: 'returns verified excluding non-verifier verifications',
-        getDid: () => dan,
-        getExpected: () => ({
+        getDid: ({ dan }) => dan,
+        getExpected: ({ verifier1 }) => ({
           verifications: [
             {
               createdAt: expect.any(String),
@@ -194,20 +152,20 @@ describe('verification views', () => {
           verifiedStatus: 'valid',
           trustedVerifierStatus: 'none',
         }),
-        getExpectedUrisPrefixes: () => [
+        getExpectedUrisPrefixes: ({ verifier1 }) => [
           `at://${verifier1}/app.bsky.graph.verification/`,
         ],
       },
       {
         description: 'returns undefined for user with no verifications at all',
-        getDid: () => eve,
+        getDid: ({ eve }) => eve,
         getExpected: () => undefined,
       },
       {
         description:
           'returns unverified with only invalid verifications from verifiers',
-        getDid: () => frank,
-        getExpected: () => ({
+        getDid: ({ frank }) => frank,
+        getExpected: ({ verifier2 }) => ({
           verifications: [
             {
               createdAt: expect.any(String),
@@ -221,21 +179,21 @@ describe('verification views', () => {
           verifiedStatus: 'invalid',
           trustedVerifierStatus: 'none',
         }),
-        getExpectedUrisPrefixes: () => [
+        getExpectedUrisPrefixes: ({ verifier2 }) => [
           `at://${verifier2}/app.bsky.graph.verification/`,
         ],
       },
       {
         description:
           'returns unverified for user with only verifications by non-verifiers',
-        getDid: () => gus,
+        getDid: ({ gus }) => gus,
         getExpected: () => undefined,
       },
       {
         description:
           'returns invalid verified for impersonator, but includes verifications',
-        getDid: () => impersonator,
-        getExpected: () => ({
+        getDid: ({ impersonator }) => impersonator,
+        getExpected: ({ verifier1 }) => ({
           verifications: [
             {
               createdAt: expect.any(String),
@@ -249,56 +207,67 @@ describe('verification views', () => {
           verifiedStatus: 'invalid',
           trustedVerifierStatus: 'none',
         }),
-        getExpectedUrisPrefixes: () => [
+        getExpectedUrisPrefixes: ({ verifier1 }) => [
           `at://${verifier1}/app.bsky.graph.verification/`,
         ],
       },
       {
         description:
           'returns undefined for user with invalid handle even if they have verifications',
-        getDid: () => handleinvalid,
+        getDid: ({ handleinvalid }) => handleinvalid,
         getExpected: () => undefined,
       },
       {
         description:
           'returns undefined for user with empty handle even if they have verifications',
-        getDid: () => handleempty,
+        getDid: ({ handleempty }) => handleempty,
         getExpected: () => undefined,
       },
     ]
 
-    it.each(testCases)(
-      '$description',
-      async ({ getDid, getExpected, getExpectedUrisPrefixes = () => [] }) => {
-        const profile = await getProfile(getDid())
+    it.for(testCases)('$description', async (testCase, { network, sc }) => {
+      // @NOTE Destructured here: vitest reads the fixtures a test uses from
+      // its source, which a default value with parentheses throws off.
+      const {
+        getDid,
+        getExpected,
+        getExpectedUrisPrefixes = () => [],
+      } = testCase
+      const profile = await getProfile(network, sc, getDid(sc.dids))
 
-        expect(profile.verification).toStrictEqual(getExpected())
+      expect(profile.verification).toStrictEqual(getExpected(sc.dids))
 
-        const urlPrefixes = getExpectedUrisPrefixes()
+      const urlPrefixes = getExpectedUrisPrefixes(sc.dids)
 
-        expect(urlPrefixes.length).toBe(
-          profile.verification?.verifications.length ?? 0,
-        )
-        urlPrefixes.forEach((prefix, i) => {
-          assert(profile.verification)
-          expect(
-            profile.verification.verifications[i].uri.startsWith(prefix),
-          ).toBe(true)
-        })
-      },
-    )
+      expect(urlPrefixes.length).toBe(
+        profile.verification?.verifications.length ?? 0,
+      )
+      urlPrefixes.forEach((prefix, i) => {
+        assert(profile.verification)
+        expect(
+          profile.verification.verifications[i].uri.startsWith(prefix),
+        ).toBe(true)
+      })
+    })
   })
-
-  const getProfile = async (actor: string) => {
-    const res = await agent.app.bsky.actor.getProfile(
-      { actor },
-      {
-        headers: {
-          ...(await network.serviceHeaders(alice, ids.AppBskyActorGetProfile)),
-          'atproto-accept-labelers': `${labelerDid};redact`,
-        },
-      },
-    )
-    return res.data
-  }
 })
+
+const getProfile = async (
+  network: TestNetwork,
+  sc: SeedClient<TestNetwork>,
+  actor: string,
+) => {
+  const agent = network.bsky.getAgent()
+  const labelerDid = network.bsky.ctx.cfg.modServiceDid
+  const { alice } = sc.dids
+  const res = await agent.app.bsky.actor.getProfile(
+    { actor },
+    {
+      headers: {
+        ...(await network.serviceHeaders(alice, ids.AppBskyActorGetProfile)),
+        'atproto-accept-labelers': `${labelerDid};redact`,
+      },
+    },
+  )
+  return res.data
+}

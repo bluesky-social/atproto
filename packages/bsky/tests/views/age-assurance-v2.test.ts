@@ -4,22 +4,14 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application, json } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   type AppBskyAgeassuranceBegin,
   type AppBskyAgeassuranceGetState,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
+import { usersTest } from '@atproto/dev-infra/fixtures'
 import { AGE_ASSURANCE_CONFIG } from '../../dist/api/age-assurance/const.js'
 import { KWS_V2_COUNTRIES } from '../../dist/api/age-assurance/kws/const.js'
 import { app } from '../../dist/lexicons/index.js'
@@ -53,110 +45,79 @@ const TEST_REGIONS = ['AA', 'BB'].map((countryCode) => ({
   ],
 }))
 
-describe('age assurance v2 views', () => {
-  // @NOTE The AppView runs from natively-loaded `dist`, which `vi.mock` can't
-  // reach, so the test regions are swapped into the shared constants instead.
-  const originalRegions = AGE_ASSURANCE_CONFIG.regions
-  const originalV2Countries = [...KWS_V2_COUNTRIES]
+const kwsOauthMock = vi.fn<MockHandler>()
+const kwsSendAgeVerifiedFlowEmailMock = vi.fn<MockHandler>()
+const kwsSendAdultVerifiedFlowEmailMock = vi.fn<MockHandler>()
 
-  let network: TestNetwork
-  let db: Database
-  let agent: AtpAgent
-  let sc: SeedClient
-  let kws: MockKwsServer
+type Actor = { did: string; email: string }
 
-  const kwsOauthMock = vi.fn<MockHandler>()
-  const kwsSendAgeVerifiedFlowEmailMock = vi.fn<MockHandler>()
-  const kwsSendAdultVerifiedFlowEmailMock = vi.fn<MockHandler>()
-  const actor = {
-    did: '',
-    email: '',
-  }
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    AGE_ASSURANCE_CONFIG.regions = TEST_REGIONS
-    KWS_V2_COUNTRIES.clear()
-    KWS_V2_COUNTRIES.add('AA')
-    stack.defer(() => {
-      AGE_ASSURANCE_CONFIG.regions = originalRegions
+const it = usersTest
+  .extend(
+    'testRegions',
+    { scope: 'file', auto: true },
+    // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+    ({}, { onCleanup }) => {
+      // @NOTE The AppView runs from natively-loaded `dist`, which `vi.mock`
+      // can't reach, so the test regions are swapped into the shared constants
+      // instead.
+      const originalRegions = AGE_ASSURANCE_CONFIG.regions
+      const originalV2Countries = [...KWS_V2_COUNTRIES]
+      AGE_ASSURANCE_CONFIG.regions = TEST_REGIONS
       KWS_V2_COUNTRIES.clear()
-      for (const country of originalV2Countries) KWS_V2_COUNTRIES.add(country)
-    })
-
-    kws = new MockKwsServer({
+      KWS_V2_COUNTRIES.add('AA')
+      onCleanup(() => {
+        AGE_ASSURANCE_CONFIG.regions = originalRegions
+        KWS_V2_COUNTRIES.clear()
+        for (const country of originalV2Countries) KWS_V2_COUNTRIES.add(country)
+      })
+    },
+  )
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('kwsServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const kws = new MockKwsServer({
       oauthMock: kwsOauthMock,
       sendAgeVerifiedFlowEmailMock: kwsSendAgeVerifiedFlowEmailMock,
       sendAdultVerifiedFlowEmailMock: kwsSendAdultVerifiedFlowEmailMock,
     })
     await kws.listen()
-    stack.use(kws)
-
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_age_assurance_v_two',
-        bsky: {
-          kws: {
-            apiKey: 'apiKey',
-            apiOrigin: kws.url,
-            authOrigin: kws.url,
-            clientId: 'clientId',
-            redirectUrl: BSKY_REDIRECT_URL,
-            userAgent: 'userAgent',
-            verificationSecret: kws.verificationSecret,
-            webhookSecret: kws.webhookSecret,
-            ageVerifiedWebhookSecret: kws.ageVerifiedWebhookSecret,
-            ageVerifiedRedirectSecret: kws.ageVerifiedRedirectSecret,
-          },
-        },
-      }),
-    )
-
+    onCleanup(() => kws.stop())
+    return kws
+  })
+  .extend('networkOptions', { scope: 'file' }, ({ kwsServer: kws }) => ({
+    bsky: {
+      kws: {
+        apiKey: 'apiKey',
+        apiOrigin: kws.url,
+        authOrigin: kws.url,
+        clientId: 'clientId',
+        redirectUrl: BSKY_REDIRECT_URL,
+        userAgent: 'userAgent',
+        verificationSecret: kws.verificationSecret,
+        webhookSecret: kws.webhookSecret,
+        ageVerifiedWebhookSecret: kws.ageVerifiedWebhookSecret,
+        ageVerifiedRedirectSecret: kws.ageVerifiedRedirectSecret,
+      },
+    },
+  }))
+  // The mock KWS server, calling the network's AppView.
+  .extend('kws', { scope: 'file' }, ({ network, kwsServer: kws }) => {
     kws.setBskyBaseUrl(network.bsky.url)
-
-    db = network.bsky.db
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-
-    await usersSeed(sc)
-    await network.processAll()
-
-    actor.did = sc.dids.alice
-    actor.email = sc.accounts[actor.did].email
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
+    return kws
   })
-
-  beforeEach(async () => {
-    // Default mocks for KWS endpoints.
-    kwsOauthMock.mockImplementation(
-      (_req: express.Request, res: express.Response) =>
-        res.json({
-          access_token:
-            'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.INVALID',
-          expires_in: 3600,
-        }),
-    )
-    kwsSendAgeVerifiedFlowEmailMock.mockImplementation(
-      (_req: express.Request, res: express.Response) => {
-        res.json({})
-      },
-    )
-    kwsSendAdultVerifiedFlowEmailMock.mockImplementation(
-      (_req: express.Request, res: express.Response) => {
-        res.json({})
-      },
-    )
+  .extend('actor', { scope: 'file' }, ({ sc }): Actor => {
+    const did = sc.dids.alice
+    return { did, email: sc.accounts[did].email }
   })
+  .extend('ageAssurance', { scope: 'file' }, ({ network, sc, actor }) =>
+    ageAssuranceClient(network, sc, actor),
+  )
 
-  afterEach(async () => {
-    vi.resetAllMocks()
-    // Drain in-flight bsync ops before resetting state directly, so an op from
-    // a test that doesn't read it back can't leak into the next test.
-    await network.processAll()
-    await clearPrivateData(db)
-    await clearActorAgeAssurance(db)
-  })
+const ageAssuranceClient = (
+  network: TestNetwork,
+  sc: SeedClient,
+  actor: Actor,
+) => {
+  const agent = network.bsky.getAgent()
 
   const getState = async (params: AppBskyAgeassuranceGetState.QueryParams) => {
     const { data } = await agent.app.bsky.ageassurance.getState(params, {
@@ -189,8 +150,43 @@ describe('age assurance v2 views', () => {
     return data
   }
 
+  return { getState, beginAgeAssurance }
+}
+
+describe('age assurance v2 views', () => {
+  it.beforeEach(async () => {
+    // Default mocks for KWS endpoints.
+    kwsOauthMock.mockImplementation(
+      (_req: express.Request, res: express.Response) =>
+        res.json({
+          access_token:
+            'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.INVALID',
+          expires_in: 3600,
+        }),
+    )
+    kwsSendAgeVerifiedFlowEmailMock.mockImplementation(
+      (_req: express.Request, res: express.Response) => {
+        res.json({})
+      },
+    )
+    kwsSendAdultVerifiedFlowEmailMock.mockImplementation(
+      (_req: express.Request, res: express.Response) => {
+        res.json({})
+      },
+    )
+  })
+
+  it.afterEach(async ({ network }) => {
+    vi.resetAllMocks()
+    // Drain in-flight bsync ops before resetting state directly, so an op from
+    // a test that doesn't read it back can't leak into the next test.
+    await network.processAll()
+    await clearPrivateData(network.bsky.db)
+    await clearActorAgeAssurance(network.bsky.db)
+  })
+
   describe('app.bsky.ageassurance.getState', () => {
-    it('initially returns defaults', async () => {
+    it('initially returns defaults', async ({ ageAssurance: { getState } }) => {
       const { state, metadata } = await getState({
         countryCode: 'US',
         regionCode: undefined,
@@ -205,14 +201,18 @@ describe('age assurance v2 views', () => {
   })
 
   describe('app.bsky.ageassurance.begin', () => {
-    it('fails if region not supported', async () => {
+    it('fails if region not supported', async ({
+      ageAssurance: { beginAgeAssurance },
+    }) => {
       const call = beginAgeAssurance({
         countryCode: 'XX',
       })
       await expect(call).rejects.toHaveProperty('error', 'RegionNotSupported')
     })
 
-    it('fails if email is invalid', async () => {
+    it('fails if email is invalid', async ({
+      ageAssurance: { beginAgeAssurance },
+    }) => {
       const call = beginAgeAssurance({
         email: 'invalid-email',
         countryCode: 'XX',
@@ -220,7 +220,10 @@ describe('age assurance v2 views', () => {
       await expect(call).rejects.toHaveProperty('error', 'InvalidEmail')
     })
 
-    it('succeeds for V2 country', async () => {
+    it('succeeds for V2 country', async ({
+      network,
+      ageAssurance: { getState, beginAgeAssurance },
+    }) => {
       const res = await beginAgeAssurance({
         countryCode: 'AA',
       })
@@ -235,7 +238,10 @@ describe('age assurance v2 views', () => {
       expect(state.access).toEqual('unknown')
     })
 
-    it('succeeds for V1 country', async () => {
+    it('succeeds for V1 country', async ({
+      network,
+      ageAssurance: { getState, beginAgeAssurance },
+    }) => {
       const res = await beginAgeAssurance({
         countryCode: 'BB',
       })
@@ -253,7 +259,10 @@ describe('age assurance v2 views', () => {
 
   describe('external handlers', () => {
     describe('V2 redirects', () => {
-      it('redirects with result=unknown if we fail to parse the status object', async () => {
+      it('redirects with result=unknown if we fail to parse the status object', async ({
+        kws,
+        actor,
+      }) => {
         const res = await kws.redirectV2({
           externalPayload: serializeKWSExternalPayloadV2({
             version: KWSExternalPayloadVersion.V2,
@@ -272,7 +281,10 @@ describe('age assurance v2 views', () => {
         )
       })
 
-      it('redirects with result=unknown if status is not verified', async () => {
+      it('redirects with result=unknown if status is not verified', async ({
+        kws,
+        actor,
+      }) => {
         const res = await kws.redirectV2({
           externalPayload: serializeKWSExternalPayloadV2({
             version: KWSExternalPayloadVersion.V2,
@@ -292,7 +304,10 @@ describe('age assurance v2 views', () => {
       })
 
       // this also covers any other thrown errors
-      it('redirects with result=unknown if access check throws', async () => {
+      it('redirects with result=unknown if access check throws', async ({
+        kws,
+        actor,
+      }) => {
         const res = await kws.redirectV2({
           externalPayload: serializeKWSExternalPayloadV2({
             version: KWSExternalPayloadVersion.V2,
@@ -311,7 +326,12 @@ describe('age assurance v2 views', () => {
         )
       })
 
-      it('success', async () => {
+      it('success', async ({
+        network,
+        kws,
+        actor,
+        ageAssurance: { getState, beginAgeAssurance },
+      }) => {
         await beginAgeAssurance({
           countryCode: 'AA',
         })
@@ -339,7 +359,10 @@ describe('age assurance v2 views', () => {
     })
 
     describe('V2 webhooks', () => {
-      it('returns 400 if we fail to parse the external payload', async () => {
+      it('returns 400 if we fail to parse the external payload', async ({
+        kws,
+        actor,
+      }) => {
         const res = await kws.webhookV2({
           name: 'age-verified',
           time: new Date().toISOString(),
@@ -367,7 +390,7 @@ describe('age assurance v2 views', () => {
         )
       })
 
-      it('returns 400 if status is not verified', async () => {
+      it('returns 400 if status is not verified', async ({ kws, actor }) => {
         const res = await kws.webhookV2({
           name: 'age-verified',
           time: new Date().toISOString(),
@@ -394,7 +417,12 @@ describe('age assurance v2 views', () => {
         )
       })
 
-      it('returns 200, but AA state unchanged due to invalid region', async () => {
+      it('returns 200, but AA state unchanged due to invalid region', async ({
+        network,
+        kws,
+        actor,
+        ageAssurance: { getState },
+      }) => {
         const res = await kws.webhookV2({
           name: 'age-verified',
           time: new Date().toISOString(),
@@ -422,7 +450,12 @@ describe('age assurance v2 views', () => {
         expect(state.status).toEqual('unknown') // we never began, so it's still unknown
       })
 
-      it('success', async () => {
+      it('success', async ({
+        network,
+        kws,
+        actor,
+        ageAssurance: { getState, beginAgeAssurance },
+      }) => {
         await beginAgeAssurance({
           countryCode: 'AA',
         })
@@ -457,7 +490,12 @@ describe('age assurance v2 views', () => {
     })
 
     describe('V1 compat', () => {
-      it('works via webhook', async () => {
+      it('works via webhook', async ({
+        network,
+        kws,
+        actor,
+        ageAssurance: { getState, beginAgeAssurance },
+      }) => {
         await beginAgeAssurance({
           countryCode: 'BB',
         })
@@ -484,7 +522,12 @@ describe('age assurance v2 views', () => {
         expect(state.access).toEqual('full')
       })
 
-      it('works via redirect', async () => {
+      it('works via redirect', async ({
+        network,
+        kws,
+        actor,
+        ageAssurance: { getState, beginAgeAssurance },
+      }) => {
         await beginAgeAssurance({
           countryCode: 'BB',
         })
@@ -516,7 +559,12 @@ describe('age assurance v2 views', () => {
      * This is a silly test, but it did help me uncover a local data-plane
      * implementation bug. Let's leave it here for additional safety.
      */
-    it('expects access to be safe', async () => {
+    it('expects access to be safe', async ({
+      network,
+      kws,
+      actor,
+      ageAssurance: { getState },
+    }) => {
       await kws.redirectV2({
         externalPayload: serializeKWSExternalPayloadV2({
           version: KWSExternalPayloadVersion.V2,
@@ -544,7 +592,12 @@ describe('age assurance v2 views', () => {
      *
      * Skipping for now, but this handling is implemented in v2.
      */
-    it.skip('cannot re-init from terminal state', async () => {
+    it.skip('cannot re-init from terminal state', async ({
+      network,
+      kws,
+      actor,
+      ageAssurance: { beginAgeAssurance },
+    }) => {
       await kws.redirectV2({
         externalPayload: serializeKWSExternalPayloadV2({
           version: KWSExternalPayloadVersion.V2,
@@ -564,7 +617,12 @@ describe('age assurance v2 views', () => {
       await expect(call).rejects.toHaveProperty('error', 'InvalidInitiation')
     })
 
-    it('re-init from terminal state retains existing status', async () => {
+    it('re-init from terminal state retains existing status', async ({
+      network,
+      kws,
+      actor,
+      ageAssurance: { getState, beginAgeAssurance },
+    }) => {
       await kws.redirectV2({
         externalPayload: serializeKWSExternalPayloadV2({
           version: KWSExternalPayloadVersion.V2,
@@ -594,7 +652,12 @@ describe('age assurance v2 views', () => {
      * This tests local dataplane behavior, but the actual prod implementation
      * lives in the dataplane repo, obviously.
      */
-    it('dataplane converts v1 to v2 state at read time', async () => {
+    it('dataplane converts v1 to v2 state at read time', async ({
+      network,
+      kws,
+      actor,
+      ageAssurance: { getState, beginAgeAssurance },
+    }) => {
       await beginAgeAssurance({
         countryCode: 'BB',
       })

@@ -1,13 +1,5 @@
 import assert from 'node:assert'
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   type $Typed,
   AppBskyBookmarkCreateBookmark,
@@ -15,62 +7,31 @@ import {
   AppBskyBookmarkDeleteBookmark,
   type AppBskyBookmarkGetBookmarks,
   AppBskyFeedDefs,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import {
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import type { RecordRef, TestNetwork } from '@atproto/dev-env'
+import { basicTest } from '@atproto/dev-infra/fixtures'
 import { forSnapshot, paginateAll } from '../_util.js'
 
 type Database = TestNetwork['bsky']['db']
 
-describe('appview bookmarks views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let db: Database
-
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_bookmarks',
-      }),
-    )
-    db = network.bsky.db
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  afterEach(async () => {
+// Each test starts once the network processed what came before it, and leaves
+// no bookmarks behind.
+const it = basicTest.extend('bookmarks', async ({ network }, { onCleanup }) => {
+  await network.processAll()
+  onCleanup(async () => {
     vi.resetAllMocks()
     // Drain pending bsync ops before clearing, so a stale op can't land after
     // the reset.
     await network.processAll()
-    await clearPrivateData(db)
-    await clearBookmarks(db)
+    await clearPrivateData(network.bsky.db)
+    await clearBookmarks(network.bsky.db)
   })
+  return bookmarksClient(network)
+})
+
+const bookmarksClient = (network: TestNetwork) => {
+  const agent = network.bsky.getAgent()
 
   const get = async (actor: string, limit?: number, cursor?: string) =>
     agent.app.bsky.bookmark.getBookmarks(
@@ -116,8 +77,17 @@ describe('appview bookmarks views', () => {
     return data.posts[0]
   }
 
+  return { get, create, del, getPost }
+}
+
+describe('appview bookmarks views', () => {
   describe('creation', () => {
-    it('creates bookmarks', async () => {
+    it('creates bookmarks', async ({
+      network,
+      sc,
+      bookmarks: { get, create },
+    }) => {
+      const { alice, bob, carol } = sc.dids
       await create(alice, sc.posts[alice][0].ref)
       await create(alice, sc.posts[bob][0].ref)
       await create(alice, sc.posts[carol][0].ref)
@@ -133,7 +103,8 @@ describe('appview bookmarks views', () => {
       expect(dataBob.bookmarks).toHaveLength(2)
     })
 
-    it('is idempotent', async () => {
+    it('is idempotent', async ({ network, sc, bookmarks: { get, create } }) => {
+      const { alice } = sc.dids
       const uri = sc.posts[alice][0].ref
 
       await create(alice, uri)
@@ -147,7 +118,11 @@ describe('appview bookmarks views', () => {
       expect(data1.bookmarks).toHaveLength(1)
     })
 
-    it('fails on unsupported collections', async () => {
+    it('fails on unsupported collections', async ({
+      sc,
+      bookmarks: { create },
+    }) => {
+      const { alice, bob } = sc.dids
       const followRef = sc.follows[alice][bob]
       await expect(create(alice, followRef)).rejects.toThrow(
         AppBskyBookmarkCreateBookmark.UnsupportedCollectionError,
@@ -156,7 +131,12 @@ describe('appview bookmarks views', () => {
   })
 
   describe('deletion', () => {
-    it('removes bookmarks', async () => {
+    it('removes bookmarks', async ({
+      network,
+      sc,
+      bookmarks: { get, create, del },
+    }) => {
+      const { alice, bob, carol } = sc.dids
       await create(alice, sc.posts[alice][0].ref)
       await create(alice, sc.posts[bob][0].ref)
       await create(alice, sc.posts[carol][0].ref)
@@ -173,7 +153,12 @@ describe('appview bookmarks views', () => {
       expect(dataAfter.bookmarks).toHaveLength(1)
     })
 
-    it('is idempotent', async () => {
+    it('is idempotent', async ({
+      network,
+      sc,
+      bookmarks: { get, create, del },
+    }) => {
+      const { alice } = sc.dids
       const uri = sc.posts[alice][0].ref
       await create(alice, uri)
       // deleteBookmark resolves the bookmark's key from indexed state, so the
@@ -191,7 +176,11 @@ describe('appview bookmarks views', () => {
       expect(data1.bookmarks).toHaveLength(0)
     })
 
-    it('fails on unsupported collections', async () => {
+    it('fails on unsupported collections', async ({
+      sc,
+      bookmarks: { del },
+    }) => {
+      const { alice, bob } = sc.dids
       const followRef = sc.follows[alice][bob]
       await expect(del(alice, followRef)).rejects.toThrow(
         AppBskyBookmarkDeleteBookmark.UnsupportedCollectionError,
@@ -200,12 +189,18 @@ describe('appview bookmarks views', () => {
   })
 
   describe('listing', () => {
-    it('gets empty bookmarks', async () => {
+    it('gets empty bookmarks', async ({ sc, bookmarks: { get } }) => {
+      const { alice } = sc.dids
       const { data } = await get(alice)
       expect(data.bookmarks).toHaveLength(0)
     })
 
-    it('includes the bookmarked viewer state', async () => {
+    it('includes the bookmarked viewer state', async ({
+      network,
+      sc,
+      bookmarks: { create, del, getPost },
+    }) => {
+      const { alice, bob } = sc.dids
       const ref = sc.posts[bob][0].ref
 
       const postBefore = await getPost(alice, ref)
@@ -224,7 +219,12 @@ describe('appview bookmarks views', () => {
       expect(postAfterDel.viewer?.bookmarked).toBe(false)
     })
 
-    it('includes the bookmark counts', async () => {
+    it('includes the bookmark counts', async ({
+      network,
+      sc,
+      bookmarks: { create, del, getPost },
+    }) => {
+      const { alice, bob, carol } = sc.dids
       const uri = sc.posts[bob][0].ref
 
       const postBefore = await getPost(alice, uri)
@@ -249,7 +249,12 @@ describe('appview bookmarks views', () => {
       expect(postAfterCarolDel.bookmarkCount).toBe(0)
     })
 
-    it('paginates bookmarks in descending order', async () => {
+    it('paginates bookmarks in descending order', async ({
+      network,
+      sc,
+      bookmarks: { get, create },
+    }) => {
+      const { alice, bob, carol, dan } = sc.dids
       await create(alice, sc.posts[alice][0].ref)
       await create(alice, sc.posts[alice][1].ref)
       await create(alice, sc.posts[bob][0].ref)
@@ -301,7 +306,12 @@ describe('appview bookmarks views', () => {
       })
     })
 
-    it('only returns a dataplane cursor when another bookmark exists', async () => {
+    it('only returns a dataplane cursor when another bookmark exists', async ({
+      network,
+      sc,
+      bookmarks: { create },
+    }) => {
+      const { alice, bob } = sc.dids
       for (const post of [
         sc.posts[alice][0],
         sc.posts[alice][1],
@@ -326,7 +336,13 @@ describe('appview bookmarks views', () => {
       expect(nonterminal.cursor).not.toBe('')
     })
 
-    it('fills a page after unsupported bookmarked records are filtered', async () => {
+    it('fills a page after unsupported bookmarked records are filtered', async ({
+      network,
+      sc,
+      bookmarks: { get, create },
+    }) => {
+      const { db } = network.bsky
+      const { alice, bob, carol } = sc.dids
       const older = await sc.post(alice, 'older bookmarked post')
       const newer = await sc.post(alice, 'newer bookmarked post')
       const filtered1 = await sc.post(alice, 'filtered bookmarked post 1')
@@ -358,7 +374,12 @@ describe('appview bookmarks views', () => {
       expect(data.cursor).toBeUndefined()
     })
 
-    it('shows posts and blocked posts correctly', async () => {
+    it('shows posts and blocked posts correctly', async ({
+      network,
+      sc,
+      bookmarks: { get, create },
+    }) => {
+      const { alice, bob, carol } = sc.dids
       await create(alice, sc.posts[alice][0].ref)
       await create(alice, sc.posts[bob][0].ref)
       await create(alice, sc.posts[carol][0].ref)

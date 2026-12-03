@@ -1,33 +1,16 @@
 import { Readable } from 'node:stream'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { cidForCbor } from '@atproto/common'
-import { TestNetwork, postsSeed } from '@atproto/dev-env'
-import type { Cid } from '@atproto/lex'
+import { postsTest } from '@atproto/dev-infra/fixtures'
 import { getInfo } from '../../src/image/sharp.js'
 import { ImageUriBuilder } from '../../src/image/uri.js'
 
+const it = postsTest
+
 describe('image processing server', () => {
-  let network: TestNetwork
-  let fileDid: string
-  let fileCid: Cid
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_image_processing_server',
-      }),
-    )
-    const sc = network.getSeedClient()
-    await postsSeed(sc)
-    await network.processAll()
-    fileDid = sc.dids.carol
-    fileCid = sc.posts[fileDid][0].images[0].image.ref
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  it('processes image from blob resolver.', async () => {
+  it('processes image from blob resolver.', async ({ network, sc }) => {
+    const fileDid = sc.dids.carol
+    const fileCid = sc.posts[fileDid][0].images[0].image.ref
     const res = await fetch(
       new URL(
         `/img${ImageUriBuilder.getPath({
@@ -57,7 +40,9 @@ describe('image processing server', () => {
     )
   })
 
-  it('caches results.', async () => {
+  it('caches results.', async ({ network, sc }) => {
+    const fileDid = sc.dids.carol
+    const fileCid = sc.posts[fileDid][0].images[0].image.ref
     const path = ImageUriBuilder.getPath({
       preset: 'avatar',
       did: fileDid,
@@ -78,7 +63,8 @@ describe('image processing server', () => {
     expect(Buffer.compare(bytes1, bytes3)).toEqual(0)
   })
 
-  it('errors on missing file.', async () => {
+  it('errors on missing file.', async ({ network, sc }) => {
+    const fileDid = sc.dids.carol
     const missingCid = await cidForCbor('missing-file')
 
     const path = ImageUriBuilder.getPath({

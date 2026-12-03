@@ -1,46 +1,32 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, postsSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { ids } from '@atproto/api'
+import { postsSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
+
+const it = seedTest(async (sc) => {
+  await postsSeed(sc)
+  const { alice } = sc.dids
+  await sc.follow(alice, sc.dids.bob)
+  await sc.follow(sc.dids.bob, alice)
+  await sc.reply(
+    alice,
+    sc.posts[sc.dids.bob][0].ref,
+    sc.posts[sc.dids.bob][0].ref,
+    'thanks bob',
+  )
+  const pdsAgent = sc.network.pds.getAgent()
+  await pdsAgent.com.atproto.server.deactivateAccount(
+    {},
+    { encoding: 'application/json', headers: sc.getHeaders(alice) },
+  )
+})
 
 describe('bsky account deactivation', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  let alice: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_account_deactivation',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await postsSeed(sc)
-    alice = sc.dids.alice
-    await sc.follow(alice, sc.dids.bob)
-    await sc.follow(sc.dids.bob, alice)
-    await sc.reply(
-      alice,
-      sc.posts[sc.dids.bob][0].ref,
-      sc.posts[sc.dids.bob][0].ref,
-      'thanks bob',
-    )
-    const pdsAgent = network.pds.getAgent()
-    await pdsAgent.com.atproto.server.deactivateAccount(
-      {},
-      { encoding: 'application/json', headers: sc.getHeaders(alice) },
-    )
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  it('does not return deactivated profiles', async () => {
+  it('does not return deactivated profiles', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const attempt = agent.api.app.bsky.actor.getProfile({
       actor: alice,
     })
@@ -52,7 +38,12 @@ describe('bsky account deactivation', () => {
     expect(res.data.profiles.some((p) => p.did === alice)).toBe(false)
   })
 
-  it('does not return deactivated accounts in follows', async () => {
+  it('does not return deactivated accounts in follows', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const follows = await agent.api.app.bsky.graph.getFollows({
       actor: sc.dids.bob,
     })
@@ -63,7 +54,12 @@ describe('bsky account deactivation', () => {
     expect(followers.data.followers.some((f) => f.did === alice)).toBe(false)
   })
 
-  it('does not return posts from deactivated accounts', async () => {
+  it('does not return posts from deactivated accounts', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const uris = [
       sc.posts[sc.dids.alice][0].ref.uriStr,
       sc.posts[sc.dids.alice][1].ref.uriStr,
@@ -78,7 +74,12 @@ describe('bsky account deactivation', () => {
     expect(res.data.posts.some((p) => p.author.did === alice)).toBe(false)
   })
 
-  it('does not return posts from deactivated in timelines', async () => {
+  it('does not return posts from deactivated in timelines', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.app.bsky.feed.getTimeline(
       {},
       {

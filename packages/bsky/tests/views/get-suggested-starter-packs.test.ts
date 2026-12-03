@@ -3,56 +3,40 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   type AppBskyUnspeccedGetSuggestedStarterPacksSkeleton,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import {
-  type StarterPacks,
-  type Users,
-  starterPacksSeed,
-} from '../seed/get-suggested-starter-packs.js'
+import { networkTest } from '@atproto/dev-infra/fixtures'
+import { starterPacksSeed } from '../seed/get-suggested-starter-packs.js'
+
+const it = networkTest
+  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
+  .extend('mockServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const mockServer = new MockServer()
+    await mockServer.listen()
+    onCleanup(() => mockServer.stop())
+    return mockServer
+  })
+  .extend('networkOptions', { scope: 'file' }, ({ mockServer }) => ({
+    bsky: {
+      irisUrl: mockServer.url,
+      irisApiKey: 'test',
+    },
+  }))
+  // The seed returns the users and starter packs the tests read.
+  .extend('seed', { scope: 'file' }, async ({ network }) =>
+    starterPacksSeed(network.getSeedClient()),
+  )
+  .extend('users', { scope: 'file' }, ({ seed }) => seed.users)
+  .extend('starterpacks', { scope: 'file' }, ({ seed }) => seed.starterpacks)
 
 describe('getSuggestedStarterPacks', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let users: Users
-  let mockServer: MockServer
-  let starterpacks: StarterPacks
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    mockServer = new MockServer()
-    await mockServer.listen()
-    stack.use(mockServer)
-
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_tests_get_suggested_starter_packs',
-        bsky: {
-          irisUrl: mockServer.url,
-          irisApiKey: 'test',
-        },
-      }),
-    )
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-
-    const result = await starterPacksSeed(sc)
-    users = result.users
-    starterpacks = result.starterpacks
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
+  it.beforeEach(({ network }) => network.processAll())
 
   describe(`basic handling`, () => {
-    beforeAll(() => {
+    it.beforeAll(({ mockServer, users, starterpacks }) => {
       const pack = Object.values(starterpacks[users.creator.did])[0]
       mockServer.mockedStarterPackUris.set('a', pack.ref.uriStr)
       return () => {
@@ -60,7 +44,8 @@ describe('getSuggestedStarterPacks', () => {
       }
     })
 
-    it(`returns pack for non-blocking user`, async () => {
+    it(`returns pack for non-blocking user`, async ({ network, users }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getSuggestedStarterPacks(
         undefined,
         {
@@ -74,7 +59,11 @@ describe('getSuggestedStarterPacks', () => {
       expect(sp).toBeDefined()
     })
 
-    it(`does not return pack if creator blocked by viewer`, async () => {
+    it(`does not return pack if creator blocked by viewer`, async ({
+      network,
+      users,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getSuggestedStarterPacks(
         undefined,
         {

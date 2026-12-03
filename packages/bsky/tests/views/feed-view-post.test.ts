@@ -1,8 +1,8 @@
 import assert from 'node:assert'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { AppBskyFeedDefs, AtUri, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { AppBskyFeedDefs, AtUri, ids } from '@atproto/api'
+import { usersSeed } from '@atproto/dev-env'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 
 /**
  * The frontend computes feed slices for display using at-most one
@@ -17,47 +17,25 @@ import type { DidString } from '@atproto/syntax'
  */
 const LIMIT = 4
 
+const it = seedTest(async (sc) => {
+  await usersSeed(sc)
+  const { alice, bob, carol, dan } = sc.dids
+
+  await sc.follow(carol, alice)
+  await sc.follow(carol, bob)
+  await sc.follow(carol, dan)
+  await sc.follow(dan, alice)
+  await sc.follow(dan, bob)
+  await sc.follow(dan, carol)
+})
+
 describe('pds thread views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_feed_view_post',
-      }),
-    )
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-
-    await sc.follow(carol, alice)
-    await sc.follow(carol, bob)
-    await sc.follow(carol, dan)
-    await sc.follow(dan, alice)
-    await sc.follow(dan, bob)
-    await sc.follow(dan, carol)
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  it(`[A] -> [B], A blocks B, viewed as C`, async () => {
+  it(`[A] -> [B], A blocks B, viewed as C`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -99,7 +77,10 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C], A blocks B, viewed as C`, async () => {
+  it(`[A] -> [B] -> [C], A blocks B, viewed as C`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -143,7 +124,10 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C], C blocks A, viewed as C`, async () => {
+  it(`[A] -> [B] -> [C], C blocks A, viewed as C`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -180,7 +164,10 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C], C blocks B, viewed as C`, async () => {
+  it(`[A] -> [B] -> [C], C blocks B, viewed as C`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -217,7 +204,13 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C] -> [D], A blocks C, viewed as C`, async () => {
+  it(`[A] -> [B] -> [C] -> [D], A blocks C, viewed as C`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -263,7 +256,13 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C] -> [D], A blocks C, viewed as D`, async () => {
+  it(`[A] -> [B] -> [C] -> [D], A blocks C, viewed as D`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -306,7 +305,13 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C] -> [D], A blocks B, viewed as C`, async () => {
+  it(`[A] -> [B] -> [C] -> [D], A blocks B, viewed as C`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -355,7 +360,13 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C] -> [D], B blocks C, viewed as D`, async () => {
+  it(`[A] -> [B] -> [C] -> [D], B blocks C, viewed as D`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -402,7 +413,13 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C] -> [D], A blocks D, viewed as C`, async () => {
+  it(`[A] -> [B] -> [C] -> [D], A blocks D, viewed as C`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)
@@ -448,7 +465,13 @@ describe('pds thread views', () => {
     )
   })
 
-  it(`[A] -> [B] -> [C] -> [D], A blocks C, viewed as D, A/B/C are outside first page`, async () => {
+  it(`[A] -> [B] -> [C] -> [D], A blocks C, viewed as D, A/B/C are outside first page`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const A = await sc.post(alice, `A`)
     await network.processAll()
     const B = await sc.reply(bob, A.ref, A.ref, `B`)

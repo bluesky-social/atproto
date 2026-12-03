@@ -1,8 +1,7 @@
 import { SignJWT } from 'jose'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AppBskyActorDefs, AppBskyFeedDefs, AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import type { AppBskyActorDefs, AppBskyFeedDefs } from '@atproto/api'
+import { seedTest } from '@atproto/dev-infra/fixtures'
 import { mixKnownFollowersSeed } from '../seed/known-followers.js'
 
 const chatSecret = 'chat-secret-for-internal-views-tests'
@@ -15,50 +14,41 @@ const internalHeaders = async (lxm: string, sub?: string) => {
   return { authorization: `Bearer ${token}` }
 }
 
-describe('internal views', () => {
-  let network: TestNetwork
-  let pdsAgent: AtpAgent
-  let seedClient: SeedClient
+const it = seedTest(async (sc) => {
+  const pdsAgent = sc.network.pds.getAgent()
 
-  let dids: Record<string, DidString>
+  await mixKnownFollowersSeed(sc)
 
-  beforeAll(async () => {
-    await using stack = new AsyncDisposableStack()
-    network = stack.use(
-      await TestNetwork.create({
-        dbPostgresSchema: 'bsky_views_internal',
-        bsky: { internalServiceSecrets: { chat: chatSecret } },
-      }),
-    )
-    pdsAgent = network.pds.getAgent()
-    seedClient = network.getSeedClient()
+  const dids = sc.dids
 
-    await mixKnownFollowersSeed(seedClient)
+  /*
+   * Mix of blocks and non, mirroring the known-followers test setup so the
+   * social proof results exercise block filtering too.
+   */
+  await pdsAgent.api.app.bsky.graph.block.create(
+    { repo: dids.mix_view },
+    { createdAt: new Date().toISOString(), subject: dids.mix_fp_block_res },
+    sc.getHeaders(dids.mix_view),
+  )
+  await pdsAgent.api.app.bsky.graph.block.create(
+    { repo: dids.mix_sub_1 },
+    { createdAt: new Date().toISOString(), subject: dids.mix_sp_block_res },
+    sc.getHeaders(dids.mix_sub_1),
+  )
 
-    dids = seedClient.dids
-
-    /*
-     * Mix of blocks and non, mirroring the known-followers test setup so the
-     * social proof results exercise block filtering too.
-     */
-    await pdsAgent.api.app.bsky.graph.block.create(
-      { repo: dids.mix_view },
-      { createdAt: new Date().toISOString(), subject: dids.mix_fp_block_res },
-      seedClient.getHeaders(dids.mix_view),
-    )
-    await pdsAgent.api.app.bsky.graph.block.create(
-      { repo: dids.mix_sub_1 },
-      { createdAt: new Date().toISOString(), subject: dids.mix_sp_block_res },
-      seedClient.getHeaders(dids.mix_sub_1),
-    )
-    const cleanup = stack.move()
-    return () => cleanup.disposeAsync()
-  })
-
-  beforeEach(async () => network.processAll())
-
-  describe('getProfiles', () => {
-    const getProfiles = async (
+  // Seed a profile record so we can assert the takedown response carries
+  // the full profile (displayName), not just a bare actor stub.
+  await sc.createProfile(dids.mix_sub_2, 'Taken Down', 'bio')
+})
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      bsky: { internalServiceSecrets: { chat: chatSecret } },
+    },
+  )
+  .extend('getProfiles', { scope: 'file' }, ({ network }) => {
+    return async (
       params: {
         dids: string[]
         socialProof?: string[]
@@ -84,8 +74,18 @@ describe('internal views', () => {
         },
       }
     }
+  })
 
-    it('requires internal auth, rejecting standard user auth and the admin password', async () => {
+describe('internal views', () => {
+  it.beforeEach(({ network }) => network.processAll())
+
+  describe('getProfiles', () => {
+    it('requires internal auth, rejecting standard user auth and the admin password', async ({
+      network,
+      sc,
+      getProfiles,
+    }) => {
+      const { dids } = sc
       const userHeaders = await network.serviceHeaders(
         dids.mix_view,
         'internal.bsky.actor.getProfiles',
@@ -102,7 +102,11 @@ describe('internal views', () => {
       expect(admin.status).toBe(401)
     })
 
-    it('returns all profiles, with social proof only for the requested subset', async () => {
+    it('returns all profiles, with social proof only for the requested subset', async ({
+      sc,
+      getProfiles,
+    }) => {
+      const { dids } = sc
       const { status, body } = await getProfiles(
         {
           dids: [dids.mix_sub_1, dids.mix_sub_2, dids.mix_sub_3],
@@ -120,7 +124,11 @@ describe('internal views', () => {
       expect(sub_3.viewer?.knownFollowers).toBeUndefined()
     })
 
-    it('ignores socialProof dids that are not in dids', async () => {
+    it('ignores socialProof dids that are not in dids', async ({
+      sc,
+      getProfiles,
+    }) => {
+      const { dids } = sc
       const { status, body } = await getProfiles(
         {
           dids: [dids.mix_sub_1],
@@ -134,7 +142,11 @@ describe('internal views', () => {
       expect(body.profiles[0].viewer?.knownFollowers?.count).toBe(3)
     })
 
-    it('returns no social proof when socialProof is omitted', async () => {
+    it('returns no social proof when socialProof is omitted', async ({
+      sc,
+      getProfiles,
+    }) => {
+      const { dids } = sc
       const { status, body } = await getProfiles(
         { dids: [dids.mix_sub_1, dids.mix_sub_2] },
         { viewer: dids.mix_view },
@@ -146,7 +158,11 @@ describe('internal views', () => {
       }
     })
 
-    it('returns no viewer state when the token has no sub', async () => {
+    it('returns no viewer state when the token has no sub', async ({
+      sc,
+      getProfiles,
+    }) => {
+      const { dids } = sc
       const { status, body } = await getProfiles({
         dids: [dids.mix_sub_1],
         socialProof: [dids.mix_sub_1],
@@ -157,20 +173,18 @@ describe('internal views', () => {
     })
 
     describe('takedowns', () => {
-      // Seed a profile record so we can assert the takedown response carries
-      // the full profile (displayName), not just a bare actor stub.
-      beforeAll(async () => {
-        await seedClient.createProfile(dids.mix_sub_2, 'Taken Down', 'bio')
-        await network.processAll()
-      })
-
-      afterEach(async () => {
+      it.afterEach(async ({ network, sc }) => {
         await network.bsky.ctx.dataplane.untakedownActor({
-          did: dids.mix_sub_2,
+          did: sc.dids.mix_sub_2,
         })
       })
 
-      it('omits taken-down accounts by default', async () => {
+      it('omits taken-down accounts by default', async ({
+        network,
+        sc,
+        getProfiles,
+      }) => {
+        const { dids } = sc
         await network.bsky.ctx.dataplane.takedownActor({ did: dids.mix_sub_2 })
         const { status, body } = await getProfiles(
           { dids: [dids.mix_sub_1, dids.mix_sub_2, dids.mix_sub_3] },
@@ -181,7 +195,12 @@ describe('internal views', () => {
         expect(body.profiles.map((p) => p.did)).not.toContain(dids.mix_sub_2)
       })
 
-      it('includes taken-down accounts when includeTakedowns is set', async () => {
+      it('includes taken-down accounts when includeTakedowns is set', async ({
+        network,
+        sc,
+        getProfiles,
+      }) => {
+        const { dids } = sc
         await network.bsky.ctx.dataplane.takedownActor({ did: dids.mix_sub_2 })
         const { status, body } = await getProfiles(
           {
@@ -203,8 +222,9 @@ describe('internal views', () => {
   })
 
   describe('getPosts', () => {
-    it('returns the requested posts', async () => {
-      const post = await seedClient.post(dids.mix_view, 'hello')
+    it('returns the requested posts', async ({ network, sc }) => {
+      const { dids } = sc
+      const post = await sc.post(dids.mix_view, 'hello')
       await network.processAll()
       const uri = post.ref.uriStr
       const res = await fetch(
