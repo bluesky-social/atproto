@@ -305,8 +305,31 @@ describe('Views.externalEmbed Standard.site roots', () => {
         source: { title: 'Latest publication' },
         associatedRefs: refs,
       })
+      expect(view.data).toMatchObject({
+        $type: app.bsky.embed.external.viewArticle.$type,
+        title: 'Document',
+        associatedRefs: [
+          { uri: docUri, cid: docRef.cid },
+          { uri: pubUri, cid: 'pub-v2' },
+        ],
+        publisher: { title: 'Latest publication' },
+      })
     },
   )
+
+  it('does not substitute a latest root when the authored CID is unavailable', () => {
+    const state = stateOf()
+    state.externalRecordsByRef!.delete(genericRecordKey(docRef))
+    state.externalRecords!.set(docUri, info(docRecord, 'doc-v2'))
+    const view = views.externalEmbed(author, embedOf(docRef, pubRef), state)
+    expect(view.external).toMatchObject({
+      title: 'Scraped',
+      description: 'Scraped description',
+      associatedRefs: [docRef, pubRef],
+    })
+    expect(view.external.source).toBeUndefined()
+    expect(view.data).toBeUndefined()
+  })
 
   it('ignores moderated authored refs that are not the root or its dependency', () => {
     const ignored = {
@@ -330,6 +353,7 @@ describe('Views.externalEmbed Standard.site roots', () => {
     const view = views.externalEmbed(author, embedOf(pubRef, docRef), state)
     expect(view.external.title).toBe('Scraped')
     expect(view.external.source).toBeUndefined()
+    expect(view.data).toBeUndefined()
   })
 
   it('keeps the bare card when nothing is pinned', () => {
@@ -339,6 +363,7 @@ describe('Views.externalEmbed Standard.site roots', () => {
       description: 'Scraped description',
     })
     expect(view.external.source).toBeUndefined()
+    expect(view.data).toBeUndefined()
   })
 
   it.each([docRef, pubRef])(
@@ -352,6 +377,7 @@ describe('Views.externalEmbed Standard.site roots', () => {
         associatedRefs: [docRef, pubRef],
       })
       expect(view.external.source).toBeUndefined()
+      expect(view.data).toBeUndefined()
     },
   )
 
@@ -383,6 +409,11 @@ describe('Views.externalEmbed Standard.site roots', () => {
     expect(view.external).toMatchObject({
       title: 'Publication',
       source: { title: 'Publication' },
+    })
+    expect(view.data).toMatchObject({
+      $type: app.bsky.embed.external.viewArticlePublication.$type,
+      title: 'Publication',
+      associatedRefs: [{ uri: pubUri, cid: pubRef.cid }],
     })
   })
 })

@@ -3373,14 +3373,13 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
         expect(state.externalRecordsByRef?.get(key(doc2, '1'))?.record).toEqual(
           makeDoc(pub2Uri),
         )
-        expect(dataplane.getAtmosphereBacklinks).not.toHaveBeenCalled()
       })
 
-      it('hydrates one root per post through one basic exact-root traversal', async ({
+      it('hydrates selected exact roots across feed posts, replies and record-with-media', async ({
         fixture,
       }) => {
         const { hydrator, ctx, dataplane, seedBasic } = fixture
-        const { recs, subs } = seedBasic()
+        seedBasic()
         const thing = { $type: 'app.example.thing', n: 1 }
         const versions = new Map<string, { body: object }>([
           [key(doc1, '1'), { body: makeDoc(pubUri) }],
@@ -3422,14 +3421,14 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
           ctx.copy({ xrpcEndpoint: app.bsky.feed.getFeed.$lxm }),
         )
 
-        // One exact-root fetch for every distinct pin, in encounter order.
-        expect(dataplane.getRecordsByRef).toHaveBeenCalledTimes(1)
+        // All selected pins are fetched together across post layers.
         expect(
           vi
             .mocked(dataplane.getRecordsByRef)
-            .mock.calls[0][0].refs?.map(({ uri, cid }) => `${uri}@${cid}`),
-        ).toEqual([key(doc1, '1'), key(doc1, '2'), key(doc2, '1')])
-        expect(fullTraversalReports()).toHaveLength(1)
+            .mock.calls.map(([req]) =>
+              req.refs?.map(({ uri, cid }) => `${uri}@${cid}`),
+            ),
+        ).toEqual([[key(doc1, '1'), key(doc1, '2'), key(doc2, '1')]])
         expect(fullTraversalReports()).toMatchObject([
           {
             root: 'refs',
@@ -3443,33 +3442,12 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
         expect(state.externalRecords?.has(thingUri)).toBe(false)
         expect(state.externalRecords?.get(pubUri)).toBeTruthy()
         expect(state.externalRecords?.get(pub2Uri)).toBeTruthy()
-        // Basic keeps aggregate counts (for every collection's targets) but
-        // schedules no social-preview samples, records or participants.
         expect(state.externalRecordBacklinkCounts?.get(doc1)).toEqual({
           [site.standard.graph.recommend.$type]: 42,
         })
         expect(state.externalRecordBacklinkCounts?.get(pubUri)).toEqual({
           [site.standard.graph.subscription.$type]: 17,
         })
-        expect(dataplane.getAtmosphereBacklinks).not.toHaveBeenCalled()
-        expect(state.externalRecordBacklinks?.get(doc1)).toBeUndefined()
-        expect(state.externalRecordBacklinks?.get(pubUri)).toBeUndefined()
-        const participantUris = [...recs, ...subs]
-        const participants: string[] = participantUris
-        for (const uri of participantUris) {
-          expect(state.externalRecords?.has(uri)).toBeFalsy()
-        }
-        expect(
-          labelSubjects(fixture)
-            .flat()
-            .filter((uri) => participants.includes(uri)),
-        ).toEqual([])
-        expect(
-          vi
-            .mocked(hydrator.hydrateProfilesBasic)
-            .mock.calls.flatMap(([dids]) => dids)
-            .filter((did) => /^did:plc:(?:[a-e]|s\d)$/.test(did)),
-        ).toEqual([])
         expect(state.labels?.has(doc1)).toBe(true)
         expect(state.actors?.has(author)).toBe(true)
         expect(state.actors?.has('did:plc:pub' as DidString)).toBe(true)
@@ -3490,8 +3468,9 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
         const ordinaryLabels = labelSubjects(fixture).filter((subjects) =>
           subjects.includes(feedUri),
         )
-        expect(ordinaryLabels).toHaveLength(1)
-        expect([...ordinaryLabels[0]].toSorted()).toEqual(postUris)
+        expect(ordinaryLabels.map((subjects) => subjects.toSorted())).toEqual([
+          postUris,
+        ])
         expect(
           vi
             .mocked(hydrator.hydrateProfiles)
@@ -3559,11 +3538,92 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
             .mocked(dataplane.getRecordsByURI)
             .mock.calls.flatMap(([req]) => req.uris ?? []),
         ).toEqual([...items.slice(0, 10), ...photos.slice(0, 10)])
-        expect(dataplane.getAtmosphereBacklinks).toHaveBeenCalledTimes(1)
         expect(state.externalRecordBacklinkCounts?.get(gallery)).toEqual({
           [social.grain.favorite.$type]: 99,
         })
         expect(traversalReports()).toMatchObject([{ recordLookups: 21 }])
+      })
+
+      it('hydrates bounded publication subscriber previews for feed articles without sampling recommendations', async ({
+        fixture,
+      }) => {
+        const { hydrator, ctx, records, backlinks, dataplane, seedBasic } =
+          fixture
+        const { recs } = seedBasic()
+        const subscribers = Array.from({ length: 5 }, (_, i) =>
+          subscriptionUri(`did:plc:subscriber${i}`, '1'),
+        )
+        for (const uri of subscribers) {
+          records.set(uri, { body: makeSubscription(pubUri) })
+        }
+        backlinks.set(pubUri, subscribers)
+        using _refs = mockRefs(
+          fixture,
+          new Map([[key(doc1, '1'), { body: makeDoc(pubUri) }]]),
+        )
+        setup(fixture, [makePost(feedUri, external(v(doc1, '1')))])
+
+        const state = await hydrator.hydratePosts([{ uri: feedUri }], ctx)
+
+        expect(state.externalRecordBacklinkCounts?.get(doc1)).toEqual({
+          [site.standard.graph.recommend.$type]: 42,
+        })
+        expect(state.externalRecordBacklinkCounts?.get(pubUri)).toEqual({
+          [site.standard.graph.subscription.$type]: 17,
+        })
+        expect(state.externalRecordBacklinks?.get(pubUri)).toEqual(
+          subscribers.slice(0, 3),
+        )
+        for (const uri of subscribers.slice(0, 3)) {
+          expect(state.externalRecords?.get(uri)?.record).toEqual(
+            makeSubscription(pubUri),
+          )
+        }
+        expect(
+          vi
+            .mocked(dataplane.getAtmosphereBacklinks)
+            .mock.calls.some(
+              ([req]) => req.collection === site.standard.graph.recommend.$type,
+            ),
+        ).toBe(false)
+        for (const uri of recs) {
+          expect(state.externalRecords?.has(uri)).toBeFalsy()
+        }
+      })
+
+      it('keeps separately hydrated V2 external state isolated when post hydration skips external work', async ({
+        fixture,
+      }) => {
+        const { hydrator, ctx, dataplane, seedBasic } = fixture
+        seedBasic()
+        const externalState = await hydrator.hydrateEmbedExternalViewFromUris(
+          [doc1],
+          ctx,
+        )
+        setup(fixture, [makePost(feedUri, external(v(doc2, '1')))])
+        using byRef = vi.spyOn(dataplane, 'getRecordsByRef')
+        vi.mocked(dataplane.getRecordsByURI).mockClear()
+        vi.mocked(dataplane.getAtmosphereBacklinks).mockClear()
+        vi.mocked(dataplane.getAtmosphereBacklinkCounts).mockClear()
+
+        const postState = await hydrator.hydratePosts(
+          [{ uri: feedUri }],
+          ctx,
+          externalState,
+          { skipExternalHydration: true },
+        )
+
+        expect(postState.posts?.get(feedUri)).toBeTruthy()
+        expect(byRef).not.toHaveBeenCalled()
+        expect(dataplane.getRecordsByURI).not.toHaveBeenCalled()
+        expect(dataplane.getAtmosphereBacklinks).not.toHaveBeenCalled()
+        expect(dataplane.getAtmosphereBacklinkCounts).not.toHaveBeenCalled()
+        expect(externalState.externalRecords?.get(doc1)?.record).toEqual(
+          makeDoc(pubUri),
+        )
+        expect(
+          externalState.externalRecordsByRef?.has(key(doc2, '1')),
+        ).toBeFalsy()
       })
 
       it('does no external work without valid associations', async ({

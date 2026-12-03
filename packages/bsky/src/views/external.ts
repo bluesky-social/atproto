@@ -14,7 +14,10 @@ import { type ExternalRecord, genericRecordKey } from '../hydration/external.js'
 import type { HydrationState } from '../hydration/hydrator.js'
 import { app, com, place, site, social } from '../lexicons/index.js'
 import { getRecordProviderId } from '../util/external/provider.js'
-import { buildExternalRecordUrl } from '../util/external/record-url.js'
+import {
+  buildExternalRecordUrl,
+  getLivestreamUrl,
+} from '../util/external/record-url.js'
 import { estimateReadingTimeMinutes } from '../util/external/standard-site.js'
 import { uriToDid } from '../util/uris.js'
 import type { Views } from './index.js'
@@ -231,7 +234,7 @@ function externalRecordViewOrRefs(
     return app.bsky.embed.external.viewLivestream.$build({
       ...commonFields(views, [uri], state, info),
       providerId: getRecordProviderId(record),
-      uri: httpUri(record.canonicalUrl) ?? httpUri(record.url) ?? uri,
+      uri: getLivestreamUrl(record) ?? uri,
       title: record.title,
       description: '',
       createdAt: record.createdAt,
