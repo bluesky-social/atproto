@@ -50,6 +50,8 @@ Close everything a test opens with these three rules, so that one failed close d
    })
    ```
 
+   Service integration tests don't build such stacks: their network, extra services and file-level state are vitest fixtures that close what they open in `onCleanup` (see [the integration reference](references/integration.md#the-dev-env-fixture)).
+
    `stack.use(x)` takes anything with `Symbol.asyncDispose` or `Symbol.dispose`: every dev-env fixture, `http.Server`, puppeteer's `Browser`, a `vi.spyOn` spy. Use `stack.adopt(x, close)` or `stack.defer(fn)` only for what has none (an http-terminator, a temp dir, a patched global to restore). The stack disposes in reverse order (the PDS before its PLC) and runs every disposer even after one rejects. If setup throws, `await using` disposes what was registered so far; once it succeeds, `move()` hands the resources over to the returned cleanup.
 
 3. **Per-test resources use `await using`**: `await using server = await startServer(…)`. Use `onTestFinished(fn)` (`context.onTestFinished` in an `it.concurrent` test) only for cleanup that isn't a disposable object, such as removing a temp dir. A disposable that must outlive an inner block is declared with `await using` at the test's top level (or goes on a per-test stack) instead.

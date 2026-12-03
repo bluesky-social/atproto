@@ -107,7 +107,7 @@ These suites share the `PageHelper` wrapper in [`packages/pds/tests/_puppeteer.t
 - `ensureTextVisibility(text, tag = 'p', timeout = 5000)` / `ensureNotification(text)` (`tag = 'div'`).
 - `waitForNetworkIdle()`, `navigationClick(text, tag)` / `navigationAction(fn)` for anything triggering a full navigation, `waitForPopup(fn)` → a `PageHelper` for the popup.
 
-`PageHelper` is `AsyncDisposable`; open pages with `await using page = await PageHelper.from(browser, { languages })` so they close even when a test throws. The suites launch the browser and the network in `beforeAll` on an `AsyncDisposableStack` (`browser = stack.use(await launchBrowser())`), as the testing skill's [Tearing down](../testing/SKILL.md#tearing-down) describes.
+`PageHelper` is `AsyncDisposable`; open pages with `await using page = await PageHelper.from(browser, { languages })` so they close even when a test throws. The suites get the browser and the network from file fixtures (a `browser` fixture launches it and closes it in `onCleanup`), as the testing skill's [integration reference](../testing/references/integration.md#the-dev-env-fixture) describes.
 
 Two recurring gotchas visible in the existing tests:
 

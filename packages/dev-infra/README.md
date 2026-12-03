@@ -12,16 +12,15 @@ It runs on Node 24+, from its TypeScript sources.
 
 ### Vitest global setup
 
-A vitest project whose tests need postgres or redis lists the global setup and the setup file in its config:
+A vitest project whose tests need postgres or redis lists the global setup in its config:
 
 ```ts
 globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
-setupFiles: ['@atproto/dev-infra/vitest-setup'],
 ```
 
 Vitest only runs the global setup when that project has test files to run. Every project of a run that lists it shares one dev-infra, which the last of them tears down.
 
-The setup file points each test worker at a postgres database of its own (created on first use, dropped with the dev-infra), and drops the schemas the worker's previous test file left before the next one runs. Kysely's migration lock is database-wide, and its migrator introspects every schema of the database: in one shared database, every file's migrations would wait for the other workers' and slow down as schemas pile up. It is only needed by the files that don't use the [fixtures](#test-fixtures) yet, and goes away once every file does.
+Test files get a postgres database of their own from the [fixtures](#test-fixtures): Kysely's migration lock is database-wide, and its migrator introspects every schema of the database, so files sharing one database would wait for each other's migrations.
 
 ### Test fixtures
 

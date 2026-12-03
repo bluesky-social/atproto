@@ -57,7 +57,7 @@ Run the formatter/linter once the work is complete: when about to commit, or whe
 
 A test checks its own package's behavior, colocated as `src/**/*.test.ts` with stubbed collaborators unless it genuinely needs more. `@atproto/dev-env` stays in the service packages (`pds`, `bsky`, `bsync`, `ozone`), for the `./tests` suites that need real services: other packages test against stubs, and the PDS behavior they rely on is tested in `pds`. eslint enforces both.
 
-Tests close what they open without `afterAll` chains: helpers return `AsyncDisposable`s, suite-level resources go on an `AsyncDisposableStack` created in `beforeAll` (which returns its disposal), and per-test ones use `await using`. See the testing skill's "Tearing down".
+Tests close what they open without `afterAll` chains: helpers return `AsyncDisposable`s, suite-level resources go on an `AsyncDisposableStack` created in `beforeAll` (which returns its disposal), and per-test ones use `await using`. Service integration tests take theirs from vitest fixtures (`@atproto/dev-infra/fixtures`), which close them in `onCleanup`. See the testing skill's "Tearing down".
 
 Before writing or extending any test, invoke the `testing` skill ([.agents/skills/testing/SKILL.md](.agents/skills/testing/SKILL.md)). It covers vitest configuration, file layout, and tsconfig setup. For browser-driven UI tests, or for demoing/debugging the OAuth flows or the Account Manager interface, invoke the `playwright` skill ([.agents/skills/playwright/SKILL.md](.agents/skills/playwright/SKILL.md)) instead.
 

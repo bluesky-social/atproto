@@ -26,7 +26,6 @@
   "exports": {
     ".": "./src/dev-infra.ts",
     "./vitest-global-setup": "./src/vitest-global-setup.ts",
-    "./vitest-setup": "./src/vitest-setup.ts",
     "./fixtures": "./src/fixtures.ts",
     "./database-fixtures": "./src/database-fixtures.ts"
   },

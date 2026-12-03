@@ -196,6 +196,41 @@ export default [
     },
   },
   {
+    // Integration tests take their network and other file-level state from
+    // the dev-infra fixtures, which vitest creates on first use and closes
+    // with the file, on a database of the file's own.
+    files: ['packages/{bsky,bsync,ozone,pds}/tests/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'vitest',
+              importNames: ['beforeAll', 'afterAll'],
+              message:
+                "Set the file up in fixtures (@atproto/dev-infra/fixtures), or use the extended test's hooks (it.beforeAll), which see them.",
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.object.name='TestNetwork'][callee.property.name='create']",
+          message:
+            'Take the network from the @atproto/dev-infra fixtures (networkTest, createNetwork, …), which give it a database of its own.',
+        },
+        {
+          selector: "CallExpression[callee.property.name='override']",
+          message:
+            "Extend the test at the file's top level instead: with isolate: false, an override leaks into the worker's later files.",
+        },
+      ],
+    },
+  },
+  {
     // @atproto/dev-env, and the dev-infra fixtures built on it, resolve from
     // the repo root in every package, so these two blocks are what keep them
     // in the service packages' integration tests. They use typescript-eslint's
