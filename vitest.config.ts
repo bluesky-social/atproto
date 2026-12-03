@@ -8,7 +8,7 @@ import {
   type TestSpecification,
   type Vitest,
 } from 'vitest/node'
-import durations from './vitest.integration.durations.json' with { type: 'json' }
+import durations from './vitest.durations.json' with { type: 'json' }
 
 // Every package's tests run in this single vitest process. A project named
 // "integration" (the service packages' ./tests suites) needs postgres and
@@ -86,7 +86,7 @@ class DurationSequencer extends BaseSequencer {
 /**
  * Writes each file's duration (tests and hooks, as the default reporter prints
  * it) to the file named by VITEST_DURATIONS, in the format of
- * vitest.integration.durations.json. CI uploads it from every shard.
+ * vitest.durations.json. CI uploads it from every shard.
  */
 class DurationsReporter implements Reporter {
   #root = ''

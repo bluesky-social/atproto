@@ -27,7 +27,7 @@ Makefile
 prettier.config.js
 scripts
 vitest.config.ts
-vitest.integration.durations.json
+vitest.durations.json
 
 # buf
 packages/bsky/src/proto

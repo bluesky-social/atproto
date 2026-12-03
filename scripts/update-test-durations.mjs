@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Refreshes vitest.integration.durations.json, which vitest.config.ts uses to
+// Refreshes vitest.durations.json, which vitest.config.ts uses to
 // balance the CI shards of "pnpm test:integration", from the per-file
 // durations that a "Repository CI" run uploads (one file per "Test (k/8)" job):
 //
@@ -29,7 +29,7 @@ if (!runId) {
 }
 
 const root = resolve(import.meta.dirname, '..')
-const file = join(root, 'vitest.integration.durations.json')
+const file = join(root, 'vitest.durations.json')
 const recorded = JSON.parse(readFileSync(file, 'utf8'))
 const dir = mkdtempSync(join(tmpdir(), 'vitest-durations-'))
 
