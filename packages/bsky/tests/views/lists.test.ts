@@ -134,6 +134,13 @@ describe('bsky actor likes feed views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
+  it('counts the lists of an actor without posts or follows', async () => {
+    const { data } = await agent.app.bsky.actor.getProfile({ actor: eve })
+    expect(data.postsCount).toBe(0)
+    expect(data.followsCount).toBe(0)
+    expect(data.associated?.lists).toBe(7)
+  })
+
   it('does not include reference lists in getActorLists', async () => {
     const view = await agent.app.bsky.graph.getLists({
       actor: eve,
