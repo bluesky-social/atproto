@@ -78,7 +78,9 @@ export function validateExternalEmbedRecord({
     }
     case place.stream.livestream.$type:
       if (!isExternalRecordUrlSafe(url, safeDomains)) return false
-      if (!place.stream.livestream.$matches(root.record)) return false
+      // Non-strict: an invalid thumb blob must not fail the URL check.
+      if (!place.stream.livestream.$matches(root.record, { strict: false }))
+        return false
       return validateLivestreamForUrl(root.record, url)
     default:
       return isExternalRecordUrlSafe(url, safeDomains)

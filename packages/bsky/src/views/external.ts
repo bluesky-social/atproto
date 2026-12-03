@@ -1,5 +1,9 @@
 import { MINUTE } from '@atproto/common'
-import { getBlobCidString } from '@atproto/lex-data'
+import {
+  type TypedLexMap,
+  getBlobCidString,
+  isTypedBlobRef,
+} from '@atproto/lex-data'
 import {
   type $Typed,
   type AtUriString,
@@ -101,56 +105,60 @@ function externalRecordViewOrRefs(
   if (!isRecordAvailable(info, uri, state, views)) return
   const { record } = info
 
-  if (site.standard.document.$matches(record)) {
+  const document = matchIgnoringImageSize(
+    site.standard.document,
+    record,
+    'coverImage',
+  )
+  if (document) {
     let publisher:
       $Typed<app.bsky.embed.external.ViewArticlePublication> | undefined
-    let base = record.site
+    let base = document.site
     const refs = [uri]
-    if (isAtUriString(record.site)) {
-      const siteInfo = state.externalRecords?.get(record.site)
-      if (!isRecordAvailable(siteInfo, record.site, state, views)) return
+    if (isAtUriString(document.site)) {
+      const siteInfo = state.externalRecords?.get(document.site)
+      if (!isRecordAvailable(siteInfo, document.site, state, views)) return
       const publication = publicationRecord(siteInfo)
       if (!publication) return
       base = publication.url
       if (!refsOnly) {
-        publisher = publicationView(views, record.site, state, publication)
+        publisher = publicationView(views, document.site, state, publication)
       }
-      refs.push(record.site)
+      refs.push(document.site)
     }
     const url = httpUri(
-      record.path
-        ? `${base.replace(/\/$/, '')}/${record.path.replace(/^\//, '')}`
+      document.path
+        ? `${base.replace(/\/$/, '')}/${document.path.replace(/^\//, '')}`
         : base,
     )
-    if (!url || !record.title) return
+    if (!url || !document.title) return
     if (refsOnly) return refs
     return app.bsky.embed.external.viewArticle.$build({
       ...commonFields(views, refs, state, info),
-      providerId: getRecordProviderId(record) ?? publisher?.providerId,
+      providerId: getRecordProviderId(document) ?? publisher?.providerId,
       uri: url,
-      title: record.title,
-      description: record.description ?? '',
-      createdAt: record.publishedAt,
-      updatedAt: record.updatedAt,
-      image: record.coverImage
+      title: document.title,
+      description: document.description ?? '',
+      createdAt: document.publishedAt,
+      updatedAt: document.updatedAt,
+      image: document.coverImage
         ? views.imgUriBuilder.getPresetUri(
             'feed_thumbnail',
             uriToDid(uri),
-            getBlobCidString(record.coverImage),
+            getBlobCidString(document.coverImage),
           )
         : undefined,
       publisher,
-      readingTime: record.textContent
-        ? estimateReadingTimeMinutes(record.textContent)
+      readingTime: document.textContent
+        ? estimateReadingTimeMinutes(document.textContent)
         : undefined,
       viewer: likeViewerState(views, uri, state),
       likeCount: backlinkCount(uri, site.standard.graph.recommend.$type, state),
     })
   }
 
-  if (site.standard.publication.$matches(record)) {
-    const publication = publicationRecord(info)
-    if (!publication) return
+  const publication = publicationRecord(info)
+  if (publication) {
     if (refsOnly) return [uri]
     return publicationView(views, uri, state, publication)
   }
@@ -229,28 +237,57 @@ function externalRecordViewOrRefs(
     })
   }
 
-  if (place.stream.livestream.$matches(record)) {
+  const livestream = matchIgnoringImageSize(
+    place.stream.livestream,
+    record,
+    'thumb',
+  )
+  if (livestream) {
     if (refsOnly) return [uri]
     return app.bsky.embed.external.viewLivestream.$build({
       ...commonFields(views, [uri], state, info),
-      providerId: getRecordProviderId(record),
-      uri: getLivestreamUrl(record) ?? uri,
-      title: record.title,
+      providerId: getRecordProviderId(livestream),
+      uri: getLivestreamUrl(livestream) ?? uri,
+      title: livestream.title,
       description: '',
-      createdAt: record.createdAt,
-      image: record.thumb
+      createdAt: livestream.createdAt,
+      image: livestream.thumb
         ? views.imgUriBuilder.getPresetUri(
             'feed_thumbnail',
             uriToDid(uri),
-            getBlobCidString(record.thumb),
+            getBlobCidString(livestream.thumb),
           )
         : undefined,
-      active: isLivestreamLive(record, now),
-      startedAt: record.createdAt,
-      endedAt: record.endedAt,
-      lastSeenAt: record.lastSeenAt,
+      active: isLivestreamLive(livestream, now),
+      startedAt: livestream.createdAt,
+      endedAt: livestream.endedAt,
+      lastSeenAt: livestream.lastSeenAt,
     })
   }
+}
+
+/**
+ * Strict `$ifMatches`, except for the record's optional `image` blob. An image
+ * over the Lexicon's `maxSize` is kept: the image proxy resizes it anyway, and
+ * publishers do write oversized images. An image that is invalid in any other
+ * way (wrong MIME type, malformed ref) is omitted rather than dropping the
+ * whole view. Every other field is still validated strictly.
+ */
+function matchIgnoringImageSize<T>(
+  schema: { $ifMatches(input: TypedLexMap): T | undefined },
+  record: TypedLexMap,
+  image: string,
+): T | undefined {
+  const match = schema.$ifMatches(record)
+  if (match || record[image] === undefined) return match
+  const withoutImage = { ...record }
+  delete withoutImage[image]
+  const rest = schema.$ifMatches(withoutImage)
+  if (!rest) return
+  const blob = record[image]
+  // Every image field using this accepts exactly `image/*`.
+  if (!isTypedBlobRef(blob) || !blob.mimeType.startsWith('image/')) return rest
+  return { ...rest, [image]: blob }
 }
 
 function likeViewerState(
@@ -323,8 +360,12 @@ function publicationView(
 }
 
 function publicationRecord(info: ExternalRecord) {
-  const { record } = info
-  if (!site.standard.publication.$matches(record)) return
+  const record = matchIgnoringImageSize(
+    site.standard.publication,
+    info.record,
+    'icon',
+  )
+  if (!record) return
   const url = httpUri(record.url)
   if (!url || !record.name) return
   return { record, url, info }

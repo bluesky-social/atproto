@@ -1,5 +1,10 @@
 import { describe, expect, it, test } from 'vitest'
-import { type AtUriString, type TypedLexMap, atUri } from '@atproto/lex'
+import {
+  type AtUriString,
+  type TypedLexMap,
+  atUri,
+  parseCid,
+} from '@atproto/lex'
 import {
   type ExactRecordKey,
   type ExternalRecord,
@@ -368,6 +373,21 @@ describe(validateExternalEmbedRecord, () => {
         url: 'https://live.example/alice',
         fields: { canonicalUrl: 'https://live.example:8443/alice' },
         expected: false,
+      },
+      {
+        name: 'oversized thumbnail',
+        url: 'https://live.example/alice',
+        fields: {
+          thumb: {
+            $type: 'blob',
+            ref: parseCid(
+              'bafkreigh2akiscaildc5tww2o3w4g5ucuzji75ltsiqg2wfswnns66cinu',
+            ),
+            mimeType: 'image/jpeg',
+            size: 1_000_001,
+          },
+        },
+        expected: true,
       },
       {
         name: 'empty configured allowlist',
