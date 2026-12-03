@@ -1,7 +1,7 @@
 import { MINUTE } from '@atproto/common'
 import {
-  type TypedLexMap,
   getBlobCidString,
+  isPlainObject,
   isTypedBlobRef,
 } from '@atproto/lex-data'
 import {
@@ -105,11 +105,7 @@ function externalRecordViewOrRefs(
   if (!isRecordAvailable(info, uri, state, views)) return
   const { record } = info
 
-  const document = matchIgnoringImageSize(
-    site.standard.document,
-    record,
-    'coverImage',
-  )
+  const document = matchDocument(record)
   if (document) {
     let publisher:
       $Typed<app.bsky.embed.external.ViewArticlePublication> | undefined
@@ -237,11 +233,7 @@ function externalRecordViewOrRefs(
     })
   }
 
-  const livestream = matchIgnoringImageSize(
-    place.stream.livestream,
-    record,
-    'thumb',
-  )
+  const livestream = matchLivestream(record)
   if (livestream) {
     if (refsOnly) return [uri]
     return app.bsky.embed.external.viewLivestream.$build({
@@ -266,6 +258,14 @@ function externalRecordViewOrRefs(
   }
 }
 
+// Use these, not strict `$matches`, for records with an optional image blob.
+export const matchDocument = (record: unknown) =>
+  matchIgnoringImageSize(site.standard.document, record, 'coverImage')
+export const matchPublication = (record: unknown) =>
+  matchIgnoringImageSize(site.standard.publication, record, 'icon')
+export const matchLivestream = (record: unknown) =>
+  matchIgnoringImageSize(place.stream.livestream, record, 'thumb')
+
 /**
  * Strict `$ifMatches`, except for the record's optional `image` blob. An image
  * over the Lexicon's `maxSize` is kept: the image proxy resizes it anyway, and
@@ -274,12 +274,14 @@ function externalRecordViewOrRefs(
  * whole view. Every other field is still validated strictly.
  */
 function matchIgnoringImageSize<T>(
-  schema: { $ifMatches(input: TypedLexMap): T | undefined },
-  record: TypedLexMap,
+  schema: { $ifMatches(input: unknown): T | undefined },
+  record: unknown,
   image: string,
 ): T | undefined {
   const match = schema.$ifMatches(record)
-  if (match || record[image] === undefined) return match
+  if (match || !isPlainObject(record) || record[image] === undefined) {
+    return match
+  }
   const withoutImage = { ...record }
   delete withoutImage[image]
   const rest = schema.$ifMatches(withoutImage)
@@ -360,11 +362,7 @@ function publicationView(
 }
 
 function publicationRecord(info: ExternalRecord) {
-  const record = matchIgnoringImageSize(
-    site.standard.publication,
-    info.record,
-    'icon',
-  )
+  const record = matchPublication(info.record)
   if (!record) return
   const url = httpUri(record.url)
   if (!url || !record.name) return
