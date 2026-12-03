@@ -22,7 +22,7 @@
 
 # Editable posts and version views
 
-- Accept a post edit only within five minutes of the original index time and retain at most one previous version. Edits may change only text, languages, facet ranges, image alt text, and add self-labels. Reject invalid edits inside the indexing transaction so no partial state is committed.
+- Accept a post edit only within five minutes of the original index time and retain at most one previous version. Edits may change only text, languages, facet ranges, embed alt text, and add self-labels. Reject invalid edits inside the indexing transaction so no partial state is committed.
 - Historical version views omit `viewCount` and viewer like, repost, and bookmark state because that state cannot be attributed to a specific version.
 
 # External embed validation utilities
