@@ -307,6 +307,26 @@ describe('operations', () => {
       expect(res.cursor).toEqual(operation?.id)
     })
 
+    it('keeps long-polling through a notification for another schema.', async () => {
+      const scanPromise = client.scanOperations({})
+      await wait(100)
+      // @NOTE NOTIFY channels are per database: this is what a putOperation in
+      // another schema of the same database sends.
+      await bsync.ctx.db.pool.query('notify operation_create')
+      await wait(50)
+      const { operation } = await client.putOperation({
+        actorDid: 'did:example:a',
+        namespace: 'app.bsky.some.col',
+        key: 'key1',
+        method: Method.CREATE,
+        payload: validPayload0,
+      })
+      const res = await scanPromise
+      expect(res.operations.length).toEqual(1)
+      expect(res.operations[0]).toEqual(operation)
+      expect(res.cursor).toEqual(operation?.id)
+    })
+
     it('supports long-poll, not finding an operation.', async () => {
       const res = await client.scanOperations({})
       expect(res.cursor).toEqual('')

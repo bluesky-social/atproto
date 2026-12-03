@@ -20,7 +20,7 @@ export default (ctx: AppContext): Partial<ServiceImpl<typeof Service>> => ({
       AbortSignal.timeout(ctx.cfg.service.longPollTimeoutMs),
     )
 
-    const nextOpPromise = once(events, createOperationChannel, { signal })
+    let nextOpPromise = once(events, createOperationChannel, { signal })
 
     // awaited later
     void nextOpPromise.catch(() => null)
@@ -34,8 +34,9 @@ export default (ctx: AppContext): Partial<ServiceImpl<typeof Service>> => ({
 
     let ops = await nextOpPageQb.execute()
 
-    if (!ops.length) {
-      // if there were no ops on the page, wait for an event then try again.
+    // @NOTE NOTIFY channels are per database, not per schema: an event may
+    // come from another schema, so keep waiting until a query finds ops.
+    while (!ops.length) {
       try {
         await nextOpPromise
       } catch (err) {
@@ -46,13 +47,10 @@ export default (ctx: AppContext): Partial<ServiceImpl<typeof Service>> => ({
           cursor: req.cursor,
         })
       }
+      // re-armed before querying, so an op created meanwhile is not missed
+      nextOpPromise = once(events, createOperationChannel, { signal })
+      void nextOpPromise.catch(() => null)
       ops = await nextOpPageQb.execute()
-      if (!ops.length) {
-        return new ScanOperationsResponse({
-          operations: [],
-          cursor: req.cursor,
-        })
-      }
     }
 
     const lastOp = ops[ops.length - 1]

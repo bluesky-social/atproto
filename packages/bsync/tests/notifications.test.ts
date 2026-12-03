@@ -114,6 +114,29 @@ describe('notifications', () => {
       expect(res.cursor).toEqual(String(id))
     })
 
+    it('keeps long-polling through a notification for another schema.', async () => {
+      const scanPromise = client.scanNotifOperations({})
+      await wait(100)
+      // @NOTE NOTIFY channels are per database: this is what a notif op
+      // created in another schema of the same database sends.
+      await bsync.ctx.db.pool.query(`notify ${createNotifOpChannel}`)
+      await wait(50)
+      const { id } = await bsync.ctx.db.db
+        .insertInto('notif_op')
+        .values({ actorDid: 'did:example:a' })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      const { ref } = bsync.ctx.db.db.dynamic
+      await sql`notify ${ref(createNotifOpChannel)}`.execute(bsync.ctx.db.db)
+      const res = await scanPromise
+      expect(res.operations.length).toEqual(1)
+      expect(res.operations[0]).toMatchObject({
+        id: String(id),
+        actorDid: 'did:example:a',
+      })
+      expect(res.cursor).toEqual(String(id))
+    })
+
     it('supports long-poll, not finding an operation.', async () => {
       const res = await client.scanNotifOperations({})
       expect(res.cursor).toEqual('')
