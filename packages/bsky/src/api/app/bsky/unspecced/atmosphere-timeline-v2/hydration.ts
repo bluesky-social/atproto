@@ -22,12 +22,12 @@ import {
 import { httpLogger } from '../../../../../logger.js'
 import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
-  externalRecordViewRefs,
   isLivestreamLive,
   isRecordAvailable,
 } from '../../../../../views/external.js'
 import type { Views } from '../../../../../views/index.js'
 import type { ExternalRecordView } from '../../../../../views/types.js'
+import { isAtmosphereContentVisible } from '../atmosphere-visibility.js'
 import type { TimelineActivity, TimelineHydration } from './grouping.js'
 
 type ActivitySubject =
@@ -214,7 +214,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     } else if (!social.grain.gallery.$matches(record)) {
       return
     }
-    if (!this.visibleExternal(target ?? uri)) return
+    if (!isAtmosphereContentVisible(this.ctx.views, target ?? uri, this.state))
+      return
     return { info, collection, target, groupable }
   }
 
@@ -233,16 +234,6 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     return (
       !!this.state.actors?.get(did) &&
       !this.ctx.views.viewerMuteExists(did, this.state)
-    )
-  }
-
-  private visibleExternal(uri: AtUriString): boolean {
-    const refs = externalRecordViewRefs(this.ctx.views, uri, this.state)
-    return (
-      !!refs &&
-      refs.every((ref) => this.hasUnmutedAuthor(uriToDid(ref))) &&
-      (new AtUri(uri).collection !== social.grain.gallery.$type ||
-        refs.length > 1)
     )
   }
 }

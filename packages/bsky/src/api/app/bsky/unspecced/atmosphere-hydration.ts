@@ -383,7 +383,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
 }
 
 /** Collect associated posts after external records and action targets load. */
-export function getAtmospherePostUris(state: HydrationState): AtUriString[] {
+function getAtmospherePostUris(state: HydrationState): AtUriString[] {
   const uris = new Set<AtUriString>()
   for (const info of state.externalRecords?.values() ?? []) {
     const ref = getAtmospherePostRef(info?.record)
@@ -394,7 +394,7 @@ export function getAtmospherePostUris(state: HydrationState): AtUriString[] {
 }
 
 /** Compose an associated post without making it a required content dependency. */
-export function getAtmospherePostView(
+function getAtmospherePostView(
   views: Views,
   ref: com.atproto.repo.strongRef.Main | undefined,
   state: HydrationState,
@@ -408,7 +408,7 @@ export function getAtmospherePostView(
 }
 
 /** Read the author-declared reference independently of post availability. */
-export function getAtmospherePostRef(
+function getAtmospherePostRef(
   record: unknown,
 ): com.atproto.repo.strongRef.Main | undefined {
   if (site.standard.document.$matches(record)) return record.bskyPostRef
