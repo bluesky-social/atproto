@@ -22,11 +22,6 @@ import type { ExternalRecordView, Label, ProfileViewBasic } from './types.js'
 
 export const LIVESTREAM_HEARTBEAT_WINDOW_MS = 2 * MINUTE
 
-export type ExternalRecordViewOptions = {
-  /** Compute livestream `active` with {@link isLivestreamLive}. */
-  livestreamCreatedAtHeartbeat?: boolean
-}
-
 /**
  * Live means a heartbeat within the window and no `endedAt` at or before now.
  * Without any heartbeat yet, a stream created within the window counts as live.
@@ -60,9 +55,8 @@ export function externalRecordView(
   state: HydrationState,
   now: number,
   cid?: string,
-  options: ExternalRecordViewOptions = {},
 ): $Typed<ExternalRecordView> | undefined {
-  return externalRecordViewOrRefs(views, uri, state, now, false, cid, options)
+  return externalRecordViewOrRefs(views, uri, state, now, false, cid)
 }
 
 /** Resolve renderable view dependencies without constructing presentation fields. */
@@ -81,7 +75,6 @@ function externalRecordViewOrRefs(
   now: number,
   refsOnly: false,
   cid?: string,
-  options?: ExternalRecordViewOptions,
 ): $Typed<ExternalRecordView> | undefined
 function externalRecordViewOrRefs(
   views: Views,
@@ -97,7 +90,6 @@ function externalRecordViewOrRefs(
   now: number,
   refsOnly: boolean,
   cid?: string,
-  options: ExternalRecordViewOptions = {},
 ): $Typed<ExternalRecordView> | AtUriString[] | undefined {
   const info =
     cid === undefined
@@ -250,9 +242,7 @@ function externalRecordViewOrRefs(
             getBlobCidString(record.thumb),
           )
         : undefined,
-      active: options.livestreamCreatedAtHeartbeat
-        ? isLivestreamLive(record, now)
-        : !record.endedAt && isFreshHeartbeat(record.lastSeenAt, now),
+      active: isLivestreamLive(record, now),
       startedAt: record.createdAt,
       endedAt: record.endedAt,
       lastSeenAt: record.lastSeenAt,

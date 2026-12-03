@@ -807,13 +807,45 @@ describe('record modality views', () => {
       })
     })
 
-    it('does not fall back to a recent createdAt without a heartbeat', () => {
-      const view = streamView({ createdAt: seenAgo(SECOND) })
-      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
-      assertValid(view)
-      expect(view.active).toBe(false)
-      expect(view.endedAt).toBeUndefined()
+    test.each([
+      { note: 'recent', ago: SECOND, active: true },
+      { note: 'at the window boundary', ago: window, active: false },
+      { note: 'stale', ago: 10 * MINUTE, active: false },
+      { note: 'slightly future', ago: -SECOND, active: true },
+      { note: 'far future', ago: -DAY, active: false },
+    ])(
+      'uses a $note createdAt before the first heartbeat',
+      ({ ago, active }) => {
+        const view = streamView({ createdAt: seenAgo(ago) })
+        assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+        assertValid(view)
+        expect(view.active).toBe(active)
+        expect(view.lastSeenAt).toBeUndefined()
+        expect(view.endedAt).toBeUndefined()
+      },
+    )
+
+    it('does not let a recent createdAt override a stale heartbeat', () => {
+      expect(
+        activity({
+          createdAt: seenAgo(SECOND),
+          lastSeenAt: seenAgo(10 * MINUTE),
+        }),
+      ).toBe(false)
     })
+
+    test.each([
+      { note: 'past', ago: SECOND, active: false },
+      { note: 'present', ago: 0, active: false },
+      { note: 'future', ago: -SECOND, active: true },
+    ])(
+      'honors a $note endedAt before the first heartbeat',
+      ({ ago, active }) => {
+        expect(
+          activity({ createdAt: seenAgo(SECOND), endedAt: seenAgo(ago) }),
+        ).toBe(active)
+      },
+    )
 
     it('rejects a record with an invalid lastSeenAt', () => {
       expect(

@@ -54,10 +54,7 @@ import {
   uriToDid,
   uriToDid as creatorFromUri,
 } from '../util/uris.js'
-import {
-  type ExternalRecordViewOptions,
-  externalRecordView as externalRecordViewBase,
-} from './external.js'
+import { externalRecordView as externalRecordViewBase } from './external.js'
 import {
   MAX_PROFILE_LINKS,
   isAllowedProfileLinkUrl,
@@ -2390,9 +2387,8 @@ export class Views {
     state: HydrationState,
     now = Date.now(),
     cid?: string,
-    options?: ExternalRecordViewOptions,
   ): $Typed<ExternalRecordView> | undefined {
-    return externalRecordViewBase(this, uri, state, now, cid, options)
+    return externalRecordViewBase(this, uri, state, now, cid)
   }
 
   externalEmbed(
