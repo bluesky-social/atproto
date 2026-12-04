@@ -35,7 +35,11 @@
     "@atproto/jwk": "workspace:^",
     "zod": "^3.23.8"
   },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  },
   "scripts": {
-    "build": "tsc --build tsconfig.build.json"
+    "build": "tsc --build tsconfig.build.json",
+    "test": "vitest run"
   }
 }
