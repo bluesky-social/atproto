@@ -408,6 +408,24 @@ describe('mutes', () => {
       expect(res.cursor).toEqual(operation?.id)
     })
 
+    it('keeps long-polling through a notification for another schema.', async () => {
+      const scanPromise = client.scanMuteOperations({})
+      await wait(100)
+      // @NOTE NOTIFY channels are per database: this is what an
+      // addMuteOperation in another schema of the same database sends.
+      await bsync.ctx.db.pool.query('notify mute_op_create')
+      await wait(50)
+      const { operation } = await client.addMuteOperation({
+        type: MuteOperation_Type.ADD,
+        actorDid: 'did:example:a',
+        subject: 'did:example:b',
+      })
+      const res = await scanPromise
+      expect(res.operations.length).toEqual(1)
+      expect(res.operations[0]).toEqual(operation)
+      expect(res.cursor).toEqual(operation?.id)
+    })
+
     it('supports long-poll, not finding an operation.', async () => {
       const res = await client.scanMuteOperations({})
       expect(res.cursor).toEqual('')

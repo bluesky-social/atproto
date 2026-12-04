@@ -19,7 +19,7 @@ export default (ctx: AppContext): Partial<ServiceImpl<typeof Service>> => ({
       AbortSignal.timeout(ctx.cfg.service.longPollTimeoutMs),
     )
 
-    const nextMuteOpPromise = once(events, createMuteOpChannel, { signal })
+    let nextMuteOpPromise = once(events, createMuteOpChannel, { signal })
 
     // awaited later
     void nextMuteOpPromise.catch(() => null)
@@ -33,8 +33,9 @@ export default (ctx: AppContext): Partial<ServiceImpl<typeof Service>> => ({
 
     let ops = await nextMuteOpPageQb.execute()
 
-    if (!ops.length) {
-      // if there were no ops on the page, wait for an event then try again.
+    // @NOTE NOTIFY channels are per database, not per schema: an event may
+    // come from another schema, so keep waiting until a query finds ops.
+    while (!ops.length) {
       try {
         await nextMuteOpPromise
       } catch (err) {
@@ -45,13 +46,10 @@ export default (ctx: AppContext): Partial<ServiceImpl<typeof Service>> => ({
           cursor: req.cursor,
         })
       }
+      // re-armed before querying, so an op created meanwhile is not missed
+      nextMuteOpPromise = once(events, createMuteOpChannel, { signal })
+      void nextMuteOpPromise.catch(() => null)
       ops = await nextMuteOpPageQb.execute()
-      if (!ops.length) {
-        return new ScanMuteOperationsResponse({
-          operations: [],
-          cursor: req.cursor,
-        })
-      }
     }
 
     const lastOp = ops[ops.length - 1]
