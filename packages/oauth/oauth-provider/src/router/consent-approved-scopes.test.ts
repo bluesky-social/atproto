@@ -1,9 +1,9 @@
 import assert from 'node:assert'
 import crypto from 'node:crypto'
 import { once } from 'node:events'
-import { type Server, createServer, request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import type { OAuthAuthorizationRequestParameters } from '@atproto/oauth-types'
 import type { AccountStore } from '../account/account-store.js'
 import { Client } from '../client/client.js'
@@ -67,16 +67,26 @@ const authorizationRequest: OAuthAuthorizationRequestParameters = {
   state: 'xyz',
 }
 
-describe('/consent records the approved scopes', () => {
-  let server: Server
-  let provider: OAuthProvider
-  let authorizedClients: Map<
-    string,
-    Map<string, { authorizedScopes: readonly string[] }>
-  >
+const authorizeQuery = (requestUri: string) =>
+  new URLSearchParams({
+    client_id: CLIENT_ID,
+    redirect_uri: 'https://client.example/cb',
+    response_type: 'code',
+    scope: REQUESTED,
+    code_challenge: 'a'.repeat(43),
+    code_challenge_method: 'S256',
+    state: 'xyz',
+    request_uri: requestUri,
+  })
 
-  beforeAll(async () => {
-    authorizedClients = new Map()
+const it = test
+  .extend(
+    'authorizedClients',
+    { scope: 'file' },
+    () =>
+      new Map<string, Map<string, { authorizedScopes: readonly string[] }>>(),
+  )
+  .extend('provider', { scope: 'file' }, async ({ authorizedClients }) => {
     const requests = new Map()
     const devices = new Map<string, Record<string, unknown>>([
       [
@@ -192,7 +202,7 @@ describe('/consent records the approved scopes', () => {
       await JoseKey.fromKeyLike(crypto.randomBytes(32), 'k1', 'HS256'),
     ])
 
-    provider = new OAuthProvider({
+    const provider = new OAuthProvider({
       store: store as unknown as AccountStore,
       issuer: ISSUER,
       keyset,
@@ -208,67 +218,62 @@ describe('/consent records the approved scopes', () => {
         isTrusted: false,
       })
 
+    return provider
+  })
+  .extend('server', { scope: 'file' }, async ({ provider }, { onCleanup }) => {
     // Only the API router: the full oauthMiddleware also pulls in the UI asset
     // bundle, which is a build artifact this test has no business needing.
-    server = createServer(asHandler(createApiMiddleware(provider, {})))
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
+    await using stack = new AsyncDisposableStack()
+    const server = stack.use(
+      createServer(asHandler(createApiMiddleware(provider, {}))),
+    )
+    await once(server.listen(0, '127.0.0.1'), 'listening')
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return server
   })
-
-  afterAll(async () => {
-    await new Promise((resolve) => server.close(resolve))
-  })
-
   /**
    * Posts to the provider's API with the headers a same-origin form submission
    * carries. node:http rather than fetch(): Sec-Fetch-* are forbidden header
    * names, so fetch() rewrites them to "cors" and the route rejects the request.
    */
-  const authorizeQuery = (requestUri: string) =>
-    new URLSearchParams({
-      client_id: CLIENT_ID,
-      redirect_uri: 'https://client.example/cb',
-      response_type: 'code',
-      scope: REQUESTED,
-      code_challenge: 'a'.repeat(43),
-      code_challenge_method: 'S256',
-      state: 'xyz',
-      request_uri: requestUri,
-    })
-
-  const postConsent = (body: unknown, requestUri: string) =>
-    new Promise<{ status: number; body: string }>((resolve) => {
-      const payload = JSON.stringify(body)
-      const req = httpRequest(
-        {
-          host: '127.0.0.1',
-          port: (server.address() as AddressInfo).port,
-          method: 'POST',
-          path: '/@atproto/oauth-provider/~api/consent',
-          headers: {
-            'content-type': 'application/json',
-            'content-length': Buffer.byteLength(payload),
-            cookie: `dev-id=${DEVICE_ID}; ses-id=${SESSION_ID}; csrf-token=${CSRF}`,
-            'x-csrf-token': CSRF,
-            'sec-fetch-mode': 'same-origin',
-            'sec-fetch-site': 'same-origin',
-            origin: ISSUER,
-            referer: `${ISSUER}/oauth/authorize?${authorizeQuery(requestUri)}`,
-          },
-        },
-        (res) => {
-          let text = ''
-          res.on('data', (chunk) => (text += chunk))
-          res.on('end', () =>
-            resolve({ status: res.statusCode ?? 0, body: text }),
+  .extend(
+    'postConsent',
+    { scope: 'file' },
+    ({ server }) =>
+      (body: unknown, requestUri: string) =>
+        new Promise<{ status: number; body: string }>((resolve) => {
+          const payload = JSON.stringify(body)
+          const req = httpRequest(
+            {
+              host: '127.0.0.1',
+              port: (server.address() as AddressInfo).port,
+              method: 'POST',
+              path: '/@atproto/oauth-provider/~api/consent',
+              headers: {
+                'content-type': 'application/json',
+                'content-length': Buffer.byteLength(payload),
+                cookie: `dev-id=${DEVICE_ID}; ses-id=${SESSION_ID}; csrf-token=${CSRF}`,
+                'x-csrf-token': CSRF,
+                'sec-fetch-mode': 'same-origin',
+                'sec-fetch-site': 'same-origin',
+                origin: ISSUER,
+                referer: `${ISSUER}/oauth/authorize?${authorizeQuery(requestUri)}`,
+              },
+            },
+            (res) => {
+              let text = ''
+              res.on('data', (chunk) => (text += chunk))
+              res.on('end', () =>
+                resolve({ status: res.statusCode ?? 0, body: text }),
+              )
+            },
           )
-        },
-      )
-      req.on('error', () => resolve({ status: 0, body: '' }))
-      req.end(payload)
-    })
-
-  const createRequest = async () => {
+          req.on('error', () => resolve({ status: 0, body: '' }))
+          req.end(payload)
+        }),
+  )
+  .extend('createRequest', { scope: 'file' }, ({ provider }) => async () => {
     const client = await provider.clientManager.getClient(CLIENT_ID)
     const { requestUri } =
       await provider.requestManager.createAuthorizationRequest(
@@ -278,12 +283,21 @@ describe('/consent records the approved scopes', () => {
         DEVICE_ID,
       )
     return requestUri
-  }
+  })
+  .extend(
+    'recorded',
+    { scope: 'file' },
+    ({ authorizedClients }) =>
+      () =>
+        authorizedClients.get(DID)?.get(CLIENT_ID)?.authorizedScopes ?? [],
+  )
 
-  const recorded = () =>
-    authorizedClients.get(DID)?.get(CLIENT_ID)?.authorizedScopes ?? []
-
-  it('records what the user approved when they untick a requested scope', async () => {
+describe('/consent records the approved scopes', () => {
+  it('records what the user approved when they untick a requested scope', async ({
+    createRequest,
+    postConsent,
+    recorded,
+  }) => {
     const requestUri = await createRequest()
 
     const { status, body } = await postConsent(
@@ -299,7 +313,12 @@ describe('/consent records the approved scopes', () => {
     expect(recorded()).not.toContain('account:email')
   })
 
-  it('does not silently grant the dropped scope on a later prompt=none request', async () => {
+  it('does not silently grant the dropped scope on a later prompt=none request', async ({
+    provider,
+    createRequest,
+    postConsent,
+    recorded,
+  }) => {
     const requestUri = await createRequest()
     const { status, body } = await postConsent(
       { did: DID, scope: APPROVED },

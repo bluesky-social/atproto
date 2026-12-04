@@ -1,4 +1,4 @@
-import { defineProject } from 'vitest/config'
+import { configDefaults, defineProject } from 'vitest/config'
 
 export default defineProject({
   resolve: {
@@ -11,5 +11,7 @@ export default defineProject({
       ).pathname,
     },
   },
-  test: {},
+  test: {
+    exclude: [...configDefaults.exclude, '**/dist/**', '**/_*.test.ts'],
+  },
 })

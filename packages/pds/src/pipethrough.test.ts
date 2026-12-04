@@ -3,9 +3,15 @@ import { Resolver } from 'node:dns/promises'
 import { once } from 'node:events'
 import http from 'node:http'
 import type { LookupFunction } from 'node:net'
-import { jest } from '@jest/globals'
+import { describe, expect, test, vi } from 'vitest'
+import { IdResolver } from '@atproto/identity'
 import type { ProxyConfig } from './config/config.js'
-import { buildProxyAgent, retryAfterSeconds } from './pipethrough.js'
+import { envToCfg } from './config/index.js'
+import {
+  buildProxyAgent,
+  parseProxyHeader,
+  retryAfterSeconds,
+} from './pipethrough.js'
 import { ProxyLimitExceededError, ProxyLimiter } from './proxy-limiter.js'
 
 class CountingLimiter extends ProxyLimiter {
@@ -28,73 +34,79 @@ const proxyConfig: ProxyConfig = {
   preferCompressed: false,
 }
 
-describe('buildProxyAgent', () => {
-  let server: http.Server
-  let origin: string
-  let arrivals: number
-
-  beforeEach(async () => {
-    arrivals = 0
+const it = test
+  // A server counting the requests that reach it
+  .extend('upstream', async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    let arrivals = 0
     // Drops the first connection without answering, which the agent retries.
-    server = http.createServer((req, res) => {
-      arrivals++
-      if (arrivals === 1) req.socket.destroy()
-      else res.end('ok')
-    })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
+    const server = stack.use(
+      http.createServer((req, res) => {
+        arrivals++
+        if (arrivals === 1) req.socket.destroy()
+        else res.end('ok')
+      }),
+    )
+    await once(server.listen(0, '127.0.0.1'), 'listening')
     const address = server.address()
     if (address === null || typeof address === 'string') {
       throw new Error('expected a TCP address')
     }
-    origin = `http://127.0.0.1:${address.port}`
+
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return {
+      origin: `http://127.0.0.1:${address.port}`,
+      // The requests that have reached the server so far
+      arrivals: () => arrivals,
+    }
   })
 
-  afterEach(async () => {
-    server.close()
-    await once(server, 'close')
-  })
-
-  it('takes a limiter grant for every attempt, retries included', async () => {
+describe('buildProxyAgent', () => {
+  it('takes a limiter grant for every attempt, retries included', async ({
+    upstream: { origin, arrivals },
+  }) => {
     const limiter = new CountingLimiter({
       maxRequestsPerSecond: 0,
       maxConcurrentRequests: 0,
       maxQueuedRequests: 0,
       maxQueueMs: 0,
     })
-    const agent = buildProxyAgent(proxyConfig, limiter)
-    try {
-      const res = await agent.request({ origin, path: '/', method: 'GET' })
-      await res.body.text()
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
+      agent.close(),
+    )
+    const res = await agent.request({ origin, path: '/', method: 'GET' })
+    await res.body.text()
 
-      expect(arrivals).toBe(2)
-      expect(limiter.acquisitions).toBe(2)
-    } finally {
-      await agent.close()
-    }
+    expect(arrivals()).toBe(2)
+    expect(limiter.acquisitions).toBe(2)
   })
 
-  it('does not retry a request the limiter turned away', async () => {
+  it('does not retry a request the limiter turned away', async ({
+    upstream: { origin, arrivals },
+  }) => {
     const limiter = new CountingLimiter({
       maxRequestsPerSecond: 0,
       maxConcurrentRequests: 1,
       maxQueuedRequests: 0,
       maxQueueMs: 0,
     })
-    const agent = buildProxyAgent(proxyConfig, limiter)
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
+      agent.close(),
+    )
+    // Released before the agent closes (the stack disposes in reverse order).
     const release = await limiter.acquire()
-    try {
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toBeInstanceOf(ProxyLimitExceededError)
+    stack.defer(() => release())
 
-      // One for the slot held above, one for the request: a retry would be a third.
-      expect(limiter.acquisitions).toBe(2)
-      expect(arrivals).toBe(0)
-    } finally {
-      release()
-      await agent.close()
-    }
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toBeInstanceOf(ProxyLimitExceededError)
+
+    // One for the slot held above, one for the request: a retry would be a third.
+    expect(limiter.acquisitions).toBe(2)
+    expect(arrivals()).toBe(0)
   })
 })
 
@@ -104,13 +116,13 @@ describe('buildProxyAgent hostname resolution', () => {
   const origin = 'https://pds.example.social'
 
   function stubLookups() {
-    const resolve4 = jest
+    const resolve4 = vi
       .spyOn(Resolver.prototype, 'resolve4')
       .mockResolvedValue(['127.0.0.1'])
-    const resolve6 = jest
+    const resolve6 = vi
       .spyOn(Resolver.prototype, 'resolve6')
       .mockResolvedValue([])
-    const lookup = jest.spyOn(dns, 'lookup').mockImplementation(((
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((
       _hostname,
       options,
       callback,
@@ -132,50 +144,49 @@ describe('buildProxyAgent hostname resolution', () => {
 
   it('queries DNS with a dns.Resolver', async () => {
     using stubs = stubLookups()
-    const agent = buildProxyAgent({
-      ...proxyConfig,
-      disableSsrfProtection: false,
-    })
-    try {
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toThrow('Hostname resolved to non-unicast address')
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({ ...proxyConfig, disableSsrfProtection: false }),
+      (agent) => agent.close(),
+    )
 
-      expect(stubs.resolve4).toHaveBeenCalledWith('pds.example.social')
-      expect(stubs.lookup).not.toHaveBeenCalled()
-    } finally {
-      await agent.close()
-    }
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    expect(stubs.resolve4).toHaveBeenCalledWith('pds.example.social')
+    expect(stubs.lookup).not.toHaveBeenCalled()
   })
 
   it('uses dns.lookup with useSystemDnsLookup', async () => {
     using stubs = stubLookups()
-    const agent = buildProxyAgent({
-      ...proxyConfig,
-      disableSsrfProtection: false,
-      useSystemDnsLookup: true,
-    })
-    try {
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toThrow('Hostname resolved to non-unicast address')
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({
+        ...proxyConfig,
+        disableSsrfProtection: false,
+        useSystemDnsLookup: true,
+      }),
+      (agent) => agent.close(),
+    )
 
-      expect(stubs.lookup).toHaveBeenCalledWith(
-        'pds.example.social',
-        expect.anything(),
-        expect.any(Function),
-      )
-      expect(stubs.resolve4).not.toHaveBeenCalled()
-      expect(stubs.resolve6).not.toHaveBeenCalled()
-    } finally {
-      await agent.close()
-    }
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    expect(stubs.lookup).toHaveBeenCalledWith(
+      'pds.example.social',
+      expect.anything(),
+      expect.any(Function),
+    )
+    expect(stubs.resolve4).not.toHaveBeenCalled()
+    expect(stubs.resolve6).not.toHaveBeenCalled()
   })
 
   it('runs one dns.lookup at a time with useSystemDnsLookup, across agents', async () => {
     // Answered (with loopback) when the test says so
     const answers: (() => void)[] = []
-    using lookup = jest.spyOn(dns, 'lookup').mockImplementation(((
+    using lookup = vi.spyOn(dns, 'lookup').mockImplementation(((
       _hostname,
       options,
       callback,
@@ -193,40 +204,44 @@ describe('buildProxyAgent hostname resolution', () => {
       // A retry would queue another lookup, never answered
       maxRetries: 0,
     }
-    const agents = [buildProxyAgent(cfg), buildProxyAgent(cfg)]
-    try {
-      const requests = agents.map((agent, i) =>
-        agent
-          .request({
-            origin: `https://pds${i}.example.social`,
-            path: '/',
-            method: 'GET',
-          })
-          .catch((err: unknown) => err),
-      )
+    await using stack = new AsyncDisposableStack()
+    const agents = [0, 1].map(() =>
+      stack.adopt(buildProxyAgent(cfg), (agent) => agent.close()),
+    )
 
-      await until(() => lookup.mock.calls.length > 0)
-      // Long enough for the other agent's connection to reach its lookup
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      expect(lookup).toHaveBeenCalledTimes(1)
-
-      answers[0]()
-      await until(() => lookup.mock.calls.length > 1)
-      answers[1]()
-
-      for (const err of await Promise.all(requests)) {
-        expect(err).toMatchObject({
-          message: 'Hostname resolved to non-unicast address',
+    const requests = agents.map((agent, i) =>
+      agent
+        .request({
+          origin: `https://pds${i}.example.social`,
+          path: '/',
+          method: 'GET',
         })
-      }
-    } finally {
-      await Promise.all(agents.map((agent) => agent.close()))
+        .catch((err: unknown) => err),
+    )
+
+    await until(() => lookup.mock.calls.length > 0)
+    // Long enough for the other agent's connection to reach its lookup
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(lookup).toHaveBeenCalledTimes(1)
+
+    answers[0]()
+    await until(() => lookup.mock.calls.length > 1)
+    answers[1]()
+
+    for (const err of await Promise.all(requests)) {
+      expect(err).toMatchObject({
+        message: 'Hostname resolved to non-unicast address',
+      })
     }
   })
 })
 
 async function until(condition: () => boolean) {
-  while (!condition()) await new Promise((resolve) => setImmediate(resolve))
+  const deadline = Date.now() + 5_000
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('Condition not met in 5s')
+    await new Promise((resolve) => setImmediate(resolve))
+  }
 }
 
 describe('retryAfterSeconds', () => {
@@ -234,5 +249,70 @@ describe('retryAfterSeconds', () => {
     expect(retryAfterSeconds(2500, () => 0)).toBe(3)
     expect(retryAfterSeconds(2500, () => 0.5)).toBe(6)
     expect(retryAfterSeconds(2500, () => 0.999)).toBe(8)
+  })
+})
+
+describe(parseProxyHeader, () => {
+  const did = 'did:plc:proxytarget'
+  const url = 'https://proxy-target.invalid'
+  const ctx = {
+    cfg: envToCfg({ blobstoreDiskLocation: '/tmp/blobs' }),
+    idResolver: new IdResolver({
+      plcUrl: 'https://plc.invalid',
+      fetch: async () =>
+        Response.json({
+          id: did,
+          service: [
+            {
+              id: '#atproto_test',
+              type: 'TestAtprotoService',
+              serviceEndpoint: url,
+            },
+          ],
+        }),
+    }),
+  }
+
+  it('parses proxy header', async () => {
+    await expect(parseProxyHeader(ctx, `#atproto_test`)).rejects.toThrow(
+      'no did specified in proxy header',
+    )
+
+    await expect(
+      parseProxyHeader(ctx, `${did}#atproto_test#foo`),
+    ).rejects.toThrow('invalid proxy header format')
+
+    await expect(parseProxyHeader(ctx, `${did}#atproto_test `)).rejects.toThrow(
+      'proxy header cannot contain spaces',
+    )
+
+    await expect(parseProxyHeader(ctx, ` ${did}#atproto_test`)).rejects.toThrow(
+      'proxy header cannot contain spaces',
+    )
+
+    await expect(parseProxyHeader(ctx, `did:foo#bar`)).rejects.toThrow(
+      'Poorly formatted DID: did:foo',
+    )
+
+    await expect(parseProxyHeader(ctx, `did:foo:bar#baz`)).rejects.toThrow(
+      'Unsupported DID method: did:foo:bar',
+    )
+
+    await expect(parseProxyHeader(ctx, `did:toString:foo#bar`)).rejects.toThrow(
+      'Unsupported DID method: did:toString:foo',
+    )
+
+    await expect(parseProxyHeader(ctx, `foo#bar`)).rejects.toThrow(
+      'Poorly formatted DID: foo',
+    )
+
+    await expect(parseProxyHeader(ctx, `${did}#atproto_test`)).resolves.toEqual(
+      {
+        did,
+        url,
+        serviceId: 'atproto_test',
+        isConfiguredAppView: false,
+      },
+    )
   })
 })

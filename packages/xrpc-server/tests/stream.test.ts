@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { XRPCError } from '@atproto/xrpc'
 import {
@@ -15,8 +16,8 @@ import {
 describe('Stream', () => {
   const wait = (ms) => new Promise((res) => setTimeout(res, ms))
   it('streams message and info frames.', async () => {
-    const httpServer = http.createServer()
-    const server = new XrpcStreamServer({
+    await using httpServer = http.createServer()
+    await using server = new XrpcStreamServer({
       server: httpServer,
       handler: async function* () {
         await wait(1)
@@ -43,14 +44,12 @@ describe('Stream', () => {
       new MessageFrame(2),
       new MessageFrame(3),
     ])
-
-    httpServer.close()
   })
 
   it('kills handler and closes on error frame.', async () => {
     let proceededAfterError = false
-    const httpServer = http.createServer()
-    const server = new XrpcStreamServer({
+    await using httpServer = http.createServer()
+    await using server = new XrpcStreamServer({
       server: httpServer,
       handler: async function* () {
         await wait(1)
@@ -83,14 +82,12 @@ describe('Stream', () => {
       new MessageFrame(2),
       new ErrorFrame({ error: 'BadOops' }),
     ])
-
-    httpServer.close()
   })
 
   it('kills handler and closes client disconnect.', async () => {
-    const httpServer = http.createServer()
+    await using httpServer = http.createServer()
     let i = 1
-    const server = new XrpcStreamServer({
+    await using server = new XrpcStreamServer({
       server: httpServer,
       handler: async function* () {
         while (true) {
@@ -116,14 +113,12 @@ describe('Stream', () => {
     const currentCount = i
     await wait(5)
     expect(i).toBe(currentCount)
-
-    httpServer.close()
   })
 
   describe('byMessage()', () => {
     it('kills handler and closes client disconnect on error frame.', async () => {
-      const httpServer = http.createServer()
-      const server = new XrpcStreamServer({
+      await using httpServer = http.createServer()
+      await using server = new XrpcStreamServer({
         server: httpServer,
         handler: async function* () {
           await wait(1)
@@ -162,8 +157,6 @@ describe('Stream', () => {
         expect(error.error).toEqual('BadOops')
         expect(error.message).toEqual('That was a bad one')
       }
-
-      httpServer.close()
     })
   })
 })

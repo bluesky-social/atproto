@@ -1,31 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { postsTest } from './_fixtures.js'
+
+const it = postsTest
 
 describe('revoke account credentials event', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_revoke_account_credentials',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('fails on non account subjects and for non admins', async () => {
+  it('fails on non account subjects and for non admins', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     await expect(
       modClient.emitEvent({
         subject: {

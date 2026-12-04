@@ -1,53 +1,37 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import type { AtUriString } from '@atproto/lex-schema'
 import { readEnv } from '../src/config/env.js'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { basicTest } from './_fixtures.js'
 
-describe('moderation subject content tagging', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
+const it = basicTest
+  .extend('networkOptions', { scope: 'file' }, () => {
     vi.stubEnv(
       'OZONE_LANGUAGE_TAG_RECORD_TYPES',
       '["app.bsky.*","site.standard.document"]',
     )
     const { languageTagRecordTypes } = readEnv()
     vi.unstubAllEnvs()
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_content_tagger_test',
-      ozone: { languageTagRecordTypes },
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
+    return { ozone: { languageTagRecordTypes } }
+  })
+  .extend('getStatus', { scope: 'file' }, ({ network }) => {
+    const modClient = network.ozone.getModClient()
+    return async (subject: string) => {
+      const { subjectStatuses } = await modClient.queryStatuses({
+        subject,
+      })
+
+      return subjectStatuses[0]
+    }
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const getStatus = async (subject: string) => {
-    const { subjectStatuses } = await modClient.queryStatuses({
-      subject,
-    })
-
-    return subjectStatuses[0]
-  }
-
+describe('moderation subject content tagging', () => {
   describe('lang tagger', () => {
-    it.each(['createReport', 'emitEvent'])(
+    it.for(['createReport', 'emitEvent'])(
       'skips language tags for conversation and message subjects via %s',
-      async (endpoint) => {
+      async (endpoint, { network, sc, getStatus }) => {
+        const modClient = network.ozone.getModClient()
         const convoId = `language-tag-convo-${endpoint}`
         const messageId = `language-tag-message-${endpoint}`
         const subjects = [
@@ -109,7 +93,12 @@ describe('moderation subject content tagging', () => {
       },
     )
 
-    it('tags only configured record types and preserves other subject tagging', async () => {
+    it('tags only configured record types and preserves other subject tagging', async ({
+      network,
+      sc,
+      getStatus,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const post = await sc.post(
         sc.dids.carol,
         '',
@@ -184,7 +173,11 @@ describe('moderation subject content tagging', () => {
       expect((await getStatus(sc.dids.dan)).tags).toContain('lang:und')
     })
 
-    it('Adds language tag to post from text', async () => {
+    it('Adds language tag to post from text', async ({
+      network,
+      sc,
+      getStatus,
+    }) => {
       const createPostAndReport = async (text: string) => {
         const post = await sc.post(sc.dids.carol, text)
         await network.processAll()
@@ -216,7 +209,11 @@ describe('moderation subject content tagging', () => {
       expect(greekPostStatus.tags).toContain('lang:el')
     })
 
-    it('Uses name/description text for language tag for list', async () => {
+    it('Uses name/description text for language tag for list', async ({
+      network,
+      sc,
+      getStatus,
+    }) => {
       const createListAndReport = async (
         name: string,
         description?: string,
@@ -256,7 +253,7 @@ describe('moderation subject content tagging', () => {
   })
 
   describe('embed tagger', () => {
-    it('Adds image tag to post with image', async () => {
+    it('Adds image tag to post with image', async ({ sc, getStatus }) => {
       const postWithImageMediaEmbed = sc.posts[sc.dids.carol][0]
       const postWithImageEmbed = sc.replies[sc.dids.bob][0]
       await Promise.all([
@@ -290,7 +287,7 @@ describe('moderation subject content tagging', () => {
   })
 
   describe('report tagger', () => {
-    it('Adds report reason tag by default', async () => {
+    it('Adds report reason tag by default', async ({ sc, getStatus }) => {
       await Promise.all([
         sc.createReport({
           reasonType: ComAtprotoModerationDefs.REASONSPAM,
@@ -316,7 +313,12 @@ describe('moderation subject content tagging', () => {
       expect(accountStatus.tags).toContain('report:misleading')
     })
 
-    it('Adds report reason tags for moderator reports by default', async () => {
+    it('Adds report reason tags for moderator reports by default', async ({
+      network,
+      sc,
+      getStatus,
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.emitEvent({
         subject: com.atproto.admin.defs.repoRef.$build({
           did: sc.dids.alice,
@@ -330,9 +332,10 @@ describe('moderation subject content tagging', () => {
       expect(accountStatus.tags).toContain('report:spam')
     })
 
-    it.each(['createReport', 'emitEvent'])(
+    it.for(['createReport', 'emitEvent'])(
       'Disables report tags through %s while preserving content and existing tags',
-      async (endpoint) => {
+      async (endpoint, { network, sc, getStatus }) => {
+        const modClient = network.ozone.getModClient()
         const service = network.ozone.ctx.cfg.service
         const original = service.reportTagsDisabled
         service.reportTagsDisabled = true

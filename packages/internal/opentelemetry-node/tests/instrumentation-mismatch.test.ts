@@ -1,4 +1,4 @@
-import { afterAll, expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import {
   type Instrumentation,
   InstrumentationMismatchError,
@@ -8,11 +8,10 @@ import {
 // @note setup() patches process-wide state (module loader hooks), so it can
 // only run once per test file.
 
-afterAll(() => {
-  vi.unstubAllEnvs()
-})
-
 test('setup() rejects instrumentations built on another @opentelemetry/instrumentation copy', async () => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
   vi.stubEnv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'http://127.0.0.1:1')
 
   // Shaped like an InstrumentationBase, but not an instance of ours

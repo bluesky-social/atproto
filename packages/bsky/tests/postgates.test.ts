@@ -1,32 +1,27 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { AppBskyEmbedRecord, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import { type Users, postgatesSeed } from './seed/postgates.js'
+import { describe, expect } from 'vitest'
+import { AppBskyEmbedRecord, ids } from '@atproto/api'
+import { networkTest } from './_fixtures.js'
+import { postgatesSeed } from './seed/postgates.js'
+
+const it = networkTest
+  // The seed returns the users the tests read.
+  .extend('seed', { scope: 'file' }, ({ network }) =>
+    postgatesSeed(network.getSeedClient()),
+  )
+  .extend('sc', { scope: 'file' }, ({ seed }) => seed.seedClient)
+  .extend('users', { scope: 'file' }, ({ seed }) => seed.users)
 
 describe('postgates', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let users: Users
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_tests_postgates',
-    })
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-
-    const result = await postgatesSeed(sc)
-    users = result.users
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+  it.beforeEach(({ network }) => network.processAll())
 
   describe(`quotee <-> quoter`, () => {
-    it(`quotee detaches own post from quoter`, async () => {
+    it(`quotee detaches own post from quoter`, async ({
+      network,
+      sc,
+      users,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const quoteePost = await sc.post(users.quotee.did, `post`)
       const quoterPost = await sc.post(
         users.quoter.did,
@@ -65,7 +60,13 @@ describe('postgates', () => {
       ).toBe(true)
     })
 
-    it(`postgate made by bystander has no effect`, async () => {
+    it(`postgate made by bystander has no effect`, async ({
+      network,
+      sc,
+      users,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const quoteePost = await sc.post(users.quotee.did, `post`)
       const quoterPost = await sc.post(
         users.quoter.did,
@@ -106,7 +107,9 @@ describe('postgates', () => {
   })
 
   describe(`embeddingRules`, () => {
-    it(`disables quoteposts`, async () => {
+    it(`disables quoteposts`, async ({ network, sc, users }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const quoteePost = await sc.post(users.quotee.did, `post`)
       await pdsAgent.api.app.bsky.feed.postgate.create(
         {
@@ -138,7 +141,13 @@ describe('postgates', () => {
       ).toBe(true)
     })
 
-    it(`quotepost created after quotes disabled hides embed`, async () => {
+    it(`quotepost created after quotes disabled hides embed`, async ({
+      network,
+      sc,
+      users,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const quoteePost = await sc.post(users.quotee.did, `post`)
       await pdsAgent.api.app.bsky.feed.postgate.create(
         {

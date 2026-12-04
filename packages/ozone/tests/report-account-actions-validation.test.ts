@@ -1,23 +1,18 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type { ModeratorClient, TestNetwork } from '@atproto/dev-env'
+import type { ModeratorClient } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
-import { label, setupAccountActions, takedown } from './_account-actions.js'
+import { accountActionsTest, label, takedown } from './_account-actions.js'
+
+const it = accountActionsTest
 
 describe('report linkage validation between accounts and content', () => {
-  const t = setupAccountActions('ozone_report_account_actions_validation')
-  const { fixture, reports, report, detail, activities, snapshots } = t
-  let mod: ModeratorClient
-  let network: TestNetwork
-
-  beforeAll(() => {
-    mod = t.mod
-    network = t.network
-  })
-
-  it.each(['record', 'message', 'conversation'] as const)(
+  it.for(['record', 'message', 'conversation'] as const)(
     'rejects expanded report targeting on a %s event',
-    async (kind) => {
+    async (
+      kind,
+      { accountActions: { mod, fixture, report, detail, activities } },
+    ) => {
       const f = await fixture()
       const subject = kind === 'record' ? f.records[0] : f[kind]
       const current = await report(subject)
@@ -60,9 +55,9 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it.each(['account', 'record', 'message', 'conversation'] as const)(
+  it.for(['account', 'record', 'message', 'conversation'] as const)(
     'rejects a foreign %s subject without applying enforcement or closing reports',
-    async (kind) => {
+    async (kind, { accountActions: { mod, fixture, reports, snapshots } }) => {
       const f = await fixture()
       const other = await fixture()
       const subject = kind === 'record' ? other.records[0] : other[kind]
@@ -87,7 +82,9 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it('preserves explicit owned-record IDs when subjects only repeats the current account', async () => {
+  it('preserves explicit owned-record IDs when subjects only repeats the current account', async ({
+    accountActions: { mod, fixture, report, detail },
+  }) => {
     const f = await fixture()
     const selected = await report(f.records[0])
     const event = await mod.emitEvent({
@@ -101,7 +98,9 @@ describe('report linkage validation between accounts and content', () => {
     })
   })
 
-  it('allows repeating the current subject on events that do not close reports', async () => {
+  it('allows repeating the current subject on events that do not close reports', async ({
+    accountActions: { mod, fixture, report, detail },
+  }) => {
     const f = await fixture()
     const selected = await report(f.records[0])
     await mod.emitEvent({
@@ -115,9 +114,12 @@ describe('report linkage validation between accounts and content', () => {
   describe.each(['subjects', 'subjectTypes'] as const)(
     '%s validation',
     (field) => {
-      it.each(['not-a-list', 'unsupported', 'too-many'] as const)(
+      it.for(['not-a-list', 'unsupported', 'too-many'] as const)(
         'rejects %s values before applying an event',
-        async (kind) => {
+        async (
+          kind,
+          { network, accountActions: { mod, fixture, report, detail } },
+        ) => {
           const f = await fixture()
           const selected = await report(f.account)
           const before = await detail(selected.id)
@@ -169,9 +171,12 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it.each(['outside-scope', 'foreign', 'missing', 'closed'] as const)(
+  it.for(['outside-scope', 'foreign', 'missing', 'closed'] as const)(
     'rolls back account enforcement and report updates for a %s ID',
-    async (invalid) => {
+    async (
+      invalid,
+      { accountActions: { mod, fixture, reports, detail, activities } },
+    ) => {
       const f = await fixture()
       const [s1, s2, other] = await reports([
         f.account,
@@ -222,7 +227,9 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it('rejects explicit message reports from another conversation', async () => {
+  it('rejects explicit message reports from another conversation', async ({
+    accountActions: { mod, fixture, reports, activities, snapshots },
+  }) => {
     const f = await fixture()
     const [account, current, other] = await reports([
       f.account,
@@ -248,9 +255,9 @@ describe('report linkage validation between accounts and content', () => {
     expect(await activities(account.id)).toEqual([])
   })
 
-  it.each([false, true])(
+  it.for([false, true])(
     'rejects both expansion fields even when empty with allOwned=%s',
-    async (allOwned) => {
+    async (allOwned, { accountActions: { mod, fixture, report, detail } }) => {
       const f = await fixture()
       const current = await report(f.account)
       const before = await detail(current.id)
@@ -279,7 +286,9 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it('allows account-only subjectTypes on events that do not close reports', async () => {
+  it('allows account-only subjectTypes on events that do not close reports', async ({
+    accountActions: { mod, fixture, reports, detail },
+  }) => {
     const f = await fixture()
     const [selected, untouched] = await reports([f.account, f.records[0]])
     const before = await detail(untouched.id)
@@ -292,7 +301,9 @@ describe('report linkage validation between accounts and content', () => {
     expect(await detail(untouched.id)).toEqual(before)
   })
 
-  it('requires a closing event for extra subjects and a report selector', async () => {
+  it('requires a closing event for extra subjects and a report selector', async ({
+    accountActions: { mod, fixture },
+  }) => {
     const f = await fixture()
     const invalidInputs: (Parameters<ModeratorClient['emitEvent']>[0] & {
       message: string
@@ -330,9 +341,15 @@ describe('report linkage validation between accounts and content', () => {
     expect((await mod.queryEvents({ subject: f.did })).events).toEqual([])
   })
 
-  it.each(['label', 'takedown'] as const)(
+  it.for(['label', 'takedown'] as const)(
     'links an account %s only to selected owned record reports',
-    async (kind) => {
+    async (
+      kind,
+      {
+        network,
+        accountActions: { mod, fixture, reports, detail, activities },
+      },
+    ) => {
       const f = await fixture()
       const other = await fixture()
       const [selected, ...untouched] = await reports([
@@ -391,9 +408,9 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it.each(['types', 'all'] as const)(
+  it.for(['types', 'all'] as const)(
     'keeps broad %s account-scoped when explicit record IDs are present',
-    async (selector) => {
+    async (selector, { accountActions: { mod, fixture, reports, detail } }) => {
       const f = await fixture()
       const [selected, account, ...untouched] = await reports([
         {
@@ -427,9 +444,12 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it.each(['assigned', 'escalated'] as const)(
+  it.for(['assigned', 'escalated'] as const)(
     'closes explicitly selected %s content reports with account enforcement',
-    async (status) => {
+    async (
+      status,
+      { network, accountActions: { mod, fixture, report, detail } },
+    ) => {
       const f = await fixture()
       const selected = await report(f.records[0])
       if (status === 'assigned') {
@@ -471,9 +491,15 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it.each(['foreign', 'missing', 'closed'] as const)(
+  it.for(['foreign', 'missing', 'closed'] as const)(
     'rolls back account enforcement and every report update for mixed %s IDs',
-    async (invalid) => {
+    async (
+      invalid,
+      {
+        network,
+        accountActions: { mod, fixture, reports, detail, activities },
+      },
+    ) => {
       const f = await fixture()
       const created = await reports([
         f.records[0],
@@ -526,46 +552,52 @@ describe('report linkage validation between accounts and content', () => {
     },
   )
 
-  it.each([
+  it.for([
     'other-record',
     'account',
     'chat-report',
     'chat-event',
     'escalate',
     'tag',
-  ] as const)('rejects unsupported linkage: %s', async (kind) => {
-    const f = await fixture()
-    const selected = await report(
-      kind === 'account'
-        ? f.account
-        : kind === 'chat-report'
-          ? f.message
-          : f.records[0],
-    )
-    const before = await detail(selected.id)
-    const history = await activities(selected.id)
-    const event =
-      kind === 'escalate'
-        ? tools.ozone.moderation.defs.modEventEscalate.$build({})
-        : kind === 'tag'
-          ? tools.ozone.moderation.defs.modEventTag.$build({
-              add: ['review:example'],
-              remove: [],
-            })
-          : tools.ozone.moderation.defs.modEventAcknowledge.$build({})
-    await expect(
-      mod.emitEvent({
-        subject:
-          kind === 'other-record' || kind === 'account'
-            ? f.records[1]
-            : kind === 'chat-event'
-              ? f.message
-              : f.account,
-        event,
-        reportAction: { ids: [selected.id] },
-      }),
-    ).rejects.toThrow(/No matching reports found/)
-    expect(await detail(selected.id)).toEqual(before)
-    expect(await activities(selected.id)).toEqual(history)
-  })
+  ] as const)(
+    'rejects unsupported linkage: %s',
+    async (
+      kind,
+      { accountActions: { mod, fixture, report, detail, activities } },
+    ) => {
+      const f = await fixture()
+      const selected = await report(
+        kind === 'account'
+          ? f.account
+          : kind === 'chat-report'
+            ? f.message
+            : f.records[0],
+      )
+      const before = await detail(selected.id)
+      const history = await activities(selected.id)
+      const event =
+        kind === 'escalate'
+          ? tools.ozone.moderation.defs.modEventEscalate.$build({})
+          : kind === 'tag'
+            ? tools.ozone.moderation.defs.modEventTag.$build({
+                add: ['review:example'],
+                remove: [],
+              })
+            : tools.ozone.moderation.defs.modEventAcknowledge.$build({})
+      await expect(
+        mod.emitEvent({
+          subject:
+            kind === 'other-record' || kind === 'account'
+              ? f.records[1]
+              : kind === 'chat-event'
+                ? f.message
+                : f.account,
+          event,
+          reportAction: { ids: [selected.id] },
+        }),
+      ).rejects.toThrow(/No matching reports found/)
+      expect(await detail(selected.id)).toEqual(before)
+      expect(await activities(selected.id)).toEqual(history)
+    },
+  )
 })

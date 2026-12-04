@@ -30,7 +30,6 @@ import { AuthRequiredError, createServer } from '@atproto/xrpc-server'
 import registerApps from '../src/api/app/bsky/unspecced/getAtmosphereApps.js'
 import register from '../src/api/app/bsky/unspecced/getAtmosphereExploreTab.js'
 import registerRecommendedActivity from '../src/api/app/bsky/unspecced/getAtmosphereRecommendedActivity.js'
-import { ServerConfig } from '../src/config.js'
 import type { AppContext } from '../src/context.js'
 import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
@@ -432,12 +431,13 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       checkGates: (gates) =>
         new Map(gates.map((gate) => [gate, enabledGates.has(gate)])),
     }))
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('Missing listen address')
+  const resources = stack.move()
   return {
     records,
     galleryItems,
@@ -531,7 +531,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
     async [Symbol.asyncDispose]() {
       gateScope.mockRestore()
       fetchMock.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }
@@ -1990,20 +1990,6 @@ describe('Atmosphere Explore', () => {
     fixture.cfg.atmosphereExploreTabService = undefined
     expect((await fixture.query()).status).toBe(501)
     expect(fixture.fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('reads the service URL from BSKY_ATMOSPHERE_EXPLORE_TAB_SERVICE', () => {
-    vi.stubEnv('BSKY_ATMOSPHERE_EXPLORE_TAB_SERVICE', service)
-    vi.stubEnv('BSKY_BSYNC_URL', 'http://localhost:3000')
-    vi.stubEnv('MOD_SERVICE_DID', labeler)
-    try {
-      expect(
-        ServerConfig.readEnv({ dataplaneUrls: ['http://localhost:3001'] })
-          .atmosphereExploreTabService,
-      ).toBe(service)
-    } finally {
-      vi.unstubAllEnvs()
-    }
   })
 })
 

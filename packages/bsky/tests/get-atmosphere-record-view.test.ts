@@ -260,18 +260,19 @@ async function setup() {
   const xrpc = createServer([], { validateResponse: true })
   register(xrpc, ctx)
   registerBatch(xrpc, ctx)
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('no address')
 
   const spies = {
-    uris: vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromUris'),
-    refs: vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromRefs'),
-    lookupUris: vi.spyOn(dataplane, 'getRecordsByURI'),
-    lookupRefs: vi.spyOn(dataplane, 'getRecordsByRef'),
+    uris: stack.use(vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromUris')),
+    refs: stack.use(vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromRefs')),
+    lookupUris: stack.use(vi.spyOn(dataplane, 'getRecordsByURI')),
+    lookupRefs: stack.use(vi.spyOn(dataplane, 'getRecordsByRef')),
   }
+  const resources = stack.move()
   return {
     latest,
     versions,
@@ -312,8 +313,7 @@ async function setup() {
       }
     },
     async [Symbol.asyncDispose]() {
-      for (const spy of Object.values(spies)) spy.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }

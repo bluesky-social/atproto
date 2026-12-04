@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns'
 import type { LookupFunction } from 'node:net'
 import { assert, describe, expect, it, vi } from 'vitest'
-import { stubResolvers } from '../tests/_util.js'
+import { stubResolvers } from './_stub-resolvers.test.js'
 import {
   checkUnicastPolicy,
   createUnicastFetch,
@@ -85,21 +85,21 @@ describe(unicastLookup, () => {
 describe(createUnicastFetch, () => {
   describe('expected failures', () => {
     it('should reject private IPv4 hostnames', async () => {
-      const fetch = createUnicastFetch()
+      await using fetch = createUnicastFetch()
       await expect(fetch('http://127.0.0.1/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname is a non-unicast address'),
       )
     })
 
     it('should reject private IPv6 hostnames', async () => {
-      const fetch = createUnicastFetch()
+      await using fetch = createUnicastFetch()
       await expect(fetch('http://[::1]/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname is a non-unicast address'),
       )
     })
 
     it('should reject hostnames that are not public domain tlds', async () => {
-      const fetch = createUnicastFetch()
+      await using fetch = createUnicastFetch()
       await expect(fetch('http://localhost/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname is not a public domain'),
       )
@@ -111,7 +111,7 @@ describe(createUnicastFetch, () => {
 
     it('should reject hostnames that resolve to private IPs', async () => {
       using _ = stubResolvers({ 'invalid.com': ['127.2.2.2'] })
-      const fetch = createUnicastFetch()
+      await using fetch = createUnicastFetch()
       await expect(fetch('http://invalid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname resolved to non-unicast address'),
       )
@@ -124,7 +124,7 @@ describe(createUnicastFetch, () => {
 
     it('uses a dns.Resolver by default', async () => {
       using resolvers = stubResolvers({ 'valid.com': ['127.0.0.1'] })
-      const fetch = createUnicastFetch()
+      await using fetch = createUnicastFetch()
 
       await expect(fetch('http://valid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname resolved to non-unicast address'),
@@ -134,7 +134,7 @@ describe(createUnicastFetch, () => {
 
     it('uses dns.lookup when given as lookup', async () => {
       using resolvers = stubResolvers({ 'invalid.com': ['1.2.3.4'] })
-      const fetch = createUnicastFetch({ lookup: dnsLookup })
+      await using fetch = createUnicastFetch({ lookup: dnsLookup })
 
       await expect(fetch('http://invalid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname resolved to non-unicast address'),
@@ -149,7 +149,7 @@ describe(createUnicastFetch, () => {
       // `valid.com` resolves to a public IP through the mocked `dns.lookup`:
       // the rejection proves the custom lookup replaced it.
       using lookup = staticLookup('127.0.0.1', 4)
-      const fetch = createUnicastFetch({ lookup })
+      await using fetch = createUnicastFetch({ lookup })
 
       await expect(fetch('http://valid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname resolved to non-unicast address'),
@@ -163,7 +163,7 @@ describe(createUnicastFetch, () => {
 
     it('is not called for hostnames that are not public domain tlds', async () => {
       using lookup = staticLookup('1.2.3.4', 4)
-      const fetch = createUnicastFetch({ lookup })
+      await using fetch = createUnicastFetch({ lookup })
 
       await expect(fetch('http://localhost/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname is not a public domain'),
@@ -175,7 +175,7 @@ describe(createUnicastFetch, () => {
       using lookup = vi.fn<LookupFunction>((_hostname, _options, callback) => {
         setTimeout(callback, 0, new Error('Lookup timed out'), [])
       })
-      const fetch = createUnicastFetch({ lookup })
+      await using fetch = createUnicastFetch({ lookup })
 
       await expect(fetch('http://valid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Lookup timed out'),
@@ -187,7 +187,7 @@ describe(createUnicastFetch, () => {
       async (address) => {
         // `ipaddr.js` would read `010.0.0.1` as the unicast `8.0.0.1`
         using lookup = staticLookup(address, 4)
-        const fetch = createUnicastFetch({ lookup })
+        await using fetch = createUnicastFetch({ lookup })
 
         await expect(fetch('http://valid.com/test')).rejects.toSatisfy(
           fetchFailedErrorCauseBy('Hostname resolved to an invalid address'),
@@ -225,7 +225,7 @@ describe(createUnicastFetch, () => {
       using lookup = vi.fn<LookupFunction>((_hostname, _options, callback) => {
         setTimeout(callback, 0, null, [])
       })
-      const fetch = createUnicastFetch({ lookup })
+      await using fetch = createUnicastFetch({ lookup })
 
       await expect(fetch('http://valid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname did not resolve to any address'),
@@ -236,7 +236,7 @@ describe(createUnicastFetch, () => {
       // Parsing by the reported family would throw from the (asynchronous)
       // callback, escaping as an uncaught exception instead of a rejection.
       using lookup = staticLookup('127.0.0.1', 6)
-      const fetch = createUnicastFetch({ lookup })
+      await using fetch = createUnicastFetch({ lookup })
 
       await expect(fetch('http://valid.com/test')).rejects.toSatisfy(
         fetchFailedErrorCauseBy('Hostname resolved to non-unicast address'),
@@ -249,7 +249,7 @@ describe(createUnicastFetch, () => {
     // ensure this works without a real public domain hostname that resolves to
     // a public IP. So we skip this test for now.
     it.skip('should allow public domain hostnames that resolve to public IPs', async () => {
-      const fetch = createUnicastFetch()
+      await using fetch = createUnicastFetch()
       await fetch('http://atproto.com/@atproto/node-fetch/test')
     })
   })
@@ -257,7 +257,7 @@ describe(createUnicastFetch, () => {
   describe('disposal', () => {
     it('destroys the dispatcher', async () => {
       using lookup = staticLookup('1.2.3.4', 4)
-      const fetch = createUnicastFetch({ lookup })
+      await using fetch = createUnicastFetch({ lookup })
 
       await fetch[Symbol.asyncDispose]()
 

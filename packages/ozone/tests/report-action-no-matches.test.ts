@@ -1,27 +1,22 @@
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { ModeratorClient } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   label,
-  setupReportActionMatching,
+  reportActionMatchingTest,
   takedown,
 } from './_report-action-matching.js'
 
+const it = reportActionMatchingTest
+
 describe('report action matching', () => {
-  const t = setupReportActionMatching('ozone_report_action_no_matches')
-  const { fixture, reports, report, getReport, activities, state, setStatus } =
-    t
-  let mod: ModeratorClient
-
-  beforeAll(() => {
-    mod = t.mod
-  })
-
   describe.each(['account', 'record'] as const)('%s', (kind) => {
     describe.each(['takedown', 'label'] as const)('%s', (action) => {
-      it.each(['none', 'unrelated', 'closed', 'matching'] as const)(
+      it.for(['none', 'unrelated', 'closed', 'matching'] as const)(
         'commits enforcement with %s reports',
-        async (reportState) => {
+        async (
+          reportState,
+          { matching: { mod, fixture, report, getReport, activities, state } },
+        ) => {
           const f = await fixture()
           const subject = f[kind]
           const subjectUri = kind === 'account' ? f.did : f.record.uri
@@ -86,14 +81,17 @@ describe('report action matching', () => {
       )
     })
 
-    it.each([
+    it.for([
       'missing',
       'wrong-subject',
       'closed',
       'partially-missing',
     ] as const)(
       'rejects %s explicit report IDs even with types',
-      async (reportState) => {
+      async (
+        reportState,
+        { matching: { mod, fixture, report, getReport, activities, state } },
+      ) => {
         const f = await fixture()
         const subject = f[kind]
         const target =
@@ -144,7 +142,9 @@ describe('report action matching', () => {
       },
     )
 
-    it('preserves explicit-ID precedence for escalation', async () => {
+    it('preserves explicit-ID precedence for escalation', async ({
+      matching: { mod, fixture, reports, getReport },
+    }) => {
       const f = await fixture()
       const [selected, other] = await reports([
         {
@@ -172,9 +172,12 @@ describe('report action matching', () => {
       })
     })
 
-    it.each(['assigned', 'escalated'] as const)(
+    it.for(['assigned', 'escalated'] as const)(
       'closes an explicitly selected %s report without broad selectors',
-      async (status) => {
+      async (
+        status,
+        { matching: { mod, fixture, report, getReport, setStatus } },
+      ) => {
         const f = await fixture()
         const current = await report(f[kind])
         await setStatus(current.id, status)
@@ -190,9 +193,9 @@ describe('report action matching', () => {
       },
     )
 
-    it.each(['ids', 'all'] as const)(
+    it.for(['ids', 'all'] as const)(
       'includes an unrelated reason explicitly selected by %s',
-      async (selector) => {
+      async (selector, { matching: { mod, fixture, report, getReport } }) => {
         const f = await fixture()
         const subject = f[kind]
         const existing = await report(
@@ -214,7 +217,9 @@ describe('report action matching', () => {
     )
   })
 
-  it('leaves matching reports on owned records open during account enforcement', async () => {
+  it('leaves matching reports on owned records open during account enforcement', async ({
+    matching: { mod, fixture, report, getReport, activities },
+  }) => {
     const f = await fixture()
     const existing = await report(f.record)
     const activityIds = await activities(existing.id)

@@ -1,90 +1,81 @@
-import assert from 'node:assert'
 import fs from 'node:fs/promises'
 import * as ui8 from 'uint8arrays'
-import type AtpAgent from '@atproto/api'
+import { assert, describe, expect } from 'vitest'
 import { renameIfExists, rmIfExists } from '@atproto/common'
-import {
-  type SeedClient,
-  TestNetworkNoAppView,
-  basicSeed,
-} from '@atproto/dev-env'
+import { basicSeed } from '@atproto/dev-env'
 // import package to avoid type errors from circular dep with dev-env
-import { type AppContext, scripts } from '@atproto/pds'
+import { scripts } from '@atproto/pds'
 import { verifyRepoCar } from '@atproto/repo'
 import type { DidString } from '@atproto/syntax'
+import { noAppViewTestWithSeed } from './_fixtures.js'
+
+const it = noAppViewTestWithSeed(basicSeed).extend(
+  'repos',
+  { scope: 'file' },
+  ({ network }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+
+    const getStats = (did: DidString) => {
+      return ctx.actorStore.read(did, async (store) => {
+        const recordCount = await store.record.recordCount()
+        const root = await store.repo.storage.getRootDetailed()
+        return {
+          recordCount,
+          rev: root.rev,
+          commit: root.cid,
+        }
+      })
+    }
+
+    const getRev = (did: DidString) => {
+      return ctx.actorStore.read(did, async (store) => {
+        const root = await store.repo.storage.getRootDetailed()
+        return root.rev
+      })
+    }
+
+    const getCar = async (did: string, since?: string) => {
+      const res = await agent.api.com.atproto.sync.getRepo({
+        did,
+        since,
+      })
+      return res.data
+    }
+
+    const backup = async (dids: string[]) => {
+      for (const did of dids) {
+        const { dbLocation, keyLocation } =
+          await ctx.actorStore.getLocation(did)
+        await fs.copyFile(dbLocation, `${dbLocation}-backup`)
+        await fs.copyFile(keyLocation, `${keyLocation}-backup`)
+      }
+    }
+
+    const restore = async (dids: string[]) => {
+      for (const did of dids) {
+        const { dbLocation, keyLocation } =
+          await ctx.actorStore.getLocation(did)
+        await rmIfExists(dbLocation)
+        await rmIfExists(keyLocation)
+        await renameIfExists(`${dbLocation}-backup`, dbLocation)
+        await renameIfExists(`${keyLocation}-backup`, keyLocation)
+      }
+    }
+
+    return { getStats, getRev, getCar, backup, restore }
+  },
+)
 
 describe('recovery', () => {
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-  let sc: SeedClient
-  let agent: AtpAgent
-  let alice: DidString
-  let bob: DidString
-  let elli: DidString
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'recovery',
-    })
-    ctx = network.pds.ctx
-    sc = network.getSeedClient()
-    agent = network.pds.getAgent()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const getStats = (did: DidString) => {
-    return ctx.actorStore.read(did, async (store) => {
-      const recordCount = await store.record.recordCount()
-      const root = await store.repo.storage.getRootDetailed()
-      return {
-        recordCount,
-        rev: root.rev,
-        commit: root.cid,
-      }
-    })
-  }
-
-  const getRev = (did: DidString) => {
-    return ctx.actorStore.read(did, async (store) => {
-      const root = await store.repo.storage.getRootDetailed()
-      return root.rev
-    })
-  }
-
-  const getCar = async (did: string, since?: string) => {
-    const res = await agent.api.com.atproto.sync.getRepo({
-      did,
-      since,
-    })
-    return res.data
-  }
-
-  const backup = async (dids: string[]) => {
-    for (const did of dids) {
-      const { dbLocation, keyLocation } = await ctx.actorStore.getLocation(did)
-      await fs.copyFile(dbLocation, `${dbLocation}-backup`)
-      await fs.copyFile(keyLocation, `${keyLocation}-backup`)
-    }
-  }
-
-  const restore = async (dids: string[]) => {
-    for (const did of dids) {
-      const { dbLocation, keyLocation } = await ctx.actorStore.getLocation(did)
-      await rmIfExists(dbLocation)
-      await rmIfExists(keyLocation)
-      await renameIfExists(`${dbLocation}-backup`, dbLocation)
-      await renameIfExists(`${keyLocation}-backup`, keyLocation)
-    }
-  }
-
-  it('recovers repos based on the sequencer ', async () => {
+  it('recovers repos based on the sequencer ', async ({
+    network,
+    sc,
+    repos: { getStats, getRev, getCar, backup, restore },
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const { alice, bob } = sc.dids
     // backup alice & bob
     await backup([alice, bob])
 
@@ -124,7 +115,7 @@ describe('recovery', () => {
       password: 'elli-pass',
       email: 'elli@test.com',
     })
-    elli = sc.dids.elli
+    const elli = sc.dids.elli
     for (let i = 0; i < 10; i++) {
       await sc.post(elli, `post-${i}`)
     }
@@ -171,7 +162,9 @@ describe('recovery', () => {
     expect(elliKey.did()).toBeDefined()
   })
 
-  it('rotates keys for users', async () => {
+  it('rotates keys for users', async ({ network, sc, repos: { getCar } }) => {
+    const ctx = network.pds.ctx
+    const { elli } = sc.dids
     await scripts['rotate-keys'](network.pds.ctx, [elli])
     const elliKey = await ctx.actorStore.keypair(elli)
     const elliKemKey = await ctx.actorStore.kemKeypair(elli)

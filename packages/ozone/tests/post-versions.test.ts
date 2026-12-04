@@ -1,37 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  type TestOzone,
-  basicSeed,
-} from '@atproto/dev-env'
 import { AtUri } from '@atproto/syntax'
+import { basicTest } from './_fixtures.js'
 
-describe('post versions', () => {
-  let network: TestNetwork
-  let ozone: TestOzone
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  let uri: string
-  let v1Cid: string
-  let v2Cid: string
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_post_versions',
-    })
-    ozone = network.ozone
-    agent = ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-
+// A post of alice's, reported in its first version, then edited.
+const it = basicTest.extend(
+  'versions',
+  { scope: 'file' },
+  async ({ network, sc }) => {
     const createdAt = new Date().toISOString()
     // Same createdAt for both versions: edits may not change it.
     const post = await sc.post(
@@ -42,8 +18,8 @@ describe('post versions', () => {
       undefined,
       { createdAt },
     )
-    uri = post.ref.uriStr
-    v1Cid = post.ref.cidStr
+    const uri = post.ref.uriStr
+    const v1Cid = post.ref.cidStr
     await network.processAll()
 
     await sc.createReport({
@@ -66,42 +42,56 @@ describe('post versions', () => {
       },
       { headers: sc.getHeaders(sc.dids.alice), encoding: 'application/json' },
     )
-    v2Cid = data.cid
+    const v2Cid = data.cid
     await network.processAll()
-  })
 
-  afterAll(async () => {
-    await network?.close()
-  })
+    const { ozone } = network
+    const agent = ozone.getAgent()
+    const getRecord = async (cid?: string) => {
+      const { data } = await agent.tools.ozone.moderation.getRecord(
+        { uri, cid },
+        { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRecord) },
+      )
+      return data
+    }
 
-  const getRecord = async (cid?: string) => {
-    const { data } = await agent.tools.ozone.moderation.getRecord(
-      { uri, cid },
-      { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRecord) },
-    )
-    return data
-  }
+    return { uri, v1Cid, v2Cid, getRecord }
+  },
+)
 
-  it('gets the reported version of an edited post by its cid', async () => {
+describe('post versions', () => {
+  it('gets the reported version of an edited post by its cid', async ({
+    versions: { v1Cid, getRecord },
+  }) => {
     const record = await getRecord(v1Cid)
     expect(record.cid).toBe(v1Cid)
     expect(record.value.text).toBe('version one')
   })
 
-  it('gets the current version without a cid', async () => {
+  it('gets the current version without a cid', async ({
+    versions: { v2Cid, getRecord },
+  }) => {
     const record = await getRecord()
     expect(record.cid).toBe(v2Cid)
     expect(record.value.text).toBe('version two')
   })
 
-  it('fails for a cid that is not a version of the post', async () => {
+  it('fails for a cid that is not a version of the post', async ({
+    sc,
+    versions: { getRecord },
+  }) => {
     const other = sc.posts[sc.dids.bob][0].ref.cidStr
     await expect(getRecord(other)).rejects.toMatchObject({
       error: 'RecordNotFound',
     })
   })
 
-  it('proxies post versions to the appview', async () => {
+  it('proxies post versions to the appview', async ({
+    network,
+    versions: { uri, v1Cid, v2Cid },
+  }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const { data } = await agent.app.bsky.feed.getPostVersions(
       { uri },
       { headers: await ozone.modHeaders(ids.AppBskyFeedGetPostVersions) },
@@ -113,7 +103,13 @@ describe('post versions', () => {
   })
 
   // Mutates the post, so it runs last.
-  it('serves versions of a taken-down post', async () => {
+  it('serves versions of a taken-down post', async ({
+    network,
+    versions: { uri, v1Cid, v2Cid, getRecord },
+  }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
+    const modClient = ozone.getModClient()
     await modClient.emitEvent({
       event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
       subject: { $type: 'com.atproto.repo.strongRef', uri, cid: v2Cid },
@@ -122,9 +118,10 @@ describe('post versions', () => {
     await network.processAll()
 
     // The post is hidden from regular viewers...
-    const { data: posts } = await network.bsky
-      .getAgent()
-      .app.bsky.feed.getPosts({ uris: [uri] })
+    const bskyAgent = network.bsky.getAgent()
+    const { data: posts } = await bskyAgent.app.bsky.feed.getPosts({
+      uris: [uri],
+    })
     expect(posts.posts).toEqual([])
 
     // ...but moderators still see the reported version.

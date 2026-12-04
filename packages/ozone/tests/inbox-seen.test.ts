@@ -1,76 +1,80 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
 import { asDatetimeString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { resetInbox, seedSeenAt } from './_inbox.js'
 
+const it = usersTest.extend(
+  'inbox',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    function headers() {
+      return {
+        ...sc.getHeaders(sc.dids.alice),
+        'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+      }
+    }
+
+    function updateSeen(sections: string[], seenAt: string) {
+      return sc.agent.tools.ozone.inbox.updateSeen(
+        { sections, seenAt },
+        { headers: headers() },
+      )
+    }
+
+    async function addNotification(
+      section: 'reports' | 'subjects',
+      at: string,
+    ) {
+      await createInboxNotification(network.ozone.ctx.db, {
+        recipientDid: sc.dids.alice,
+        reason: section === 'reports' ? 'reportResolved' : 'actionTaken',
+        target:
+          section === 'reports'
+            ? tools.ozone.inbox.defs.reportRef.$build({ reportId: 123 })
+            : tools.ozone.inbox.defs.subjectRef.$build({
+                subject: com.atproto.admin.defs.repoRef.$build({
+                  did: sc.dids.alice,
+                }),
+              }),
+        sourceKey: `${section}:${at}`,
+        createdAt: toDatetimeString(at),
+      })
+    }
+
+    async function readState(section: 'reports' | 'subjects') {
+      const options = { headers: headers() }
+      const [all, unread, count] = await Promise.all([
+        sc.agent.tools.ozone.inbox.listNotifications({ section }, options),
+        sc.agent.tools.ozone.inbox.listNotifications(
+          { section, unreadOnly: true },
+          options,
+        ),
+        sc.agent.tools.ozone.inbox.getUnreadCount({ section }, options),
+      ])
+      return {
+        isRead: all.data.notifications.map((n) => n.isRead),
+        unread: unread.data.notifications.length,
+        count: count.data.unreadCounts.total,
+      }
+    }
+
+    return { updateSeen, addNotification, readState }
+  },
+)
+
 describe('inbox read watermarks', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema: 'ozone_inbox_seen' })
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-  })
-  afterAll(async () => network?.close())
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ network }) => {
     await resetInbox(network.ozone.ctx.db)
   })
 
-  function headers() {
-    return {
-      ...sc.getHeaders(sc.dids.alice),
-      'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
-    }
-  }
-
-  function updateSeen(sections: string[], seenAt: string) {
-    return sc.agent.tools.ozone.inbox.updateSeen(
-      { sections, seenAt },
-      { headers: headers() },
-    )
-  }
-
-  async function addNotification(section: 'reports' | 'subjects', at: string) {
-    await createInboxNotification(network.ozone.ctx.db, {
-      recipientDid: sc.dids.alice,
-      reason: section === 'reports' ? 'reportResolved' : 'actionTaken',
-      target:
-        section === 'reports'
-          ? tools.ozone.inbox.defs.reportRef.$build({ reportId: 123 })
-          : tools.ozone.inbox.defs.subjectRef.$build({
-              subject: com.atproto.admin.defs.repoRef.$build({
-                did: sc.dids.alice,
-              }),
-            }),
-      sourceKey: `${section}:${at}`,
-      createdAt: toDatetimeString(at),
-    })
-  }
-
-  async function readState(section: 'reports' | 'subjects') {
-    const options = { headers: headers() }
-    const [all, unread, count] = await Promise.all([
-      sc.agent.tools.ozone.inbox.listNotifications({ section }, options),
-      sc.agent.tools.ozone.inbox.listNotifications(
-        { section, unreadOnly: true },
-        options,
-      ),
-      sc.agent.tools.ozone.inbox.getUnreadCount({ section }, options),
-    ])
-    return {
-      isRead: all.data.notifications.map((n) => n.isRead),
-      unread: unread.data.notifications.length,
-      count: count.data.unreadCounts.total,
-    }
-  }
-
-  it.each([false, true])(
+  it.for([false, true])(
     'keeps each section independent when the lagging section has a watermark: %s',
-    async (hasWatermark) => {
+    async (
+      hasWatermark,
+      { inbox: { updateSeen, addNotification, readState } },
+    ) => {
       await addNotification('reports', '2026-01-01T04:00:00.000Z')
       await addNotification('subjects', '2026-01-01T04:00:00.000Z')
       if (hasWatermark) {
@@ -105,13 +109,13 @@ describe('inbox read watermarks', () => {
     },
   )
 
-  it.each([
+  it.for([
     '2026-01-01T14:00:00+02:00',
     '2026-01-01T10:00:00-02:00',
     '2026-01-01T12:00:00Z',
   ])(
     'normalizes %s before comparing notification timestamps',
-    async (seenAt) => {
+    async (seenAt, { inbox: { updateSeen, addNotification, readState } }) => {
       await addNotification('subjects', '2026-01-01T12:00:00.000Z')
       await addNotification('subjects', '2026-01-01T13:00:00.000Z')
       const { data } = await updateSeen(['subjects'], seenAt)
@@ -124,7 +128,9 @@ describe('inbox read watermarks', () => {
     },
   )
 
-  it('clamps a future instant even when its offset date sorts before now', async () => {
+  it('clamps a future instant even when its offset date sorts before now', async ({
+    inbox: { updateSeen, addNotification, readState },
+  }) => {
     const before = Date.now()
     const future = new Date(before - 5 * 60 * 60 * 1000)
       .toISOString()
@@ -141,20 +147,25 @@ describe('inbox read watermarks', () => {
     })
   })
 
-  it('preserves the API datetime range when an existing watermark is updated', async () => {
+  it('preserves the API datetime range when an existing watermark is updated', async ({
+    inbox: { updateSeen },
+  }) => {
     await updateSeen(['subjects'], '0000-01-01T00:00:00Z')
     const { data } = await updateSeen(['subjects'], '2026-01-01T12:00:00Z')
     expect(data.seenAt).toBe('2026-01-01T12:00:00.000Z')
   })
 
-  it.each([
+  it.for([
     ['2026-01-01T14:00:00+02:00', '13:00:00.000', '13:00:00.000'],
     ['2026-01-01T10:00:00-02:00', '11:00:00.000', '12:00:00.000'],
     ['2026-01-01T12:00:00Z', '12:00:00.500', '12:00:00.500'],
     ['2026-01-01T12:00:00.123456Z', '12:00:00.100', '12:00:00.123'],
   ])(
     'normalizes an existing watermark %s when updating it',
-    async (existing, requested, expected) => {
+    async (
+      [existing, requested, expected],
+      { network, sc, inbox: { updateSeen, addNotification, readState } },
+    ) => {
       // @NOTE Fixture for rows written before updateSeen normalized timestamps.
       await seedSeenAt(
         network.ozone.ctx.db,

@@ -7,7 +7,7 @@ Prettier (`pnpm run style`) and ESLint (`pnpm run lint`) enforce what can be enf
 ## Modules and imports
 
 - ESM only — every package ships `"type": "module"`.
-- **Always import explicitly**; never rely on globals (e.g. no global `React`). The only exception is jest's ambient test globals.
+- **Always import explicitly**; never rely on globals (e.g. no global `React`, no ambient test globals).
 - Prefer named imports over namespace or barrel imports: `import { useEffect } from 'react'`, not `import * as React from 'react'`.
 - **Relative imports carry an explicit `.js` extension**, even from a `.ts` source: `import { httpLogger } from './logger.js'`. ESLint's `import/extensions` rule is deliberately off, so nothing catches a missing extension for you.
 - **Prefer named exports over `export default`.** Only use a default export when something outside your control requires it (a `vite.config.ts`, a framework's route convention, …).
@@ -236,6 +236,7 @@ export class UserService {
 ## Resource disposal
 
 - A class owning a resource (server, subscription, DB handle) implements `async [Symbol.asyncDispose]()`, typically delegating to its existing `destroy()` / `close()`. Consumers then use `await using` instead of `try` / `finally`.
+- Tests follow the same rule. A test helper returns what it opens as an `AsyncDisposable` and never registers its own cleanup. A suite registers its resources on an `AsyncDisposableStack` created in `beforeAll` (`pds = stack.use(await TestPds.create(…))`) and returns `() => cleanup.disposeAsync()` after `const cleanup = stack.move()`; a test uses `await using`, and `onTestFinished` only for cleanup that isn't a disposable. The service packages' integration tests take their resources from vitest fixtures instead, which close them in `onCleanup`. Details in the [testing skill](.agents/skills/testing/SKILL.md#tearing-down).
 
 ## Scope of a change
 

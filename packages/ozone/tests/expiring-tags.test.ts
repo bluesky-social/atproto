@@ -1,13 +1,7 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
 import { wait } from '@atproto/common'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import type { DidString } from '@atproto/lex'
 import { toDatetimeString } from '@atproto/lex'
 import { EventReverser } from '../src/daemon/event-reverser.js'
@@ -17,25 +11,10 @@ import {
   lockTagSubject,
 } from '../src/mod-service/expiring-tags.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
+import { usersTest } from './_fixtures.js'
 
-describe('expiring tags', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_expiring_tags',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
+const it = usersTest.extend('tagging', { scope: 'file' }, ({ network }) => {
+  const modClient = network.ozone.getModClient()
 
   const emitTagEvent = (
     did: string,
@@ -61,7 +40,28 @@ describe('expiring tags', () => {
   const createReverser = () =>
     new EventReverser(network.ozone.ctx.db, network.ozone.ctx.modService)
 
-  it('creates expiring_tag rows when durationInHours is set', async () => {
+  const expireTag = async (tag: string) => {
+    await network.ozone.ctx.db.db
+      .updateTable('expiring_tag')
+      .set({ expiresAt: toDatetimeString(Date.now() - 1000) })
+      .where('tag', '=', tag)
+      .execute()
+    const groups = await getExpiredTags(network.ozone.ctx.db)
+    const group = groups.find((candidate) => candidate.tags.includes(tag))
+    expect(group).toBeDefined()
+    return group!
+  }
+
+  return { emitTagEvent, getSubjectTags, createReverser, expireTag }
+})
+
+describe('expiring tags', () => {
+  it('creates expiring_tag rows when durationInHours is set', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags },
+  }) => {
+    const modClient = network.ozone.getModClient()
     // Create a report so the subject exists in moderation_subject_status
     await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
@@ -113,7 +113,11 @@ describe('expiring tags', () => {
     expect(expiringRows[0].expiresAt).toBeTruthy()
   })
 
-  it('does not create expiring_tag rows without durationInHours', async () => {
+  it('does not create expiring_tag rows without durationInHours', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags },
+  }) => {
     await emitTagEvent(sc.dids.bob, ['permanent-tag'], [])
 
     const tags = await getSubjectTags(sc.dids.bob)
@@ -129,7 +133,11 @@ describe('expiring tags', () => {
     expect(expiringRows).toHaveLength(0)
   })
 
-  it('daemon reverts expired tags', async () => {
+  it('daemon reverts expired tags', async ({
+    network,
+    sc,
+    tagging: { getSubjectTags, createReverser },
+  }) => {
     // Manually expire the tags in the DB
     await network.ozone.ctx.db.db
       .updateTable('expiring_tag')
@@ -156,7 +164,8 @@ describe('expiring tags', () => {
     expect(remainingRows).toHaveLength(0)
   })
 
-  it('daemon emits a modEventTag removal event', async () => {
+  it('daemon emits a modEventTag removal event', async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
     const events = await modClient.queryEvents({
       subject: sc.dids.bob,
       types: ['tools.ozone.moderation.defs#modEventTag'],
@@ -172,7 +181,11 @@ describe('expiring tags', () => {
     })
   })
 
-  it('cleans up expiring_tag rows when tags are manually removed', async () => {
+  it('cleans up expiring_tag rows when tags are manually removed', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent },
+  }) => {
     await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       reason: 'test',
@@ -207,7 +220,12 @@ describe('expiring tags', () => {
     expect(expiringRows).toHaveLength(0)
   })
 
-  it('daemon skips tags already manually removed', async () => {
+  it('daemon skips tags already manually removed', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser },
+  }) => {
+    const modClient = network.ozone.getModClient()
     await emitTagEvent(sc.dids.carol, ['skip-tag'], [], 1)
 
     // Manually remove the tag first
@@ -259,21 +277,16 @@ describe('expiring tags', () => {
     expect(remainingRows).toHaveLength(0)
   })
 
-  const expireTag = async (tag: string) => {
-    await network.ozone.ctx.db.db
-      .updateTable('expiring_tag')
-      .set({ expiresAt: toDatetimeString(Date.now() - 1000) })
-      .where('tag', '=', tag)
-      .execute()
-    const groups = await getExpiredTags(network.ozone.ctx.db)
-    const group = groups.find((candidate) => candidate.tags.includes(tag))
-    expect(group).toBeDefined()
-    return group!
-  }
-
-  it.each([24, 1])(
+  it.for([24, 1])(
     'replaces a temporary deadline with %ih without stale reversal',
-    async (hours) => {
+    async (
+      hours,
+      {
+        network,
+        sc,
+        tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+      },
+    ) => {
       const tag = `renew-${hours}`
       await emitTagEvent(sc.dids.bob, [tag], [], 12)
       const group = await expireTag(tag)
@@ -294,7 +307,11 @@ describe('expiring tags', () => {
     },
   )
 
-  it('clears a temporary deadline on permanent reissue', async () => {
+  it('clears a temporary deadline on permanent reissue', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+  }) => {
     const tag = 'reissue-permanent'
     await emitTagEvent(sc.dids.bob, [tag], [], 1)
     const group = await expireTag(tag)
@@ -309,7 +326,10 @@ describe('expiring tags', () => {
     expect(rows).toHaveLength(0)
   })
 
-  it('expires a permanent tag when reissued with a duration', async () => {
+  it('expires a permanent tag when reissued with a duration', async ({
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+  }) => {
     const tag = 'reissue-temporary'
     await emitTagEvent(sc.dids.bob, [tag], [])
     await emitTagEvent(sc.dids.bob, [tag], [], 1)
@@ -317,7 +337,10 @@ describe('expiring tags', () => {
     expect(await getSubjectTags(sc.dids.bob)).not.toContain(tag)
   })
 
-  it('does not remove a tag readded after a manual removal', async () => {
+  it('does not remove a tag readded after a manual removal', async ({
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+  }) => {
     const tag = 'remove-readd'
     await emitTagEvent(sc.dids.bob, [tag], [], 1)
     const group = await expireTag(tag)
@@ -327,7 +350,12 @@ describe('expiring tags', () => {
     expect(await getSubjectTags(sc.dids.bob)).toContain(tag)
   })
 
-  it('emits only one removal when two workers process the same snapshot', async () => {
+  it('emits only one removal when two workers process the same snapshot', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const tag = 'concurrent-expiry'
     await emitTagEvent(sc.dids.bob, [tag], [], 1)
     const group = await expireTag(tag)
@@ -344,7 +372,12 @@ describe('expiring tags', () => {
     expect(events.events).toHaveLength(1)
   })
 
-  it('waits for an in-flight renewal before locking the status for expiry', async () => {
+  it('waits for an in-flight renewal before locking the status for expiry', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const tag = 'in-flight-renewal'
     await emitTagEvent(sc.dids.bob, [tag], [], 1)
     const group = await expireTag(tag)
@@ -397,9 +430,17 @@ describe('expiring tags', () => {
     expect(events.events).toHaveLength(0)
   })
 
-  it.each(['tag writer', 'expiry worker'])(
+  it.for(['tag writer', 'expiry worker'])(
     'persists a report and automatic tags while a %s waits for its status',
-    async (writer) => {
+    async (
+      writer,
+      {
+        network,
+        sc,
+        tagging: { emitTagEvent, getSubjectTags, createReverser, expireTag },
+      },
+    ) => {
+      const modClient = network.ozone.getModClient()
       const did: DidString = `did:plc:report${writer === 'tag writer' ? 'tag' : 'expiry'}`
       const tag = `report-contention-${writer}`
       await emitTagEvent(did, [tag], [], 1)
@@ -471,7 +512,10 @@ describe('expiring tags', () => {
     },
   )
 
-  it('serializes concurrent first tag writes on a new subject', async () => {
+  it('serializes concurrent first tag writes on a new subject', async ({
+    network,
+    tagging: { emitTagEvent, getSubjectTags },
+  }) => {
     const subject = 'did:plc:newtagsubject'
     await Promise.all([
       emitTagEvent(subject, ['first-tag-a'], [], 1),
@@ -487,7 +531,12 @@ describe('expiring tags', () => {
     expect(rows).toHaveLength(2)
   })
 
-  it('expires record tags independently of account tags', async () => {
+  it('expires record tags independently of account tags', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const post = await sc.post(sc.dids.alice, 'expiry record')
     const tag = 'record-expiry'
     await emitTagEvent(sc.dids.alice, [tag], [], 24)
@@ -531,7 +580,11 @@ describe('expiring tags', () => {
     expect(events.events[0].createdBy).toBe(row.createdBy)
   })
 
-  it('does not retain expiry work for a tag added and removed in one event', async () => {
+  it('does not retain expiry work for a tag added and removed in one event', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags },
+  }) => {
     const tag = 'add-and-remove'
     await emitTagEvent(sc.dids.bob, [tag], [tag], 1)
     expect(await getSubjectTags(sc.dids.bob)).not.toContain(tag)
@@ -543,7 +596,12 @@ describe('expiring tags', () => {
     expect(rows).toHaveLength(0)
   })
 
-  it('bounds each expiry pass and resumes oldest-first without losing renewals', async () => {
+  it('bounds each expiry pass and resumes oldest-first without losing renewals', async ({
+    network,
+    sc,
+    tagging: { emitTagEvent, getSubjectTags, createReverser },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const tiedTags = Array.from({ length: 1_000 }, (_, i) => `batch-tied-${i}`)
     const oldest = 'batch-oldest'
     const newer = 'batch-newer'

@@ -1,43 +1,35 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
-import type { Client } from '@atproto/lex'
+import { describe, expect, vi } from 'vitest'
+import { usersSeed } from '@atproto/dev-env'
 import { app, tools } from '../src/lexicons/index.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
+
+const it = ozoneTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  const { network } = sc
+  // @NOTE TestNetwork migrates Ozone's DID after the PDS has cached it.
+  await network.pds.ctx.didCache.clearEntry(network.ozone.ctx.cfg.service.did)
+  await network.pds.getClient().call(
+    app.bsky.actor.putPreferences,
+    {
+      preferences: [
+        {
+          $type: 'app.bsky.actor.defs#adultContentPref',
+          enabled: true,
+        },
+      ],
+    },
+    { headers: sc.getHeaders(sc.dids.alice) },
+  )
+})
 
 // @TODO In order to properly test this, Ozone and the user should be on
 // different PDS instances.
 describe('account preferences', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let client: Client
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_account_preferences_test',
-    })
-    sc = network.getSeedClient()
-    client = network.ozone.getClient()
-    await usersSeed(sc)
-    // @NOTE TestNetwork migrates Ozone's DID after the PDS has cached it.
-    await network.pds.ctx.didCache.clearEntry(network.ozone.ctx.cfg.service.did)
-    await network.pds.getClient().call(
-      app.bsky.actor.putPreferences,
-      {
-        preferences: [
-          {
-            $type: 'app.bsky.actor.defs#adultContentPref',
-            enabled: true,
-          },
-        ],
-      },
-      { headers: sc.getHeaders(sc.dids.alice) },
-    )
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('rejects triage and verifier before resolving the account PDS', async () => {
+  it('rejects triage and verifier before resolving the account PDS', async ({
+    network,
+    sc,
+  }) => {
+    const client = network.ozone.getClient()
     using resolve = vi.spyOn(
       network.ozone.ctx.idResolver.did,
       'resolveAtprotoData',
@@ -97,7 +89,8 @@ describe('account preferences', () => {
     }
   })
 
-  it('returns preferences from the PDS', async () => {
+  it('returns preferences from the PDS', async ({ network, sc }) => {
+    const client = network.ozone.getClient()
     const data = await client.call(
       tools.ozone.moderation.getAccountPreferences,
       { did: sc.dids.alice },

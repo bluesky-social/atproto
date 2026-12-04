@@ -1,29 +1,23 @@
+import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo, LookupFunction } from 'node:net'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { stubResolvers } from '../tests/_util.js'
+import { describe, expect, it, vi } from 'vitest'
+import { stubResolvers } from './_stub-resolvers.test.js'
 import { createSafeFetch } from './safe.js'
 
 type TestServer = AsyncDisposable & { origin: (host?: string) => string }
 
-const servers: TestServer[] = []
-
 async function startServer(listener: RequestListener): Promise<TestServer> {
-  const server = createServer(listener)
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createServer(listener))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const { port } = server.address() as AddressInfo
-  const testServer: TestServer = {
+  const resources = stack.move()
+  return {
     origin: (host = '127.0.0.1') => `http://${host}:${port}`,
-    [Symbol.asyncDispose]: () =>
-      new Promise<void>((resolve) => server.close(() => resolve())),
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
   }
-  servers.push(testServer)
-  return testServer
 }
-
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map((s) => s[Symbol.asyncDispose]()))
-})
 
 /**
  * A server that records every request it receives, so a test can assert that a
@@ -51,10 +45,12 @@ async function redirectingServer(location: () => string, status = 302) {
 
 describe(createSafeFetch, () => {
   it('follows a redirect to an allowed destination', async () => {
-    const target = await recordingServer()
-    const entry = await redirectingServer(() => `${target.origin()}/final`)
+    await using target = await recordingServer()
+    await using entry = await redirectingServer(
+      () => `${target.origin()}/final`,
+    )
 
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       forbiddenDomainNames: [],
     })
@@ -69,13 +65,15 @@ describe(createSafeFetch, () => {
   })
 
   it('applies the url policy to redirect hops, not just the initial url', async () => {
-    const target = await recordingServer()
-    const entry = await redirectingServer(() => `${target.origin()}/final`)
+    await using target = await recordingServer()
+    await using entry = await redirectingServer(
+      () => `${target.origin()}/final`,
+    )
 
     // The entry point is reached over `localhost`; the redirect hop lands on
     // `127.0.0.1`, which the deny list forbids. Only a per-hop check can catch
     // it — the initial url is perfectly acceptable.
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       forbiddenDomainNames: ['127.0.0.1'],
     })
@@ -97,12 +95,14 @@ describe(createSafeFetch, () => {
   })
 
   it('applies the url policy to redirect hops when ssrf protection is disabled', async () => {
-    const target = await recordingServer()
-    const entry = await redirectingServer(() => `${target.origin()}/final`)
+    await using target = await recordingServer()
+    await using entry = await redirectingServer(
+      () => `${target.origin()}/final`,
+    )
 
     // `ssrfProtection: false` relaxes the unicast requirement. It must not
     // silently disable the remaining per-hop checks.
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       allowPrivateIps: true,
       forbiddenDomainNames: ['127.0.0.1'],
@@ -116,14 +116,16 @@ describe(createSafeFetch, () => {
   })
 
   it('rejects a redirect hop onto a literal ip host', async () => {
-    const target = await recordingServer()
-    const entry = await redirectingServer(() => `${target.origin()}/final`)
+    await using target = await recordingServer()
+    await using entry = await redirectingServer(
+      () => `${target.origin()}/final`,
+    )
 
     // `allowIpHost: false` rejects literal-IP hosts. The entry point is a
     // domain name, so only a per-hop check can see the `127.0.0.1` hop. This
     // stands in for the case the connect-time DNS guard structurally cannot
     // catch: NodeJS performs no lookup for a literal ip.
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       allowIpHost: false,
       forbiddenDomainNames: [],
@@ -137,16 +139,16 @@ describe(createSafeFetch, () => {
   })
 
   it('rejects a redirect hop whose path makes the url protocol-relative', async () => {
-    const target = await recordingServer()
+    await using target = await recordingServer()
     // A pathname beginning with `//` is protocol-relative. A per-hop check that
     // resolves the path against the origin therefore discards the origin and
     // judges the path as if it were the host: this hop must be attributed to
     // `127.0.0.1`, not to `evil.example.com`.
-    const entry = await redirectingServer(
+    await using entry = await redirectingServer(
       () => `${target.origin()}//evil.example.com/final`,
     )
 
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       allowIpHost: false,
       forbiddenDomainNames: [],
@@ -162,16 +164,16 @@ describe(createSafeFetch, () => {
   })
 
   it('rejects a protocol-relative redirect hop onto a bracketed IPv6 host', async () => {
-    const target = await recordingServer()
+    await using target = await recordingServer()
     // Same shape, with an IPv6 literal: the brackets `URL` keeps in `hostname`
     // are what the ip checks match on, so the hop must stay attributed to
     // `[::1]`. Nothing needs to listen there — the hop is refused before a
     // connection is attempted.
-    const entry = await redirectingServer(
+    await using entry = await redirectingServer(
       () => `${target.origin('[::1]')}//evil.example.com/final`,
     )
 
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       allowIpHost: false,
       forbiddenDomainNames: [],
@@ -189,7 +191,7 @@ describe(createSafeFetch, () => {
   })
 
   it('still rejects a forbidden domain on the initial url', async () => {
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       forbiddenDomainNames: ['example.com'],
     })
@@ -200,10 +202,13 @@ describe(createSafeFetch, () => {
   })
 
   it('replays the request body across a 307 redirect', async () => {
-    const target = await recordingServer()
-    const entry = await redirectingServer(() => `${target.origin()}/final`, 307)
+    await using target = await recordingServer()
+    await using entry = await redirectingServer(
+      () => `${target.origin()}/final`,
+      307,
+    )
 
-    const safeFetch = createSafeFetch({
+    await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       forbiddenDomainNames: [],
     })
@@ -221,10 +226,10 @@ describe(createSafeFetch, () => {
 
   describe('custom lookup', () => {
     it('applies the unicast check to its result', async () => {
-      const target = await recordingServer()
+      await using target = await recordingServer()
       using lookup = loopbackLookup()
 
-      const safeFetch = createSafeFetch({
+      await using safeFetch = createSafeFetch({
         allowHttp: true,
         allowCustomPort: true,
         forbiddenDomainNames: [],
@@ -242,10 +247,10 @@ describe(createSafeFetch, () => {
     })
 
     it('is used as is when private ips are allowed', async () => {
-      const target = await recordingServer()
+      await using target = await recordingServer()
       using lookup = loopbackLookup()
 
-      const safeFetch = createSafeFetch({
+      await using safeFetch = createSafeFetch({
         ssrfProtection: false,
         forbiddenDomainNames: [],
         lookup,
@@ -263,10 +268,10 @@ describe(createSafeFetch, () => {
 
   describe('default lookup', () => {
     it('is a dns.Resolver', async () => {
-      const target = await recordingServer()
+      await using target = await recordingServer()
       using resolvers = stubResolvers({ 'custom.com': ['127.0.0.1'] })
 
-      const safeFetch = createSafeFetch({
+      await using safeFetch = createSafeFetch({
         allowHttp: true,
         allowCustomPort: true,
         forbiddenDomainNames: [],
@@ -283,12 +288,12 @@ describe(createSafeFetch, () => {
     })
 
     it('is dns.lookup when private ips are allowed', async () => {
-      const target = await recordingServer()
+      await using target = await recordingServer()
       using resolvers = stubResolvers({})
 
       // Local services are commonly named in /etc/hosts, which only
       // `dns.lookup` reads.
-      const safeFetch = createSafeFetch({
+      await using safeFetch = createSafeFetch({
         ssrfProtection: false,
         forbiddenDomainNames: [],
       })
@@ -306,8 +311,8 @@ describe(createSafeFetch, () => {
 
   describe('disposal', () => {
     it('destroys the dispatcher', async () => {
-      const target = await recordingServer()
-      const safeFetch = createSafeFetch({
+      await using target = await recordingServer()
+      await using safeFetch = createSafeFetch({
         ssrfProtection: false,
         forbiddenDomainNames: [],
       })
@@ -329,8 +334,8 @@ describe(createSafeFetch, () => {
       let onRequest!: () => void
       const received = new Promise<void>((resolve) => (onRequest = resolve))
       // Never responds: disposal must not wait for the request to complete.
-      const target = await startServer(() => onRequest())
-      const safeFetch = createSafeFetch({
+      await using target = await startServer(() => onRequest())
+      await using safeFetch = createSafeFetch({
         ssrfProtection: false,
         forbiddenDomainNames: [],
       })
