@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Get an ordered skeleton of recommended Standard.site publications. Intended to be called and hydrated by app.bsky.unspecced.getAtmosphereRecommendedActivity.",
+      "description": "Get an ordered skeleton of recommended Standard.site publications.",
       "parameters": {
         "type": "params",
         "properties": {
