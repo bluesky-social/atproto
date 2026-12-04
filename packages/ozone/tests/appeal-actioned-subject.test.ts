@@ -1447,6 +1447,7 @@ describe('appealActionedSubject', () => {
       enforcement: { state: 'takendown', scope: 'network' },
       appeal: {
         state: 'pending',
+        appealedAction: 'takedown',
         appealedAt: data.appeal.appealedAt,
         appealableUntil: appealWindowEnd(
           toDatetimeString(action.createdAt),

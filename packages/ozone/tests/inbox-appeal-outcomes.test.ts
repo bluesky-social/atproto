@@ -60,6 +60,7 @@ const it = usersTest
         )
       expect(pending.appeal?.state).toBe('pending')
       expect(pending.appeal).not.toHaveProperty('outcome')
+      expect(pending.appeal?.appealedAction).toBe(kind)
       const subjectId = post?.ref.uriStr ?? sc.dids.alice
       const reports = (
         await Promise.all(
@@ -170,14 +171,18 @@ const it = usersTest
   })
 
 describe('viewer appeal outcomes', () => {
-  it.for(['record', 'account'] as const)(
-    'exposes denial for a %s appeal closed as no-action',
+  it.for([
+    ['label', 'record'],
+    ['label', 'account'],
+    ['takedown', 'account'],
+  ] as const)(
+    'exposes denial for a %s %s appeal closed as no-action',
     async (
-      scope,
-      { network, appeals: { startAppeal, assertOutcome, activity } },
+      [kind, scope],
+      { network, appeals: { startAppeal, assertOutcome, activity, detail } },
     ) => {
       const mod = network.ozone.getModClient()
-      const appeal = await startAppeal('label', scope)
+      const appeal = await startAppeal(kind, scope)
       await mod.emitEvent({
         subject: appeal.subject,
         event: {
@@ -186,6 +191,19 @@ describe('viewer appeal outcomes', () => {
       })
       await activity(appeal.reportId, 'closeActivity')
       await assertOutcome(appeal.subjectId, 'denied')
+      expect((await detail(appeal.subjectId)).appeal).toMatchObject({
+        appealedAction: kind,
+      })
+      expect((await detail(appeal.subjectId)).appeal).not.toHaveProperty(
+        'resolutionAction',
+      )
+      if (kind === 'takedown') {
+        await mod.emitEvent({
+          subject: appeal.subject,
+          event: tools.ozone.moderation.defs.modEventReverseTakedown.$build({}),
+        })
+        await network.processAll()
+      }
     },
   )
 
@@ -532,7 +550,10 @@ describe('viewer appeal outcomes', () => {
 
   it.for(['record', 'account'] as const)(
     'exposes approval for a %s label appeal closed by label removal',
-    async (scope, { network, appeals: { startAppeal, assertOutcome } }) => {
+    async (
+      scope,
+      { network, appeals: { startAppeal, assertOutcome, detail } },
+    ) => {
       const mod = network.ozone.getModClient()
       const appeal = await startAppeal('label', scope)
       await mod.emitEvent({
@@ -548,12 +569,19 @@ describe('viewer appeal outcomes', () => {
         },
       })
       await assertOutcome(appeal.subjectId, 'approved', false)
+      expect((await detail(appeal.subjectId)).appeal).toMatchObject({
+        appealedAction: 'label',
+        resolutionAction: 'labelRemoved',
+      })
     },
   )
 
   it.for(['record', 'account'] as const)(
     'closes and attaches the reversal for an approved %s takedown appeal',
-    async (scope, { network, appeals: { startAppeal, assertOutcome } }) => {
+    async (
+      scope,
+      { network, appeals: { startAppeal, assertOutcome, detail } },
+    ) => {
       const mod = network.ozone.getModClient()
       const appeal = await startAppeal('takedown', scope)
       const reversed = await mod.emitEvent({
@@ -571,6 +599,10 @@ describe('viewer appeal outcomes', () => {
         reports.find((report) => report.id === appeal.reportId)?.actionEventIds,
       ).toEqual([appeal.action.id, reversed.id])
       await assertOutcome(appeal.subjectId, 'approved', false)
+      expect((await detail(appeal.subjectId)).appeal).toMatchObject({
+        appealedAction: 'takedown',
+        resolutionAction: 'takedownReversed',
+      })
     },
   )
 
@@ -753,6 +785,9 @@ describe('viewer appeal outcomes', () => {
       })
       expect((await detail(appeal.subjectId)).appeal).not.toHaveProperty(
         'outcome',
+      )
+      expect((await detail(appeal.subjectId)).appeal).not.toHaveProperty(
+        'resolutionAction',
       )
     },
   )

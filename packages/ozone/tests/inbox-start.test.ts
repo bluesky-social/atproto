@@ -190,6 +190,14 @@ describe('inbox history cutoff', () => {
       latestAction: { createdAt: startAt },
       createdAt: startAt,
     })
+    expect(appeal.data.appeal).not.toHaveProperty('appealedAction')
+    const afterAppeal = await query(
+      sc.dids.alice,
+      tools.ozone.inbox.listActionedSubjects.$lxm,
+    )
+    expect(afterAppeal.data.subjects[0].appeal).not.toHaveProperty(
+      'appealedAction',
+    )
   })
 
   it('returns empty history before a future launch and prevents appeals', async ({
