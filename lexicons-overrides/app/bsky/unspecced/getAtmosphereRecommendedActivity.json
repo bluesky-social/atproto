@@ -4,14 +4,14 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Get recommended Standard.site articles and Grain galleries for Atmosphere Activity in recommendation order. Authentication is optional. Omit kind for mixed article and gallery recommendations. Unavailable items are omitted, so the response may contain fewer than the requested limit.",
+      "description": "Get recommended Standard.site articles and publications and Grain galleries for Atmosphere Activity in recommendation order. Authentication is optional. Omit kind for mixed article, gallery, and publication recommendations. Unavailable items are omitted, so the response may contain fewer than the requested limit.",
       "parameters": {
         "type": "params",
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["article", "gallery"],
-            "description": "Select only this kind before applying the limit. Omit for mixed article and gallery recommendations."
+            "enum": ["article", "gallery", "publication"],
+            "description": "Select only this kind before applying the limit. Omit for mixed article, gallery, and publication recommendations."
           },
           "limit": {
             "type": "integer",
@@ -21,7 +21,7 @@
           },
           "langs": {
             "type": "array",
-            "description": "Preferred languages for article recommendations. Overrides the Accept-Language header when nonempty.",
+            "description": "Preferred languages for recommendations. Overrides the Accept-Language header when nonempty.",
             "items": { "type": "string", "format": "language" }
           }
         }
@@ -53,7 +53,8 @@
           "type": "union",
           "refs": [
             "app.bsky.embed.external#viewArticle",
-            "app.bsky.embed.external#viewGallery"
+            "app.bsky.embed.external#viewGallery",
+            "app.bsky.embed.external#viewArticlePublication"
           ]
         },
         "feedContext": { "type": "string", "maxLength": 2000 }
