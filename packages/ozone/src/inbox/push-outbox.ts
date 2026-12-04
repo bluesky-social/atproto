@@ -92,6 +92,8 @@ export async function enqueuePushNotifications(
 
 const MAX_AGE_MS = 60 * 60 * 1000
 const LEASE_MS = 60 * 1000
+// moderation_event.id is a PostgreSQL serial (32-bit integer).
+const MAX_MODERATION_EVENT_ID = 2_147_483_647
 
 function suspensionActionId(
   notification: Pick<InboxNotification, 'reason' | 'recipientDid' | 'target'>,
@@ -106,7 +108,7 @@ function suspensionActionId(
     !Number.isInteger(target.actionId) ||
     !target.actionId ||
     target.actionId < 1 ||
-    target.actionId > 2_147_483_647
+    target.actionId > MAX_MODERATION_EVENT_ID
   ) {
     return undefined
   }
