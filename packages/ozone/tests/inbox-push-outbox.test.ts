@@ -100,6 +100,80 @@ describe('inbox push outbox', () => {
     )
   })
 
+  it('returns suspension duration only for the matching account action', async () => {
+    const { did } = await sc.createAccount('pushduration', {
+      handle: 'pushduration.test',
+      email: 'pushduration@example.com',
+      password: 'password',
+    })
+    const subject = com.atproto.admin.defs.repoRef.$build({ did })
+    const event = await network.ozone.getModClient().emitEvent({
+      event: tools.ozone.moderation.defs.modEventTakedown.$build({
+        durationInHours: 72,
+        comment: 'private suspension note',
+      }),
+      subject,
+    })
+    for (const actionId of [event.id, 2_147_483_648]) {
+      await createInboxNotification(
+        network.ozone.ctx.db,
+        {
+          recipientDid: sc.dids.bob,
+          reason: 'actionTaken',
+          target: tools.ozone.inbox.defs.subjectRef.$build({
+            subject: com.atproto.admin.defs.repoRef.$build({
+              did: sc.dids.bob,
+            }),
+            actionType: 'accountSuspended',
+            actionId,
+          }),
+          sourceKey: `test:duration:${actionId}`,
+        },
+        undefined,
+        true,
+      )
+    }
+    await createInboxNotification(
+      network.ozone.ctx.db,
+      notification('test:unrelated-standing'),
+      undefined,
+      true,
+    )
+
+    const lxm = tools.ozone.inbox.claimPushNotifications.$lxm
+    const response = await fetch(`${network.ozone.url}/xrpc/${lxm}`, {
+      method: 'POST',
+      headers: {
+        ...(await network.ozone.modHeaders(lxm, 'moderator')),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ limit: 50 }),
+    })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { notifications: unknown[] }
+    const notifications = body.notifications.map((item) =>
+      tools.ozone.inbox.claimPushNotifications.item.$parse(item),
+    )
+    expect(notifications).toContainEqual(
+      expect.objectContaining({
+        recipientDid: did,
+        reason: 'actionTaken',
+        suspensionDurationHours: 72,
+        target: expect.objectContaining({ actionId: event.id }),
+      }),
+    )
+    const unrelated = notifications.filter(
+      (item) => item.recipientDid === sc.dids.bob,
+    )
+    expect(unrelated).toHaveLength(3)
+    expect(
+      unrelated.every((item) => item.suspensionDurationHours === undefined),
+    ).toBe(true)
+    expect(JSON.stringify(notifications)).not.toContain(
+      'private suspension note',
+    )
+  })
+
   it('enqueues report pushes when a moderation event actions multiple reports', async () => {
     const subject = com.atproto.admin.defs.repoRef.$build({
       did: sc.dids.alice,
