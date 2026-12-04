@@ -444,6 +444,10 @@ msgid "Copy to clipboard"
 msgstr "Copier dans le presse-papiers"
 
 #: src/components/utils/scope-description.tsx
+msgid "Could permanently break or steal your account"
+msgstr "Pourrait casser de façon permanente, ou même usurper, votre compte"
+
+#: src/components/utils/scope-description.tsx
 msgid "Create"
 msgstr "Créer"
 
@@ -633,6 +637,10 @@ msgstr "Saisissez votre mot de passe"
 msgid "Every app currently connected to your account, as well as any \"app passwords\" you've created, will be revoked. You'll need to sign back in when you reactivate."
 msgstr "Toutes les applications actuellement connectées à votre compte, ainsi que les « mots de passe d'application » que vous avez créés, seront révoqués. Vous devrez vous reconnecter lors de la réactivation."
 
+#: src/components/utils/scope-description.tsx
+msgid "Every space and all of your personal data"
+msgstr "Tous vos espaces et toutes vos données personnelles"
+
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
 msgstr "exemple-com-xxxxx-xxxxx"
@@ -802,9 +810,9 @@ msgstr "HTTP"
 msgid "I agree to the {links}"
 msgstr "J'accepte les {links}"
 
-#: src/components/utils/scope-description.tsx
-msgid "I understand this app can access all of my private space data"
-msgstr "Je comprends que cette application pourra accéder à toutes les données de mes espaces privés"
+#: src/components/consent-form.tsx
+msgid "I trust this app with sensitive access to my account"
+msgstr "Je confie à cette application un accès sensible à mon compte"
 
 #: src/components/utils/scope-description.tsx
 msgid "Identity"
@@ -1037,10 +1045,6 @@ msgstr "Effectuer des actions en votre nom"
 msgid "Perform authenticated actions towards <0>any service</0> on your behalf"
 msgstr "Effectuer des actions authentifiées vers <0>n'importe quel service</0> en votre nom"
 
-#: src/components/utils/scope-description.tsx
-msgid "Permissioned spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
-msgstr "Les espaces privés (comme les discussions de groupe, les forums ou les albums partagés) contiennent des données visibles uniquement par leurs membres. L'application demande les accès suivants :"
-
 #: src/components/authenticate-welcome-view.tsx
 msgid "Please authenticate to continue"
 msgstr "Veuillez vous connecter pour continuer"
@@ -1207,6 +1211,10 @@ msgstr "Envoyer un email de vérification"
 msgid "Send verification code"
 msgstr "Envoyer le code de vérification"
 
+#: src/components/utils/scope-description.tsx
+msgid "Share email"
+msgstr "Partager l'adresse email"
+
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
 msgid "Sign in"
@@ -1262,8 +1270,12 @@ msgid "Spaces"
 msgstr "Espaces"
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces can hold private data"
-msgstr "Les espaces peuvent contenir des données privées"
+msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
+msgstr "Les espaces (comme les discussions de groupe, les forums ou les albums partagés) contiennent des données visibles uniquement par leurs membres. L'application demande les accès suivants :"
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces can hold personal data"
+msgstr "Les espaces peuvent contenir des données personnelles"
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces on <0/>"
@@ -1383,10 +1395,6 @@ msgstr "Cette application peut vous identifier de manière unique grâce à votr
 #: src/components/oauth-session-details-dialog.tsx
 msgid "This app has access to your account with the following permissions:"
 msgstr "Cette application a accès à votre compte avec les autorisations suivantes :"
-
-#: src/components/utils/scope-description.tsx
-msgid "This app wants every private space you're in"
-msgstr "Cette application veut accéder à tous vos espaces privés"
 
 #: src/components/consent-form.tsx
 msgid "This application identifies itself as:"
@@ -1524,10 +1532,6 @@ msgstr "Utiliser un nom d'utilisateur par défaut"
 msgid "Use a domain name I own"
 msgstr "Utiliser un nom de domaine que je possède"
 
-#: src/components/utils/scope-description.tsx
-msgid "Use caution when granting apps access."
-msgstr "Soyez prudent avant d'accorder l'accès à une application."
-
 #: src/components/forms/fields/handle-field.tsx
 #: src/routes/account/u/$accountId/manage.tsx
 msgid "Username"
@@ -1592,10 +1596,6 @@ msgstr "Vérifiez que vous êtes humain"
 #: src/components/verify-email-dialog.tsx
 msgid "Verify your email"
 msgstr "Vérifier votre adresse email"
-
-#: src/components/utils/scope-description.tsx
-msgid "Very few apps need this. If you don't know why this one does, deny access."
-msgstr "Très peu d'applications en ont besoin. Si vous ne savez pas pourquoi celle-ci en a besoin, refusez l'accès."
 
 #. placeholder {0}: error.issuer
 #: src/components/reset-password-request-form.tsx

@@ -211,6 +211,60 @@
         ].join(' '),
       }
 
+      // `?preset=<name>` (or a raw `?scope=`) swaps the requested scope, so
+      // every consent state is reachable without editing this file.
+      // `?trusted=1` makes the client a trusted first party.
+      const scopePresets = {
+        identify: ['atproto'],
+        bsky: ['atproto', 'transition:generic', 'transition:chat.bsky'],
+        identity: ['atproto', 'identity:*'],
+        'spaces-authority': [
+          'atproto',
+          'space:com.example.forum?authority=did:plc:abc123&collection=com.example.thread&action=read&action=create',
+        ],
+        'spaces-broad': [
+          'atproto',
+          'space:com.example.forum?authority=*&action=read_self&manage=update&manage=delete',
+        ],
+        'spaces-universal': ['atproto', 'space:*?authority=*'],
+        // What an account-migration tool asks for.
+        migration: [
+          'atproto',
+          'account:email',
+          'identity:*',
+          'account:status?action=manage',
+          'rpc:app.bsky.actor.getPreferences?aud=did:web:api.bsky.app%23bsky_appview',
+          'rpc:com.atproto.server.getServiceAuth?aud=*',
+          'space:*?authority=*&action=read_self',
+        ],
+        everything: [
+          'atproto',
+          'account:email',
+          'identity:*',
+          'account:status?action=manage',
+          'include:com.atproto.moderation.basePermissions',
+          'include:com.example.calendar.basePermissions?aud=did:web:example.com%23foo',
+          'repo:app.bsky.feed.like?action=create',
+          'repo:com.example.post?action=create',
+          'blob:image/*',
+          'rpc:app.bsky.feed.getFeed?aud=*',
+          'space:com.example.forum?authority=did:plc:abc123&action=read',
+          'space:*?authority=*&action=read_self',
+        ],
+      }
+      {
+        const params = new URLSearchParams(location.search)
+        const preset = scopePresets[params.get('preset')]
+        if (preset) window.__authorizeData.scope = preset.join(' ')
+        if (params.has('scope')) {
+          window.__authorizeData.scope = params.get('scope')
+        }
+        if (params.get('trusted') === '1') {
+          window.__authorizeData.clientTrusted = true
+          window.__authorizeData.clientFirstParty = true
+        }
+      }
+
       Object.defineProperty(window, 'fetch', {
         writable: true,
         configurable: true,
