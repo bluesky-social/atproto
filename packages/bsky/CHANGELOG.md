@@ -1,5 +1,11 @@
 # @atproto/bsky
 
+## 0.5.32
+
+### Patch Changes
+
+- [#6127](https://github.com/bluesky-social/atproto/pull/6127) [`0fee8d1`](https://github.com/bluesky-social/atproto/commit/0fee8d1d23a0138bd2759fcd1c2e2a10c94fffc9) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Fall back to the saved external embed thumbnail when a Standard.site article view has no cover image.
+
 ## 0.5.31
 
 ### Patch Changes
