@@ -13,6 +13,7 @@ import {
 import { parseAtUriString } from '@atproto/syntax'
 import type { DataPlaneClient } from '../data-plane/client/index.js'
 import { site, social } from '../lexicons/index.js'
+import { hydrationLogger } from '../logger.js'
 import {
   type RecordLookupResult,
   RecordLookupStatus,
@@ -48,7 +49,7 @@ export type ExternalRecords = HydrationMap<AtUriString, ExternalRecord>
 /** Keyed by `genericRecordKey({ uri, cid })` to retain versions of a URI. */
 export type ExternalRecordsByRef = HydrationMap<ExactRecordKey, ExternalRecord>
 export type ExternalRecordBacklinks = HydrationMap<AtUriString, AtUriString[]>
-/** Distinct followed accounts, excluding the viewer; actors are newest first. */
+/** Distinct followed-account counts; previews omit the viewer and are unordered. */
 export type ExternalKnownInteractors = HydrationMap<
   AtUriString,
   { count: number; actors: DidString[] }
@@ -212,16 +213,36 @@ export class ExternalHydrator {
   }
 
   /**
-   * Fetch total distinct followed-account counts and up to three newest actors
-   * per target. Undefined means unavailable, not a successful empty result.
+   * Fetch distinct followed-account counts and up to three unordered actors per
+   * target. Undefined means unavailable, not a successful empty result.
+   * Callers batch at most 100 targets per collection.
    */
   async getKnownInteractors(
-    _targetUris: AtUriString[],
-    _viewer: DidString,
-    _collection: NsidString,
+    targetUris: AtUriString[],
+    viewer: DidString,
+    collection: NsidString,
   ): Promise<ExternalKnownInteractors | undefined> {
-    // @TODO Wire the follow-aware lookup once the dataplane contract is ready.
-    return undefined
+    const map: ExternalKnownInteractors = new HydrationMap()
+    if (!targetUris.length) return map
+    try {
+      const res = await this.dataplane.getKnownAtmosphereInteractors(
+        { targetUris, viewerDid: viewer, collection, limit: 3 },
+        { signal: AbortSignal.timeout(100) },
+      )
+      for (const result of res.results) {
+        map.set(result.targetUri as AtUriString, {
+          count: Number(result.count),
+          actors: result.dids as DidString[],
+        })
+      }
+      return map
+    } catch (err) {
+      hydrationLogger.warn(
+        { err, collection },
+        'failed to hydrate external known interactors',
+      )
+      return undefined
+    }
   }
 
   /** Fetch a page of activity refs for subsequent generic record hydration. */

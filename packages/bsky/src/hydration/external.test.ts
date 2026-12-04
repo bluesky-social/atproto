@@ -6,14 +6,15 @@ import {
   createRouterTransport,
 } from '@connectrpc/connect'
 import { describe, expect, expectTypeOf, it, test, vi } from 'vitest'
-import { type AtUriString, lexStringify, parseCid } from '@atproto/lex'
-import { site } from '../lexicons/index.js'
+import { type AtUriString, atUri, lexStringify, parseCid } from '@atproto/lex'
+import { site, social } from '../lexicons/index.js'
 import { Service } from '../proto/bsky_connect.js'
 import {
   GetAtmosphereBacklinkCountsResponse,
   GetAtmosphereBacklinksByActorResponse,
   GetAtmosphereBacklinksResponse,
   GetAtmosphereTimelineResponse,
+  GetKnownAtmosphereInteractorsResponse,
   GetRecordsByRefResponse,
   GetRecordsByURIResponse,
   Record as RecordEntry,
@@ -315,7 +316,11 @@ describe(ExternalHydrator, () => {
     using byURI = vi.spyOn(dataplane, 'getRecordsByURI')
     using counts = vi.spyOn(dataplane, 'getAtmosphereBacklinkCounts')
     using byActor = vi.spyOn(dataplane, 'getAtmosphereBacklinksByActor')
+    using known = vi.spyOn(dataplane, 'getKnownAtmosphereInteractors')
 
+    expect(await hydrator.getKnownInteractors([], docDid, collection)).toEqual(
+      new HydrationMap(),
+    )
     expect(await hydrator.getRecordsByRef([])).toEqual(new HydrationMap())
     expect(await hydrator.getRecordsByURI([])).toEqual(new HydrationMap())
     expect(await hydrator.getAtmosphereBacklinkCounts([])).toEqual(
@@ -331,6 +336,7 @@ describe(ExternalHydrator, () => {
     expect(byURI).not.toHaveBeenCalled()
     expect(counts).not.toHaveBeenCalled()
     expect(byActor).not.toHaveBeenCalled()
+    expect(known).not.toHaveBeenCalled()
   })
 
   it('hydrates mixed collections by URI without altering record bodies', async () => {
@@ -579,6 +585,94 @@ describe(ExternalHydrator, () => {
       cursor: undefined,
     })
     expect(timeline).toHaveBeenNthCalledWith(2, { viewerDid: docDid })
+  })
+
+  test.each([
+    { collection: site.standard.graph.recommend.$type, targetUri: docUri },
+    {
+      collection: social.grain.favorite.$type,
+      targetUri: atUri(docDid, social.grain.gallery.$type, 'gallery'),
+    },
+    { collection: site.standard.graph.subscription.$type, targetUri: pubUri },
+  ] as const)(
+    'hydrates known interactors for $collection by target URI',
+    async ({ collection, targetUri }) => {
+      const zeroUri: AtUriString = `${targetUri}-zero`
+      using lookup = vi
+        .spyOn(dataplane, 'getKnownAtmosphereInteractors')
+        .mockResolvedValue(
+          new GetKnownAtmosphereInteractorsResponse({
+            results: [
+              { targetUri: zeroUri, count: 0n },
+              { targetUri, count: 12n, dids: [otherPubDid, pubDid] },
+            ],
+          }),
+        )
+      const result = await hydrator.getKnownInteractors(
+        [targetUri, zeroUri],
+        docDid,
+        collection,
+      )
+      expect(result?.get(targetUri)).toEqual({
+        count: 12,
+        actors: [otherPubDid, pubDid],
+      })
+      expect(result?.get(zeroUri)).toEqual({ count: 0, actors: [] })
+      expect(lookup).toHaveBeenCalledExactlyOnceWith(
+        {
+          viewerDid: docDid,
+          collection,
+          targetUris: [targetUri, zeroUri],
+          limit: 3,
+        },
+        { signal: expect.any(AbortSignal) },
+      )
+    },
+  )
+
+  test.each([Code.Internal, Code.Unavailable, Code.Unimplemented])(
+    'leaves known interactors unknown when the RPC fails with code %s',
+    async (code) => {
+      using lookup = vi
+        .spyOn(dataplane, 'getKnownAtmosphereInteractors')
+        .mockRejectedValue(new ConnectError('lookup failed', code))
+      expect(
+        await hydrator.getKnownInteractors(
+          [docUri],
+          docDid,
+          site.standard.graph.recommend.$type,
+        ),
+      ).toBeUndefined()
+      expect(lookup).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('aborts slow known-interactor RPCs after 100 ms and leaves the result unknown', async () => {
+    const dataplane = createPromiseClient(
+      Service,
+      createRouterTransport((router) => {
+        router.service(Service, {
+          getKnownAtmosphereInteractors: async (_req, { signal }) => {
+            await new Promise<void>((resolve) => {
+              signal.addEventListener('abort', () => resolve(), { once: true })
+            })
+            return { results: [] }
+          },
+        })
+      }),
+    )
+    const hydrator = new ExternalHydrator(dataplane)
+    using timeout = vi.spyOn(AbortSignal, 'timeout')
+    using lookup = vi.spyOn(dataplane, 'getKnownAtmosphereInteractors')
+    expect(
+      await hydrator.getKnownInteractors(
+        [docUri],
+        docDid,
+        site.standard.graph.recommend.$type,
+      ),
+    ).toBeUndefined()
+    expect(timeout).toHaveBeenCalledWith(100)
+    expect(lookup.mock.calls[0][1]?.signal?.aborted).toBe(true)
   })
 
   it('hydrates counts per target and collection as numbers', async () => {
