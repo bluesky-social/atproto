@@ -47,6 +47,20 @@ export type RateLimitClientContext = {
   clientAuth: ClientAuth
 }
 
+export type RateLimitAuthorizationPolicyName = 'authorization-request'
+
+/**
+ * The context of the authorization requests passed by value to the
+ * authorization endpoint (as plain parameters or as a request object, instead
+ * of being pushed), whose client is not authenticated.
+ */
+export type RateLimitAuthorizationContext = {
+  kind: 'authorization'
+  deviceId: DeviceId
+  deviceMetadata: RequestMetadata
+  client: Client
+}
+
 /**
  * Maps each rate limit policy to the context it provides to its rules'
  * {@link RateLimitRule.key}.
@@ -55,11 +69,18 @@ export type RateLimitPolicyContexts = {
   [K in RateLimitDevicePolicyName]: RateLimitDeviceContext
 } & {
   [K in RateLimitClientPolicyName]: RateLimitClientContext
+} & {
+  [K in RateLimitAuthorizationPolicyName]: RateLimitAuthorizationContext
 }
 
 export type RateLimitPolicyName =
-  RateLimitDevicePolicyName | RateLimitClientPolicyName
-export type RateLimitContext = RateLimitDeviceContext | RateLimitClientContext
+  | RateLimitDevicePolicyName
+  | RateLimitClientPolicyName
+  | RateLimitAuthorizationPolicyName
+export type RateLimitContext =
+  | RateLimitDeviceContext
+  | RateLimitClientContext
+  | RateLimitAuthorizationContext
 
 /**
  * @returns the key to count the request under, or `null` for the rule not to
@@ -116,6 +137,17 @@ export const publicClientIpKey: RateLimitKeyGetter<RateLimitClientContext> = (
     ? // @NOTE Client IDs (URLs) never contain spaces
       `${ctx.client.id} ${ctx.deviceMetadata.ipAddress}`
     : null
+
+/**
+ * The client ID and the IP address. Since authorization requests passed by
+ * value are not authenticated, anyone can claim to be any client: keying on the
+ * IP address prevents anyone from exhausting a client's budget.
+ */
+export const clientIpKey: RateLimitKeyGetter<RateLimitAuthorizationContext> = (
+  ctx,
+) =>
+  // @NOTE Client IDs (URLs) never contain spaces
+  `${ctx.client.id} ${ctx.deviceMetadata.ipAddress}`
 
 /**
  * @note A rule's limiter is named after the rule's position in its tier and
@@ -202,6 +234,13 @@ export const DEFAULT_RATE_LIMIT_POLICIES: RateLimitPolicies = {
       // @NOTE Unauthenticated clients are typically not running on a server
       // and are initiating requests from devices with dynamic IPs.
       { key: publicClientIpKey, points: 50, durationMs: 5 * MINUTE },
+    ],
+  },
+  'authorization-request': {
+    block: [
+      // @NOTE Same budget as the pushed authorization requests of public
+      // clients, which are also initiated from the users' devices.
+      { key: clientIpKey, points: 50, durationMs: 5 * MINUTE },
     ],
   },
 }
