@@ -1,5 +1,14 @@
 # @atproto/oauth-client
 
+## 0.10.1
+
+### Patch Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Drop dependency on `core-js`
+- Updated dependencies [[`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d)]:
+  - @atproto/oauth-types@0.9.0
+  - @atproto/oauth-resolver@0.0.7
+
 ## 0.10.0
 
 ### Minor Changes

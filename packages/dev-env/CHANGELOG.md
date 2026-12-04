@@ -1,5 +1,22 @@
 # @atproto/dev-env
 
+## 0.8.0
+
+### Minor Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Require Node 24, whose `AsyncDisposableStack` replaces the `core-js` polyfill
+
+### Patch Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `@atproto/dev-env/fixtures`, vitest fixture functions for test networks and seeds, and `TestNetwork.migrate()` to set up the template database they copy. Also add `assetPath()`, `postsSeed` and `IntrospectServer[Symbol.asyncDispose]`. `SeedClient.uploadFile()` now uses the file name as the image alt text, and the `start` and `dev` scripts no longer start postgres and redis themselves.
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`b5dcee4`](https://github.com/bluesky-social/atproto/commit/b5dcee4525770752e54575e66d2f6ed4826d5594), [`f291807`](https://github.com/bluesky-social/atproto/commit/f29180750006caec2b62cbf6a024fe54442681e9), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`b7fb8f6`](https://github.com/bluesky-social/atproto/commit/b7fb8f626b3c67911a330842a772aafb42c2dce5), [`78bc698`](https://github.com/bluesky-social/atproto/commit/78bc698d7a7048e7989336ca977ecd8257332071)]:
+  - @atproto/bsky@0.5.29
+  - @atproto/bsync@0.1.17
+  - @atproto/ozone@0.16.12
+  - @atproto/xrpc-server@0.13.21
+  - @atproto/pds@0.6.3
+  - @atproto/sync@0.4.36
+
 ## 0.7.30
 
 ### Patch Changes

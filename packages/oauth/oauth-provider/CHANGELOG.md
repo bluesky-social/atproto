@@ -1,5 +1,26 @@
 # @atproto/oauth-provider
 
+## 0.29.0
+
+### Minor Changes
+
+- [#6120](https://github.com/bluesky-social/atproto/pull/6120) [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Allow authorization requests passed by value on the authorization endpoint, through the new `metadata.require_pushed_authorization_requests` option
+  
+  PAR remains required by default. Since some clients rely on it, setting `metadata.require_pushed_authorization_requests` to `false` makes `/oauth/authorize` accept authorization requests passed as plain parameters or as a request object (`request=`) again, as it did before [#5798](https://github.com/bluesky-social/atproto/pull/5798), and the server metadata advertise `require_pushed_authorization_requests: false`. When rate limits are configured, these requests are rate limited by the new `authorization-request` policy, keyed on the client ID and the IP address (`clientIpKey`, 50 requests per 5 minutes by default).
+  
+  `OAuthProvider.authorize()` accepts any `OAuthAuthorizationRequestQuery` again, refusing those passed by value with an `invalid_request` error when PAR is required (RFC 9126 §4).
+  
+  **Breaking change**: `RateLimitPolicyName` and `RateLimitContext` gain a member (`'authorization-request'` and `RateLimitAuthorizationContext`, whose `kind` is `'authorization'`), which code handling them exhaustively must account for.
+
+### Patch Changes
+
+- [#6120](https://github.com/bluesky-social/atproto/pull/6120) [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Validate the `client_id` and `redirect_uri` of authorization requests before their other parameters, and report their errors without redirecting the user (RFC 6749 §4.1.2.1), so that errors are only ever redirected to a registered `redirect_uri`
+- Updated dependencies [[`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d)]:
+  - @atproto/oauth-types@0.9.0
+  - @atproto/oauth-provider-api@0.12.4
+  - @atproto/oauth-provider-ui@0.11.5
+  - @atproto/oauth-resolver@0.0.7
+
 ## 0.28.2
 
 ### Patch Changes
