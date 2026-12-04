@@ -1,6 +1,8 @@
-import type { DatetimeString } from '@atproto/lex-schema'
+import type { DatetimeString, DidString } from '@atproto/lex-schema'
 import type { Database } from '../db/index.js'
+import type { InboxNotification } from '../db/schema/inbox_notification.js'
 import {
+  type AppealOutcome,
   appealActivityOutcome,
   appealResolutionFilter,
 } from '../inbox/appeal-outcome.js'
@@ -22,6 +24,49 @@ export type NotifiableReportActivity = {
   activityId: number
   activityType: string
   createdAt: DatetimeString
+}
+
+type InboxSubject = tools.ozone.inbox.defs.SubjectRef['subject']
+
+/** Compare subject identity; a record's CID may change while its URI stays the same. */
+function sameInboxSubject(first: InboxSubject, second: InboxSubject): boolean {
+  if (com.atproto.repo.strongRef.$isTypeOf(first)) {
+    return (
+      com.atproto.repo.strongRef.$isTypeOf(second) && first.uri === second.uri
+    )
+  }
+  return (
+    com.atproto.admin.defs.repoRef.$isTypeOf(first) &&
+    com.atproto.admin.defs.repoRef.$isTypeOf(second) &&
+    first.did === second.did
+  )
+}
+
+/**
+ * An approved appeal needs no separate notification when the action that
+ * closed it already created a reversal for the same recipient and subject.
+ * A missing or unrelated reversal leaves the appeal notification intact.
+ */
+function reversalCoversAppeal(
+  report: {
+    reportType: string
+    appealOutcome: AppealOutcome | null
+    resolutionId: number | null
+    createdBy: DidString
+  },
+  subject: InboxSubject,
+  currentActionEventId: number | undefined,
+  reversal: Pick<InboxNotification, 'recipientDid' | 'target'> | undefined,
+): boolean {
+  return (
+    report.reportType === APPEAL_REASON_TYPE &&
+    report.appealOutcome === 'approved' &&
+    currentActionEventId !== undefined &&
+    report.resolutionId === currentActionEventId &&
+    reversal?.recipientDid === report.createdBy &&
+    tools.ozone.inbox.defs.subjectRef.$isTypeOf(reversal.target) &&
+    sameInboxSubject(subject, reversal.target.subject)
+  )
 }
 
 /** Snapshot report transitions for their authors; appeals use the subject section. */
@@ -147,19 +192,7 @@ export async function notifyReportActivities(
               })
             : com.atproto.admin.defs.repoRef.$build({ did: report.subjectDid })
         if (
-          isAppeal &&
-          report.appealOutcome === 'approved' &&
-          report.resolutionId === currentActionEventId &&
-          reversal?.recipientDid === report.createdBy &&
-          tools.ozone.inbox.defs.subjectRef.$isTypeOf(reversal.target) &&
-          ((com.atproto.repo.strongRef.$isTypeOf(subject) &&
-            com.atproto.repo.strongRef.$isTypeOf(reversal.target.subject) &&
-            subject.uri === reversal.target.subject.uri) ||
-            (com.atproto.admin.defs.repoRef.$isTypeOf(subject) &&
-              com.atproto.admin.defs.repoRef.$isTypeOf(
-                reversal.target.subject,
-              ) &&
-              subject.did === reversal.target.subject.did))
+          reversalCoversAppeal(report, subject, currentActionEventId, reversal)
         ) {
           continue
         }
