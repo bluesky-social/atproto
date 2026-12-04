@@ -1,5 +1,21 @@
 # @atproto/bsky
 
+## 0.5.29
+
+### Patch Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Count the lists, feeds, starter packs and drafts of actors without posts or follows, which `getCountsForUsers` reported as 0, so the drafts limit never applied to them
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Write image cache entries to a temporary file and rename them into place once complete, so that a request never gets served a partially written or failed entry
+
+- [#6119](https://github.com/bluesky-social/atproto/pull/6119) [`f291807`](https://github.com/bluesky-social/atproto/commit/f29180750006caec2b62cbf6a024fe54442681e9) Thanks [@treethought](https://github.com/treethought)! - Allow operators to configure how long AppView waits for active HTTP requests to finish during shutdown with `BSKY_HTTP_DRAIN_TIMEOUT_MS`.
+
+- [#6116](https://github.com/bluesky-social/atproto/pull/6116) [`78bc698`](https://github.com/bluesky-social/atproto/commit/78bc698d7a7048e7989336ca977ecd8257332071) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Render external embed modality views whose image exceeds its Lexicon `maxSize` (e.g. an oversized `coverImage`) instead of dropping the view. Images that are invalid in other ways are omitted from the view. The Atmosphere timelines apply the same rule, so these records keep their activity and associated Bluesky post.
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e)]:
+  - @atproto/xrpc-server@0.13.21
+  - @atproto-labs/xrpc-utils@0.1.42
+  - @atproto/sync@0.4.36
+
 ## 0.5.28
 
 ### Patch Changes

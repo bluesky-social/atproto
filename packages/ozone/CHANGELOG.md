@@ -1,5 +1,17 @@
 # @atproto/ozone
 
+## 0.16.12
+
+### Patch Changes
+
+- [#6102](https://github.com/bluesky-social/atproto/pull/6102) [`b5dcee4`](https://github.com/bluesky-social/atproto/commit/b5dcee4525770752e54575e66d2f6ed4826d5594) Thanks [@foysalit](https://github.com/foysalit)! - Include suspension duration in moderation push claims and coalesce linked appeal updates.
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Implement `Symbol.asyncDispose` on `Database`, and stop syncing team member profiles in the daemon context's `processAll()`
+
+- [#6117](https://github.com/bluesky-social/atproto/pull/6117) [`b7fb8f6`](https://github.com/bluesky-social/atproto/commit/b7fb8f626b3c67911a330842a772aafb42c2dce5) Thanks [@haileyok](https://github.com/haileyok)! - Require admin authorization for proxied credential revocation and full moderator authorization for proxied account data and private preferences. Hide threat signatures and invite metadata from repo views shown to triage and verifier members.
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e)]:
+  - @atproto/xrpc-server@0.13.21
+
 ## 0.16.11
 
 ### Patch Changes

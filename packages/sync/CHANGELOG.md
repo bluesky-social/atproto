@@ -1,5 +1,12 @@
 # @atproto/sync
 
+## 0.4.36
+
+### Patch Changes
+
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e)]:
+  - @atproto/xrpc-server@0.13.21
+
 ## 0.4.35
 
 ### Patch Changes

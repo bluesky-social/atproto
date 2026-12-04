@@ -1,5 +1,15 @@
 # @atproto/pds
 
+## 0.6.3
+
+### Patch Changes
+
+- Updated dependencies [[`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d), [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d)]:
+  - @atproto/oauth-provider@0.29.0
+  - @atproto/xrpc-server@0.13.21
+  - @atproto/oauth-types@0.9.0
+  - @atproto-labs/xrpc-utils@0.1.42
+
 ## 0.6.2
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @atproto/oauth-provider-ui
 
+## 0.11.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-provider-api@0.12.4
+
 ## 0.11.4
 
 ### Patch Changes
