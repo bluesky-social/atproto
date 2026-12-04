@@ -40,6 +40,7 @@ export interface ServerConfigValues {
   version?: string
   debugMode?: boolean
   port?: number
+  httpDrainTimeoutMs?: number
   publicUrl?: string
   serverDid: DidString
   alternateAudienceDids: DidString[]
@@ -147,6 +148,13 @@ export class ServerConfig {
     assert(isDidString(serverDid))
     const envPort = parseInt(process.env.BSKY_PORT || '', 10)
     const port = isNaN(envPort) ? 2584 : envPort
+    const httpDrainTimeoutMs = process.env.BSKY_HTTP_DRAIN_TIMEOUT_MS
+      ? Number(process.env.BSKY_HTTP_DRAIN_TIMEOUT_MS)
+      : SECOND
+    assert(
+      Number.isInteger(httpDrainTimeoutMs) && httpDrainTimeoutMs > 0,
+      'invalid BSKY_HTTP_DRAIN_TIMEOUT_MS',
+    )
     const didPlcUrl = process.env.BSKY_DID_PLC_URL || 'http://localhost:2582'
     const alternateAudienceDids = envList(process.env.BSKY_ALT_AUDIENCE_DIDS)
     assert(alternateAudienceDids.every(isDidString))
@@ -451,6 +459,7 @@ export class ServerConfig {
       version,
       debugMode,
       port,
+      httpDrainTimeoutMs,
       publicUrl,
       serverDid,
       alternateAudienceDids,
@@ -556,6 +565,10 @@ export class ServerConfig {
 
   get port() {
     return this.assignedPort || this.cfg.port
+  }
+
+  get httpDrainTimeoutMs() {
+    return this.cfg.httpDrainTimeoutMs ?? SECOND
   }
 
   get publicUrl() {

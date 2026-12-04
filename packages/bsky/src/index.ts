@@ -351,7 +351,10 @@ export class BskyAppView {
     const server = this.app.listen(this.ctx.cfg.port)
     this.server = server
     server.keepAliveTimeout = 90000
-    this.terminator = createHttpTerminator({ server })
+    this.terminator = createHttpTerminator({
+      server,
+      gracefulTerminationTimeout: this.ctx.cfg.httpDrainTimeoutMs,
+    })
     await events.once(server, 'listening')
     const { port } = server.address() as AddressInfo
     this.ctx.cfg.assignPort(port)
