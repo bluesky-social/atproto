@@ -191,6 +191,17 @@ export function createAuthorizationPageMiddleware<
                   query.client_id,
                 )
 
+                // Requests passed by value are otherwise rate limited by
+                // server.authorize(), which is not reached here. No device
+                // session exists at this point (see hasSession() above), and
+                // none is created, since this browser does not persist cookies.
+                await server.rateLimitManager.consume('authorization-request', {
+                  kind: 'authorization',
+                  deviceId: null,
+                  deviceMetadata: server.deviceManager.getRequestMetadata(req),
+                  client,
+                })
+
                 // Make sure the redirect_uri matches the client redirect_uris
                 // before attempting to redirect the user.
                 const parameters = client.validateRequest(

@@ -56,7 +56,12 @@ export type RateLimitAuthorizationPolicyName = 'authorization-request'
  */
 export type RateLimitAuthorizationContext = {
   kind: 'authorization'
-  deviceId: DeviceId
+  /**
+   * `null` when the request is processed without a device session (e.g. by
+   * the authorization page's cookie test, whose purpose is to detect browsers
+   * that do not persist the device session cookies).
+   */
+  deviceId: null | DeviceId
   deviceMetadata: RequestMetadata
   client: Client
 }

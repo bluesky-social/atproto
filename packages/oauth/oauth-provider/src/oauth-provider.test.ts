@@ -1,179 +1,16 @@
-import crypto from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import type {
-  OAuthAuthorizationRequestParameters,
-  OAuthAuthorizationRequestQuery,
-} from '@atproto/oauth-types'
-import type { AccountStore } from './account/account-store.js'
-import { Client } from './client/client.js'
-import type { DeviceId } from './device/device-id.js'
+import {
+  CLIENT_ID,
+  DEVICE,
+  clientMetadata,
+  parameters,
+  requestObject,
+  setupProvider,
+} from '../tests/_util.js'
 import { AuthorizationError } from './errors/authorization-error.js'
 import { InvalidRequestError } from './errors/invalid-request-error.js'
 import { RateLimitExceededError } from './errors/rate-limit-exceeded-error.js'
-import {
-  AccessTokenMode,
-  JoseKey,
-  Keyset,
-  OAuthProvider,
-  type OAuthProviderOptions,
-  type RateLimiterFactory,
-  type RateLimitsOptions,
-  clientIpKey,
-} from './oauth-provider.js'
-
-const ISSUER = 'https://pds.example'
-const CLIENT_ID = 'https://client.example/client-metadata.json'
-const DEVICE = {
-  deviceId: `dev-${'a'.repeat(32)}` as DeviceId,
-  deviceMetadata: { ipAddress: '203.0.113.9', userAgent: 'test', port: 443 },
-}
-const AUTHORIZATION_REQUEST_LIMITER = 'oauth-authorization-request-block-0'
-
-const clientMetadata = {
-  client_id: CLIENT_ID,
-  client_name: 'Client',
-  client_uri: 'https://client.example',
-  redirect_uris: ['https://client.example/cb'],
-  grant_types: ['authorization_code', 'refresh_token'],
-  response_types: ['code'],
-  scope: 'atproto',
-  token_endpoint_auth_method: 'none',
-  dpop_bound_access_tokens: true,
-  application_type: 'web',
-}
-
-const parameters: OAuthAuthorizationRequestParameters = {
-  client_id: CLIENT_ID,
-  redirect_uri: 'https://client.example/cb',
-  response_type: 'code',
-  scope: 'atproto',
-  code_challenge: 'a'.repeat(43),
-  code_challenge_method: 'S256',
-  state: 'xyz',
-}
-
-const requestObject: OAuthAuthorizationRequestQuery = {
-  client_id: CLIENT_ID,
-  request: 'eyJhbGciOiJub25lIn0.eyJpc3MiOiJ4In0.',
-}
-
-async function setup({
-  metadata,
-  policies,
-}: {
-  metadata?: OAuthProviderOptions['metadata']
-  policies?: RateLimitsOptions['policies']
-} = {}) {
-  const requests = new Map<string, unknown>()
-  const consumed: string[] = []
-  const noop = async () => {}
-
-  // Only the members authorize() reaches are real; the rest are inert.
-  const store = {
-    authenticateAccount: noop,
-    createAccount: noop,
-    deactivateAccount: noop,
-    deleteAccountConfirm: noop,
-    deleteAccountRequest: noop,
-    enableEmailAuthFactor: noop,
-    disableEmailAuthFactor: noop,
-    getAccount: async () => null,
-    getDeviceAccount: async () => null,
-    listDeviceAccounts: async () => [],
-    reactivateAccount: noop,
-    removeDeviceAccount: noop,
-    resetPasswordConfirm: noop,
-    resetPasswordRequest: noop,
-    setAuthorizedClient: noop,
-    updateEmailConfirm: noop,
-    updateEmailRequest: async () => ({ tokenRequired: false }),
-    updateHandle: noop,
-    upsertDeviceAccount: noop,
-    verifyEmailConfirm: noop,
-    verifyEmailRequest: noop,
-    verifyHandleAvailability: noop,
-    createDevice: noop,
-    readDevice: async () => null,
-    updateDevice: noop,
-    deleteDevice: noop,
-    findLexicon: async () => null,
-    storeLexicon: noop,
-    deleteLexicon: noop,
-    createRequest: async (id: string, data: unknown) => {
-      requests.set(id, data)
-    },
-    readRequest: async (id: string) => requests.get(id) ?? null,
-    async updateRequest(id: string, data: Record<string, unknown>) {
-      const current = requests.get(id) as Record<string, unknown> | undefined
-      if (current) requests.set(id, { ...current, ...data })
-    },
-    deleteRequest: async (id: string) => {
-      requests.delete(id)
-    },
-    consumeRequestCode: async () => null,
-    createToken: noop,
-    readToken: async () => null,
-    deleteToken: noop,
-    rotateToken: noop,
-    findTokenByRefreshToken: async () => null,
-    findTokenByCode: async () => null,
-    listAccountTokens: async () => [],
-  }
-
-  // Fixed window limiter that never expires, recording the consumed limiters
-  const factory: RateLimiterFactory = ({ name, points }) => {
-    const hits = new Map<string, number>()
-    return {
-      consume: async (key, n) => {
-        consumed.push(name)
-        const count = (hits.get(key) ?? 0) + n
-        hits.set(key, count)
-        return { remainingPoints: points - count, msBeforeNext: 1000 }
-      },
-    }
-  }
-
-  const provider = new OAuthProvider({
-    store: store as unknown as AccountStore,
-    issuer: ISSUER,
-    keyset: new Keyset([
-      await JoseKey.fromKeyLike(crypto.randomBytes(32), 'k1', 'HS256'),
-    ]),
-    safeFetch: globalThis.fetch,
-    accessTokenMode: AccessTokenMode.stateless,
-    metadata,
-    rateLimits: { factory, policies },
-  })
-
-  const client = new Client(CLIENT_ID, clientMetadata as never, undefined, {
-    isFirstParty: false,
-    isTrusted: false,
-  })
-
-  // Client resolution is stubbed: fetching client metadata is not under test.
-  provider.clientManager.getClient = async () => client
-
-  const pushAuthorizationRequest = async () => {
-    const { requestUri } =
-      await provider.requestManager.createAuthorizationRequest(
-        client,
-        { method: 'none' },
-        parameters,
-        null,
-      )
-    return { client_id: CLIENT_ID, request_uri: requestUri }
-  }
-
-  const authorizationRequestsConsumed = () =>
-    consumed.filter((name) => name.startsWith(AUTHORIZATION_REQUEST_LIMITER))
-
-  return {
-    provider,
-    requests,
-    pushAuthorizationRequest,
-    authorizationRequestsConsumed,
-  }
-}
+import { clientIpKey } from './oauth-provider.js'
 
 function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(
@@ -185,7 +22,7 @@ function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
 describe('OAuthProvider.authorize()', () => {
   describe('when PAR is required (default)', () => {
     it('advertises PAR as required', async () => {
-      const { provider } = await setup()
+      const { provider } = await setupProvider()
 
       expect(provider.metadata.require_pushed_authorization_requests).toBe(true)
     })
@@ -197,7 +34,7 @@ describe('OAuthProvider.authorize()', () => {
       'refuses authorization requests passed as %s, without redirecting',
       async (_, query) => {
         const { provider, requests, authorizationRequestsConsumed } =
-          await setup()
+          await setupProvider()
 
         const err = await rejectionOf(provider.authorize(query, DEVICE))
 
@@ -213,7 +50,7 @@ describe('OAuthProvider.authorize()', () => {
     )
 
     it('accepts pushed authorization requests', async () => {
-      const { provider, pushAuthorizationRequest } = await setup()
+      const { provider, pushAuthorizationRequest } = await setupProvider()
 
       const query = await pushAuthorizationRequest()
       const result = await provider.authorize(query, DEVICE)
@@ -226,7 +63,7 @@ describe('OAuthProvider.authorize()', () => {
     const metadata = { require_pushed_authorization_requests: false }
 
     it('does not advertise PAR as required', async () => {
-      const { provider } = await setup({ metadata })
+      const { provider } = await setupProvider({ metadata })
 
       expect(provider.metadata.require_pushed_authorization_requests).toBe(
         false,
@@ -234,9 +71,8 @@ describe('OAuthProvider.authorize()', () => {
     })
 
     it('accepts authorization requests passed by value, rate limiting them', async () => {
-      const { provider, requests, authorizationRequestsConsumed } = await setup(
-        { metadata },
-      )
+      const { provider, requests, authorizationRequestsConsumed } =
+        await setupProvider({ metadata })
 
       const result = await provider.authorize(parameters, DEVICE)
 
@@ -254,7 +90,7 @@ describe('OAuthProvider.authorize()', () => {
         provider,
         pushAuthorizationRequest,
         authorizationRequestsConsumed,
-      } = await setup({ metadata })
+      } = await setupProvider({ metadata })
 
       const query = await pushAuthorizationRequest()
       const result = await provider.authorize(query, DEVICE)
@@ -271,7 +107,7 @@ describe('OAuthProvider.authorize()', () => {
     ])(
       'never redirects to a redirect_uri that is not registered, when the request %s',
       async (_, overrides) => {
-        const { provider, requests } = await setup({ metadata })
+        const { provider, requests } = await setupProvider({ metadata })
 
         const err = await rejectionOf(
           provider.authorize(
@@ -294,7 +130,7 @@ describe('OAuthProvider.authorize()', () => {
     )
 
     it('refuses authorization requests passed by value past the rate limit, without redirecting', async () => {
-      const { provider, requests } = await setup({
+      const { provider, requests } = await setupProvider({
         metadata,
         policies: {
           'authorization-request': {

@@ -1,6 +1,6 @@
 {
   "extends": ["../../../tsconfig/vitest.tsconfig.json"],
-  "include": ["**/*.test.ts"],
+  "include": ["./tests", "**/*.test.ts"],
   "compilerOptions": {
     "rootDir": ".",
   },
