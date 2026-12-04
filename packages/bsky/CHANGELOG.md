@@ -1,5 +1,11 @@
 # @atproto/bsky
 
+## 0.5.30
+
+### Patch Changes
+
+- [#6123](https://github.com/bluesky-social/atproto/pull/6123) [`ec80247`](https://github.com/bluesky-social/atproto/commit/ec80247136edf0cd2c7fda8ebdcb25c4c635926a) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Support Iris-backed publication recommendations in mixed Atmosphere activity and with kind=publication.
+
 ## 0.5.29
 
 ### Patch Changes
