@@ -1,14 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { postsSeed } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
 
 const REASON_SPAM = 'com.atproto.moderation.defs#reasonSpam'
 const REASON_THREAT = 'tools.ozone.report.defs#reasonViolenceThreats'
@@ -24,127 +19,177 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-describe('queue-router', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
+const it = ozoneTestWithSeed(async (sc) => {
+  await sc.network.ozone.daemon.ctx.queueRouter.destroy()
+  await postsSeed(sc)
+})
+  .extend('queues', { scope: 'file' }, async ({ network }) => {
+    const agent = network.ozone.getAgent()
+    const modClient = network.ozone.getModClient()
 
-  const modHeaders = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
+    const modHeaders = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
 
-  const createQueue = async (input: {
-    name: string
-    subjectTypes?: string[]
-    reportTypes?: string[]
-    collection?: string
-  }) => {
-    const { data } = await agent.tools.ozone.queue.createQueue(input, {
-      encoding: 'application/json',
-      headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
-    })
-    return data.queue
-  }
-
-  const deleteQueue = async (queueId: number) => {
-    await agent.tools.ozone.queue.deleteQueue(
-      { queueId },
-      {
+    const createQueue = async (input: {
+      name: string
+      subjectTypes?: string[]
+      reportTypes?: string[]
+      collection?: string
+    }) => {
+      const { data } = await agent.tools.ozone.queue.createQueue(input, {
         encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneQueueDeleteQueue),
-      },
-    )
-  }
+        headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
+      })
+      return data.queue
+    }
 
-  // Creates a report event (account-level) directly via modClient for a given DID + reason
-  const reportAccount = async (did: string, reportType: string) => {
-    return modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventReport',
-        reportType,
-        comment: 'automated test report',
-      },
-      subject: { $type: 'com.atproto.admin.defs#repoRef', did },
-    })
-  }
+    const deleteQueue = async (queueId: number) => {
+      await agent.tools.ozone.queue.deleteQueue(
+        { queueId },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneQueueDeleteQueue),
+        },
+      )
+    }
 
-  // Creates a record-level report event via modClient
-  const reportRecord = async (uri: string, cid: string, reportType: string) => {
-    await modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventReport',
-        reportType,
-        comment: 'automated test report',
-      },
-      subject: { $type: 'com.atproto.repo.strongRef', uri, cid },
-    })
-  }
+    // Creates a report event (account-level) directly via modClient for a given DID + reason
+    const reportAccount = async (did: string, reportType: string) => {
+      return modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReport',
+          reportType,
+          comment: 'automated test report',
+        },
+        subject: { $type: 'com.atproto.admin.defs#repoRef', did },
+      })
+    }
 
-  // Creates an account-level report event the way automated tooling will
-  const createAutomatedReport = async (
-    did: string,
-    reportType: string,
-    queueId: number,
-  ) => {
-    await modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventReport',
-        reportType,
-        comment: 'automated test report',
-      },
-      subject: { $type: 'com.atproto.admin.defs#repoRef', did },
-      modTool: {
-        name: 'automated-tool',
-        meta: { isAutomated: true, queueId },
-      },
-    })
-  }
+    // Creates a record-level report event via modClient
+    const reportRecord = async (
+      uri: string,
+      cid: string,
+      reportType: string,
+    ) => {
+      await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReport',
+          reportType,
+          comment: 'automated test report',
+        },
+        subject: { $type: 'com.atproto.repo.strongRef', uri, cid },
+      })
+    }
 
-  // Creates a conversation-level report event via modClient
-  const reportConvo = async (
-    did: string,
-    convoId: string,
-    reportType: string,
-  ) => {
-    await modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventReport',
-        reportType,
-        comment: 'automated test report',
-      },
-      subject: { $type: 'chat.bsky.convo.defs#convoRef', did, convoId },
-    })
-  }
+    // Creates an account-level report event the way automated tooling will
+    const createAutomatedReport = async (
+      did: string,
+      reportType: string,
+      queueId: number,
+    ) => {
+      await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReport',
+          reportType,
+          comment: 'automated test report',
+        },
+        subject: { $type: 'com.atproto.admin.defs#repoRef', did },
+        modTool: {
+          name: 'automated-tool',
+          meta: { isAutomated: true, queueId },
+        },
+      })
+    }
 
-  // Returns the most recent report for a subject using the queryReports API.
-  // Pass a DID for account subjects or an at:// URI for record subjects.
-  const queryLatestReportForSubject = async (
-    subjectOrUri: string,
-    status: 'open' | 'closed' | 'escalated' | 'queued' | 'assigned' = 'queued',
-  ) => {
-    const { reports } = await modClient.queryReports({
-      status,
-      subject: subjectOrUri,
-    })
-    return reports[0]
-  }
+    // Creates a conversation-level report event via modClient
+    const reportConvo = async (
+      did: string,
+      convoId: string,
+      reportType: string,
+    ) => {
+      await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReport',
+          reportType,
+          comment: 'automated test report',
+        },
+        subject: { $type: 'chat.bsky.convo.defs#convoRef', did, convoId },
+      })
+    }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queue_router',
-    })
-    await network.ozone.daemon.ctx.queueRouter.destroy()
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
+    // Returns the most recent report for a subject using the queryReports API.
+    // Pass a DID for account subjects or an at:// URI for record subjects.
+    const queryLatestReportForSubject = async (
+      subjectOrUri: string,
+      status:
+        'open' | 'closed' | 'escalated' | 'queued' | 'assigned' = 'queued',
+    ) => {
+      const { reports } = await modClient.queryReports({
+        status,
+        subject: subjectOrUri,
+      })
+      return reports[0]
+    }
+
+    return {
+      modHeaders,
+      createQueue,
+      deleteQueue,
+      reportAccount,
+      reportRecord,
+      createAutomatedReport,
+      reportConvo,
+      queryLatestReportForSubject,
+    }
   })
+  // Account queues for spam and threats, and a post queue for spam.
+  .extend(
+    'configuredQueues',
+    { scope: 'file' },
+    async ({ queues: { createQueue } }) => {
+      const [spamAccountQueue, threatAccountQueue, spamPostQueue] =
+        await Promise.all([
+          createQueue({
+            name: 'QR: Spam Accounts',
+            subjectTypes: ['account'],
+            reportTypes: [REASON_SPAM],
+          }),
+          createQueue({
+            name: 'QR: Threat Accounts',
+            subjectTypes: ['account'],
+            reportTypes: [REASON_THREAT],
+          }),
+          createQueue({
+            name: 'QR: Spam Posts',
+            subjectTypes: ['record'],
+            reportTypes: [REASON_SPAM],
+            collection: 'app.bsky.feed.post',
+          }),
+        ])
+      return {
+        spamAccountQueueId: spamAccountQueue.id,
+        threatAccountQueueId: threatAccountQueue.id,
+        spamPostQueueId: spamPostQueue.id,
+      }
+    },
+  )
+  .extend(
+    'customQueueId',
+    { scope: 'file' },
+    async ({ queues: { createQueue, deleteQueue } }, { onCleanup }) => {
+      // A queue with no subjectTypes/reportTypes is never attribute-matched,
+      // so it only receives reports routed explicitly via modTool.meta.queueId.
+      const customQueue = await createQueue({ name: 'QR: Automation Only' })
+      onCleanup(() => deleteQueue(customQueue.id).catch(() => {}))
+      return customQueue.id
+    },
+  )
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('marks pending reports unmatched when no queues are configured', async () => {
+describe('queue-router', () => {
+  it('marks pending reports unmatched when no queues are configured', async ({
+    network,
+    sc,
+    queues: { reportAccount, queryLatestReportForSubject },
+  }) => {
     const event = await reportAccount(sc.dids.alice, REASON_SPAM)
 
     await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -220,9 +265,11 @@ describe('queue-router', () => {
     })
   })
 
-  it.each(['account', 'record', 'message', 'conversation'] as const)(
+  it.for(['account', 'record', 'message', 'conversation'] as const)(
     'creates a pending %s report before emitEvent returns',
-    async (subjectType) => {
+    async (subjectType, { network, sc, queues: { modHeaders } }) => {
+      const agent = network.ozone.getAgent()
+      const modClient = network.ozone.getModClient()
       const subject =
         subjectType === 'account'
           ? com.atproto.admin.defs.repoRef.$build({ did: sc.dids.alice })
@@ -268,7 +315,11 @@ describe('queue-router', () => {
     },
   )
 
-  it('creates a pending report before createReport returns', async () => {
+  it('creates a pending report before createReport returns', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const event = await sc.createReport({
       reasonType: REASON_SPAM,
       reportedBy: sc.dids.bob,
@@ -283,7 +334,10 @@ describe('queue-router', () => {
     await network.ozone.daemon.ctx.queueRouter.routeReports()
   })
 
-  it('creates the report row in the source event transaction and rolls both back', async () => {
+  it('creates the report row in the source event transaction and rolls both back', async ({
+    network,
+    sc,
+  }) => {
     const db = network.ozone.ctx.db
     let eventId = 0
     await expect(
@@ -320,44 +374,20 @@ describe('queue-router', () => {
   })
 
   describe('with queues configured', () => {
-    let spamAccountQueueId: number
-    let threatAccountQueueId: number
-    let spamPostQueueId: number
+    it.afterAll(({ queues: { deleteQueue }, configuredQueues }) =>
+      Promise.all([
+        deleteQueue(configuredQueues.spamAccountQueueId).catch(() => {}),
+        deleteQueue(configuredQueues.threatAccountQueueId).catch(() => {}),
+        deleteQueue(configuredQueues.spamPostQueueId).catch(() => {}),
+      ]),
+    )
 
-    beforeAll(async () => {
-      const [spamAccountQueue, threatAccountQueue, spamPostQueue] =
-        await Promise.all([
-          createQueue({
-            name: 'QR: Spam Accounts',
-            subjectTypes: ['account'],
-            reportTypes: [REASON_SPAM],
-          }),
-          createQueue({
-            name: 'QR: Threat Accounts',
-            subjectTypes: ['account'],
-            reportTypes: [REASON_THREAT],
-          }),
-          createQueue({
-            name: 'QR: Spam Posts',
-            subjectTypes: ['record'],
-            reportTypes: [REASON_SPAM],
-            collection: 'app.bsky.feed.post',
-          }),
-        ])
-      spamAccountQueueId = spamAccountQueue.id
-      threatAccountQueueId = threatAccountQueue.id
-      spamPostQueueId = spamPostQueue.id
-    })
-
-    afterAll(async () => {
-      await Promise.all([
-        deleteQueue(spamAccountQueueId).catch(() => {}),
-        deleteQueue(threatAccountQueueId).catch(() => {}),
-        deleteQueue(spamPostQueueId).catch(() => {}),
-      ])
-    })
-
-    it('inserts and routes a missing report row from an event-only writer', async () => {
+    it('inserts and routes a missing report row from an event-only writer', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+      configuredQueues: { spamAccountQueueId },
+    }) => {
       const event = await reportAccount(sc.dids.bob, REASON_SPAM)
       // @NOTE Simulate an older writer that committed only the moderation event.
       await network.ozone.ctx.db.db
@@ -371,7 +401,12 @@ describe('queue-router', () => {
       expect(report.createdAt).toBe(event.createdAt)
     })
 
-    it('routes pending reports even when the event cursor has already passed them', async () => {
+    it('routes pending reports even when the event cursor has already passed them', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+      configuredQueues: { spamAccountQueueId },
+    }) => {
       const event = await reportAccount(sc.dids.bob, REASON_SPAM)
       await network.ozone.ctx.db.db
         .updateTable('job_cursor')
@@ -384,7 +419,12 @@ describe('queue-router', () => {
       expect(report.queue?.id).toBe(spamAccountQueueId)
     })
 
-    it('routes a report that commits after a later event has been processed', async () => {
+    it('routes a report that commits after a later event has been processed', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+      configuredQueues: { spamAccountQueueId },
+    }) => {
       const ready = deferred<number>()
       const release = deferred<void>()
       const db = network.ozone.ctx.db
@@ -419,7 +459,10 @@ describe('queue-router', () => {
       expect(report.queue?.id).toBe(spamAccountQueueId)
     })
 
-    it('routes at most 100 pending reports per pass', async () => {
+    it('routes at most 100 pending reports per pass', async ({
+      network,
+      sc,
+    }) => {
       const eventIds: number[] = []
       const db = network.ozone.ctx.db
       await db.transaction(async (txn) => {
@@ -447,9 +490,18 @@ describe('queue-router', () => {
       expect(await pending()).toEqual([])
     })
 
-    it.each(['closure first', 'routing first', 'concurrently'])(
+    it.for(['closure first', 'routing first', 'concurrently'])(
       'preserves closure and assigns a queue when actioning and routing run %s',
-      async (order) => {
+      async (
+        order,
+        {
+          network,
+          sc,
+          queues: { reportAccount, queryLatestReportForSubject },
+          configuredQueues: { spamAccountQueueId },
+        },
+      ) => {
+        const modClient = network.ozone.getModClient()
         const event = await reportAccount(sc.dids.bob, REASON_SPAM)
         const pending = await queryLatestReportForSubject(sc.dids.bob, 'open')
         const close = () =>
@@ -496,7 +548,12 @@ describe('queue-router', () => {
       },
     )
 
-    it('routes an account report to the matching queue', async () => {
+    it('routes an account report to the matching queue', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+      configuredQueues: { spamAccountQueueId },
+    }) => {
       await reportAccount(sc.dids.bob, REASON_SPAM)
 
       const beforeRouting = new Date()
@@ -510,7 +567,12 @@ describe('queue-router', () => {
       )
     })
 
-    it('routes a record report to the matching queue with collection filter', async () => {
+    it('routes a record report to the matching queue with collection filter', async ({
+      network,
+      sc,
+      queues: { reportRecord, queryLatestReportForSubject },
+      configuredQueues: { spamPostQueueId },
+    }) => {
       const alicePost = sc.posts[sc.dids.alice][0]
       const postUri = alicePost.ref.uriStr
       const postCid = alicePost.ref.cidStr
@@ -528,7 +590,16 @@ describe('queue-router', () => {
       )
     })
 
-    it('routes a record report to a queue with null collection (matches all)', async () => {
+    it('routes a record report to a queue with null collection (matches all)', async ({
+      network,
+      sc,
+      queues: {
+        createQueue,
+        deleteQueue,
+        reportRecord,
+        queryLatestReportForSubject,
+      },
+    }) => {
       // Create a catch-all record queue with no collection filter
       const catchAllQueue = await createQueue({
         name: 'QR: All Records Threat',
@@ -552,7 +623,11 @@ describe('queue-router', () => {
       await deleteQueue(catchAllQueue.id)
     })
 
-    it('sets queueId to -1 for reports with no matching queue', async () => {
+    it('sets queueId to -1 for reports with no matching queue', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+    }) => {
       // REASON_MISLEADING has no configured queue
       await reportAccount(sc.dids.carol, REASON_MISLEADING)
 
@@ -564,7 +639,11 @@ describe('queue-router', () => {
       expect(report.queuedAt).toBeUndefined()
     })
 
-    it('skips unmatched reports (queueId = -1)', async () => {
+    it('skips unmatched reports (queueId = -1)', async ({
+      network,
+      sc,
+      queues: { queryLatestReportForSubject },
+    }) => {
       // The previous test already set carol's report to queueId = -1 (REASON_MISLEADING)
       const report = await queryLatestReportForSubject(sc.dids.carol, 'open')
       expect(report).toBeDefined()
@@ -581,7 +660,12 @@ describe('queue-router', () => {
       expect(reportAfter.id).toBe(report.id) // same report, unchanged
     })
 
-    it('advances cursor so already-processed events are skipped on subsequent runs', async () => {
+    it('advances cursor so already-processed events are skipped on subsequent runs', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+      configuredQueues: { threatAccountQueueId },
+    }) => {
       await reportAccount(sc.dids.dan, REASON_THREAT)
 
       await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -618,7 +702,12 @@ describe('queue-router', () => {
       expect(cursorAfterSecond).toBe(cursorAfterFirst)
     })
 
-    it('routes an automated report to the queue named in modTool.meta.queueId', async () => {
+    it('routes an automated report to the queue named in modTool.meta.queueId', async ({
+      network,
+      sc,
+      queues: { createAutomatedReport, queryLatestReportForSubject },
+      configuredQueues: { spamPostQueueId },
+    }) => {
       await createAutomatedReport(sc.dids.dan, REASON_SPAM, spamPostQueueId)
 
       await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -629,7 +718,13 @@ describe('queue-router', () => {
       expect(report.isAutomated).toBe(true)
     })
 
-    it('skips disabled queues when routing', async () => {
+    it('skips disabled queues when routing', async ({
+      network,
+      sc,
+      queues: { modHeaders, reportAccount, queryLatestReportForSubject },
+      configuredQueues: { threatAccountQueueId },
+    }) => {
+      const agent = network.ozone.getAgent()
       // Disable the threat queue and create the report concurrently
       await Promise.all([
         agent.tools.ozone.queue.updateQueue(
@@ -659,7 +754,12 @@ describe('queue-router', () => {
       )
     })
 
-    it('routes a conversation report to the matching conversation queue', async () => {
+    it('routes a conversation report to the matching conversation queue', async ({
+      network,
+      sc,
+      queues: { createQueue, deleteQueue, reportConvo },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const convoQueue = await createQueue({
         name: 'QR: Spam Convos',
         subjectTypes: ['conversation'],
@@ -685,7 +785,12 @@ describe('queue-router', () => {
       await deleteQueue(convoQueue.id)
     })
 
-    it('does not route a conversation report to an account queue', async () => {
+    it('does not route a conversation report to an account queue', async ({
+      network,
+      sc,
+      queues: { reportConvo },
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Only the account-level threat queue accepts REASON_THREAT — a
       // conversation report with the same reason must stay unmatched.
       await reportConvo(sc.dids.carol, 'qr-convo-threat-1', REASON_THREAT)
@@ -702,7 +807,13 @@ describe('queue-router', () => {
       expect(report.queuedAt).toBeUndefined()
     })
 
-    it('skips disabled queues when routing', async () => {
+    it('skips disabled queues when routing', async ({
+      network,
+      sc,
+      queues: { modHeaders, reportAccount, queryLatestReportForSubject },
+      configuredQueues: { threatAccountQueueId },
+    }) => {
+      const agent = network.ozone.getAgent()
       // Disable the threat queue and create the report concurrently
       await Promise.all([
         agent.tools.ozone.queue.updateQueue(
@@ -734,20 +845,12 @@ describe('queue-router', () => {
   })
 
   describe('custom queues', () => {
-    let customQueueId: number
-
-    beforeAll(async () => {
-      // A queue with no subjectTypes/reportTypes is never attribute-matched,
-      // so it only receives reports routed explicitly via modTool.meta.queueId.
-      const customQueue = await createQueue({ name: 'QR: Automation Only' })
-      customQueueId = customQueue.id
-    })
-
-    afterAll(async () => {
-      await deleteQueue(customQueueId).catch(() => {})
-    })
-
-    it('creates a queue with empty subjectTypes and reportTypes', async () => {
+    it('creates a queue with empty subjectTypes and reportTypes', async ({
+      network,
+      customQueueId,
+      queues: { modHeaders },
+    }) => {
+      const agent = network.ozone.getAgent()
       const { queues } = (
         await agent.tools.ozone.queue.listQueues(
           {},
@@ -760,7 +863,12 @@ describe('queue-router', () => {
       expect(customQueue!.reportTypes ?? []).toEqual([])
     })
 
-    it('routes an automated report into it via modTool.meta.queueId', async () => {
+    it('routes an automated report into it via modTool.meta.queueId', async ({
+      network,
+      sc,
+      customQueueId,
+      queues: { createAutomatedReport, queryLatestReportForSubject },
+    }) => {
       await createAutomatedReport(sc.dids.bob, REASON_SPAM, customQueueId)
 
       await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -771,7 +879,11 @@ describe('queue-router', () => {
       expect(report.isAutomated).toBe(true)
     })
 
-    it('never attribute-matches an organic report into it', async () => {
+    it('never attribute-matches an organic report into it', async ({
+      network,
+      sc,
+      queues: { reportAccount, queryLatestReportForSubject },
+    }) => {
       // No other queue matches REASON_SPAM accounts, so
       // a plain (non-automated) report must land unrouted rather than in the
       // custom queue.
@@ -785,9 +897,18 @@ describe('queue-router', () => {
       expect(report.isAutomated).toBe(false)
     })
 
-    it('supports multiple custom queues, routing each report to its named queue', async () => {
+    it('supports multiple custom queues, routing each report to its named queue', async ({
+      network,
+      sc,
+      queues: {
+        createQueue,
+        deleteQueue,
+        createAutomatedReport,
+        queryLatestReportForSubject,
+      },
+    }) => {
       // Two more queues with no matching criteria coexist (checkConflict
-      // ignores empty criteria) alongside the one from beforeAll.
+      // ignores empty criteria) alongside the customQueueId fixture's.
       const [queueA, queueB] = await Promise.all([
         createQueue({ name: 'QR: Custom Queue A' }),
         createQueue({ name: 'QR: Custom Queue B' }),

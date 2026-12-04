@@ -1,30 +1,30 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createHttpTerminator } from 'http-terminator'
+import { describe, expect } from 'vitest'
 import { type WebSocket, WebSocketServer } from 'ws'
-import type { AppBskyGraphVerification, AtpAgent } from '@atproto/api'
+import type { AppBskyGraphVerification } from '@atproto/api'
 import { wait } from '@atproto/common'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
+import { type NetworkOptions, ozoneTestWithSeed } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
-describe('verification-listener', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let adminAgent: AtpAgent
-  let jetstream: WebSocketServer
-  let relay: WebSocket
-  let terminator: HttpTerminator
-
-  beforeAll(async () => {
+const it = ozoneTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  await sc.network.ozone.addAdminDid(sc.dids.alice)
+})
+  // A jetstream for the verification listener of the network to connect to.
+  .extend('jetstream', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
     const server = createServer()
-    terminator = createHttpTerminator({ server })
+    const terminator = createHttpTerminator({ server })
+    stack.defer(() => terminator.terminate())
 
     await once(server.listen(0), 'listening')
     const jetstreamPort = (server.address() as AddressInfo).port
 
-    jetstream = new WebSocketServer({ server })
+    const jetstream = new WebSocketServer({ server })
     const relayPromise = new Promise<WebSocket>((resolve, reject) => {
       const cleanup = () => {
         jetstream.off('connection', onConnection)
@@ -46,34 +46,55 @@ describe('verification-listener', () => {
     })
     relayPromise.catch(() => {})
 
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_verification_listener_test',
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return { port: jetstreamPort, relayPromise }
+  })
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    ({ jetstream }): NetworkOptions => ({
       ozone: {
         verifierUrl: 'http://localhost:2583',
         verifierDid: 'did:example:verifier',
         verifierPassword: 'test',
-        jetstreamUrl: `ws://localhost:${jetstreamPort}`,
+        jetstreamUrl: `ws://localhost:${jetstream.port}`,
       },
-    })
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-
-    adminAgent = network.pds.getAgent()
+    }),
+  )
+  .extend('adminAgent', { scope: 'file' }, async ({ network, sc }) => {
+    const adminAgent = network.pds.getAgent()
     await adminAgent.login({
       identifier: sc.accounts[sc.dids.alice].handle,
       password: sc.accounts[sc.dids.alice].password,
     })
-    await network.ozone.addAdminDid(sc.dids.alice)
-
-    relay = await relayPromise
+    return adminAgent
   })
+  // The connection of the verification listener of `network` to jetstream.
+  .extend(
+    'relay',
+    { scope: 'file' },
+    async ({ jetstream, network: _network }, { onCleanup }) => {
+      const relay = await jetstream.relayPromise
+      onCleanup(async () => {
+        if (relay.readyState === relay.CLOSED) return
+        const closed = once(relay, 'close')
+        relay.close()
+        await closed
+      })
+      return relay
+    },
+  )
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => relay.close())
-  afterAll(async () => terminator?.terminate())
+describe('verification-listener', () => {
+  it.beforeEach(async ({ network }) => network.processAll())
 
-  it('indexes new and revoked verifications', async () => {
+  it('indexes new and revoked verifications', async ({
+    network,
+    sc,
+    adminAgent,
+    relay,
+  }) => {
     const { verificationListener } = network.ozone.daemon.ctx
     const createEvent = {
       kind: 'commit',

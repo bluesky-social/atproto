@@ -1,51 +1,31 @@
 import * as plc from '@did-plc/lib'
-import { Database as DidPlcDb, PlcServer } from '@did-plc/server'
-import getPort from 'get-port'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common-web'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { MemoryCache } from '../src/did/memory-cache.js'
 import { DidResolver } from '../src/index.js'
+import { plcTest } from './_fixtures.js'
 
-describe('did cache', () => {
-  let close: () => Promise<void>
-  let plcUrl: string
-  let did: string
-
-  let didCache: MemoryCache
-  let didResolver: DidResolver
-
-  beforeAll(async () => {
-    const plcDB = DidPlcDb.mock()
-    const plcPort = await getPort()
-    const plcServer = PlcServer.create({ db: plcDB, port: plcPort })
-    await plcServer.start()
-
-    plcUrl = 'http://localhost:' + plcPort
-
+const it = plcTest
+  .extend('did', { scope: 'file' }, async ({ plcUrl }) => {
     const signingKey = await Secp256k1Keypair.create()
     const rotationKey = await Secp256k1Keypair.create()
     const plcClient = new plc.Client(plcUrl)
-    did = await plcClient.createDid({
+    return plcClient.createDid({
       signingKey: signingKey.did(),
       handle: 'alice.test',
       pds: 'https://bsky.social',
       rotationKeys: [rotationKey.did()],
       signer: rotationKey,
     })
-
-    didCache = new MemoryCache()
-    didResolver = new DidResolver({ plcUrl, didCache, fetch: globalThis.fetch })
-
-    close = async () => {
-      await plcServer.destroy()
-    }
+  })
+  .extend('didResolver', { scope: 'file' }, ({ plcUrl }) => {
+    const didCache = new MemoryCache()
+    return new DidResolver({ plcUrl, didCache, fetch: globalThis.fetch })
   })
 
-  afterAll(async () => {
-    await close()
-  })
-
-  it('caches dids on lookup', async () => {
+describe('did cache', () => {
+  it('caches dids on lookup', async ({ did, didResolver }) => {
     const resolved = await didResolver.resolve(did)
     expect(resolved?.id).toBe(did)
 
@@ -54,7 +34,7 @@ describe('did cache', () => {
     expect(cached?.doc).toEqual(resolved)
   })
 
-  it('clears cache and repopulates', async () => {
+  it('clears cache and repopulates', async ({ did, didResolver }) => {
     await didResolver.cache?.clear()
     await didResolver.resolve(did)
 
@@ -63,7 +43,10 @@ describe('did cache', () => {
     expect(cached?.doc.id).toEqual(did)
   })
 
-  it('accurately reports stale dids & refreshes the cache', async () => {
+  it('accurately reports stale dids & refreshes the cache', async ({
+    plcUrl,
+    did,
+  }) => {
     const didCache = new MemoryCache(1)
     const shortCacheResolver = new DidResolver({
       plcUrl,
@@ -91,7 +74,10 @@ describe('did cache', () => {
     expect(updatedGet?.id).toEqual(did)
   })
 
-  it('does not return expired dids & refreshes the cache', async () => {
+  it('does not return expired dids & refreshes the cache', async ({
+    plcUrl,
+    did,
+  }) => {
     const didCache = new MemoryCache(0, 1)
     const shortExpireResolver = new DidResolver({
       plcUrl,

@@ -1,92 +1,61 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  type TestOzone,
-  basicSeed,
-} from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
 import { tools } from '../src/lexicons/index.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
+const it = ozoneTestWithSeed(async (sc) => {
+  const { network } = sc
+  const pdsAgent = network.pds.getAgent()
+  const modClient = network.ozone.getModClient()
+  await usersSeed(sc)
+  await pdsAgent.com.atproto.server.deactivateAccount(
+    {},
+    { encoding: 'application/json', headers: sc.getHeaders(sc.dids.dan) },
+  )
+  await network.processAll()
+  await modClient.emitEvent({
+    event: { $type: 'tools.ozone.moderation.defs#modEventAcknowledge' },
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await sc.createReport({
+    reportedBy: sc.dids.bob,
+    reasonType: ComAtprotoModerationDefs.REASONSPAM,
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await sc.createReport({
+    reportedBy: sc.dids.carol,
+    reasonType: ComAtprotoModerationDefs.REASONOTHER,
+    reason: 'defamation',
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+  await modClient.emitEvent({
+    event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
+    subject: {
+      $type: 'com.atproto.admin.defs#repoRef',
+      did: sc.dids.alice,
+    },
+  })
+})
+
 describe('admin get multiple repos', () => {
-  let network: TestNetwork
-  let ozone: TestOzone
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_get_repos',
-    })
-    ozone = network.ozone
-    agent = ozone.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    modClient = ozone.getModClient()
-    await basicSeed(sc)
-    await pdsAgent.com.atproto.server.deactivateAccount(
-      {},
-      { encoding: 'application/json', headers: sc.getHeaders(sc.dids.dan) },
-    )
+  it.beforeEach(async ({ network }) => {
     await network.processAll()
   })
 
-  beforeEach(async () => {
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  beforeAll(async () => {
-    await modClient.emitEvent({
-      event: { $type: 'tools.ozone.moderation.defs#modEventAcknowledge' },
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await sc.createReport({
-      reportedBy: sc.dids.bob,
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await sc.createReport({
-      reportedBy: sc.dids.carol,
-      reasonType: ComAtprotoModerationDefs.REASONOTHER,
-      reason: 'defamation',
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-    await modClient.emitEvent({
-      event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice,
-      },
-    })
-  })
-
-  it('gets multiple repos by did', async () => {
+  it('gets multiple repos by did', async ({ network, sc }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const { data } = await agent.tools.ozone.moderation.getRepos(
       { dids: [sc.dids.alice, sc.dids.bob, 'did:web:xyz'] },
       { headers: await ozone.modHeaders(ids.ToolsOzoneModerationGetRepos) },
@@ -95,7 +64,12 @@ describe('admin get multiple repos', () => {
     expect(forSnapshot(data)).toMatchSnapshot()
   })
 
-  it('redacts sensitive account fields for triage and verifier', async () => {
+  it('redacts sensitive account fields for triage and verifier', async ({
+    network,
+    sc,
+  }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
     const signature = { property: 'lastSigninIp', value: '192.0.2.42' }
     const account = {
       did: sc.dids.alice,

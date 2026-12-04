@@ -1,38 +1,18 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { usersTest } from './_fixtures.js'
+
+const it = usersTest.extend(
+  'modHeaders',
+  { scope: 'file' },
+  async ({ network }) =>
+    async (nsid: string) =>
+      network.ozone.modHeaders(nsid, 'admin'),
+)
 
 describe('ozone-get-report', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  const modHeaders = async (nsid: string) =>
-    network.ozone.modHeaders(nsid, 'admin')
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_get_report',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('returns a single report by id', async () => {
+  it('returns a single report by id', async ({ network, sc, modHeaders }) => {
+    const agent = network.ozone.getAgent()
     // Create a report on Alice's account
     await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
@@ -65,7 +45,12 @@ describe('ozone-get-report', () => {
     expect(report.status).toBe('open')
   })
 
-  it('returns a conversation report with a chat subject view', async () => {
+  it('returns a conversation report with a chat subject view', async ({
+    network,
+    sc,
+    modHeaders,
+  }) => {
+    const agent = network.ozone.getAgent()
     const convoId = 'get-report-convo-1'
     const convoUri = `at://${sc.dids.carol}/chat.bsky.convo/${convoId}`
     await sc.createReport({
@@ -96,7 +81,13 @@ describe('ozone-get-report', () => {
     expect(report.subject.repo).toBeDefined()
   })
 
-  it('returns a message report with a chat subject view', async () => {
+  it('returns a message report with a chat subject view', async ({
+    network,
+    sc,
+    modHeaders,
+  }) => {
+    const agent = network.ozone.getAgent()
+    const modClient = network.ozone.getModClient()
     const convoId = 'get-report-convo-2'
     const messageId = 'get-report-message-1'
     const messageUri = `at://${sc.dids.carol}/chat.bsky.convo.message/${messageId}`
@@ -147,7 +138,12 @@ describe('ozone-get-report', () => {
     )
   })
 
-  it('does not use account status when a message status is missing', async () => {
+  it('does not use account status when a message status is missing', async ({
+    network,
+    sc,
+    modHeaders,
+  }) => {
+    const agent = network.ozone.getAgent()
     const did = sc.dids.bob
     const messageId = 'missing-message-status'
     const convoId = 'missing-message-status-convo'
@@ -188,7 +184,13 @@ describe('ozone-get-report', () => {
     expect(report.subject.status).toBeUndefined()
   })
 
-  it('hydrates actions for reports that have been actioned', async () => {
+  it('hydrates actions for reports that have been actioned', async ({
+    network,
+    sc,
+    modHeaders,
+  }) => {
+    const agent = network.ozone.getAgent()
+    const modClient = network.ozone.getModClient()
     const bobsAccount = {
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did: sc.dids.bob,
@@ -231,7 +233,12 @@ describe('ozone-get-report', () => {
     )
   })
 
-  it('omits actions when the report has not been actioned', async () => {
+  it('omits actions when the report has not been actioned', async ({
+    network,
+    sc,
+    modHeaders,
+  }) => {
+    const agent = network.ozone.getAgent()
     await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
       subject: {

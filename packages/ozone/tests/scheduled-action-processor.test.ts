@@ -1,18 +1,15 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type {
-  AtpAgent,
   ToolsOzoneModerationDefs,
   ToolsOzoneModerationListScheduledActions,
 } from '@atproto/api'
 import { HOUR, MINUTE } from '@atproto/common'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
+import { usersTest } from './_fixtures.js'
 
-describe('scheduled action processor', () => {
-  let network: TestNetwork
-  let adminAgent: AtpAgent
-  let sc: SeedClient
+const it = usersTest.extend('scheduling', { scope: 'file' }, ({ network }) => {
+  const adminAgent = network.ozone.getAgent()
 
   const getAdminHeaders = async (route: string) => {
     return {
@@ -67,22 +64,25 @@ describe('scheduled action processor', () => {
     return data.events
   }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_scheduled_action_processor_test',
-    })
-    adminAgent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
+  return {
+    getAdminHeaders,
+    scheduleTestAction,
+    getScheduledActions,
+    getModerationEvents,
+  }
+})
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
+describe('scheduled action processor', () => {
   describe('findAndExecuteScheduledActions', () => {
-    it('processes actions scheduled for immediate execution', async () => {
+    it('processes actions scheduled for immediate execution', async ({
+      network,
+      sc,
+      scheduling: {
+        scheduleTestAction,
+        getScheduledActions,
+        getModerationEvents,
+      },
+    }) => {
       const testSubject = sc.dids.alice
 
       const pastTime = new Date(Date.now() - 1000).toISOString()
@@ -134,7 +134,11 @@ describe('scheduled action processor', () => {
       expect(emailEvent?.event['content']).toBe('Test Email Content')
     })
 
-    it('skips actions scheduled for future execution', async () => {
+    it('skips actions scheduled for future execution', async ({
+      network,
+      sc,
+      scheduling: { scheduleTestAction, getScheduledActions },
+    }) => {
       const testSubject = sc.dids.bob
 
       // Schedule an action for future execution (1 hour from now)
@@ -158,7 +162,10 @@ describe('scheduled action processor', () => {
       expect(executedActions.length).toBe(0)
     })
 
-    it('skips randomized actions before executeAfter time', async () => {
+    it('skips randomized actions before executeAfter time', async ({
+      network,
+      scheduling: { scheduleTestAction, getScheduledActions },
+    }) => {
       const testSubject = 'did:plc:future_randomized'
 
       // Schedule an action with future executeAfter
@@ -180,7 +187,10 @@ describe('scheduled action processor', () => {
       expect(pendingActions.length).toBe(1)
     })
 
-    it('always executes randomized actions past executeUntil deadline', async () => {
+    it('always executes randomized actions past executeUntil deadline', async ({
+      network,
+      scheduling: { scheduleTestAction, getScheduledActions },
+    }) => {
       const testSubject = 'did:plc:overdue_randomized'
 
       // Schedule an action that's past its deadline
@@ -205,7 +215,11 @@ describe('scheduled action processor', () => {
   })
 
   describe('executeScheduledAction', () => {
-    it('handles takedown actions with all properties', async () => {
+    it('handles takedown actions with all properties', async ({
+      network,
+      scheduling: { getAdminHeaders, getModerationEvents },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const testSubject = 'did:plc:detailed_takedown'
 
       // Schedule a detailed takedown action
@@ -248,7 +262,10 @@ describe('scheduled action processor', () => {
       expect(takedownEvent.policies).toEqual(['spam', 'harassment'])
     })
 
-    it('marks action as failed when moderation event creation fails', async () => {
+    it('marks action as failed when moderation event creation fails', async ({
+      network,
+      scheduling: { scheduleTestAction, getScheduledActions },
+    }) => {
       const testSubject = 'did:plc:invalid_subject'
 
       await scheduleTestAction(testSubject, {
@@ -279,7 +296,16 @@ describe('scheduled action processor', () => {
       expect(failedActions[0].lastFailureReason).toBeDefined()
     })
 
-    it('skips actions that are no longer pending', async () => {
+    it('skips actions that are no longer pending', async ({
+      network,
+      scheduling: {
+        getAdminHeaders,
+        scheduleTestAction,
+        getScheduledActions,
+        getModerationEvents,
+      },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const testSubject = 'did:plc:already_processed'
 
       // Schedule and then cancel an action
@@ -310,7 +336,14 @@ describe('scheduled action processor', () => {
       expect(takedownEvents.length).toBe(0)
     })
 
-    it('processes multiple actions in batch', async () => {
+    it('processes multiple actions in batch', async ({
+      network,
+      scheduling: {
+        scheduleTestAction,
+        getScheduledActions,
+        getModerationEvents,
+      },
+    }) => {
       const subjects = ['did:plc:batch1', 'did:plc:batch2', 'did:plc:batch3']
       const pastTime = new Date(Date.now() - 1000).toISOString()
 
@@ -333,7 +366,11 @@ describe('scheduled action processor', () => {
   })
 
   describe('takedown validation checks', () => {
-    it('fails when trying to takedown an already taken down account', async () => {
+    it('fails when trying to takedown an already taken down account', async ({
+      network,
+      scheduling: { getAdminHeaders, scheduleTestAction, getScheduledActions },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const testSubject = 'did:plc:already_takendown'
 
       // takedown the account manually
@@ -369,7 +406,12 @@ describe('scheduled action processor', () => {
       )
     })
 
-    it('enforces protected tag restrictions when account has protected tags', async () => {
+    it('enforces protected tag restrictions when account has protected tags', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders, getScheduledActions },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const testSubject = 'did:plc:protected_tag_test'
 
       // add the protected tag to the account
@@ -435,7 +477,11 @@ describe('scheduled action processor', () => {
       )
     })
 
-    it('allows takedown of accounts with protected tags when created by authorized user', async () => {
+    it('allows takedown of accounts with protected tags when created by authorized user', async ({
+      network,
+      scheduling: { getAdminHeaders, getScheduledActions, getModerationEvents },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const testSubject = 'did:plc:authorized_protected_tag_test'
 
       // Set up protected tags configuration allowing admins

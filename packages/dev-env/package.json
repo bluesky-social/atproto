@@ -27,10 +27,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./fixtures": {
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "dependencies": {
     "@atproto/api": "workspace:^",
@@ -49,7 +53,6 @@
     "@atproto/xrpc-server": "workspace:^",
     "@did-plc/lib": "^0.0.1",
     "@did-plc/server": "^0.0.1",
-    "core-js": "^3.50.0",
     "express": "^4.18.2",
     "get-port": "^5.1.1",
     "http-terminator": "^3.2.0",
@@ -64,8 +67,8 @@
   "scripts": {
     "build": "tsc --build tsconfig.build.json",
     "test": "vitest run",
-    "start": "../dev-infra/with-test-redis-and-db.sh node --enable-source-maps dist/bin.js",
-    "dev": "../dev-infra/with-test-redis-and-db.sh node --enable-source-maps --watch dist/bin.js",
+    "start": "node --enable-source-maps dist/bin.js",
+    "dev": "node --enable-source-maps --watch dist/bin.js",
     "start:multi-pds": "node --enable-source-maps dist/bin-multi-pds.js"
   }
 }

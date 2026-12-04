@@ -1,9 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { NSID } from '@atproto/syntax'
 import type { Fetch } from '@atproto-labs/fetch-node'
+import { tempDirTest } from './_fixtures.test.js'
 import { writeJsonFile } from './fs.js'
 import { readLexiconDocument } from './lexicon-document.js'
 import type { CreateResolversOptions } from './resolvers.js'
@@ -13,6 +12,8 @@ import {
   HttpResolver,
   LexiconResolver,
 } from './resolvers.js'
+
+const it = tempDirTest
 
 /** A minimal (ref-free) lexicon document for the given NSID. */
 function lexiconDoc(id: string) {
@@ -39,22 +40,14 @@ async function writeLexicon(
 }
 
 describe('readLexiconDocument', () => {
-  let dir: string
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'lex-installer-resolvers-'))
-  })
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
-  it('reads and parses a lexicon document', async () => {
+  it('reads and parses a lexicon document', async ({ dir }) => {
     const path = await writeLexicon(dir, 'com.example.foo')
     const lexicon = await readLexiconDocument(path)
 
     expect(lexicon?.id).toBe('com.example.foo')
   })
 
-  it('returns null on a missing file (ENOENT)', async () => {
+  it('returns null on a missing file (ENOENT)', async ({ dir }) => {
     expect(
       await readLexiconDocument(join(dir, 'does-not-exist.json')),
     ).toBeNull()
@@ -62,41 +55,35 @@ describe('readLexiconDocument', () => {
 })
 
 describe('DirectoryResolver', () => {
-  let tmpDir: string
-  beforeEach(async () => {
-    tmpDir = await mkdtemp(join(tmpdir(), 'lex-installer-resolvers-'))
-  })
-  afterEach(async () => {
-    await rm(tmpDir, { recursive: true, force: true })
-  })
-
-  it('resolves an NSID from its directory layout', async () => {
-    await writeLexicon(tmpDir, 'com.example.foo')
-    const resolver = new DirectoryResolver(tmpDir)
+  it('resolves an NSID from its directory layout', async ({ dir }) => {
+    await writeLexicon(dir, 'com.example.foo')
+    const resolver = new DirectoryResolver(dir)
 
     const resolved = await resolver.resolve(NSID.from('com.example.foo'))
     expect(resolved?.lexicon.id).toBe('com.example.foo')
     expect(String(resolved?.uri).startsWith('file://')).toBe(true)
   })
 
-  it('returns null on a miss (ENOENT)', async () => {
-    const resolver = new DirectoryResolver(tmpDir)
+  it('returns null on a miss (ENOENT)', async ({ dir }) => {
+    const resolver = new DirectoryResolver(dir)
     expect(await resolver.resolve(NSID.from('com.example.missing'))).toBeNull()
   })
 
-  it('returns the file content as-is; id validation happens at install time', async () => {
+  it('returns the file content as-is; id validation happens at install time', async ({
+    dir,
+  }) => {
     // The resolver maps NSID → path and returns whatever document lives there.
     // The expected-vs-declared id check is enforced downstream (addDocument).
-    await writeLexicon(tmpDir, 'com.example.bar', 'com.example.other')
-    const resolver = new DirectoryResolver(tmpDir)
+    await writeLexicon(dir, 'com.example.bar', 'com.example.other')
+    const resolver = new DirectoryResolver(dir)
     const resolved = await resolver.resolve(NSID.from('com.example.bar'))
     expect(resolved?.lexicon.id).toBe('com.example.other')
   })
 
-  it('honors an include filter (via FilteredResolver)', async () => {
-    await writeLexicon(tmpDir, 'com.example.foo')
-    await writeLexicon(tmpDir, 'com.example.bar')
-    const resolver = FilteredResolver.for(new DirectoryResolver(tmpDir), {
+  it('honors an include filter (via FilteredResolver)', async ({ dir }) => {
+    await writeLexicon(dir, 'com.example.foo')
+    await writeLexicon(dir, 'com.example.bar')
+    const resolver = FilteredResolver.for(new DirectoryResolver(dir), {
       include: ['com.example.foo'],
     })
 
@@ -105,16 +92,18 @@ describe('DirectoryResolver', () => {
     expect(await resolver.resolve(NSID.from('com.example.bar'))).toBeNull()
   })
 
-  it('honors an exclude filter (via FilteredResolver)', async () => {
-    await writeLexicon(tmpDir, 'com.example.bar')
-    const resolver = FilteredResolver.for(new DirectoryResolver(tmpDir), {
+  it('honors an exclude filter (via FilteredResolver)', async ({ dir }) => {
+    await writeLexicon(dir, 'com.example.bar')
+    const resolver = FilteredResolver.for(new DirectoryResolver(dir), {
       exclude: ['com.example.bar'],
     })
     expect(await resolver.resolve(NSID.from('com.example.bar'))).toBeNull()
   })
 
-  it('returns the bare resolver when no include/exclude is given', () => {
-    const inner = new DirectoryResolver(tmpDir)
+  it('returns the bare resolver when no include/exclude is given', ({
+    dir,
+  }) => {
+    const inner = new DirectoryResolver(dir)
     expect(FilteredResolver.for(inner)).toBe(inner)
   })
 })
@@ -172,21 +161,16 @@ describe('HttpResolver', () => {
 })
 
 describe(LexiconResolver, () => {
-  let dir: string
-  function options(): CreateResolversOptions {
+  function options(dir: string): CreateResolversOptions {
     return { manifest: join(dir, 'lexicons.json') }
   }
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'lex-installer-resolvers-'))
-  })
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
 
-  it('builds a directory resolver whose path is relative to the manifest dir', async () => {
+  it('builds a directory resolver whose path is relative to the manifest dir', async ({
+    dir,
+  }) => {
     await writeLexicon(join(dir, 'nested'), 'com.example.foo')
 
-    const resolver = new LexiconResolver(options(), [
+    const resolver = new LexiconResolver(options(dir), [
       { type: 'directory', path: './nested' },
     ])
 
@@ -194,12 +178,14 @@ describe(LexiconResolver, () => {
     expect(resolved?.lexicon.id).toBe('com.example.foo')
   })
 
-  it('builds an http resolver and routes the shared fetch through it', async () => {
+  it('builds an http resolver and routes the shared fetch through it', async ({
+    dir,
+  }) => {
     const fetch = vi.fn<Fetch>(async () =>
       Response.json(lexiconDoc('app.bsky.internal.foo')),
     )
 
-    const resolver = new LexiconResolver({ ...options(), fetch }, [
+    const resolver = new LexiconResolver({ ...options(dir), fetch }, [
       {
         type: 'http',
         base: 'https://example.com/lexicons/',
@@ -215,9 +201,9 @@ describe(LexiconResolver, () => {
     )
   })
 
-  it('throws on an unsupported resolver type', () => {
+  it('throws on an unsupported resolver type', ({ dir }) => {
     expect(
-      () => new LexiconResolver(options(), [{ type: 'bogus' } as never]),
+      () => new LexiconResolver(options(dir), [{ type: 'bogus' } as never]),
     ).toThrow(/Unsupported lexicon resolver type: bogus/)
   })
 })

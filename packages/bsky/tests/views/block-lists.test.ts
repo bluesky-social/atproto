@@ -1,58 +1,39 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { AtUri, type AtpAgent, ids } from '@atproto/api'
-import {
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { AtUri, ids } from '@atproto/api'
+import { assetPath, basicSeed } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
-describe('pds views with blocking from block lists', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let aliceReplyToDan: { ref: RecordRef }
-
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'views_block_lists',
-    })
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    // add follows to ensure blocks work even w follows
-    await sc.follow(carol, dan)
-    await sc.follow(dan, carol)
-    aliceReplyToDan = await sc.reply(
+const it = networkTestWithSeed(async (sc) => {
+  await basicSeed(sc)
+  const { carol, dan } = sc.dids
+  // add follows to ensure blocks work even w follows
+  await sc.follow(carol, dan)
+  await sc.follow(dan, carol)
+})
+  // Every test sees this reply, before the first one reads it.
+  .extend('aliceReplyToDan', { scope: 'file', auto: true }, async ({ sc }) => {
+    const { alice, dan } = sc.dids
+    return sc.reply(
       alice,
       sc.posts[dan][0].ref,
       sc.posts[dan][0].ref,
       'alice replies to dan',
     )
   })
+  // The lists that tests create, for the tests after them.
+  .extend('lists', { scope: 'file' }, () => ({ listUri: '', otherListUri: '' }))
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+describe('pds views with blocking from block lists', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
-  let listUri: string
-
-  it('creates a list with some items', async () => {
+  it('creates a list with some items', async ({ network, sc, lists }) => {
+    const pdsAgent = network.pds.getAgent()
+    const { alice } = sc.dids
     const avatar = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-portrait-small.jpg',
+      assetPath('key-portrait-small.jpg'),
       'image/jpeg',
     )
     // alice creates block list with bob & carol that dan uses
@@ -67,7 +48,7 @@ describe('pds views with blocking from block lists', () => {
       },
       sc.getHeaders(alice),
     )
-    listUri = list.uri
+    lists.listUri = list.uri
     await pdsAgent.api.app.bsky.graph.listitem.create(
       { repo: alice },
       {
@@ -98,7 +79,9 @@ describe('pds views with blocking from block lists', () => {
     await network.processAll()
   })
 
-  it('uses a list for blocks', async () => {
+  it('uses a list for blocks', async ({ network, sc, lists: { listUri } }) => {
+    const pdsAgent = network.pds.getAgent()
+    const { dan } = sc.dids
     await pdsAgent.api.app.bsky.graph.listblock.create(
       { repo: dan },
       {
@@ -110,7 +93,8 @@ describe('pds views with blocking from block lists', () => {
     await network.processAll()
   })
 
-  it('blocks thread post', async () => {
+  it('blocks thread post', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const { carol, dan } = sc.dids
     const { data: threadAlice } = await agent.api.app.bsky.feed.getPostThread(
       { depth: 1, uri: sc.posts[carol][0].ref.uriStr },
@@ -146,7 +130,9 @@ describe('pds views with blocking from block lists', () => {
     )
   })
 
-  it('blocks thread reply', async () => {
+  it('blocks thread reply', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     // Contains reply by carol
     const { data: thread } = await agent.api.app.bsky.feed.getPostThread(
       { depth: 1, uri: sc.posts[alice][1].ref.uriStr },
@@ -160,7 +146,9 @@ describe('pds views with blocking from block lists', () => {
     expect(forSnapshot(thread)).toMatchSnapshot()
   })
 
-  it('blocks thread parent', async () => {
+  it('blocks thread parent', async ({ network, sc, aliceReplyToDan }) => {
+    const agent = network.bsky.getAgent()
+    const { carol } = sc.dids
     // Parent is a post by dan
     const { data: thread } = await agent.api.app.bsky.feed.getPostThread(
       { depth: 1, uri: aliceReplyToDan.ref.uriStr },
@@ -174,7 +162,9 @@ describe('pds views with blocking from block lists', () => {
     expect(forSnapshot(thread)).toMatchSnapshot()
   })
 
-  it('blocks record embeds', async () => {
+  it('blocks record embeds', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     // Contains a deep embed of carol's post, blocked by dan
     const { data: thread } = await agent.api.app.bsky.feed.getPostThread(
       { depth: 0, uri: sc.posts[alice][2].ref.uriStr },
@@ -188,7 +178,9 @@ describe('pds views with blocking from block lists', () => {
     expect(forSnapshot(thread)).toMatchSnapshot()
   })
 
-  it('errors on getting author feed', async () => {
+  it('errors on getting author feed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const attempt1 = agent.api.app.bsky.feed.getAuthorFeed(
       { actor: carol },
       {
@@ -216,7 +208,9 @@ describe('pds views with blocking from block lists', () => {
     })
   })
 
-  it('strips blocked users out of getTimeline', async () => {
+  it('strips blocked users out of getTimeline', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { bob, carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.feed.getTimeline(
       { limit: 100 },
       {
@@ -243,7 +237,9 @@ describe('pds views with blocking from block lists', () => {
     ).toBeFalsy()
   })
 
-  it('returns block status on getProfile', async () => {
+  it('returns block status on getProfile', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.actor.getProfile(
       { actor: dan },
       {
@@ -270,7 +266,9 @@ describe('pds views with blocking from block lists', () => {
     expect(resDan.data.viewer?.blockedBy).toBe(false)
   })
 
-  it('returns block status on getProfiles', async () => {
+  it('returns block status on getProfiles', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.actor.getProfiles(
       { actors: [alice, dan] },
       {
@@ -303,7 +301,9 @@ describe('pds views with blocking from block lists', () => {
     expect(resDan.data.profiles[1].viewer?.blockedBy).toBe(false)
   })
 
-  it('ignores self-blocks', async () => {
+  it('ignores self-blocks', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { dan } = sc.dids
     const res = await agent.api.app.bsky.actor.getProfile(
       { actor: dan }, // dan subscribes to list that contains himself
       {
@@ -315,7 +315,9 @@ describe('pds views with blocking from block lists', () => {
     expect(res.data.viewer?.blockedBy).toBe(false)
   })
 
-  it('does not return notifs for blocked accounts', async () => {
+  it('does not return notifs for blocked accounts', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.notification.listNotifications(
       {
         limit: 100,
@@ -347,7 +349,12 @@ describe('pds views with blocking from block lists', () => {
     ).toBeFalsy()
   })
 
-  it('does not return blocked accounts in actor search', async () => {
+  it('does not return blocked accounts in actor search', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.actor.searchActors(
       {
         term: 'dan.test',
@@ -375,7 +382,12 @@ describe('pds views with blocking from block lists', () => {
     expect(resDan.data.actors.some((actor) => actor.did === carol)).toBeFalsy()
   })
 
-  it('does not return blocked accounts in actor search typeahead', async () => {
+  it('does not return blocked accounts in actor search typeahead', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.actor.searchActorsTypeahead(
       {
         term: 'dan.tes',
@@ -403,7 +415,12 @@ describe('pds views with blocking from block lists', () => {
     expect(resDan.data.actors.some((actor) => actor.did === carol)).toBeFalsy()
   })
 
-  it('does return blocked accounts in actor search typeahead when term is exact handle', async () => {
+  it('does return blocked accounts in actor search typeahead when term is exact handle', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const resCarol = await agent.api.app.bsky.actor.searchActorsTypeahead(
       {
         term: 'dan.test',
@@ -431,7 +448,12 @@ describe('pds views with blocking from block lists', () => {
     expect(resDan.data.actors.some((actor) => actor.did === carol)).toBeTruthy()
   })
 
-  it('does not return blocked accounts in get suggestions', async () => {
+  it('does not return blocked accounts in get suggestions', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     // unfollow so they _would_ show up in suggestions if not for block
     await sc.unfollow(carol, dan)
     await sc.unfollow(dan, carol)
@@ -464,7 +486,13 @@ describe('pds views with blocking from block lists', () => {
     expect(resDan.data.actors.some((actor) => actor.did === carol)).toBeFalsy()
   })
 
-  it('returns the contents of a list', async () => {
+  it('returns the contents of a list', async ({
+    network,
+    sc,
+    lists: { listUri },
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { dan } = sc.dids
     const res = await agent.api.app.bsky.graph.getList(
       { list: listUri },
       { headers: await network.serviceHeaders(dan, ids.AppBskyGraphGetList) },
@@ -472,7 +500,9 @@ describe('pds views with blocking from block lists', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('paginates getList', async () => {
+  it('paginates getList', async ({ network, sc, lists: { listUri } }) => {
+    const agent = network.bsky.getAgent()
+    const { dan } = sc.dids
     const full = await agent.api.app.bsky.graph.getList(
       { list: listUri },
       { headers: await network.serviceHeaders(dan, ids.AppBskyGraphGetList) },
@@ -489,9 +519,10 @@ describe('pds views with blocking from block lists', () => {
     expect(combined).toEqual(full.data.items)
   })
 
-  let otherListUri: string
-
-  it('returns lists associated with a user', async () => {
+  it('returns lists associated with a user', async ({ network, sc, lists }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, dan } = sc.dids
     const listRes = await pdsAgent.api.app.bsky.graph.list.create(
       { repo: alice },
       {
@@ -502,7 +533,7 @@ describe('pds views with blocking from block lists', () => {
       },
       sc.getHeaders(alice),
     )
-    otherListUri = listRes.uri
+    lists.otherListUri = listRes.uri
     await network.processAll()
 
     const res = await agent.api.app.bsky.graph.getLists(
@@ -512,7 +543,9 @@ describe('pds views with blocking from block lists', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('paginates getLists', async () => {
+  it('paginates getLists', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     const full = await agent.api.app.bsky.graph.getLists(
       { actor: alice },
       { headers: await network.serviceHeaders(dan, ids.AppBskyGraphGetLists) },
@@ -529,7 +562,14 @@ describe('pds views with blocking from block lists', () => {
     expect(combined).toEqual(full.data.lists)
   })
 
-  it('returns a users own list blocks', async () => {
+  it('returns a users own list blocks', async ({
+    network,
+    sc,
+    lists: { otherListUri },
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { dan } = sc.dids
     await pdsAgent.api.app.bsky.graph.listblock.create(
       { repo: dan },
       {
@@ -552,7 +592,13 @@ describe('pds views with blocking from block lists', () => {
     expect(forSnapshot(res.data)).toMatchSnapshot()
   })
 
-  it('paginates getListBlocks', async () => {
+  it('paginates getListBlocks', async ({
+    network,
+    sc,
+    lists: { listUri, otherListUri },
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { dan } = sc.dids
     const exact = await network.bsky.ctx.dataplane.getBlocklistSubscriptions({
       actorDid: dan,
       limit: 2,
@@ -622,7 +668,14 @@ describe('pds views with blocking from block lists', () => {
     }
   })
 
-  it('does not apply "curate" blocklists', async () => {
+  it('does not apply "curate" blocklists', async ({
+    network,
+    sc,
+    lists: { listUri },
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const parsedUri = new AtUri(listUri)
     await pdsAgent.api.com.atproto.repo.putRecord(
       {
@@ -665,7 +718,14 @@ describe('pds views with blocking from block lists', () => {
     ).toBeTruthy()
   })
 
-  it('does not apply deleted blocklists (whose items are still around)', async () => {
+  it('does not apply deleted blocklists (whose items are still around)', async ({
+    network,
+    sc,
+    lists: { listUri },
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const parsedUri = new AtUri(listUri)
     await pdsAgent.api.app.bsky.graph.list.delete(
       {

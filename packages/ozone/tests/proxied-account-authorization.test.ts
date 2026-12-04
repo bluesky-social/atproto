@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { TestNetwork } from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
 import { com, tools } from '../src/lexicons/index.js'
+import { ozoneTest } from './_fixtures.js'
 
 type Role = 'admin' | 'moderator' | 'triage'
 
@@ -52,33 +52,32 @@ const routes: ProxiedRoute[] = [
   },
 ]
 
-describe('account-data proxy authorization', () => {
-  let network: TestNetwork
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_proxied_account_authorization',
-    })
-  })
-
-  afterAll(async () => network?.close())
-
-  const request = async (route: ProxiedRoute, role: Role) => {
-    const did = network.ozone.adminAccnt.did
-    return fetch(
-      `${network.ozone.url}/xrpc/${route.lxm}${route.query?.(did) ?? ''}`,
-      {
-        method: route.method,
-        headers: {
-          ...(await network.ozone.modHeaders(route.lxm, role)),
-          'content-type': 'application/json',
+// Calls `route` on Ozone as `role`, about the admin account
+const it = ozoneTest.extend(
+  'request',
+  { scope: 'file' },
+  ({ network }) =>
+    async (route: ProxiedRoute, role: Role) => {
+      const did = network.ozone.adminAccnt.did
+      return fetch(
+        `${network.ozone.url}/xrpc/${route.lxm}${route.query?.(did) ?? ''}`,
+        {
+          method: route.method,
+          headers: {
+            ...(await network.ozone.modHeaders(route.lxm, role)),
+            'content-type': 'application/json',
+          },
+          body: route.body ? JSON.stringify(route.body(did)) : undefined,
         },
-        body: route.body ? JSON.stringify(route.body(did)) : undefined,
-      },
-    )
-  }
+      )
+    },
+)
 
-  it('rejects triage and verifier calls before forwarding to the PDS', async () => {
+describe('account-data proxy authorization', () => {
+  it('rejects triage and verifier calls before forwarding to the PDS', async ({
+    network,
+    request,
+  }) => {
     using forwarded = vi.spyOn(network.ozone.ctx.pdsClient!, 'call')
 
     for (const route of routes) {
@@ -123,7 +122,10 @@ describe('account-data proxy authorization', () => {
     }
   })
 
-  it('requires admin access to revoke credentials', async () => {
+  it('requires admin access to revoke credentials', async ({
+    network,
+    request,
+  }) => {
     using forwarded = vi.spyOn(network.ozone.ctx.pdsClient!, 'call')
     const route = routes.find(
       ({ lxm }) => lxm === com.atproto.temp.revokeAccountCredentials.$lxm,
@@ -134,7 +136,10 @@ describe('account-data proxy authorization', () => {
     expect(forwarded).not.toHaveBeenCalled()
   })
 
-  it('forwards moderator reads and admin credential revocation', async () => {
+  it('forwards moderator reads and admin credential revocation', async ({
+    network,
+    request,
+  }) => {
     using forwarded = vi
       .spyOn(network.ozone.ctx.pdsClient!, 'call')
       .mockResolvedValue({ accounts: [], events: [], details: [] })

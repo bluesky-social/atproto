@@ -363,9 +363,9 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
   const xrpc = createServer([], { validateResponse: true })
   registerPosts(xrpc, ctx)
   registerAuthorFeed(xrpc, ctx)
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('Missing listen address')
@@ -383,6 +383,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     expect(response.status).toBe(200)
     return body
   }
+  const resources = stack.move()
   return {
     records,
     versions,
@@ -410,7 +411,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
       return body as app.bsky.feed.getAuthorFeed.$OutputBody
     },
     async [Symbol.asyncDispose]() {
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }

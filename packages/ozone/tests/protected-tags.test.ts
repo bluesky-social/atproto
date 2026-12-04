@@ -1,38 +1,19 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ToolsOzoneTeamDefs } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
+import { usersTest } from './_fixtures.js'
+
+const it = usersTest
 
 describe('protected-tags', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
   const basicSetting = {
     key: ProtectedTagSettingKey,
     scope: 'instance',
   }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_protected_tags',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
   describe('Settings management', () => {
-    it('validates settings', async () => {
+    it('validates settings', async ({ network }) => {
+      const modClient = network.ozone.getModClient()
       await expect(
         modClient.upsertSettingOption({
           ...basicSetting,
@@ -90,13 +71,18 @@ describe('protected-tags', () => {
     })
   })
   describe('Protected subject via tags', () => {
-    afterEach(async () => {
+    it.afterEach(async ({ network }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.removeSettingOptions({
         keys: [ProtectedTagSettingKey],
         scope: 'instance',
       })
     })
-    it('only allows configured roles to add/remove protected tags', async () => {
+    it('only allows configured roles to add/remove protected tags', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.upsertSettingOption({
         ...basicSetting,
         managerRole: ToolsOzoneTeamDefs.ROLEADMIN,
@@ -161,7 +147,11 @@ describe('protected-tags', () => {
 
       expect(removeTag.id).toBeTruthy()
     })
-    it('only allows configured moderators to add/remove protected tags', async () => {
+    it('only allows configured moderators to add/remove protected tags', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.upsertSettingOption({
         ...basicSetting,
         managerRole: ToolsOzoneTeamDefs.ROLEADMIN,

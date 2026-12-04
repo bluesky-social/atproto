@@ -646,15 +646,11 @@ describe(XrpcFetchError, () => {
 
   describe('with the global fetch', () => {
     it('does not retry redirects refused by the redirect mode', async () => {
-      const server = createServer((_req, res) => {
+      await using server = createServer((_req, res) => {
         res.writeHead(302, { location: '/' })
         res.end()
       })
       await once(server.listen(0, '127.0.0.1'), 'listening')
-      await using _ = {
-        [Symbol.asyncDispose]: () =>
-          new Promise<void>((resolve) => server.close(() => resolve())),
-      }
       const { port } = server.address() as AddressInfo
 
       const fetchHandler = vi.fn<FetchHandler>((path, init) =>
@@ -676,10 +672,12 @@ describe(XrpcFetchError, () => {
 
     it('retries refused connections', async () => {
       // A port nothing listens on anymore
-      const server = createServer()
-      await once(server.listen(0, '127.0.0.1'), 'listening')
-      const { port } = server.address() as AddressInfo
-      await new Promise((resolve) => server.close(resolve))
+      let port: number
+      {
+        await using server = createServer()
+        await once(server.listen(0, '127.0.0.1'), 'listening')
+        port = (server.address() as AddressInfo).port
+      }
 
       const fetchHandler = vi.fn<FetchHandler>((path, init) =>
         fetch(new URL(path, `http://127.0.0.1:${port}`), init),

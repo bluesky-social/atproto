@@ -1,38 +1,40 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { createInboxNotification } from '../src/inbox/notifications.js'
 import { com, tools } from '../src/lexicons/index.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
 import { inboxHeaders, reportForEvent, resetInbox } from './_inbox.js'
 
-describe('notification history cutoff', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  const startAt = toDatetimeString(Date.now() - 60_000)
-  const beforeStart = toDatetimeString(new Date(startAt).getTime() - 1)
+const startAt = toDatetimeString(Date.now() - 60_000)
+const beforeStart = toDatetimeString(new Date(startAt).getTime() - 1)
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_notification_start',
-    })
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    await resetInbox(network.ozone.ctx.db)
-    network.ozone.ctx.cfg.inbox.startAt = startAt
-  })
-  afterAll(async () => network?.close())
-  afterEach(() => {
-    if (network) network.ozone.ctx.cfg.inbox.startAt = startAt
-  })
-
+const it = ozoneTestWithSeed(async (sc) => {
+  const { network } = sc
+  await usersSeed(sc)
+  await network.processAll()
+  await resetInbox(network.ozone.ctx.db)
+  network.ozone.ctx.cfg.inbox.startAt = startAt
+}).extend('inbox', { scope: 'file' }, async ({ network, sc }) => {
   function query(did: DidString, method: string, params: object = {}) {
     return sc.agent.call(method, params, undefined, {
       headers: inboxHeaders(network, sc, did),
     })
   }
 
-  it('skips pre-cutoff writes and keeps boundary notifications unread', async () => {
+  return { query }
+})
+
+describe('notification history cutoff', () => {
+  it.afterEach(({ network }) => {
+    network.ozone.ctx.cfg.inbox.startAt = startAt
+  })
+
+  it('skips pre-cutoff writes and keeps boundary notifications unread', async ({
+    network,
+    sc,
+    inbox: { query },
+  }) => {
     const db = network.ozone.ctx.db
     const input = {
       recipientDid: sc.dids.bob,
@@ -76,7 +78,11 @@ describe('notification history cutoff', () => {
     })
   })
 
-  it('applies the same target visibility to notification lists and counts', async () => {
+  it('applies the same target visibility to notification lists and counts', async ({
+    network,
+    sc,
+    inbox: { query },
+  }) => {
     const db = network.ozone.ctx.db
     const mod = network.ozone.getModClient()
     const subject = com.atproto.admin.defs.repoRef.$build({
@@ -154,7 +160,11 @@ describe('notification history cutoff', () => {
     })
   })
 
-  it('hides all notifications and skips writes before a future launch', async () => {
+  it('hides all notifications and skips writes before a future launch', async ({
+    network,
+    sc,
+    inbox: { query },
+  }) => {
     const db = network.ozone.ctx.db
     const before = await db.db
       .selectFrom('inbox_notification')

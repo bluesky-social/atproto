@@ -4,7 +4,7 @@ import { base58btc } from 'multiformats/bases/base58'
 import { CID } from 'multiformats/cid'
 import { sha256, sha512 } from 'multiformats/hashes/sha2'
 import { describe, expect, it } from 'vitest'
-import { BytesCid, createCustomCid } from './cid-implementation.test.js'
+import { BytesCid, createCustomCid } from './_cid-implementation.test.js'
 import {
   CBOR_DATA_CODEC,
   type Cid,

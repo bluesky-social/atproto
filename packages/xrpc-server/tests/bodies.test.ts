@@ -1,9 +1,8 @@
 import assert from 'node:assert'
-import { type IncomingMessage, type Server, request } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type IncomingMessage, request } from 'node:http'
 import { Readable } from 'node:stream'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
-import { jest } from '@jest/globals'
+import { describe, expect, test, vi } from 'vitest'
 import { cidForCbor } from '@atproto/common'
 import { randomBytes } from '@atproto/crypto'
 import { type LexiconDoc, Lexicons } from '@atproto/lexicon'
@@ -11,12 +10,8 @@ import { ResponseType, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
 import { logger } from '../src/logger.js'
 import { createLexiconInputVerifier } from '../src/util.js'
-import {
-  buildAddLexicons,
-  buildMethodLexicons,
-  closeServer,
-  createServer,
-} from './_util.js'
+import { serveFixture } from './_fixtures.js'
+import { buildAddLexicons, buildMethodLexicons } from './_util.js'
 
 const BLOB_LIMIT = 5000
 
@@ -177,26 +172,26 @@ describe('no-input verifier body draining', () => {
 })
 
 for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
-  describe(buildServer, () => {
-    let s: Server
-    let client: XrpcClient
-    let url: string
-    beforeAll(async () => {
-      const server = await buildServer(LEXICONS, handlers, {
-        payload: {
-          blobLimit: BLOB_LIMIT,
-        },
-      })
-      s = await createServer(server)
-      const { port } = s.address() as AddressInfo
-      url = `http://localhost:${port}`
-      client = new XrpcClient(url, LEXICONS)
-    })
-    afterAll(async () => {
-      if (s) await closeServer(s)
-    })
+  const it = test
+    .extend(
+      'url',
+      { scope: 'file' },
+      serveFixture(() =>
+        buildServer(LEXICONS, handlers, {
+          payload: {
+            blobLimit: BLOB_LIMIT,
+          },
+        }),
+      ),
+    )
+    .extend(
+      'client',
+      { scope: 'file' },
+      ({ url }) => new XrpcClient(url, LEXICONS),
+    )
 
-    test('io.example.validationTest', async () => {
+  describe(buildServer, () => {
+    it('io.example.validationTest', async ({ client }) => {
       const res = await client.call(
         'io.example.validationTest',
         {},
@@ -207,7 +202,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(res.data.bar).toBe(123)
     })
 
-    test('requires content-type when body is expected', async () => {
+    it('requires content-type when body is expected', async ({ client }) => {
       await expect(
         client.call('io.example.validationTest', {}),
       ).rejects.toMatchObject({
@@ -215,7 +210,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       })
     })
 
-    test('allows an empty chunked body when no input is expected', async () => {
+    it('allows an empty chunked body when no input is expected', async ({
+      url,
+    }) => {
       const response = await sendChunkedRequest(
         `${url}/xrpc/io.example.noInput`,
       )
@@ -224,7 +221,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(response.body).toBe('')
     })
 
-    test('rejects a non-empty chunked body when no input is expected', async () => {
+    it('rejects a non-empty chunked body when no input is expected', async ({
+      url,
+    }) => {
       const response = await sendChunkedRequest(
         `${url}/xrpc/io.example.noInput`,
         'unexpected',
@@ -237,7 +236,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       })
     })
 
-    test('validates required input properties', async () => {
+    it('validates required input properties', async ({ client }) => {
       await expect(
         client.call('io.example.validationTest', {}, {}),
       ).rejects.toMatchObject({
@@ -245,7 +244,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: expect.stringContaining('foo'),
       })
     })
-    test('validates input property types', async () => {
+    it('validates input property types', async ({ client }) => {
       await expect(
         client.call('io.example.validationTest', {}, { foo: 123 }),
       ).rejects.toMatchObject({
@@ -253,7 +252,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: expect.stringContaining('foo'),
       })
     })
-    test('rejects invalid encoding for object data', async () => {
+    it('rejects invalid encoding for object data', async ({ client }) => {
       await expect(
         client.call(
           'io.example.validationTest',
@@ -265,7 +264,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: `Unable to encode object as image/jpeg data`,
       })
     })
-    test('rejects image/jpeg content-type for json schema', async () => {
+    it('rejects image/jpeg content-type for json schema', async ({
+      client,
+    }) => {
       await expect(
         client.call(
           'io.example.validationTest',
@@ -277,7 +278,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: `Wrong request encoding (Content-Type): image/jpeg`,
       })
     })
-    test('rejects multipart/form-data content-type for json schema', async () => {
+    it('rejects multipart/form-data content-type for json schema', async ({
+      client,
+    }) => {
       await expect(
         client.call(
           'io.example.validationTest',
@@ -292,7 +295,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: `Wrong request encoding (Content-Type): multipart/form-data`,
       })
     })
-    test('rejects application/x-www-form-urlencoded content-type for json schema', async () => {
+    it('rejects application/x-www-form-urlencoded content-type for json schema', async ({
+      client,
+    }) => {
       await expect(
         client.call(
           'io.example.validationTest',
@@ -303,7 +308,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: `Wrong request encoding (Content-Type): application/x-www-form-urlencoded`,
       })
     })
-    test('rejects application/octet-stream blob for json schema', async () => {
+    it('rejects application/octet-stream blob for json schema', async ({
+      client,
+    }) => {
       await expect(
         client.call(
           'io.example.validationTest',
@@ -314,7 +321,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: `Wrong request encoding (Content-Type): application/octet-stream`,
       })
     })
-    test('rejects application/octet-stream readable stream for json schema', async () => {
+    it('rejects application/octet-stream readable stream for json schema', async ({
+      client,
+    }) => {
       await expect(
         client.call(
           'io.example.validationTest',
@@ -330,7 +339,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: `Wrong request encoding (Content-Type): application/octet-stream`,
       })
     })
-    test('rejects application/octet-stream uint8array for json schema', async () => {
+    it('rejects application/octet-stream uint8array for json schema', async ({
+      client,
+    }) => {
       await expect(
         client.call('io.example.validationTest', {}, new Uint8Array([1])),
       ).rejects.toMatchObject({
@@ -338,9 +349,11 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       })
     })
 
-    test('validation errors on procedures include details in logs', async () => {
+    it('validation errors on procedures include details in logs', async ({
+      client,
+    }) => {
       // 500 responses don't include details, so we nab details from the logger.
-      using spy = jest.spyOn(logger, 'error')
+      using spy = vi.spyOn(logger, 'error')
 
       await expect(client.call('io.example.validationTestTwo')).rejects.toThrow(
         'Internal Server Error',
@@ -356,7 +369,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       )
     })
 
-    it('supports ArrayBuffers', async () => {
+    it('supports ArrayBuffers', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -371,21 +384,23 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(bytesResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports empty payload on procedues with encoding', async () => {
+    it('supports empty payload on procedues with encoding', async ({
+      client,
+    }) => {
       const bytes = new Uint8Array(0)
       const expectedCid = await cidForCbor(bytes)
       const bytesResponse = await client.call('io.example.blobTest', {}, bytes)
       expect(bytesResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports upload of empty txt file', async () => {
+    it('supports upload of empty txt file', async ({ client }) => {
       const txtFile = new Blob([], { type: 'text/plain' })
       const expectedCid = await cidForCbor(await txtFile.arrayBuffer())
       const fileResponse = await client.call('io.example.blobTest', {}, txtFile)
       expect(fileResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports upload of json data', async () => {
+    it('supports upload of json data', async ({ client }) => {
       const jsonFile = new Blob(
         [Buffer.from(`{"foo":"bar","baz":[3, null]}`)],
         {
@@ -401,7 +416,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(fileResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports ArrayBufferView', async () => {
+    it('supports ArrayBufferView', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -413,7 +428,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(bufferResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports Blob', async () => {
+    it('supports Blob', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -425,7 +440,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(blobResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports Blob without explicit type', async () => {
+    it('supports Blob without explicit type', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -437,7 +452,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(blobResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports ReadableStream', async () => {
+    it('supports ReadableStream', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -455,7 +470,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(streamResponse.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports blob uploads', async () => {
+    it('supports blob uploads', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -465,7 +480,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(data.cid).toEqual(expectedCid.toString())
     })
 
-    it(`supports identity encoding`, async () => {
+    it(`supports identity encoding`, async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -476,7 +491,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports gzip encoding', async () => {
+    it('supports gzip encoding', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -494,7 +509,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports deflate encoding', async () => {
+    it('supports deflate encoding', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -512,7 +527,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports br encoding', async () => {
+    it('supports br encoding', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -530,7 +545,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports multiple encodings', async () => {
+    it('supports multiple encodings', async ({ client }) => {
       const bytes = randomBytes(1024)
       const expectedCid = await cidForCbor(bytes)
 
@@ -549,7 +564,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(data.cid).toEqual(expectedCid.toString())
     })
 
-    it('fails gracefully on invalid encodings', async () => {
+    it('fails gracefully on invalid encodings', async ({ client }) => {
       const bytes = randomBytes(1024)
 
       const promise = client.call(
@@ -567,7 +582,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       await expect(promise).rejects.toThrow('unable to read input')
     })
 
-    it('supports empty payload', async () => {
+    it('supports empty payload', async ({ client }) => {
       const bytes = new Uint8Array(0)
       const expectedCid = await cidForCbor(bytes)
 
@@ -579,7 +594,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(result.data.cid).toEqual(expectedCid.toString())
     })
 
-    it('supports max blob size (based on content-length)', async () => {
+    it('supports max blob size (based on content-length)', async ({
+      client,
+    }) => {
       const bytes = randomBytes(BLOB_LIMIT + 1)
 
       // Exactly the number of allowed bytes
@@ -595,7 +612,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       await expect(promise).rejects.toThrow('request entity too large')
     })
 
-    it('supports max blob size (missing content-length)', async () => {
+    it('supports max blob size (missing content-length)', async ({
+      client,
+    }) => {
       // We stream bytes in these tests so that content-length isn't included.
       const bytes = randomBytes(BLOB_LIMIT + 1)
 
@@ -622,14 +641,16 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       await expect(promise).rejects.toThrow('request entity too large')
     })
 
-    it('requires any parsable Content-Type for blob uploads', async () => {
+    it('requires any parsable Content-Type for blob uploads', async ({
+      client,
+    }) => {
       // not a real mimetype, but correct syntax
       await client.call('io.example.blobTest', {}, randomBytes(BLOB_LIMIT), {
         encoding: 'some/thing',
       })
     })
 
-    it('errors on an empty Content-type on blob upload', async () => {
+    it('errors on an empty Content-type on blob upload', async ({ url }) => {
       // empty mimetype, but correct syntax
       const res = await fetch(`${url}/xrpc/io.example.blobTest`, {
         method: 'post',

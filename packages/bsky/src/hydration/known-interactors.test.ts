@@ -74,7 +74,6 @@ const it = baseIt.extend<{
     blocks: BidirectionalBlocks
   }
 }>({
-  // eslint-disable-next-line no-empty-pattern -- Vitest requires destructured fixture dependencies.
   fixture: async ({}, use) => {
     const hydrator = new Hydrator(
       createPromiseClient(

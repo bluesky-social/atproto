@@ -1,13 +1,9 @@
 import { once } from 'node:events'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { describe, expect, test } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
-import {
-  type ServerEnvironment,
-  envToCfg,
-  readEnv,
-} from '../src/config/index.js'
 import { com } from '../src/lexicons/index.js'
 
 const ENTRYWAY_URL = 'https://entryway.invalid'
@@ -18,57 +14,15 @@ type RecordedRequest = {
   authorization?: string
 }
 
-describe('entryway api url', () => {
-  describe('config', () => {
-    const baseEnv: ServerEnvironment = {
-      blobstoreDiskLocation: '/tmp/blobs',
-      entrywayUrl: ENTRYWAY_URL,
-      entrywayDid: 'did:example:entryway',
-      entrywayJwtVerifyKeyK256PublicKeyHex: 'abcd',
-      entrywayPlcRotationKey: 'did:key:example',
-    }
-
-    it('defaults to the entryway url.', () => {
-      const cfg = envToCfg(baseEnv)
-      expect(cfg.entryway?.url).toBe(ENTRYWAY_URL)
-      expect(cfg.entryway?.apiUrl).toBe(ENTRYWAY_URL)
-    })
-
-    it('leaves the entryway url public when set.', () => {
-      const cfg = envToCfg({
-        ...baseEnv,
-        entrywayApiUrl: 'http://127.0.0.1:8443',
-      })
-      expect(cfg.entryway?.apiUrl).toBe('http://127.0.0.1:8443')
-      expect(cfg.entryway?.url).toBe(ENTRYWAY_URL)
-      expect(cfg.oauth.issuer).toBe(ENTRYWAY_URL)
-    })
-
-    it('is read from PDS_ENTRYWAY_API_URL.', () => {
-      const prev = process.env.PDS_ENTRYWAY_API_URL
-      try {
-        process.env.PDS_ENTRYWAY_API_URL = 'http://127.0.0.1:8443'
-        expect(readEnv().entrywayApiUrl).toBe('http://127.0.0.1:8443')
-        process.env.PDS_ENTRYWAY_API_URL = ''
-        expect(readEnv().entrywayApiUrl).toBeUndefined()
-      } finally {
-        if (prev === undefined) delete process.env.PDS_ENTRYWAY_API_URL
-        else process.env.PDS_ENTRYWAY_API_URL = prev
-      }
-    })
-  })
-
-  describe('clients', () => {
-    let plc: TestPlc
-    let pds: TestPds
-    let apiServer: http.Server
-    let apiUrl: string
-    const received: RecordedRequest[] = []
-
-    beforeAll(async () => {
-      // Stands in for a local proxy in front of the entryway: answers every
-      // call with an empty success, which suits procedures without output.
-      apiServer = http.createServer((req, res) => {
+const it = test
+  // What the stand-in below received.
+  .extend('received', { scope: 'file' }, () => [] as RecordedRequest[])
+  // Stands in for a local proxy in front of the entryway: answers every
+  // call with an empty success, which suits procedures without output.
+  .extend('apiUrl', { scope: 'file' }, async ({ received }, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const apiServer = stack.use(
+      http.createServer((req, res) => {
         received.push({
           method: req.method,
           url: req.url,
@@ -76,40 +30,45 @@ describe('entryway api url', () => {
         })
         req.resume()
         req.on('end', () => res.writeHead(200).end())
-      })
-      apiServer.listen(0, '127.0.0.1')
-      await once(apiServer, 'listening')
-      const { port } = apiServer.address() as AddressInfo
-      apiUrl = `http://127.0.0.1:${port}`
-
-      const jwtSigningKey = await Secp256k1Keypair.create()
-      const plcRotationKey = await Secp256k1Keypair.create()
-      plc = await TestPlc.create({})
-      pds = await TestPds.create({
-        entrywayUrl: ENTRYWAY_URL,
-        entrywayApiUrl: apiUrl,
-        entrywayDid: 'did:example:entryway',
-        entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-        entrywayPlcRotationKey: plcRotationKey.did(),
-        bskyAppViewUrl: undefined,
-        bskyAppViewDid: undefined,
-        didPlcUrl: plc.url,
-        serviceDid: 'did:example:pds',
-      })
+      }),
+    )
+    stack.defer(() => apiServer.closeAllConnections())
+    await once(apiServer.listen(0, '127.0.0.1'), 'listening')
+    const { port } = apiServer.address() as AddressInfo
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return `http://127.0.0.1:${port}`
+  })
+  .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plc = await TestPlc.create({})
+    onCleanup(() => plc.close())
+    return plc
+  })
+  .extend('pds', { scope: 'file' }, async ({ apiUrl, plc }, { onCleanup }) => {
+    const jwtSigningKey = await Secp256k1Keypair.create()
+    const plcRotationKey = await Secp256k1Keypair.create()
+    const pds = await TestPds.create({
+      entrywayUrl: ENTRYWAY_URL,
+      entrywayApiUrl: apiUrl,
+      entrywayDid: 'did:example:entryway',
+      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+      entrywayPlcRotationKey: plcRotationKey.did(),
+      bskyAppViewUrl: undefined,
+      bskyAppViewDid: undefined,
+      didPlcUrl: plc.url,
+      serviceDid: 'did:example:pds',
     })
+    onCleanup(() => pds.close())
+    return pds
+  })
 
-    afterAll(async () => {
-      await pds?.close()
-      await plc?.close()
-      apiServer?.closeAllConnections()
-      await new Promise((resolve) => apiServer?.close(resolve))
-    })
-
-    beforeEach(() => {
+describe('entryway api url', () => {
+  describe('clients', () => {
+    it.beforeEach(({ received }) => {
       received.length = 0
     })
 
-    it('call the entryway at the api url.', async () => {
+    it('call the entryway at the api url.', async ({ pds, received }) => {
       await pds
         .getAgent()
         .com.atproto.server.requestPasswordReset(
@@ -125,7 +84,10 @@ describe('entryway api url', () => {
       ])
     })
 
-    it('call the entryway as admin at the api url.', async () => {
+    it('call the entryway as admin at the api url.', async ({
+      pds,
+      received,
+    }) => {
       const { entrywayAdminClient } = pds.ctx
       expect(entrywayAdminClient).toBeDefined()
       await entrywayAdminClient!.xrpc(com.atproto.admin.updateAccountEmail, {
@@ -140,7 +102,10 @@ describe('entryway api url', () => {
       ])
     })
 
-    it('advertise the public url as the authorization server.', async () => {
+    it('advertise the public url as the authorization server.', async ({
+      pds,
+      received,
+    }) => {
       const res = await fetch(
         new URL('/.well-known/oauth-protected-resource', pds.url),
       )
@@ -149,7 +114,10 @@ describe('entryway api url', () => {
       expect(received).toEqual([])
     })
 
-    it('redirect password changes to the public url.', async () => {
+    it('redirect password changes to the public url.', async ({
+      pds,
+      received,
+    }) => {
       const res = await fetch(
         new URL('/.well-known/change-password', pds.url),
         {

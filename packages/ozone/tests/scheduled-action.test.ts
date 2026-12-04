@@ -1,17 +1,26 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
+import { usersTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const allStatuses = ['pending', 'executed', 'cancelled', 'failed']
 
-describe('scheduled action management', () => {
-  let network: TestNetwork
-  let adminAgent: AtpAgent
-  let modAgent: AtpAgent
-  let triageAgent: AtpAgent
-  let sc: SeedClient
+const getTestAction = (sc: SeedClient<TestNetwork>) => ({
+  action: {
+    $type: 'tools.ozone.moderation.scheduleAction#takedown',
+    comment: 'test',
+    policies: ['spam'],
+  },
+  subjects: [sc.dids.carol, sc.dids.bob],
+  createdBy: 'did:plc:moderator',
+  scheduling: {
+    executeAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), // 1 hour from now
+  },
+})
+
+const it = usersTest.extend('scheduling', { scope: 'file' }, ({ network }) => {
+  const adminAgent = network.ozone.getAgent()
 
   const getAdminHeaders = async (route: string) => {
     return {
@@ -45,40 +54,20 @@ describe('scheduled action management', () => {
     return events
   }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_scheduled_action_test',
-    })
-    adminAgent = network.ozone.getAgent()
-    modAgent = network.ozone.getAgent()
-    triageAgent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
+  return { getAdminHeaders, getModHeaders, getModEvent }
+})
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
+describe('scheduled action management', () => {
   describe('scheduleAction', () => {
-    const getTestAction = () => ({
-      action: {
-        $type: 'tools.ozone.moderation.scheduleAction#takedown',
-        comment: 'test',
-        policies: ['spam'],
-      },
-      subjects: [sc.dids.carol, sc.dids.bob],
-      createdBy: 'did:plc:moderator',
-      scheduling: {
-        executeAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(), // 1 hour from now
-      },
-    })
-
-    it('allows admins to schedule actions', async () => {
+    it('allows admins to schedule actions', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders, getModEvent },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } =
         await adminAgent.tools.ozone.moderation.scheduleAction(
-          getTestAction(),
+          getTestAction(sc),
           await getAdminHeaders(ids.ToolsOzoneModerationScheduleAction),
         )
       const bobsModEvents = await getModEvent({ subject: sc.dids.bob })
@@ -90,9 +79,13 @@ describe('scheduled action management', () => {
       expect(bobsModEvents.length).toBe(1)
     })
 
-    it('rejects triage role from scheduling actions', async () => {
+    it('rejects triage role from scheduling actions', async ({
+      network,
+      sc,
+    }) => {
+      const triageAgent = network.ozone.getAgent()
       await expect(
-        triageAgent.tools.ozone.moderation.scheduleAction(getTestAction(), {
+        triageAgent.tools.ozone.moderation.scheduleAction(getTestAction(sc), {
           headers: await network.ozone.modHeaders(
             ids.ToolsOzoneModerationScheduleAction,
             'triage',
@@ -101,9 +94,14 @@ describe('scheduled action management', () => {
       ).rejects.toThrow('Must be a moderator to schedule actions')
     })
 
-    it('supports scheduling with time range (executeAfter/executeUntil)', async () => {
+    it('supports scheduling with time range (executeAfter/executeUntil)', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const rangeAction = {
-        ...getTestAction(),
+        ...getTestAction(sc),
         subjects: [sc.dids.alice],
         scheduling: {
           executeAfter: new Date(Date.now() + 30 * 60 * 1000).toISOString(), // 30 min from now
@@ -120,9 +118,14 @@ describe('scheduled action management', () => {
       expect(result.succeeded).toContain(sc.dids.alice)
     })
 
-    it('prevents scheduling multiple actions for same subject', async () => {
+    it('prevents scheduling multiple actions for same subject', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const duplicateAction = {
-        ...getTestAction(),
+        ...getTestAction(sc),
         subjects: [sc.dids.carol],
         scheduling: {
           executeAt: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
@@ -142,9 +145,14 @@ describe('scheduled action management', () => {
       )
     })
 
-    it('validates scheduling parameters', async () => {
+    it('validates scheduling parameters', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const invalidAction = {
-        ...getTestAction(),
+        ...getTestAction(sc),
         subjects: ['did:plc:test_invalid'],
         scheduling: {
           executeAfter: new Date(Date.now() + 90 * 60 * 1000).toISOString(),
@@ -166,7 +174,11 @@ describe('scheduled action management', () => {
   })
 
   describe('listScheduledActions', () => {
-    it('allows moderators to list all scheduled actions', async () => {
+    it('allows moderators to list all scheduled actions', async ({
+      network,
+      scheduling: { getModHeaders },
+    }) => {
+      const modAgent = network.ozone.getAgent()
       const { data: result } =
         await modAgent.tools.ozone.moderation.listScheduledActions(
           { statuses: allStatuses },
@@ -177,7 +189,12 @@ describe('scheduled action management', () => {
       expect(forSnapshot(result.actions)).toMatchSnapshot()
     })
 
-    it('allows filtering by subjects', async () => {
+    it('allows filtering by subjects', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } =
         await adminAgent.tools.ozone.moderation.listScheduledActions(
           {
@@ -193,7 +210,11 @@ describe('scheduled action management', () => {
       })
     })
 
-    it('allows filtering by status', async () => {
+    it('allows filtering by status', async ({
+      network,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } =
         await adminAgent.tools.ozone.moderation.listScheduledActions(
           {
@@ -208,7 +229,11 @@ describe('scheduled action management', () => {
       })
     })
 
-    it('supports time range filtering', async () => {
+    it('supports time range filtering', async ({
+      network,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const now = new Date()
       const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
       const twoHoursFromNow = new Date(now.getTime() + 2 * 60 * 60 * 1000)
@@ -226,7 +251,11 @@ describe('scheduled action management', () => {
       expect(result.actions.length).toBeGreaterThan(0)
     })
 
-    it('supports pagination', async () => {
+    it('supports pagination', async ({
+      network,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const headers = await getAdminHeaders(
         ids.ToolsOzoneModerationListScheduledActions,
       )
@@ -257,7 +286,12 @@ describe('scheduled action management', () => {
   })
 
   describe('cancelScheduledActions', () => {
-    it('allows moderators to cancel scheduled actions', async () => {
+    it('allows moderators to cancel scheduled actions', async ({
+      network,
+      sc,
+      scheduling: { getModHeaders, getModEvent },
+    }) => {
+      const modAgent = network.ozone.getAgent()
       const { data: result } =
         await modAgent.tools.ozone.moderation.cancelScheduledActions(
           {
@@ -275,7 +309,12 @@ describe('scheduled action management', () => {
       expect(bobsModEvents.length).toBe(1)
     })
 
-    it('allows admins to cancel scheduled actions', async () => {
+    it('allows admins to cancel scheduled actions', async ({
+      network,
+      sc,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } =
         await adminAgent.tools.ozone.moderation.cancelScheduledActions(
           {
@@ -301,7 +340,11 @@ describe('scheduled action management', () => {
       expect(actions[0].status).toBe('cancelled')
     })
 
-    it('handles cancellation of non-existent actions', async () => {
+    it('handles cancellation of non-existent actions', async ({
+      network,
+      scheduling: { getAdminHeaders },
+    }) => {
+      const adminAgent = network.ozone.getAgent()
       const { data: result } =
         await adminAgent.tools.ozone.moderation.cancelScheduledActions(
           {
@@ -318,7 +361,11 @@ describe('scheduled action management', () => {
       )
     })
 
-    it('rejects triage moderators from cancelling actions', async () => {
+    it('rejects triage moderators from cancelling actions', async ({
+      network,
+      sc,
+    }) => {
+      const triageAgent = network.ozone.getAgent()
       await expect(
         triageAgent.tools.ozone.moderation.cancelScheduledActions(
           { subjects: [sc.dids.carol] },

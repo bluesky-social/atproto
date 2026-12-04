@@ -1,13 +1,12 @@
 import * as ui8 from 'uint8arrays'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   AppBskyFeedGetPostVersions,
   type AppBskyFeedPost,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
 import { TID, cidForCbor } from '@atproto/common'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
 import type { Cid } from '@atproto/lex'
 import { lexParse } from '@atproto/lex-json'
 import { WriteOpAction } from '@atproto/repo'
@@ -19,26 +18,21 @@ import {
   PostInteractionCounts,
   PostVersion,
 } from '../../src/proto/bsky_pb.js'
+import { networkTestWithSeed } from '../_fixtures.js'
+
+// The tests index records themselves, with the firehose subscription stopped.
+const it = networkTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  await sc.network.processAll()
+  await sc.network.bsky.sub.stop()
+})
 
 describe('post version data plane', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_data_plane_post_versions',
-    })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-    await network.processAll()
-    await network.bsky.sub.stop()
-  })
-
-  afterAll(async () => network?.close())
-
-  it('stores only an accepted edit and clears history on delete and recreate', async () => {
+  it('stores only an accepted edit and clears history on delete and recreate', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const indexedAt = new Date('2026-01-01T00:00:00.000Z')
     const uri = AtUri.make(
       sc.dids.alice,
@@ -263,7 +257,11 @@ describe('post version data plane', () => {
     expect(recreatedResponse.data.versions[0]).not.toHaveProperty('editedAt')
   })
 
-  it('uses version-aligned counts from one data-plane call', async () => {
+  it('uses version-aligned counts from one data-plane call', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const indexedAt = new Date('2026-01-01T00:10:00.000Z')
     const uri = AtUri.make(
       sc.dids.alice,
@@ -330,7 +328,11 @@ describe('post version data plane', () => {
     ])
   })
 
-  it('rejects a version response with missing interaction counts', async () => {
+  it('rejects a version response with missing interaction counts', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const indexedAt = new Date('2026-01-01T00:20:00.000Z')
     const uri = AtUri.make(
       sc.dids.alice,
@@ -371,7 +373,11 @@ describe('post version data plane', () => {
     expect(versionCall).toHaveBeenCalledOnce()
   })
 
-  it('uses canonical rule metadata when presenting every version', async () => {
+  it('uses canonical rule metadata when presenting every version', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const indexedAt = new Date('2026-01-01T01:00:00.000Z')
     const rootUri = AtUri.make(
       sc.dids.alice,
@@ -456,7 +462,11 @@ describe('post version data plane', () => {
     }
   })
 
-  it('maps unavailable posts to NotFound and lets the moderation service inspect takedowns', async () => {
+  it('maps unavailable posts to NotFound and lets the moderation service inspect takedowns', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const indexedAt = new Date('2026-01-02T00:00:00.000Z')
     const [uri, cid, record, action, seenAt] = await preparePost(
       sc.dids.alice,
@@ -526,7 +536,11 @@ describe('post version data plane', () => {
     }
   })
 
-  it('hides versions across viewer blocks and lets the moderation service inspect them', async () => {
+  it('hides versions across viewer blocks and lets the moderation service inspect them', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const indexedAt = new Date('2026-01-03T00:00:00.000Z')
     const [uri, cid, record, action, seenAt] = await preparePost(
       sc.dids.alice,
@@ -604,7 +618,10 @@ describe('post version data plane', () => {
     }
   })
 
-  it('measures the edit window from the original indexing time', async () => {
+  it('measures the edit window from the original indexing time', async ({
+    network,
+    sc,
+  }) => {
     const indexedAt = new Date('2026-01-01T00:00:00.000Z')
     const created = await preparePost(sc.dids.alice, 'original', indexedAt)
     await network.bsky.sub.indexingSvc.indexRecord(...created)
@@ -651,7 +668,10 @@ describe('post version data plane', () => {
     expect(versions).toHaveLength(2)
   })
 
-  it('returns current-first version counts, preserving repeated CIDs', async () => {
+  it('returns current-first version counts, preserving repeated CIDs', async ({
+    network,
+    sc,
+  }) => {
     const db = network.bsky.db.db
     const subject = `at://${sc.dids.alice}/${app.bsky.feed.post.$type}/${TID.nextStr()}`
     const firstCid = (await cidForCbor({ version: 1 })).toString()

@@ -1,63 +1,61 @@
-import { jest } from '@jest/globals'
+import { describe, expect, vi } from 'vitest'
 import { SECOND, TID, createDeferrable } from '@atproto/common'
-import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import type { SpaceRefString } from '@atproto/syntax'
 import { com } from '../../src/lexicons/index.js'
-import {
-  type Actor,
-  MockService,
-  type SpaceClient,
-  createSpaceNetwork,
-} from '../_space.js'
+import { MockService, spaceTest } from '../_space.js'
 
 const { repoWrite } = com.atproto.space.defs
 const { registrationExpired, spaceDeleted } =
   com.atproto.space.notifySpaceUpdate
 
+const it = spaceTest.extend(
+  'syncers',
+  { scope: 'file' },
+  ({ network, sc, actors: { alice, carol } }) => {
+    const createSyncer = (
+      opts: Omit<Parameters<typeof MockService.create>[1], 'serviceId'> = {},
+    ) =>
+      MockService.create(network, {
+        serviceId: 'atproto_space_syncer',
+        ...opts,
+      })
+
+    // A syncer reading the space for carol, a member.
+    const register = (
+      space: SpaceRefString,
+      syncer: MockService,
+      token?: string,
+    ) =>
+      sc.credentialFor(carol, space, {
+        notify: syncer.notifyRegistration(token),
+      })
+
+    // The write is recorded before it resolves; only the fan-out to syncers is queued.
+    const writeAndForward = async (space: SpaceRefString) => {
+      await sc.write(alice, space)
+      await network.pds.ctx.backgroundQueue.processAll()
+    }
+
+    const deleteSpace = (space: SpaceRefString) =>
+      alice.client.call(
+        com.atproto.space.deleteSpace,
+        { space },
+        { headers: alice.headers },
+      )
+
+    return { createSyncer, register, writeAndForward, deleteSpace }
+  },
+)
+
 describe('syncer registration', () => {
-  let network: TestNetworkNoAppView
-  let sc: SpaceClient
-  let alice: Actor
-  let carol: Actor
-
-  beforeAll(async () => {
-    ;({ network, sc, alice, carol } = await createSpaceNetwork())
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const createSyncer = (
-    opts: Omit<Parameters<typeof MockService.create>[1], 'serviceId'> = {},
-  ) =>
-    MockService.create(network, { serviceId: 'atproto_space_syncer', ...opts })
-
-  // A syncer reading the space for carol, a member.
-  const register = (
-    space: SpaceRefString,
-    syncer: MockService,
-    token?: string,
-  ) =>
-    sc.credentialFor(carol, space, { notify: syncer.notifyRegistration(token) })
-
   const confirmations = (syncer: MockService) =>
     syncer.callsTo(com.atproto.space.confirmRegistration.$lxm)
 
-  // The write is recorded before it resolves; only the fan-out to syncers is queued.
-  const writeAndForward = async (space: SpaceRefString) => {
-    await sc.write(alice, space)
-    await network.pds.ctx.backgroundQueue.processAll()
-  }
-
-  const deleteSpace = (space: SpaceRefString) =>
-    alice.client.call(
-      com.atproto.space.deleteSpace,
-      { space },
-      { headers: alice.headers },
-    )
-
-  it('confirms a new registration, and forwards writes with its token', async () => {
+  it('confirms a new registration, and forwards writes with its token', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer()
     const space = await sc.createSpace(alice, { members: [carol] })
 
@@ -88,7 +86,11 @@ describe('syncer registration', () => {
     expect(confirmations(syncer)).toHaveLength(1)
   })
 
-  it('treats a different token as a separate registration', async () => {
+  it('treats a different token as a separate registration', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer()
     const space = await sc.createSpace(alice, { members: [carol] })
     await register(space, syncer, 'first-token')
@@ -104,7 +106,11 @@ describe('syncer registration', () => {
     expect(tokens.sort()).toEqual(['first-token', 'second-token'])
   })
 
-  it('refuses an authorization whose registration is not confirmed', async () => {
+  it('refuses an authorization whose registration is not confirmed', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer({
       confirmRegistrations: false,
       respond: () => ({ status: 200, body: { challenge: 'not-the-one' } }),
@@ -118,7 +124,11 @@ describe('syncer registration', () => {
     expect(syncer.spaceUpdates()).toEqual([])
   })
 
-  it('sends a lapsed registration one expiry notice in place of updates, until it renews', async () => {
+  it('sends a lapsed registration one expiry notice in place of updates, until it renews', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer()
     const space = await sc.createSpace(alice, { members: [carol] })
     await register(space, syncer)
@@ -140,9 +150,17 @@ describe('syncer registration', () => {
     ])
   })
 
-  it.each(['deactivated', 'takendown'] as const)(
+  it.for(['deactivated', 'takendown'] as const)(
     'notifies no one while the authority is %s, then prompts a lapsed registration on the first update after',
-    async (status) => {
+    async (
+      status,
+      {
+        network,
+        sc,
+        actors: { alice, carol },
+        syncers: { createSyncer, register, writeAndForward },
+      },
+    ) => {
       await using active = await createSyncer()
       await using lapsed = await createSyncer()
       const space = await sc.createSpace(alice, { members: [carol] })
@@ -167,7 +185,11 @@ describe('syncer registration', () => {
     },
   )
 
-  it('unregisters a syncer that rejects its expiry notice', async () => {
+  it('unregisters a syncer that rejects its expiry notice', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer({
       respond: () => ({ status: 400, body: { error: 'InvalidToken' } }),
     })
@@ -185,7 +207,11 @@ describe('syncer registration', () => {
     expect(confirmations(syncer)).toHaveLength(2)
   })
 
-  it('keeps an active registration through a rejected update', async () => {
+  it('keeps an active registration through a rejected update', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer({
       respond: () => ({ status: 401, body: { error: 'InvalidToken' } }),
     })
@@ -200,7 +226,11 @@ describe('syncer registration', () => {
     ])
   })
 
-  it('withdraws the registration carried by a refused authorization, matched by token', async () => {
+  it('withdraws the registration carried by a refused authorization, matched by token', async ({
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     await using syncer = await createSyncer()
     const space = await sc.createSpace(alice, { members: [carol] })
     await register(space, syncer, 'syncer-token')
@@ -219,7 +249,12 @@ describe('syncer registration', () => {
     expect(syncer.spaceUpdates()).toHaveLength(1)
   })
 
-  it('keeps the registration through an authorization that fails to decide', async () => {
+  it('keeps the registration through an authorization that fails to decide', async ({
+    network,
+    sc,
+    actors: { alice },
+    syncers: { createSyncer, register, writeAndForward },
+  }) => {
     let answer: { status: number; body: unknown } = {
       status: 200,
       body: { read: true, write: true },
@@ -246,7 +281,12 @@ describe('syncer registration', () => {
     ])
   })
 
-  it('delivers to each registration without waiting on a slow one', async () => {
+  it('delivers to each registration without waiting on a slow one', async ({
+    network,
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register },
+  }) => {
     const slowReleased = createDeferrable()
     const fastDelivered = createDeferrable()
     await using syncer = await createSyncer({
@@ -280,7 +320,12 @@ describe('syncer registration', () => {
     await network.pds.ctx.backgroundQueue.processAll()
   })
 
-  it('sends a deletion notice to every registration, including lapsed ones', async () => {
+  it('sends a deletion notice to every registration, including lapsed ones', async ({
+    network,
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, register, writeAndForward, deleteSpace },
+  }) => {
     await using active = await createSyncer()
     await using lapsed = await createSyncer()
     const space = await sc.createSpace(alice, { members: [carol] })
@@ -302,7 +347,12 @@ describe('syncer registration', () => {
     ])
   })
 
-  it('refuses a registration made as the space is deleted', async () => {
+  it('refuses a registration made as the space is deleted', async ({
+    network,
+    sc,
+    actors: { alice, carol },
+    syncers: { createSyncer, writeAndForward, deleteSpace },
+  }) => {
     await using syncer = await createSyncer()
     const skey = TID.nextStr()
     const space = await sc.createSpace(alice, { skey, members: [carol] })
@@ -315,7 +365,7 @@ describe('syncer registration', () => {
       const { actorStore } = network.pds.ctx
       const keypair = actorStore.keypair.bind(actorStore)
       let deleted = false
-      using _keypair = jest
+      using _keypair = vi
         .spyOn(actorStore, 'keypair')
         .mockImplementation(async (did) => {
           if (did === alice.did && !deleted) {

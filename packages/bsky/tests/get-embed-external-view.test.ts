@@ -291,9 +291,9 @@ async function setup(domains: string[] = safeDomains) {
   } as unknown as AppContext
   const xrpc = createServer([], { validateResponse: true })
   register(xrpc, ctx)
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('Missing listen address')
@@ -304,6 +304,7 @@ async function setup(domains: string[] = safeDomains) {
     data: vi.spyOn(views, 'externalRecordView'),
     legacy: vi.spyOn(views, 'externalEmbedFromStandardSiteRecords'),
   }
+  const resources = stack.move()
   return {
     dataplane,
     records,
@@ -352,7 +353,7 @@ async function setup(domains: string[] = safeDomains) {
     },
     async [Symbol.asyncDispose]() {
       for (const spy of Object.values(spies)) spy.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }

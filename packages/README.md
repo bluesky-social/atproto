@@ -91,4 +91,4 @@ A few further shared libraries live at the top level under the `@atproto/*` scop
 ## Development tooling
 
 - [`dev-env`](./dev-env): Boots a full PDS + AppView + bsync + PLC + Ozone constellation in-process, for tests and the `make run-dev-env` REPL.
-- [`dev-infra`](./dev-infra): Docker Compose definitions for the backing services (Postgres, Redis, etc.) used by tests.
+- [`dev-infra`](./dev-infra): Provides the ephemeral Postgres and Redis that integration tests and the dev-env run against.

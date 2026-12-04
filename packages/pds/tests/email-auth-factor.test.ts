@@ -1,70 +1,60 @@
-import { jest } from '@jest/globals'
-import { type AtpAgent, ComAtprotoServerUpdateEmail } from '@atproto/api'
-import {
-  type Account,
-  type SeedClient,
-  TestNetworkNoAppView,
-} from '@atproto/dev-env'
-import type { AppContext } from '../src/index.js'
+import { describe, expect, vi } from 'vitest'
+import { ComAtprotoServerUpdateEmail } from '@atproto/api'
+import { noAppViewTestWithSeed } from './_fixtures.js'
 
-describe('email auth factor', () => {
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-  let agent: AtpAgent
-  let sc: SeedClient
+// Toggling the factor requires a *confirmed* address, so this suite owns an
+// account it can confirm in its seed and then mutate freely.
+const it = noAppViewTestWithSeed(async (sc) => {
+  const { network } = sc
+  const ctx = network.pds.ctx
+  const agent = network.pds.getAgent()
+  using sendConfirmEmailMock = vi.spyOn(ctx.mailer, 'sendConfirmEmail')
 
-  // Toggling the factor requires a *confirmed* address, so this suite owns an
-  // account it can confirm in `beforeAll` and then mutate freely.
-  let faye: Account
-  // Captured token for disabling the email auth factor:
-  let disableToken: string
-
-  let sendMailMock: jest.SpiedFunction<
-    AppContext['mailer']['transporter']['sendMail']
-  >
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'email_auth_factor',
-    })
-    ctx = network.pds.ctx
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    using sendConfirmEmailMock = jest.spyOn(ctx.mailer, 'sendConfirmEmail')
-
-    faye = await sc.createAccount('faye', {
-      handle: 'faye.test',
-      email: 'faye@test.com',
-      password: 'faye-pass',
-    })
-
-    // The pure-toggle branch in `updateEmail` only engages for a *confirmed*
-    // address, and accounts start out unconfirmed.
-    await agent.api.com.atproto.server.requestEmailConfirmation(undefined, {
-      headers: sc.getHeaders(faye.did),
-    })
-    const [params] = sendConfirmEmailMock.mock.lastCall!
-
-    await agent.api.com.atproto.server.confirmEmail(
-      { email: faye.email, token: params.token },
-      { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
-    )
-
-    sendMailMock = jest
-      .spyOn(ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
+  const faye = await sc.createAccount('faye', {
+    handle: 'faye.test',
+    email: 'faye@test.com',
+    password: 'faye-pass',
   })
 
-  beforeEach(async () => {
+  // The pure-toggle branch in `updateEmail` only engages for a *confirmed*
+  // address, and accounts start out unconfirmed.
+  await agent.api.com.atproto.server.requestEmailConfirmation(undefined, {
+    headers: sc.getHeaders(faye.did),
+  })
+  const [params] = sendConfirmEmailMock.mock.lastCall!
+
+  await agent.api.com.atproto.server.confirmEmail(
+    { email: faye.email, token: params.token },
+    { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
+  )
+})
+  .extend(
+    'sendMailMock',
+    { scope: 'file', auto: true },
+    ({ sc }, { onCleanup }) => {
+      const sendMailMock = vi
+        .spyOn(sc.network.pds.ctx.mailer.transporter, 'sendMail')
+        .mockImplementation(async () => {})
+      onCleanup(() => sendMailMock.mockRestore())
+      return sendMailMock
+    },
+  )
+  // Captured token for disabling the email auth factor:
+  .extend('tokens', { scope: 'file' }, () => ({}) as { disableToken: string })
+
+describe('email auth factor', () => {
+  it.beforeEach(async ({ sendMailMock }) => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('enables the auth factor without a token', async () => {
+  it('enables the auth factor without a token', async ({
+    network,
+    sc,
+    sendMailMock,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
     await agent.api.com.atproto.server.updateEmail(
       { email: faye.email, emailAuthFactor: true },
       { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
@@ -79,7 +69,13 @@ describe('email auth factor', () => {
     expect(sendMailMock).not.toHaveBeenCalled()
   })
 
-  it('no-ops when the auth factor is already enabled', async () => {
+  it('no-ops when the auth factor is already enabled', async ({
+    network,
+    sc,
+    sendMailMock,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
     await agent.api.com.atproto.server.updateEmail(
       { email: faye.email, emailAuthFactor: true },
       { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
@@ -95,7 +91,13 @@ describe('email auth factor', () => {
     expect(sendMailMock).not.toHaveBeenCalled()
   })
 
-  it('does not request a factor change when emailAuthFactor is omitted', async () => {
+  it('does not request a factor change when emailAuthFactor is omitted', async ({
+    network,
+    sc,
+    sendMailMock,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
     const attempt = agent.api.com.atproto.server.updateEmail(
       { email: faye.email },
       { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
@@ -114,7 +116,13 @@ describe('email auth factor', () => {
     expect(sendMailMock).not.toHaveBeenCalled()
   })
 
-  it('rejects enabling the auth factor while changing email even if already enabled', async () => {
+  it('rejects enabling the auth factor while changing email even if already enabled', async ({
+    network,
+    sc,
+    sendMailMock,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
     const attempt = agent.api.com.atproto.server.updateEmail(
       { email: 'new-faye@test.com', emailAuthFactor: true },
       { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
@@ -133,8 +141,15 @@ describe('email auth factor', () => {
     expect(sendMailMock).not.toHaveBeenCalled()
   })
 
-  it('requires a confirmation token to disable the auth factor', async () => {
-    using sendUpdateEmailMock = jest.spyOn(ctx.mailer, 'sendUpdateEmail')
+  it('requires a confirmation token to disable the auth factor', async ({
+    network,
+    sc,
+    tokens,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
+    using sendUpdateEmailMock = vi.spyOn(ctx.mailer, 'sendUpdateEmail')
 
     const attempt = agent.api.com.atproto.server.updateEmail(
       { email: faye.email, emailAuthFactor: false },
@@ -146,8 +161,8 @@ describe('email auth factor', () => {
 
     expect(sendUpdateEmailMock).toHaveBeenCalledTimes(1)
     const [params] = sendUpdateEmailMock.mock.lastCall!
-    disableToken = params.token
-    expect(disableToken).toBeDefined()
+    tokens.disableToken = params.token
+    expect(tokens.disableToken).toBeDefined()
 
     // The first, token-less call must not have changed anything.
     const session = await agent.api.com.atproto.server.getSession(
@@ -157,7 +172,14 @@ describe('email auth factor', () => {
     expect(session.data.emailAuthFactor).toBe(true)
   })
 
-  it('rejects the email auth factor change with an invalid token', async () => {
+  it('rejects the email auth factor change with an invalid token', async ({
+    network,
+    sc,
+    tokens,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
+    const { disableToken } = tokens
     // Should never equal exactly this string, since the token is randomly
     // generated, but verify just in case:
     expect(disableToken).not.toEqual('AAAAA-AAAAA')
@@ -181,7 +203,14 @@ describe('email auth factor', () => {
     expect(session.data.emailConfirmed).toBe(true)
   })
 
-  it('disables the auth factor with a valid token', async () => {
+  it('disables the auth factor with a valid token', async ({
+    network,
+    sc,
+    tokens,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
+    const { disableToken } = tokens
     await agent.api.com.atproto.server.updateEmail(
       { email: faye.email, emailAuthFactor: false, token: disableToken },
       { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
@@ -201,13 +230,19 @@ describe('email auth factor', () => {
   // making the token-less `updateEmail` call, so a token minted there must be
   // accepted here. That is the reason both sides share the `update_email` token
   // type instead of the disable flow having one of its own.
-  it('disables the auth factor with a requestEmailUpdate token', async () => {
+  it('disables the auth factor with a requestEmailUpdate token', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
     await agent.api.com.atproto.server.updateEmail(
       { email: faye.email, emailAuthFactor: true },
       { headers: sc.getHeaders(faye.did), encoding: 'application/json' },
     )
 
-    using sendUpdateEmailMock = jest.spyOn(ctx.mailer, 'sendUpdateEmail')
+    using sendUpdateEmailMock = vi.spyOn(ctx.mailer, 'sendUpdateEmail')
 
     const res = await agent.api.com.atproto.server.requestEmailUpdate(
       undefined,
@@ -231,8 +266,15 @@ describe('email auth factor', () => {
     expect(session.data.emailConfirmed).toBe(true)
   })
 
-  it('no-ops when the auth factor is already disabled', async () => {
-    using sendUpdateEmailMock = jest.spyOn(ctx.mailer, 'sendUpdateEmail')
+  it('no-ops when the auth factor is already disabled', async ({
+    network,
+    sc,
+    sendMailMock,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
+    using sendUpdateEmailMock = vi.spyOn(ctx.mailer, 'sendUpdateEmail')
 
     await agent.api.com.atproto.server.updateEmail(
       { email: faye.email, emailAuthFactor: false },
@@ -257,7 +299,13 @@ describe('email auth factor', () => {
   // does not fail loudly: the request misses the pure-toggle branch and falls
   // through to a real email change, which clears `emailConfirmedAt` and drops
   // the factor row.
-  it('matches the account email case-insensitively', async () => {
+  it('matches the account email case-insensitively', async ({
+    network,
+    sc,
+    sendMailMock,
+  }) => {
+    const agent = network.pds.getAgent()
+    const faye = sc.accounts[sc.dids.faye]
     const mixedCase = 'FaYe@TeSt.com'
     expect(mixedCase.toLowerCase()).toBe(faye.email)
     expect(mixedCase).not.toBe(faye.email)
@@ -286,7 +334,9 @@ describe('email auth factor', () => {
   // whose DID is absent (e.g. never trusted, or trusted >30 days ago) still
   // owes an OTP, while a trusted DID skips it.
   describe('OTP bypass for trusted devices', () => {
-    beforeEach(async () => {
+    it.beforeEach(async ({ network, sc, sendMailMock }) => {
+      const agent = network.pds.getAgent()
+      const faye = sc.accounts[sc.dids.faye]
       // Re-enable the factor so these tests are independent of ordering.
       await agent.api.com.atproto.server.updateEmail(
         { email: faye.email, emailAuthFactor: true },
@@ -295,7 +345,13 @@ describe('email auth factor', () => {
       sendMailMock.mockClear()
     })
 
-    it('requires an email OTP when the DID is not eligible for bypass', async () => {
+    it('requires an email OTP when the DID is not eligible for bypass', async ({
+      network,
+      sc,
+      sendMailMock,
+    }) => {
+      const ctx = network.pds.ctx
+      const faye = sc.accounts[sc.dids.faye]
       const attempt = ctx.accountManager.login({
         identifier: faye.did,
         password: 'faye-pass',
@@ -309,7 +365,13 @@ describe('email auth factor', () => {
       expect(sendMailMock).toHaveBeenCalledTimes(1)
     })
 
-    it('skips the email OTP when the DID is eligible for bypass', async () => {
+    it('skips the email OTP when the DID is eligible for bypass', async ({
+      network,
+      sc,
+      sendMailMock,
+    }) => {
+      const ctx = network.pds.ctx
+      const faye = sc.accounts[sc.dids.faye]
       const { user, appPassword } = await ctx.accountManager.login({
         identifier: faye.did,
         password: 'faye-pass',
@@ -325,7 +387,12 @@ describe('email auth factor', () => {
     // `createSession` forwards only the inputs its lexicon declares to
     // `login()`. Lexicon objects are open, so an undeclared property still
     // reaches the handler; it should not be treated as a `login()` option.
-    it('ignores an allowOtpBypassFor supplied in the request body', async () => {
+    it('ignores an allowOtpBypassFor supplied in the request body', async ({
+      network,
+      sc,
+      sendMailMock,
+    }) => {
+      const faye = sc.accounts[sc.dids.faye]
       const res = await fetch(
         `${network.pds.url}/xrpc/com.atproto.server.createSession`,
         {

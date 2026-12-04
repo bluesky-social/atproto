@@ -141,12 +141,13 @@ async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
   // @NOTE Response validation checks every response against the lexicon.
   const xrpc = createServer([], { validateResponse: true })
   register(xrpc, ctx)
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('No HTTP address')
+  const resources = stack.move()
   return {
     muted,
     subscriptions,
@@ -166,7 +167,7 @@ async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
     },
     async [Symbol.asyncDispose]() {
       scope.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }

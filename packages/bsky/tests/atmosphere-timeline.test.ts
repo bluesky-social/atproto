@@ -221,12 +221,13 @@ async function setup(pages: Row[][]) {
   } as unknown as AppContext
   const xrpc = createServer([], { validateResponse: true })
   register(xrpc, ctx)
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('No HTTP address')
+  const resources = stack.move()
   return {
     records,
     blocked,
@@ -265,7 +266,7 @@ async function setup(pages: Row[][]) {
     },
     async [Symbol.asyncDispose]() {
       scope.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }

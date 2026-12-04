@@ -1,6 +1,7 @@
 import { createSocket } from 'node:dgram'
 import dns, { type LookupAddress, type LookupOptions } from 'node:dns'
 import { Resolver } from 'node:dns/promises'
+import { once } from 'node:events'
 import type { AddressInfo, LookupFunction } from 'node:net'
 import ipaddr from 'ipaddr.js'
 import { describe, expect, it, vi } from 'vitest'
@@ -70,7 +71,8 @@ async function startNameserver(zone: Zone) {
     )
   })
 
-  await new Promise<void>((resolve) => socket.bind(0, '127.0.0.1', resolve))
+  socket.bind(0, '127.0.0.1')
+  await once(socket, 'listening')
   const { port } = socket.address() as AddressInfo
 
   const resolver = new Resolver({ timeout: 100, tries: 1 })
@@ -81,7 +83,7 @@ async function startNameserver(zone: Zone) {
     lookup: createResolverLookup(resolver),
     [Symbol.asyncDispose]: async () => {
       resolver.cancel()
-      await new Promise<void>((resolve) => socket.close(resolve))
+      await socket[Symbol.asyncDispose]()
     },
   }
 }

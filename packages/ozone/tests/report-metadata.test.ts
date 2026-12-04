@@ -1,50 +1,104 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { inboxHeaders, reportForEvent } from './_inbox.js'
 
+const it = usersTest.extend(
+  'reportMetadata',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const mod = network.ozone.getModClient()
+    const agent = network.ozone.getAgent()
+    let fixtureNumber = 0
+
+    async function fixture() {
+      const name = `metadata${++fixtureNumber}`
+      const { did } = await sc.createAccount(name, {
+        handle: `${name}.test`,
+        email: `${name}@example.com`,
+        password: 'password',
+      })
+      const subject = com.atproto.admin.defs.repoRef.$build({ did })
+      const event = await sc.createReport({
+        subject,
+        reportedBy: sc.dids.bob,
+        reasonType: com.atproto.moderation.defs.ReasonSpam,
+      })
+      await network.processAll()
+      return { did, subject, report: await reportForEvent(mod, event.id) }
+    }
+
+    async function create(
+      input: Parameters<
+        AtpAgent['tools']['ozone']['report']['createActivity']
+      >[0],
+    ) {
+      return (
+        await agent.tools.ozone.report.createActivity(input, {
+          encoding: 'application/json',
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneReportCreateActivity,
+          ),
+        })
+      ).data.activity
+    }
+
+    async function close(
+      input: Parameters<
+        AtpAgent['tools']['ozone']['report']['closeReports']
+      >[0],
+    ) {
+      return (
+        await agent.tools.ozone.report.closeReports(input, {
+          encoding: 'application/json',
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneReportCloseReports,
+          ),
+        })
+      ).data
+    }
+
+    async function activities(reportId: number) {
+      return (
+        await agent.tools.ozone.report.listActivities(
+          { reportId },
+          {
+            headers: await network.ozone.modHeaders(
+              ids.ToolsOzoneReportListActivities,
+            ),
+          },
+        )
+      ).data.activities
+    }
+
+    async function detail(id: number) {
+      return (
+        await agent.tools.ozone.report.getReport(
+          { id },
+          {
+            headers: await network.ozone.modHeaders(
+              ids.ToolsOzoneReportGetReport,
+            ),
+          },
+        )
+      ).data
+    }
+
+    async function takedown(
+      subject: ReturnType<typeof com.atproto.admin.defs.repoRef.$build>,
+    ) {
+      return mod.emitEvent({
+        subject,
+        event: tools.ozone.moderation.defs.modEventTakedown.$build({}),
+      })
+    }
+
+    return { fixture, create, close, activities, detail, takedown }
+  },
+)
+
 describe('report activity metadata', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
-  let agent: AtpAgent
-  let fixtureNumber = 0
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_metadata',
-    })
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    agent = network.ozone.getAgent()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-  afterAll(async () => network?.close())
-
-  async function fixture() {
-    const name = `metadata${++fixtureNumber}`
-    const { did } = await sc.createAccount(name, {
-      handle: `${name}.test`,
-      email: `${name}@example.com`,
-      password: 'password',
-    })
-    const subject = com.atproto.admin.defs.repoRef.$build({ did })
-    const event = await sc.createReport({
-      subject,
-      reportedBy: sc.dids.bob,
-      reasonType: com.atproto.moderation.defs.ReasonSpam,
-    })
-    await network.processAll()
-    return { did, subject, report: await reportForEvent(mod, event.id) }
-  }
-
   const metadata = {
     source: 'example-worker',
     runId: 'example-run',
@@ -62,72 +116,12 @@ describe('report activity metadata', () => {
     rules: [{ name: 'example/review-rule', version: 2 }],
   }
 
-  async function create(
-    input: Parameters<
-      AtpAgent['tools']['ozone']['report']['createActivity']
-    >[0],
-  ) {
-    return (
-      await agent.tools.ozone.report.createActivity(input, {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneReportCreateActivity,
-        ),
-      })
-    ).data.activity
-  }
-
-  async function close(
-    input: Parameters<AtpAgent['tools']['ozone']['report']['closeReports']>[0],
-  ) {
-    return (
-      await agent.tools.ozone.report.closeReports(input, {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneReportCloseReports,
-        ),
-      })
-    ).data
-  }
-
-  async function activities(reportId: number) {
-    return (
-      await agent.tools.ozone.report.listActivities(
-        { reportId },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneReportListActivities,
-          ),
-        },
-      )
-    ).data.activities
-  }
-
-  async function detail(id: number) {
-    return (
-      await agent.tools.ozone.report.getReport(
-        { id },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneReportGetReport,
-          ),
-        },
-      )
-    ).data
-  }
-
-  async function takedown(
-    subject: ReturnType<typeof com.atproto.admin.defs.repoRef.$build>,
-  ) {
-    return mod.emitEvent({
-      subject,
-      event: tools.ozone.moderation.defs.modEventTakedown.$build({}),
-    })
-  }
-
-  it.each(['reportId', 'eventId'] as const)(
+  it.for(['reportId', 'eventId'] as const)(
     'records direct closure metadata through %s',
-    async (key) => {
+    async (
+      key,
+      { reportMetadata: { fixture, create, activities, detail } },
+    ) => {
       const { report } = await fixture()
       const activity = await create({
         [key]: key === 'reportId' ? report.id : report.eventId,
@@ -149,7 +143,9 @@ describe('report activity metadata', () => {
     },
   )
 
-  it('leaves non-closing activity outcomes server-owned and automation explicit', async () => {
+  it('leaves non-closing activity outcomes server-owned and automation explicit', async ({
+    reportMetadata: { fixture, create, detail },
+  }) => {
     const { report } = await fixture()
     const activity = await create({
       reportId: report.id,
@@ -161,7 +157,9 @@ describe('report activity metadata', () => {
     expect((await detail(report.id)).status).toBe('open')
   })
 
-  it('round trips custom metadata without a source on both report endpoints', async () => {
+  it('round trips custom metadata without a source on both report endpoints', async ({
+    reportMetadata: { fixture, create, close, activities },
+  }) => {
     const { did, report } = await fixture()
     const meta = { custom: { batch: 'example-batch', flags: [true, false] } }
     const note = await create({
@@ -181,9 +179,16 @@ describe('report activity metadata', () => {
     ).toEqual({ ...meta, resolution: 'noAction' })
   })
 
-  it.each(['direct', 'event'] as const)(
+  it.for(['direct', 'event'] as const)(
     'preserves trusted metadata values in the %s path',
-    async (path) => {
+    async (
+      path,
+      {
+        network,
+        reportMetadata: { fixture, create, close, activities, detail },
+      },
+    ) => {
+      const mod = network.ozone.getModClient()
       const { did, subject, report } = await fixture()
       const meta = {
         source: '',
@@ -228,7 +233,11 @@ describe('report activity metadata', () => {
     },
   )
 
-  it('records actual event links and explicit automation on event-generated activities', async () => {
+  it('records actual event links and explicit automation on event-generated activities', async ({
+    network,
+    reportMetadata: { fixture, activities, detail },
+  }) => {
+    const mod = network.ozone.getModClient()
     const { subject, report } = await fixture()
     const event = await mod.emitEvent({
       subject,
@@ -249,7 +258,11 @@ describe('report activity metadata', () => {
     expect((await detail(report.id)).actionEventIds).toEqual([event.id])
   })
 
-  it('does not infer automation from an event tool name', async () => {
+  it('does not infer automation from an event tool name', async ({
+    network,
+    reportMetadata: { fixture, activities },
+  }) => {
+    const mod = network.ozone.getModClient()
     const { subject, report } = await fixture()
     await mod.emitEvent({
       subject,
@@ -265,7 +278,12 @@ describe('report activity metadata', () => {
     ).toBe(false)
   })
 
-  it('keeps a related takedown as context across owned cleanup and no-op retries', async () => {
+  it('keeps a related takedown as context across owned cleanup and no-op retries', async ({
+    network,
+    sc,
+    reportMetadata: { fixture, close, activities, detail, takedown },
+  }) => {
+    const mod = network.ozone.getModClient()
     const { did, subject, report } = await fixture()
     const post = await sc.post(did, 'Example record')
     const subjects = [
@@ -322,7 +340,11 @@ describe('report activity metadata', () => {
     ).toHaveLength(1)
   })
 
-  it('preserves earlier action history when a reopened report closes without action', async () => {
+  it('preserves earlier action history when a reopened report closes without action', async ({
+    network,
+    reportMetadata: { fixture, create, close, activities, detail },
+  }) => {
+    const mod = network.ozone.getModClient()
     const { did, subject, report } = await fixture()
     const event = await mod.emitEvent({
       subject,
@@ -351,7 +373,9 @@ describe('report activity metadata', () => {
     })
   })
 
-  it('retains default activity metadata and legacy rule attribution', async () => {
+  it('retains default activity metadata and legacy rule attribution', async ({
+    reportMetadata: { fixture, create, close, activities },
+  }) => {
     const { did, report } = await fixture()
     const note = await create({
       reportId: report.id,
@@ -374,7 +398,11 @@ describe('report activity metadata', () => {
     })
   })
 
-  it('keeps internal metadata out of reporter detail and notifications', async () => {
+  it('keeps internal metadata out of reporter detail and notifications', async ({
+    network,
+    sc,
+    reportMetadata: { fixture, close },
+  }) => {
     const { did, report } = await fixture()
     await close({
       subject: did,

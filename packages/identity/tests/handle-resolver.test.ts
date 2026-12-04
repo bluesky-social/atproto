@@ -1,6 +1,7 @@
-import { jest } from '@jest/globals'
+import { describe, expect, test, vi } from 'vitest'
+import { HandleResolver } from '../src/index.js'
 
-jest.unstable_mockModule('node:dns/promises', () => {
+vi.mock('node:dns/promises', () => {
   return {
     resolveTxt: (handle: string) => {
       if (handle === '_atproto.simple.test') {
@@ -36,31 +37,29 @@ jest.unstable_mockModule('node:dns/promises', () => {
   }
 })
 
-const { HandleResolver } = await import('../src/index.js')
+const it = test.extend(
+  'resolver',
+  { scope: 'file' },
+  () => new HandleResolver(),
+)
 
 describe('handle resolver', () => {
-  let resolver: InstanceType<typeof HandleResolver>
-
-  beforeAll(async () => {
-    resolver = new HandleResolver()
-  })
-
-  it('handles a simple DNS resolution', async () => {
+  it('handles a simple DNS resolution', async ({ resolver }) => {
     const did = await resolver.resolveDns('simple.test')
     expect(did).toBe('did:example:simpleDid')
   })
 
-  it('handles a noisy DNS resolution', async () => {
+  it('handles a noisy DNS resolution', async ({ resolver }) => {
     const did = await resolver.resolveDns('noisy.test')
     expect(did).toBe('did:example:noisyDid')
   })
 
-  it('handles a bad DNS resolution', async () => {
+  it('handles a bad DNS resolution', async ({ resolver }) => {
     const did = await resolver.resolveDns('bad.test')
     expect(did).toBeUndefined()
   })
 
-  it('throws on multiple dids under same domain', async () => {
+  it('throws on multiple dids under same domain', async ({ resolver }) => {
     const did = await resolver.resolveDns('multi.test')
     expect(did).toBeUndefined()
   })

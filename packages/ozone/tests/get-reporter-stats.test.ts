@@ -1,47 +1,51 @@
 import { type CompiledQuery, sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   type ToolsOzoneModerationDefs,
 } from '@atproto/api'
 import { DAY } from '@atproto/common'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
+import { postsTest } from './_fixtures.js'
+
+const it = postsTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      ozone: { reporterStatsWindowDays: 30 },
+    },
+  )
+  .extend('helpers', { scope: 'file' }, async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+
+    const getReporterStats = async (
+      did: string,
+    ): Promise<ToolsOzoneModerationDefs.ReporterStats | undefined> => {
+      const { stats } = await modClient.getReporterStats([did])
+      return stats[0]
+    }
+
+    async function createReporter(name: string) {
+      const { did } = await sc.createAccount(name, {
+        handle: `stats-${name}.test`,
+        email: `${name}@test.com`,
+        password: 'reporter-pass',
+      })
+      return did
+    }
+
+    return { getReporterStats, createReporter }
+  })
 
 describe('reporter-stats', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_reporter_stats',
-      ozone: { reporterStatsWindowDays: 30 },
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const getReporterStats = async (
-    did: string,
-  ): Promise<ToolsOzoneModerationDefs.ReporterStats | undefined> => {
-    const { stats } = await modClient.getReporterStats([did])
-    return stats[0]
-  }
-
-  it('updates reporter stats based on actions', async () => {
+  it('updates reporter stats based on actions', async ({
+    network,
+    sc,
+    helpers: { getReporterStats },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const bobsPostSubject1 = {
       $type: 'com.atproto.repo.strongRef',
       uri: sc.posts[sc.dids.bob][0].ref.uriStr,
@@ -135,16 +139,12 @@ describe('reporter-stats', () => {
     })
   })
 
-  async function createReporter(name: string) {
-    const { did } = await sc.createAccount(name, {
-      handle: `stats-${name}.test`,
-      email: `${name}@test.com`,
-      password: 'reporter-pass',
-    })
-    return did
-  }
-
-  it('counts linked actions once per subject and isolates reporters and record authors', async () => {
+  it('counts linked actions once per subject and isolates reporters and record authors', async ({
+    network,
+    sc,
+    helpers: { createReporter },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const reporter = await createReporter('linked')
     const otherReporter = await createReporter('other')
     const subjects = [sc.dids.alice, sc.dids.dan].map((did) => ({
@@ -225,7 +225,12 @@ describe('reporter-stats', () => {
     }
   })
 
-  it('does not credit unlinked enforcement or linked acknowledgements', async () => {
+  it('does not credit unlinked enforcement or linked acknowledgements', async ({
+    network,
+    sc,
+    helpers: { getReporterStats, createReporter },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const reporter = await createReporter('unlinked')
     const subject = {
       $type: 'com.atproto.admin.defs#repoRef',
@@ -262,7 +267,12 @@ describe('reporter-stats', () => {
     })
   })
 
-  it('uses the configured window inclusively and excludes old reports, their linked actions, and appeals', async () => {
+  it('uses the configured window inclusively and excludes old reports, their linked actions, and appeals', async ({
+    network,
+    sc,
+    helpers: { getReporterStats, createReporter },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const reporter = await createReporter('window')
     const subjects = [sc.dids.alice, sc.dids.carol].map((did) => ({
       $type: 'com.atproto.admin.defs#repoRef',
@@ -325,7 +335,11 @@ describe('reporter-stats', () => {
     expect(await modClient.getReporterStats([reporter])).toEqual({ stats: [] })
   })
 
-  it('uses reporter/time and event primary-key indexes without scanning subject history', async () => {
+  it('uses reporter/time and event primary-key indexes without scanning subject history', async ({
+    network,
+    sc,
+    helpers: { getReporterStats },
+  }) => {
     const reporter = sc.dids.alice
     let query: CompiledQuery<unknown> | undefined
     {
@@ -377,7 +391,8 @@ describe('reporter-stats', () => {
     expect(eventScans[0]['Actual Rows']).toBeLessThanOrEqual(1)
   })
 
-  it('omits reporters with no reports', async () => {
+  it('omits reporters with no reports', async ({ network }) => {
+    const modClient = network.ozone.getModClient()
     expect(
       await modClient.getReporterStats(['did:plc:aaaaaaaaaaaaaaaaaaaaaaaa']),
     ).toEqual({ stats: [] })

@@ -2,14 +2,14 @@ import { once } from 'node:events'
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
-import { jest } from '@jest/globals'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
+import { expect, vi } from 'vitest'
 import { TID, getVerificationMaterial } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import {
   EXAMPLE_LABELER,
   SeedClient,
-  TestNetworkNoAppView,
+  type TestNetworkNoAppView,
   type TestPds,
 } from '@atproto/dev-env'
 import type { IdResolver } from '@atproto/identity'
@@ -40,6 +40,7 @@ import {
 } from '@atproto/syntax'
 import { ClientAttestationVerifier } from '../src/client-attestation-verifier.js'
 import { com } from '../src/lexicons/index.js'
+import { type NetworkOptions, noAppViewTest } from './_fixtures.js'
 
 // The methods whose responses a repo host authenticates with a MAC.
 const MAC_PROFILE_BY_METHOD: Record<string, MacProfile> = {
@@ -95,28 +96,28 @@ type AuthorizeOptions = {
   key?: P256Keypair
 }
 
+/** What a space suite's network is created with: three PDSes. */
+export const SPACE_NETWORK_OPTIONS: NetworkOptions = { extraPdses: 2 }
+
 /**
- * Three PDSes and four accounts: alice (the space authority) and dan on pds1,
- * bob on pds2, carol on pds3.
+ * The test of a space suite, whose network has three PDSes, plus:
+ *
+ * - `sc` (file): a {@link SpaceClient} on the network.
+ * - `actors` (file): four accounts, alice (the space authority) and dan on
+ *   pds1, bob on pds2, carol on pds3.
  */
-export async function createSpaceNetwork(
-  opts: { lexiconAuthority?: boolean } = {},
-) {
-  const network = await TestNetworkNoAppView.create({
-    extraPdses: 2,
-    lexiconAuthority: opts.lexiconAuthority,
+export const spaceTest = noAppViewTest
+  .extend('networkOptions', { scope: 'file' }, SPACE_NETWORK_OPTIONS)
+  .extend('sc', { scope: 'file' }, ({ network }) => new SpaceClient(network))
+  .extend('actors', { scope: 'file' }, async ({ network, sc }) => {
+    const [pds2, pds3] = network.extraPdses
+    return {
+      alice: await sc.createActor('alice'),
+      dan: await sc.createActor('dan'),
+      bob: await sc.createActor('bob', pds2),
+      carol: await sc.createActor('carol', pds3),
+    }
   })
-  const sc = new SpaceClient(network)
-  const [pds2, pds3] = network.extraPdses
-  return {
-    network,
-    sc,
-    alice: await sc.createActor('alice'),
-    dan: await sc.createActor('dan'),
-    bob: await sc.createActor('bob', pds2),
-    carol: await sc.createActor('carol', pds3),
-  }
-}
 
 /** Test helper for permissioned spaces, in the spirit of `SeedClient`. */
 export class SpaceClient {
@@ -431,7 +432,7 @@ export class SpaceClient {
    */
   asOAuth(actor: Actor, scope: string) {
     const verifier = actor.pds.ctx.authVerifier.oauthVerifier
-    const spy = jest
+    const spy = vi
       .spyOn(verifier, 'authenticateRequest')
       .mockResolvedValue({ sub: actor.did, scope } as Awaited<
         ReturnType<typeof verifier.authenticateRequest>
@@ -610,31 +611,36 @@ export class MockService {
     const confirmRegistrations = opts.confirmRegistrations ?? true
     const calls: MockCall[] = []
 
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on('data', (chunk) => chunks.push(chunk))
-      req.on('end', async () => {
-        const raw = Buffer.concat(chunks).toString('utf8')
-        const url = new URL(req.url ?? '/', 'http://localhost')
-        const call: MockCall = {
-          lxm: url.pathname.replace(/^\/xrpc\//, ''),
-          body: raw
-            ? safeJson(raw)
-            : Object.fromEntries(url.searchParams.entries()),
-          auth: req.headers['authorization'],
-        }
-        calls.push(call)
-        const { status, body } =
-          confirmRegistrations &&
-          call.lxm === com.atproto.space.confirmRegistration.$lxm
-            ? { status: 200, body: { challenge: (call.body as any).challenge } }
-            : await respond(call)
-        res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(body))
-      })
-    })
-    server.listen(0)
-    await once(server, 'listening')
+    await using stack = new AsyncDisposableStack()
+    const server = stack.use(
+      createServer((req, res) => {
+        const chunks: Buffer[] = []
+        req.on('data', (chunk) => chunks.push(chunk))
+        req.on('end', async () => {
+          const raw = Buffer.concat(chunks).toString('utf8')
+          const url = new URL(req.url ?? '/', 'http://localhost')
+          const call: MockCall = {
+            lxm: url.pathname.replace(/^\/xrpc\//, ''),
+            body: raw
+              ? safeJson(raw)
+              : Object.fromEntries(url.searchParams.entries()),
+            auth: req.headers['authorization'],
+          }
+          calls.push(call)
+          const { status, body } =
+            confirmRegistrations &&
+            call.lxm === com.atproto.space.confirmRegistration.$lxm
+              ? {
+                  status: 200,
+                  body: { challenge: (call.body as any).challenge },
+                }
+              : await respond(call)
+          res.writeHead(status, { 'content-type': 'application/json' })
+          res.end(JSON.stringify(body))
+        })
+      }),
+    )
+    await once(server.listen(0), 'listening')
     const url = `http://localhost:${(server.address() as AddressInfo).port}`
 
     const keypair = await Secp256k1Keypair.create()
@@ -661,6 +667,8 @@ export class MockService {
       opts.serviceId,
     )
     service.calls = calls
+    // The service closes the server from here on.
+    stack.move()
     return service
   }
 
@@ -700,41 +708,46 @@ export class MockClientApp {
     const key = await JoseKey.generate(['ES256'], 'key-1')
 
     let base = ''
-    const server = createServer((req, res) => {
-      const path = new URL(req.url ?? '/', 'http://localhost').pathname
-      const send = (body: unknown) => {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(body))
-      }
-      if (path === '/client-metadata.json') {
-        return send({
-          client_id: `${base}/client-metadata.json`,
-          client_name: 'Mock Space App',
-          redirect_uris: [`${base}/cb`],
-          response_types: ['code'],
-          grant_types: ['authorization_code'],
-          scope: 'atproto',
-          application_type: 'web',
-          token_endpoint_auth_method: 'private_key_jwt',
-          dpop_bound_access_tokens: true,
-          jwks_uri: `${base}/jwks.json`,
-        })
-      }
-      if (path === '/jwks.json') {
-        return send({ keys: [key.publicJwk] })
-      }
-      res.writeHead(404).end()
-    })
-    server.listen(0)
-    await once(server, 'listening')
+    await using stack = new AsyncDisposableStack()
+    const server = stack.use(
+      createServer((req, res) => {
+        const path = new URL(req.url ?? '/', 'http://localhost').pathname
+        const send = (body: unknown) => {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify(body))
+        }
+        if (path === '/client-metadata.json') {
+          return send({
+            client_id: `${base}/client-metadata.json`,
+            client_name: 'Mock Space App',
+            redirect_uris: [`${base}/cb`],
+            response_types: ['code'],
+            grant_types: ['authorization_code'],
+            scope: 'atproto',
+            application_type: 'web',
+            token_endpoint_auth_method: 'private_key_jwt',
+            dpop_bound_access_tokens: true,
+            jwks_uri: `${base}/jwks.json`,
+          })
+        }
+        if (path === '/jwks.json') {
+          return send({ keys: [key.publicJwk] })
+        }
+        res.writeHead(404).end()
+      }),
+    )
+    await once(server.listen(0), 'listening')
     // A loopback IP: client metadata may not name `localhost` in redirect_uris.
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
-    return new MockClientApp(
+    const app = new MockClientApp(
       server,
       `${base}/client-metadata.json` as UriString,
       key,
     )
+    // The app closes the server from here on.
+    stack.move()
+    return app
   }
 
   /**
