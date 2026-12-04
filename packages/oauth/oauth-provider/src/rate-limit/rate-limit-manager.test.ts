@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 import type { ClientAuth } from '../client/client-auth.js'
 import type { Client } from '../client/client.js'
 import type { DeviceId } from '../device/device-id.js'
@@ -455,7 +455,10 @@ describe(RateLimitManager, () => {
       await manager.consume('authorization-request', ctx('203.0.113.9'))
       await expect(
         manager.consume('authorization-request', ctx('203.0.113.9')),
-      ).rejects.toBeInstanceOf(RateLimitExceededError)
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof RateLimitExceededError)
+        return true
+      })
 
       // Another IP address claiming the same client has its own budget
       await manager.consume('authorization-request', ctx('198.51.100.7'))

@@ -1,8 +1,8 @@
 import { once } from 'node:events'
-import { type Server, createServer, request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, it } from 'vitest'
-import { parameters, requestObject, setupProvider } from '../../tests/_util.js'
+import { describe, expect, it, test } from 'vitest'
+import { parameters, requestObject, setupProvider } from '../_provider.test.js'
 import { asHandler } from '../lib/http/middleware.js'
 import { type OAuthProvider, clientIpKey } from '../oauth-provider.js'
 import { createAuthorizationPageMiddleware } from './create-authorization-page-middleware.js'
@@ -10,71 +10,81 @@ import { createAuthorizationPageMiddleware } from './create-authorization-page-m
 const IOS_USER_AGENT =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
 
-async function listen(provider: OAuthProvider): Promise<Server> {
-  const server = createServer(
-    asHandler(createAuthorizationPageMiddleware(provider, {})),
-  )
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  return server
-}
-
 /**
- * Navigates to the authorization endpoint the way the last step of the cookie
- * test does, from an iOS browser that persisted neither the test cookie nor any
- * device session.
+ * Serves the authorization page of `provider`, for as long as the returned
+ * object is not disposed.
  */
-function failCookieTest(
-  server: Server,
-  query: object,
-): Promise<{ status: number; location?: string }> {
-  const search = new URLSearchParams([
-    ...Object.entries(query).map(([k, v]): [string, string] => [k, String(v)]),
-    ['redirect-test', '2'],
-  ])
+async function startAuthorizationPage(provider: OAuthProvider) {
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(
+    createServer(asHandler(createAuthorizationPageMiddleware(provider, {}))),
+  )
+  await once(server.listen(0, '127.0.0.1'), 'listening')
 
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        host: '127.0.0.1',
-        port: (server.address() as AddressInfo).port,
-        method: 'GET',
-        path: `/oauth/authorize?${search}`,
-        headers: {
-          'user-agent': IOS_USER_AGENT,
-          'sec-fetch-site': 'none',
-          'sec-fetch-mode': 'navigate',
-          'sec-fetch-dest': 'document',
+  /**
+   * Navigates to the authorization endpoint the way the last step of the
+   * cookie test does, from an iOS browser that persisted neither the test
+   * cookie nor any device session.
+   *
+   * @note node:http rather than fetch(): Sec-Fetch-* are forbidden header
+   * names.
+   */
+  const failCookieTest = (query: object) =>
+    new Promise<{ status: number; location?: string }>((resolve, reject) => {
+      const search = new URLSearchParams([
+        ...Object.entries(query).map(([k, v]): [string, string] => [
+          k,
+          String(v),
+        ]),
+        ['redirect-test', '2'],
+      ])
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port: (server.address() as AddressInfo).port,
+          method: 'GET',
+          path: `/oauth/authorize?${search}`,
+          headers: {
+            'user-agent': IOS_USER_AGENT,
+            'sec-fetch-site': 'none',
+            'sec-fetch-mode': 'navigate',
+            'sec-fetch-dest': 'document',
+          },
         },
-      },
-      (res) => {
-        res.resume()
-        res.on('end', () =>
-          resolve({
-            status: res.statusCode ?? 0,
-            location: res.headers.location,
-          }),
-        )
-      },
-    )
-    req.on('error', reject)
-    req.end()
-  })
+        (res) => {
+          res.resume()
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              location: res.headers.location,
+            }),
+          )
+        },
+      )
+      req.on('error', reject)
+      req.end()
+    })
+
+  const resources = stack.move()
+  return {
+    failCookieTest,
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  }
 }
 
-describe('GET /oauth/authorize, when the cookie test fails', () => {
-  describe('when PAR is required (default)', () => {
-    it.each([
-      ['plain parameters', parameters],
-      ['a request object', requestObject],
+describe(createAuthorizationPageMiddleware, () => {
+  describe('when the cookie test fails and PAR is required (default)', () => {
+    test.each([
+      { note: 'plain parameters', query: parameters },
+      { note: 'a request object', query: requestObject },
     ])(
-      'refuses authorization requests passed as %s, without redirecting',
-      async (_, query) => {
+      'refuses authorization requests passed as $note, without redirecting',
+      async ({ query }) => {
         const { provider, authorizationRequestsConsumed } =
           await setupProvider()
-        await using server = await listen(provider)
+        await using page = await startAuthorizationPage(provider)
 
-        const res = await failCookieTest(server, query)
+        const res = await page.failCookieTest(query)
 
         expect(res).toEqual({ status: 400, location: undefined })
         expect(authorizationRequestsConsumed()).toHaveLength(0)
@@ -82,16 +92,16 @@ describe('GET /oauth/authorize, when the cookie test fails', () => {
     )
   })
 
-  describe('when PAR is not required', () => {
+  describe('when the cookie test fails and PAR is not required', () => {
     const metadata = { require_pushed_authorization_requests: false }
 
     it('redirects authorization requests passed by value to their redirect_uri, rate limiting them', async () => {
       const { provider, authorizationRequestsConsumed } = await setupProvider({
         metadata,
       })
-      await using server = await listen(provider)
+      await using page = await startAuthorizationPage(provider)
 
-      const res = await failCookieTest(server, parameters)
+      const res = await page.failCookieTest(parameters)
 
       expect(res.status).toBe(303)
       const location = new URL(res.location!)
@@ -106,9 +116,9 @@ describe('GET /oauth/authorize, when the cookie test fails', () => {
 
     it('never redirects to a redirect_uri that is not registered', async () => {
       const { provider } = await setupProvider({ metadata })
-      await using server = await listen(provider)
+      await using page = await startAuthorizationPage(provider)
 
-      const res = await failCookieTest(server, {
+      const res = await page.failCookieTest({
         ...parameters,
         redirect_uri: 'https://attacker.example/cb',
       })
@@ -125,10 +135,10 @@ describe('GET /oauth/authorize, when the cookie test fails', () => {
           },
         },
       })
-      await using server = await listen(provider)
+      await using page = await startAuthorizationPage(provider)
 
-      expect((await failCookieTest(server, parameters)).status).toBe(303)
-      expect(await failCookieTest(server, parameters)).toEqual({
+      expect((await page.failCookieTest(parameters)).status).toBe(303)
+      expect(await page.failCookieTest(parameters)).toEqual({
         status: 429,
         location: undefined,
       })

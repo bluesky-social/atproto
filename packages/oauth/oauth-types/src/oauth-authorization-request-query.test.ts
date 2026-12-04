@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, test } from 'vitest'
 import type { z } from 'zod'
 import type { OAuthAuthorizationRequestJar } from './oauth-authorization-request-jar.js'
 import type { OAuthAuthorizationRequestParameters } from './oauth-authorization-request-parameters.js'
@@ -88,18 +88,22 @@ describe('oauthAuthorizationRequestQuerySchema', () => {
       })
     })
 
-    it('rejects queries carrying both a request_uri and a request', () => {
-      for (const input of [
-        { client_id, request_uri, request },
-        { ...parameters, request_uri, request },
-      ]) {
+    test.each([
+      { note: 'alone', input: { client_id, request_uri, request } },
+      {
+        note: 'along with other parameters',
+        input: { ...parameters, request_uri, request },
+      },
+    ])(
+      'rejects queries carrying both a request_uri and a request ($note)',
+      ({ input }) => {
         const result = parse(input)
         expect(result.success).toBe(false)
         expect(messages(result.error)).toContain(
           '"request" and "request_uri" are mutually exclusive',
         )
-      }
-    })
+      },
+    )
 
     it('does not fall back to plain parameters when the request_uri is invalid', () => {
       expect(parse({ ...parameters, request_uri: '' }).success).toBe(false)

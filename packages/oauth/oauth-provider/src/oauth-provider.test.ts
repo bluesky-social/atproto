@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it, test } from 'vitest'
+import type { OAuthAuthorizationRequestParameters } from '@atproto/oauth-types'
 import {
   CLIENT_ID,
   DEVICE,
@@ -6,18 +7,11 @@ import {
   parameters,
   requestObject,
   setupProvider,
-} from '../tests/_util.js'
+} from './_provider.test.js'
 import { AuthorizationError } from './errors/authorization-error.js'
 import { InvalidRequestError } from './errors/invalid-request-error.js'
 import { RateLimitExceededError } from './errors/rate-limit-exceeded-error.js'
 import { clientIpKey } from './oauth-provider.js'
-
-function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
-  return promise.then(
-    () => expect.fail('Expected the promise to reject'),
-    (err: unknown) => err,
-  )
-}
 
 describe('OAuthProvider.authorize()', () => {
   describe('when PAR is required (default)', () => {
@@ -27,23 +21,25 @@ describe('OAuthProvider.authorize()', () => {
       expect(provider.metadata.require_pushed_authorization_requests).toBe(true)
     })
 
-    it.each([
-      ['plain parameters', parameters],
-      ['a request object', requestObject],
+    test.each([
+      { note: 'plain parameters', query: parameters },
+      { note: 'a request object', query: requestObject },
     ])(
-      'refuses authorization requests passed as %s, without redirecting',
-      async (_, query) => {
+      'refuses authorization requests passed as $note, without redirecting',
+      async ({ query }) => {
         const { provider, requests, authorizationRequestsConsumed } =
           await setupProvider()
 
-        const err = await rejectionOf(provider.authorize(query, DEVICE))
-
-        expect(err).toBeInstanceOf(InvalidRequestError)
-        expect(err).not.toBeInstanceOf(AuthorizationError)
-        expect(err).toMatchObject({
-          error: 'invalid_request',
-          error_description: 'Pushed authorization request required',
-        })
+        await expect(provider.authorize(query, DEVICE)).rejects.toSatisfy(
+          (err) => {
+            assert(err instanceof InvalidRequestError)
+            expect(err).not.toBeInstanceOf(AuthorizationError)
+            expect(err.error_description).toBe(
+              'Pushed authorization request required',
+            )
+            return true
+          },
+        )
         expect(requests.size).toBe(0)
         expect(authorizationRequestsConsumed()).toHaveLength(0)
       },
@@ -100,31 +96,37 @@ describe('OAuthProvider.authorize()', () => {
     })
 
     // https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2.1
-    it.each([
-      ['is otherwise valid', {}],
-      ['carries an undeclared scope', { scope: 'atproto transition:generic' }],
-      ['carries an unsupported parameter', { nonce: 'nonce' }],
+    test.each([
+      { note: 'is otherwise valid', overrides: {} },
+      {
+        note: 'carries an undeclared scope',
+        overrides: { scope: 'atproto transition:generic' },
+      },
+      {
+        note: 'carries an unsupported parameter',
+        overrides: { nonce: 'nonce' },
+      },
     ])(
-      'never redirects to a redirect_uri that is not registered, when the request %s',
-      async (_, overrides) => {
+      'never redirects to a redirect_uri that is not registered, when the request $note',
+      async ({ overrides }) => {
         const { provider, requests } = await setupProvider({ metadata })
 
-        const err = await rejectionOf(
-          provider.authorize(
-            {
-              ...parameters,
-              ...overrides,
-              redirect_uri: 'https://attacker.example/cb',
-            },
-            DEVICE,
-          ),
-        )
-
-        if (err instanceof AuthorizationError) {
-          expect(clientMetadata.redirect_uris).toContain(
-            err.parameters.redirect_uri,
-          )
+        const query: OAuthAuthorizationRequestParameters = {
+          ...parameters,
+          ...overrides,
+          redirect_uri: 'https://attacker.example/cb',
         }
+
+        await expect(provider.authorize(query, DEVICE)).rejects.toSatisfy(
+          (err) => {
+            if (err instanceof AuthorizationError) {
+              expect(clientMetadata.redirect_uris).toContain(
+                err.parameters.redirect_uri,
+              )
+            }
+            return true
+          },
+        )
         expect(requests.size).toBe(0)
       },
     )
@@ -141,9 +143,13 @@ describe('OAuthProvider.authorize()', () => {
 
       await provider.authorize(parameters, DEVICE)
 
-      const err = await rejectionOf(provider.authorize(parameters, DEVICE))
-      expect(err).toBeInstanceOf(RateLimitExceededError)
-      expect(err).not.toBeInstanceOf(AuthorizationError)
+      await expect(provider.authorize(parameters, DEVICE)).rejects.toSatisfy(
+        (err) => {
+          assert(err instanceof RateLimitExceededError)
+          expect(err).not.toBeInstanceOf(AuthorizationError)
+          return true
+        },
+      )
       expect(requests.size).toBe(1)
     })
   })

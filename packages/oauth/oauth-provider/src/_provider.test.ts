@@ -3,9 +3,9 @@ import type {
   OAuthAuthorizationRequestParameters,
   OAuthAuthorizationRequestQuery,
 } from '@atproto/oauth-types'
-import type { AccountStore } from '../src/account/account-store.js'
-import { Client } from '../src/client/client.js'
-import type { DeviceId } from '../src/device/device-id.js'
+import type { AccountStore } from './account/account-store.js'
+import { Client } from './client/client.js'
+import type { DeviceId } from './device/device-id.js'
 import {
   AccessTokenMode,
   JoseKey,
@@ -14,7 +14,7 @@ import {
   type OAuthProviderOptions,
   type RateLimiterFactory,
   type RateLimitsOptions,
-} from '../src/oauth-provider.js'
+} from './oauth-provider.js'
 
 export const ISSUER = 'https://pds.example'
 export const CLIENT_ID = 'https://client.example/client-metadata.json'
