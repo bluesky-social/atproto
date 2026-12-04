@@ -70,6 +70,16 @@ export default function (server: Server, ctx: AppContext) {
           items: result.galleries,
           recIdStr: result.recIdStr,
         }
+      } else if (params.kind === 'publication') {
+        const result = await ctx.irisClient.call(
+          app.bsky.unspecced.getAtmosphereExplorePublicationRecommendations,
+          irisParams,
+          options,
+        )
+        recommendations = {
+          items: result.publications,
+          recIdStr: result.recIdStr,
+        }
       } else {
         recommendations = await ctx.irisClient.call(
           app.bsky.unspecced.getAtmosphereActivityRecommendations,
@@ -82,14 +92,15 @@ export default function (server: Server, ctx: AppContext) {
         0,
         params.limit,
       )) {
-        const article =
-          params.kind !== 'gallery'
-            ? recordUriOf(uri, site.standard.document.$type)
-            : undefined
         const recordUri =
-          article ??
-          (params.kind !== 'article'
+          (!params.kind || params.kind === 'article'
+            ? recordUriOf(uri, site.standard.document.$type)
+            : undefined) ??
+          (!params.kind || params.kind === 'gallery'
             ? recordUriOf(uri, social.grain.gallery.$type)
+            : undefined) ??
+          (!params.kind || params.kind === 'publication'
+            ? recordUriOf(uri, site.standard.publication.$type)
             : undefined)
         if (recordUri && !feedContexts.has(recordUri)) {
           feedContexts.set(recordUri, feedContext)
@@ -106,14 +117,11 @@ export default function (server: Server, ctx: AppContext) {
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
         const feedContext = feedContexts.get(uri)
-        if (
-          params.kind !== 'article' &&
-          app.bsky.embed.external.viewGallery.$isTypeOf(view)
-        ) {
+        if (app.bsky.embed.external.viewGallery.$isTypeOf(view)) {
           return view.items.length ? { view, feedContext } : undefined
         }
-        return params.kind !== 'gallery' &&
-          app.bsky.embed.external.viewArticle.$isTypeOf(view)
+        return app.bsky.embed.external.viewArticle.$isTypeOf(view) ||
+          app.bsky.embed.external.viewArticlePublication.$isTypeOf(view)
           ? { view, feedContext }
           : undefined
       })

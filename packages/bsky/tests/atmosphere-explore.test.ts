@@ -359,6 +359,10 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
   const iris = {
     response: { articles: [], recIdStr: '123' } as unknown,
     galleryResponse: { galleries: [], recIdStr: 'gallery-123' } as unknown,
+    publicationResponse: {
+      publications: [],
+      recIdStr: 'publication-123',
+    } as unknown,
     activityResponse: { items: [], recIdStr: 'activity-123' } as unknown,
     respond: undefined as
       undefined | ((request: Request) => Response | Promise<Response>),
@@ -375,7 +379,10 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
         : pathname ===
             `/xrpc/${app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations.$lxm}`
           ? iris.galleryResponse
-          : iris.response,
+          : pathname ===
+              `/xrpc/${app.bsky.unspecced.getAtmosphereExplorePublicationRecommendations.$lxm}`
+            ? iris.publicationResponse
+            : iris.response,
     )
   })
   const ctx = {
@@ -2071,7 +2078,7 @@ function seedGallery(fixture: Fixture, rkey: string) {
 }
 
 describe('Atmosphere recommended activity', () => {
-  test.each([undefined, 'article', 'gallery'] as const)(
+  test.each([undefined, 'article', 'gallery', 'publication'] as const)(
     'filters muted authors without backfilling and preserves context (kind: %s)',
     async (kind) => {
       await using f = await setup()
@@ -2115,8 +2122,27 @@ describe('Atmosphere recommended activity', () => {
       f.records.set(visiblePhoto, f.records.get(photoUri)!)
       f.records.get(visibleItem)!.item = visiblePhoto
       f.galleryItems.set(visibleGallery, [visibleItem])
-      const mutedRoot = kind === 'gallery' ? galleryUri : docUri
-      const visibleRoot = kind === 'gallery' ? visibleGallery : visible
+      const visiblePublication = atUri(
+        visibleAuthor,
+        site.standard.publication.$type,
+        'visible',
+      )
+      f.records.set(visiblePublication, {
+        ...f.records.get(pubUri)!,
+        name: 'Visible publication',
+      })
+      const mutedRoot =
+        kind === 'publication'
+          ? pubUri
+          : kind === 'gallery'
+            ? galleryUri
+            : docUri
+      const visibleRoot =
+        kind === 'publication'
+          ? visiblePublication
+          : kind === 'gallery'
+            ? visibleGallery
+            : visible
       const items = [
         { uri: mutedRoot, feedContext: 'muted' },
         { uri: visibleRoot, feedContext: 'visible' },
@@ -2124,6 +2150,10 @@ describe('Atmosphere recommended activity', () => {
       f.iris.activityResponse = { items, recIdStr: 'mute-filtered' }
       f.iris.response = { articles: items, recIdStr: 'mute-filtered' }
       f.iris.galleryResponse = { galleries: items, recIdStr: 'mute-filtered' }
+      f.iris.publicationResponse = {
+        publications: items,
+        recIdStr: 'mute-filtered',
+      }
       f.mutedActors.add(author)
       const anonymous = await f.queryRecommendedActivity(false, { kind })
       expect(anonymous.status).toBe(200)
@@ -2135,7 +2165,12 @@ describe('Atmosphere recommended activity', () => {
           {
             feedContext: 'visible',
             view: {
-              title: kind === 'gallery' ? 'Visible gallery' : 'Visible article',
+              title:
+                kind === 'publication'
+                  ? 'Visible publication'
+                  : kind === 'gallery'
+                    ? 'Visible gallery'
+                    : 'Visible article',
             },
           },
         ],
@@ -2188,6 +2223,8 @@ describe('Atmosphere recommended activity', () => {
     { kind: 'article', authenticated: true },
     { kind: 'gallery', authenticated: false },
     { kind: 'gallery', authenticated: true },
+    { kind: 'publication', authenticated: false },
+    { kind: 'publication', authenticated: true },
   ] as const)(
     'selects $kind upstream before limit and preserves order (authenticated: $authenticated)',
     async ({ kind, authenticated }) => {
@@ -2208,6 +2245,22 @@ describe('Atmosphere recommended activity', () => {
         })),
         recIdStr: 'gallery-selection',
       }
+      const secondPublication = atUri(
+        author,
+        site.standard.publication.$type,
+        'second-publication',
+      )
+      f.records.set(secondPublication, {
+        ...f.records.get(pubUri)!,
+        name: 'Second publication',
+      })
+      f.iris.publicationResponse = {
+        publications: [secondPublication, pubUri, pubUri].map((uri, i) => ({
+          uri,
+          feedContext: `publication-source-${i}`,
+        })),
+        recIdStr: 'publication-selection',
+      }
       vi.mocked(Math.random).mockReturnValue(0)
       const { status, body } = await f.queryRecommendedActivity(authenticated, {
         kind,
@@ -2215,27 +2268,44 @@ describe('Atmosphere recommended activity', () => {
       })
       expect(status).toBe(200)
       expect(body.recIdStr).toBe(`${kind}-selection`)
+      const expected = {
+        article: {
+          titles: ['Second article', 'Article'],
+          type: app.bsky.embed.external.viewArticle.$type,
+        },
+        gallery: {
+          titles: ['second-gallery', 'Gallery'],
+          type: app.bsky.embed.external.viewGallery.$type,
+        },
+        publication: {
+          titles: ['Second publication', 'Publication'],
+          type: app.bsky.embed.external.viewArticlePublication.$type,
+        },
+      }[kind]
       expect(body.items).toMatchObject(
-        (kind === 'article'
-          ? ['Second article', 'Article']
-          : ['second-gallery', 'Gallery']
-        ).map((title) => ({ view: { title } })),
+        expected.titles.map((title) => ({ view: { title } })),
       )
       expect(body.items.map(({ view }) => view.$type)).toEqual([
-        kind === 'article'
-          ? app.bsky.embed.external.viewArticle.$type
-          : app.bsky.embed.external.viewGallery.$type,
-        kind === 'article'
-          ? app.bsky.embed.external.viewArticle.$type
-          : app.bsky.embed.external.viewGallery.$type,
+        expected.type,
+        expected.type,
       ])
+      if (kind === 'publication') {
+        expect(body.items.map(({ feedContext }) => feedContext)).toEqual([
+          'publication-source-0',
+          'publication-source-1',
+        ])
+      }
       const [input, init] = f.iris.fetchMock.mock.calls[0]
       const url = new URL(new Request(input, init).url)
       expect(url.pathname).toBe(
         `/xrpc/${
           kind === 'article'
             ? app.bsky.unspecced.getAtmosphereExploreArticleRecommendations.$lxm
-            : app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations.$lxm
+            : kind === 'gallery'
+              ? app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations
+                  .$lxm
+              : app.bsky.unspecced
+                  .getAtmosphereExplorePublicationRecommendations.$lxm
         }`,
       )
       expect(url.searchParams.get('limit')).toBe('2')
@@ -2284,7 +2354,7 @@ describe('Atmosphere recommended activity', () => {
     expect(body.recIdStr).toBe('multi-image')
   })
 
-  test.each(['article', 'gallery'] as const)(
+  test.each(['article', 'gallery', 'publication'] as const)(
     'omits unavailable, malformed, duplicate, and wrong-kind %s candidates',
     async (kind) => {
       const missingGallery = atUri(author, grainGallery.$type, 'missing')
@@ -2319,38 +2389,61 @@ describe('Atmosphere recommended activity', () => {
         ].map((uri) => ({ uri })),
         recIdStr: 'gallery-filtered',
       }
+      const malformedPublication = atUri(
+        author,
+        site.standard.publication.$type,
+        'malformed',
+      )
+      f.records.set(malformedPublication, {
+        $type: site.standard.publication.$type,
+        name: 'Malformed publication without a URL',
+      })
+      f.iris.publicationResponse = {
+        publications: [
+          docUri,
+          galleryUri,
+          photoUri,
+          atUri(author, site.standard.publication.$type, 'missing'),
+          malformedPublication,
+          `at://author.test/${site.standard.publication.$type}/publication`,
+          `at://${author}/${site.standard.publication.$type}`,
+          `${pubUri}?query=1`,
+          pubUri,
+          pubUri,
+        ].map((uri, i) => ({ uri, feedContext: `source-${i}` })),
+        recIdStr: 'publication-filtered',
+      }
       const { status, body } = await f.queryRecommendedActivity(true, { kind })
       expect(status).toBe(200)
       expect(body.items).toHaveLength(1)
       expect(body.items[0].view.$type).toBe(
         kind === 'article'
           ? app.bsky.embed.external.viewArticle.$type
-          : app.bsky.embed.external.viewGallery.$type,
+          : kind === 'gallery'
+            ? app.bsky.embed.external.viewGallery.$type
+            : app.bsky.embed.external.viewArticlePublication.$type,
       )
+      if (kind === 'publication') {
+        expect(body.items[0].feedContext).toBe('source-8')
+      }
       expect(body.recIdStr).toBe(`${kind}-filtered`)
     },
   )
 
-  test.each([
-    'publication',
-    'photo',
-    'photos',
-    'app',
-    'apps',
-    'video',
-    'Article',
-    ' ',
-  ])('rejects unsupported kind=%s through request validation', async (kind) => {
-    await using f = await setup(curated)
-    const { status, body } = await f.queryRecommendedActivity(false, {
-      // @ts-expect-error deliberately unsupported kind
-      kind,
-    })
-    expect(status).toBe(400)
-    expect(body).toMatchObject({ error: 'InvalidRequest' })
-    expect(f.iris.fetchMock).not.toHaveBeenCalled()
-    expect(f.fetchMock).not.toHaveBeenCalled()
-  })
+  test.each(['photo', 'photos', 'app', 'apps', 'video', 'Article', ' '])(
+    'rejects unsupported kind=%s through request validation',
+    async (kind) => {
+      await using f = await setup(curated)
+      const { status, body } = await f.queryRecommendedActivity(false, {
+        // @ts-expect-error deliberately unsupported kind
+        kind,
+      })
+      expect(status).toBe(400)
+      expect(body).toMatchObject({ error: 'InvalidRequest' })
+      expect(f.iris.fetchMock).not.toHaveBeenCalled()
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
 
   it('treats an empty optional kind as omitted under normal XRPC parsing', async () => {
     await using f = await setup(curated)
@@ -2371,10 +2464,10 @@ describe('Atmosphere recommended activity', () => {
     expect(f.fetchMock).not.toHaveBeenCalled()
   })
 
-  it('populates article subscriptions alongside article and gallery likes without preview hydration', async () => {
+  it('populates publication subscriptions alongside article and gallery likes without preview hydration', async () => {
     await using fixture = await setup()
     fixture.iris.activityResponse = {
-      items: [docUri, galleryUri, doc2Uri].map((uri) => ({ uri })),
+      items: [docUri, galleryUri, doc2Uri, pubUri].map((uri) => ({ uri })),
       recIdStr: 'viewer-states',
     }
     const subscription = atUri(
@@ -2399,11 +2492,12 @@ describe('Atmosphere recommended activity', () => {
       anonymous.body.items.map(({ view }) => {
         assert(
           app.bsky.embed.external.viewArticle.$isTypeOf(view) ||
-            app.bsky.embed.external.viewGallery.$isTypeOf(view),
+            app.bsky.embed.external.viewGallery.$isTypeOf(view) ||
+            app.bsky.embed.external.viewArticlePublication.$isTypeOf(view),
         )
         return view.viewer
       }),
-    ).toEqual([undefined, undefined, undefined])
+    ).toEqual([undefined, undefined, undefined, undefined])
     const anonymousArticle = anonymous.body.items[0].view
     assert(app.bsky.embed.external.viewArticle.$isTypeOf(anonymousArticle))
     expect(anonymousArticle.publisher?.viewer).toBeUndefined()
@@ -2420,6 +2514,7 @@ describe('Atmosphere recommended activity', () => {
       },
       { view: { viewer: { like: favorite } } },
       { view: { viewer: {}, publisher: { viewer: { subscription } } } },
+      { view: { viewer: { subscription }, subscriptionCount: 4 } },
     ])
     expect(
       byActor.mock.calls.filter(
@@ -2439,6 +2534,7 @@ describe('Atmosphere recommended activity', () => {
       { view: { viewer: {}, publisher: { viewer: {} } } },
       { view: { viewer: {} } },
       { view: { viewer: {}, publisher: { viewer: {} } } },
+      { view: { viewer: {} } },
     ])
   })
 
@@ -2447,29 +2543,31 @@ describe('Atmosphere recommended activity', () => {
     async (authenticated) => {
       await using f = await setup()
       f.iris.activityResponse = {
-        items: [doc2Uri, galleryUri, docUri].map((uri) => ({ uri })),
+        items: [doc2Uri, galleryUri, pubUri, docUri].map((uri) => ({ uri })),
         recIdStr: 'mixed-rec',
       }
       using hydrate = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
       const { status, headers, body } = await f.queryRecommendedActivity(
         authenticated,
-        { limit: 3 },
+        { limit: 4 },
       )
       expect(status).toBe(200)
       expect(body.recIdStr).toBe('mixed-rec')
       expect(body.items).toMatchObject([
         { view: { title: 'Second article' } },
         { view: { title: 'Gallery' } },
+        { view: { title: 'Publication' } },
         { view: { title: 'Article' } },
       ])
       expect(body.items.map(({ view }) => view.$type)).toEqual([
         app.bsky.embed.external.viewArticle.$type,
         app.bsky.embed.external.viewGallery.$type,
+        app.bsky.embed.external.viewArticlePublication.$type,
         app.bsky.embed.external.viewArticle.$type,
       ])
       expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
       expect(hydrate).toHaveBeenCalledWith(
-        [doc2Uri, galleryUri, docUri],
+        [doc2Uri, galleryUri, pubUri, docUri],
         expect.objectContaining({
           viewer: authenticated ? viewer : null,
           xrpcEndpoint:
@@ -2485,16 +2583,18 @@ describe('Atmosphere recommended activity', () => {
       expect(new URL(request.url).searchParams.get('viewer')).toBe(
         authenticated ? viewer : null,
       )
-      expect(new URL(request.url).searchParams.get('limit')).toBe('3')
+      expect(new URL(request.url).searchParams.get('limit')).toBe('4')
       expect(f.fetchMock).not.toHaveBeenCalled()
     },
   )
 
   test.each(
-    ([undefined, 'article', 'gallery'] as const).flatMap((kind) => [
-      { kind, langs: [] },
-      { kind, langs: ['fr', 'de'] },
-    ]),
+    ([undefined, 'article', 'gallery', 'publication'] as const).flatMap(
+      (kind) => [
+        { kind, langs: [] },
+        { kind, langs: ['fr', 'de'] },
+      ],
+    ),
   )(
     'forwards request-scoped recommendation context (kind: $kind, langs: $langs)',
     async ({ kind, langs }) => {
@@ -2517,7 +2617,10 @@ describe('Atmosphere recommended activity', () => {
           ? app.bsky.unspecced.getAtmosphereExploreArticleRecommendations
           : kind === 'gallery'
             ? app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations
-            : app.bsky.unspecced.getAtmosphereActivityRecommendations,
+            : kind === 'publication'
+              ? app.bsky.unspecced
+                  .getAtmosphereExplorePublicationRecommendations
+              : app.bsky.unspecced.getAtmosphereActivityRecommendations,
         { viewer, limit: 25 },
         {
           headers: {
@@ -2538,10 +2641,12 @@ describe('Atmosphere recommended activity', () => {
   )
 
   test.each(
-    ([undefined, 'article', 'gallery'] as const).flatMap((kind) => [
-      { kind, authenticated: false },
-      { kind, authenticated: true },
-    ]),
+    ([undefined, 'article', 'gallery', 'publication'] as const).flatMap(
+      (kind) => [
+        { kind, authenticated: false },
+        { kind, authenticated: true },
+      ],
+    ),
   )(
     'checks the screen gate before fetching (kind: $kind, authenticated: $authenticated)',
     async ({ kind, authenticated }) => {
@@ -2554,7 +2659,7 @@ describe('Atmosphere recommended activity', () => {
     },
   )
 
-  test.each([undefined, 'article', 'gallery'] as const)(
+  test.each([undefined, 'article', 'gallery', 'publication'] as const)(
     'returns 501 when Iris is unavailable for kind=%s',
     async (kind) => {
       await using f = await setup()
@@ -2577,7 +2682,6 @@ describe('Atmosphere recommended activity', () => {
     f.iris.activityResponse = {
       items: [
         unsupported,
-        pubUri,
         photoUri,
         liveUri,
         `at://author.test/${site.standard.document.$type}/story`,
@@ -2606,18 +2710,19 @@ describe('Atmosphere recommended activity', () => {
   })
 
   test.each(
-    ([undefined, 'article', 'gallery'] as const).flatMap((kind) =>
-      ['takedown', 'actor', 'block'].map((unavailable) => ({
-        kind,
-        unavailable,
-      })),
+    ([undefined, 'article', 'gallery', 'publication'] as const).flatMap(
+      (kind) =>
+        ['takedown', 'actor', 'block', 'label'].map((unavailable) => ({
+          kind,
+          unavailable,
+        })),
     ),
   )(
     'does not expose moderated recommendations (kind: $kind, unavailable: $unavailable)',
     async ({ kind, unavailable }) => {
       await using f = await setup(curated)
       f.iris.activityResponse = {
-        items: [docUri, galleryUri].map((uri) => ({ uri })),
+        items: [docUri, galleryUri, pubUri].map((uri) => ({ uri })),
         recIdStr: 'hidden-rec',
       }
       f.iris.response = { articles: [{ uri: docUri }], recIdStr: 'hidden-rec' }
@@ -2625,9 +2730,24 @@ describe('Atmosphere recommended activity', () => {
         galleries: [{ uri: galleryUri }],
         recIdStr: 'hidden-rec',
       }
+      f.iris.publicationResponse = {
+        publications: [{ uri: pubUri }],
+        recIdStr: 'hidden-rec',
+      }
       if (unavailable === 'takedown') {
         f.takenDown.add(docUri)
         f.takenDown.add(galleryUri)
+        f.takenDown.add(pubUri)
+      }
+      if (unavailable === 'label') {
+        for (const uri of [docUri, galleryUri, pubUri]) {
+          f.labels.push({
+            src: labeler,
+            uri,
+            val: '!takedown',
+            cts: publishedAt,
+          })
+        }
       }
       if (unavailable === 'actor') f.takenDownActors.add(author)
       if (unavailable === 'block') f.blockedActors.add(author)
@@ -2650,17 +2770,25 @@ describe('Atmosphere recommended activity', () => {
     expect(body.items).toMatchObject([{ view: { title: 'Gallery' } }])
   })
 
-  test.each([undefined, 'article', 'gallery'] as const)(
+  test.each([undefined, 'article', 'gallery', 'publication'] as const)(
     'does not backfill a capped unsupported candidate for kind=%s',
     async (kind) => {
       await using f = await setup(curated)
       const items = [
-        { uri: kind === 'article' ? galleryUri : pubUri },
-        { uri: kind === 'gallery' ? galleryUri : docUri },
+        { uri: photoUri },
+        {
+          uri:
+            kind === 'publication'
+              ? pubUri
+              : kind === 'gallery'
+                ? galleryUri
+                : docUri,
+        },
       ]
       f.iris.activityResponse = { items, recIdStr: 'capped' }
       f.iris.response = { articles: items, recIdStr: 'capped' }
       f.iris.galleryResponse = { galleries: items, recIdStr: 'capped' }
+      f.iris.publicationResponse = { publications: items, recIdStr: 'capped' }
       const { status, body } = await f.queryRecommendedActivity(false, {
         kind,
         limit: 1,
@@ -2671,7 +2799,7 @@ describe('Atmosphere recommended activity', () => {
     },
   )
 
-  test.each(['article', 'gallery'] as const)(
+  test.each(['article', 'gallery', 'publication'] as const)(
     'preserves the recommendation ID without curated fallback for an empty %s selection',
     async (kind) => {
       await using f = await setup(curated)
@@ -2679,7 +2807,7 @@ describe('Atmosphere recommended activity', () => {
       expect(status).toBe(200)
       expect(body).toEqual({
         items: [],
-        recIdStr: kind === 'article' ? '123' : 'gallery-123',
+        recIdStr: kind === 'article' ? '123' : `${kind}-123`,
       })
       expect(f.fetchMock).not.toHaveBeenCalled()
     },
@@ -2693,6 +2821,8 @@ describe('Atmosphere recommended activity', () => {
         { uri: docUri },
         { uri: galleryUri, feedContext: 'later-gallery-context' },
         { uri: docUri, feedContext: 'later-article-context' },
+        { uri: pubUri, feedContext: 'publication-context' },
+        { uri: pubUri, feedContext: 'later-publication-context' },
       ],
       recIdStr: 'context',
     }
@@ -2701,13 +2831,14 @@ describe('Atmosphere recommended activity', () => {
     expect(body.items).toMatchObject([
       { view: { title: 'Gallery' }, feedContext: 'atmosphere_friends' },
       { view: { title: 'Article' } },
+      { view: { title: 'Publication' }, feedContext: 'publication-context' },
     ])
     expect(body.items[1]).not.toHaveProperty('feedContext')
   })
 
   test.each(
-    ([undefined, 'article', 'gallery'] as const).flatMap((kind) =>
-      [0, 101].map((limit) => ({ kind, limit })),
+    ([undefined, 'article', 'gallery', 'publication'] as const).flatMap(
+      (kind) => [0, 101].map((limit) => ({ kind, limit })),
     ),
   )('rejects invalid limit=$limit for kind=$kind', async ({ kind, limit }) => {
     await using f = await setup()
@@ -2719,8 +2850,9 @@ describe('Atmosphere recommended activity', () => {
   })
 
   test.each(
-    ([undefined, 'article', 'gallery'] as const).flatMap((kind) =>
-      ['missing-id', 'invalid-uri'].map((invalid) => ({ kind, invalid })),
+    ([undefined, 'article', 'gallery', 'publication'] as const).flatMap(
+      (kind) =>
+        ['missing-id', 'invalid-uri'].map((invalid) => ({ kind, invalid })),
     ),
   )(
     'validates Iris responses even outside debug mode (kind: $kind, invalid: $invalid)',
@@ -2731,7 +2863,9 @@ describe('Atmosphere recommended activity', () => {
           ? 'articles'
           : kind === 'gallery'
             ? 'galleries'
-            : 'items'
+            : kind === 'publication'
+              ? 'publications'
+              : 'items'
       const response =
         invalid === 'missing-id'
           ? { [field]: [] }
@@ -2739,6 +2873,7 @@ describe('Atmosphere recommended activity', () => {
       f.iris.activityResponse = response
       f.iris.response = response
       f.iris.galleryResponse = response
+      f.iris.publicationResponse = response
       using hydrate = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
       expect((await f.queryRecommendedActivity(false, { kind })).status).toBe(
         502,
