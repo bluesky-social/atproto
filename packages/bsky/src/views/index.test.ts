@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from 'vitest'
+import { assert, describe, expect, it, test } from 'vitest'
 import {
   type AtUriString,
   type DatetimeString,
@@ -328,6 +328,64 @@ describe('Views.externalEmbed Standard.site roots', () => {
       })
     },
   )
+
+  test.each([
+    { note: 'cover and saved thumbnail', hasCover: true, hasThumb: true },
+    { note: 'cover only', hasCover: true, hasThumb: false },
+    { note: 'saved thumbnail only', hasCover: false, hasThumb: true },
+    { note: 'neither image', hasCover: false, hasThumb: false },
+  ])(
+    'selects article and legacy images with $note',
+    ({ hasCover, hasThumb }) => {
+      const postAuthor = asStringFormat('did:plc:poster', 'did')
+      const state = stateOf()
+      state.externalRecordsByRef!.set(
+        genericRecordKey(docRef),
+        info(
+          { ...docRecord, coverImage: hasCover ? icon : undefined },
+          docRef.cid,
+        ),
+      )
+      const embed = embedOf(docRef)
+      embed.external.thumb = hasThumb ? icon : undefined
+      const cover = hasCover
+        ? `https://cdn.example.com/img/feed_thumbnail/plain/${author}/${icon.ref}`
+        : undefined
+      const thumb = hasThumb
+        ? `https://cdn.example.com/img/feed_thumbnail/plain/${postAuthor}/${icon.ref}`
+        : undefined
+
+      const view = views.externalEmbed(postAuthor, embed, state)
+      assert(
+        view.data && app.bsky.embed.external.viewArticle.$isTypeOf(view.data),
+      )
+      expect(view.data.image).toBe(cover ?? thumb)
+      expect(view.external.thumb).toBe(thumb ?? cover)
+
+      const standalone = views.externalRecordView(
+        docUri,
+        state,
+        undefined,
+        docRef.cid,
+      )
+      assert(
+        standalone && app.bsky.embed.external.viewArticle.$isTypeOf(standalone),
+      )
+      expect(standalone.image).toBe(cover)
+    },
+  )
+
+  it('does not use a saved thumbnail to create article data for an unverified URL', () => {
+    const embed = embedOf(docRef)
+    embed.external.uri = asStringFormat('https://other.example/article', 'uri')
+    embed.external.thumb = icon
+
+    const view = views.externalEmbed(author, embed, stateOf())
+    expect(view.data).toBeUndefined()
+    expect(view.external.thumb).toBe(
+      `https://cdn.example.com/img/feed_thumbnail/plain/${author}/${icon.ref}`,
+    )
+  })
 
   it('does not substitute a latest root when the authored CID is unavailable', () => {
     const state = stateOf()
