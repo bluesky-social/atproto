@@ -1,5 +1,15 @@
 # @atproto/bsky
 
+## 0.5.31
+
+### Patch Changes
+
+- [#6126](https://github.com/bluesky-social/atproto/pull/6126) [`19d7b74`](https://github.com/bluesky-social/atproto/commit/19d7b74449312a13c3be5aeeeba7f99c025eca10) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Split Atmosphere recommendations into the mixed `app.bsky.unspecced.getAtmosphereRecommendedActivity` (articles and galleries only, no `kind` parameter) and the per-kind `app.bsky.unspecced.getAtmosphereRecommendations`. Both return the feedback feed URI and service DID for the recommendation source.
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+- Updated dependencies [[`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908)]:
+  - @atproto/api@0.33.1
+
 ## 0.5.30
 
 ### Patch Changes

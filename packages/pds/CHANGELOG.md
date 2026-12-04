@@ -1,5 +1,11 @@
 # @atproto/pds
 
+## 0.6.4
+
+### Patch Changes
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+
 ## 0.6.3
 
 ### Patch Changes
