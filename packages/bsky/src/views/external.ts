@@ -148,7 +148,12 @@ function externalRecordViewOrRefs(
       readingTime: document.textContent
         ? estimateReadingTimeMinutes(document.textContent)
         : undefined,
-      viewer: likeViewerState(views, uri, state),
+      viewer: likeViewerState(
+        views,
+        uri,
+        site.standard.graph.recommend.$type,
+        state,
+      ),
       likeCount: backlinkCount(uri, site.standard.graph.recommend.$type, state),
     })
   }
@@ -228,7 +233,7 @@ function externalRecordViewOrRefs(
       createdAt: record.createdAt,
       items,
       photoCount: backlinkCount(uri, social.grain.gallery.item.$type, state),
-      viewer: likeViewerState(views, uri, state),
+      viewer: likeViewerState(views, uri, social.grain.favorite.$type, state),
       likeCount: backlinkCount(uri, social.grain.favorite.$type, state),
     })
   }
@@ -295,6 +300,7 @@ function matchIgnoringImageSize<T>(
 function likeViewerState(
   views: Views,
   uri: AtUriString,
+  collection: NsidString,
   state: HydrationState,
 ) {
   const like = state.ctx?.viewer
@@ -303,9 +309,13 @@ function likeViewerState(
   // @NOTE Viewer presence confirms the own-like lookup succeeded, even with social proof.
   if (like == null) return
   const known = views.externalKnownInteractors(uri, state)
+  const count = backlinkCount(uri, collection, state)
   return {
     like: like || undefined,
-    ...(known && { knownLikers: known.actors, knownLikerCount: known.count }),
+    ...(known && {
+      knownLikers: known.actors,
+      knownLikerCount: Math.min(known.count, count ?? known.count),
+    }),
   }
 }
 
@@ -321,6 +331,11 @@ function publicationView(
     ? state.externalPublicationSubscriptions?.get(uri)
     : undefined
   const known = views.externalKnownInteractors(uri, state)
+  const subscriptionCount = backlinkCount(
+    uri,
+    site.standard.graph.subscription.$type,
+    state,
+  )
   return app.bsky.embed.external.viewArticlePublication.$build({
     ...commonFields(views, [uri], state, info),
     providerId: getRecordProviderId(record),
@@ -342,11 +357,7 @@ function publicationView(
           accentForeground: hexColor(record.basicTheme.accentForeground),
         })
       : undefined,
-    subscriptionCount: backlinkCount(
-      uri,
-      site.standard.graph.subscription.$type,
-      state,
-    ),
+    subscriptionCount,
     subscribers: subscriberProfiles(views, uri, state),
     viewer:
       subscription == null
@@ -355,7 +366,10 @@ function publicationView(
             subscription: subscription || undefined,
             ...(known && {
               knownSubscribers: known.actors,
-              knownSubscriberCount: known.count,
+              knownSubscriberCount: Math.min(
+                known.count,
+                subscriptionCount ?? known.count,
+              ),
             }),
           },
   })
