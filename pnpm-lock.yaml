@@ -235,6 +235,9 @@ importers:
       eslint-plugin-n:
         specifier: ^17.15.0
         version: 17.15.0(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1))
+      eslint-plugin-node-security:
+        specifier: ^6.3.8
+        version: 6.3.8(@typescript/typescript6@6.0.2)(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1))
       eslint-plugin-prettier:
         specifier: ^5.5.6
         version: 5.5.6(eslint-config-prettier@10.1.8(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1)))(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1))(prettier@3.9.6)
@@ -4032,6 +4035,21 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@interlace/eslint-devkit@2.5.2':
+    resolution: {integrity: sha512-Fq3MsmedSnr4nWNpMMFyT1L/9GPe1dv3o1iW9UrO8+Dq7I1M+pAOc3okWXv1vzTyNsvHN3b/LgI/Mqs/072a+g==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+    peerDependencies:
+      eslint: ^8.40.0 || ^9.0.0 || ^10.0.0
+      oxc-resolver: ^11.24.2
+      typescript: '>=4.8.4'
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+      oxc-resolver:
+        optional: true
+      typescript:
+        optional: true
+
   '@ioredis/commands@2.0.0':
     resolution: {integrity: sha512-vrx0AE/T0h7cRZwfo1M39Cr+ZhZrkf0V8mQN75wucKCxCLD9l/VX6no3gFvrLqD1IlG/1LtzWovqEw3t0Vr9zg==}
 
@@ -6631,6 +6649,15 @@ packages:
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
     peerDependencies:
       eslint: '>=8.23.0'
+
+  eslint-plugin-node-security@6.3.8:
+    resolution: {integrity: sha512-cHnsuquJPccnzpya39o40xVgAfHLi6hBKnDAbyz1wCo4zRxZbPHAe6If0Qf+qTuM0JlLCIwjjffpVso2gpDOSg==}
+    engines: {node: '>=22.13.0'}
+    peerDependencies:
+      eslint: ^8.40.0 || ^9.0.0 || ^10.0.0
+    peerDependenciesMeta:
+      eslint:
+        optional: true
 
   eslint-plugin-prettier@5.5.6:
     resolution: {integrity: sha512-ifetmTcxWfz+4qRW3pH/ujdTq2jQIj59AxJMIN26K5avYgU8dxycUETQonWiW+wPrYXA0j3Try0l1CnwVQtDqQ==}
@@ -11569,6 +11596,11 @@ snapshots:
   '@img/sharp-win32-x64@0.33.5':
     optional: true
 
+  '@interlace/eslint-devkit@2.5.2(@typescript/typescript6@6.0.2)(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1))':
+    optionalDependencies:
+      eslint: 10.11.0(jiti@2.7.0)(supports-color@8.1.1)
+      typescript: '@typescript/typescript6@6.0.2'
+
   '@ioredis/commands@2.0.0': {}
 
   '@ipld/dag-cbor@7.0.3':
@@ -14226,6 +14258,15 @@ snapshots:
       ignore: 5.3.2
       minimatch: 9.0.5
       semver: 7.6.3
+
+  eslint-plugin-node-security@6.3.8(@typescript/typescript6@6.0.2)(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1)):
+    dependencies:
+      '@interlace/eslint-devkit': 2.5.2(@typescript/typescript6@6.0.2)(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1))
+    optionalDependencies:
+      eslint: 10.11.0(jiti@2.7.0)(supports-color@8.1.1)
+    transitivePeerDependencies:
+      - oxc-resolver
+      - typescript
 
   eslint-plugin-prettier@5.5.6(eslint-config-prettier@10.1.8(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1)))(eslint@10.11.0(jiti@2.7.0)(supports-color@8.1.1))(prettier@3.9.6):
     dependencies:
