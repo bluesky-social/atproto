@@ -3,6 +3,8 @@ import type { check } from '@atproto/common-web'
 import type { Cid, LexMap } from '@atproto/lex-data'
 import type { CommitData } from '../types.js'
 
+export type { Cid }
+
 export interface WritableRepoStorage {
   getRoot(): Promise<Cid | null>
   putBlock(cid: Cid, block: Uint8Array, rev: string): Promise<void>

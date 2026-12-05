@@ -29,9 +29,8 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@atproto/common": "workspace:^",
+    "@atproto/common-web": "workspace:^",
     "@atproto/crypto": "workspace:^",
-    "@atproto/lex-data": "workspace:^",
     "@atproto/repo": "workspace:^",
     "@aws-sdk/client-cloudfront": "^3.879.0",
     "@aws-sdk/client-kms": "^3.879.0",
@@ -46,6 +45,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@atproto/lex-data": "workspace:^",
     "vitest": "^5.1.1"
   }
 }

@@ -299,15 +299,12 @@ importers:
 
   packages/aws:
     dependencies:
-      '@atproto/common':
+      '@atproto/common-web':
         specifier: workspace:^
-        version: link:../common
+        version: link:../common-web
       '@atproto/crypto':
         specifier: workspace:^
         version: link:../crypto
-      '@atproto/lex-data':
-        specifier: workspace:^
-        version: link:../lex/lex-data
       '@atproto/repo':
         specifier: workspace:^
         version: link:../repo
@@ -333,6 +330,9 @@ importers:
         specifier: ^5.0.0
         version: 5.1.1
     devDependencies:
+      '@atproto/lex-data':
+        specifier: workspace:^
+        version: link:../lex/lex-data
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))

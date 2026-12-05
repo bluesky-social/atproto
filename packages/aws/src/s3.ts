@@ -8,13 +8,13 @@ import {
 } from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { SECOND, aggregateErrors, chunkArray } from '@atproto/common'
+import { SECOND, aggregateErrors, chunkArray } from '@atproto/common-web'
 import { randomStr } from '@atproto/crypto'
-import type { Cid } from '@atproto/lex-data'
 import {
   BlobNotFoundError,
   type BlobStore,
   type BlobStoreCreator,
+  type Cid,
 } from '@atproto/repo'
 
 export type S3Config = {
