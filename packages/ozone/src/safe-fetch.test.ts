@@ -26,6 +26,19 @@ describe('safe fetch', () => {
     expect((request as Request).redirect).toBe('error')
   })
 
+  it('follows redirects when enabled', async () => {
+    using fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 200 }))
+    const safeFetch = createSafeFetch({ followRedirects: true })
+
+    await safeFetch('https://api.bsky.app')
+
+    const request = fetch.mock.calls[0][0]
+    expect(request).toBeInstanceOf(Request)
+    expect((request as Request).redirect).toBe('follow')
+  })
+
   it('allows nonstandard HTTPS ports', async () => {
     using fetch = vi
       .spyOn(globalThis, 'fetch')

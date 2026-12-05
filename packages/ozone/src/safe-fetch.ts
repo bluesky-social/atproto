@@ -6,9 +6,15 @@ const DEFAULT_RESPONSE_MAX_SIZE = 10 * 1024 * 1024
 export const createSafeFetch = ({
   timeout = Infinity,
   responseMaxSize = DEFAULT_RESPONSE_MAX_SIZE,
+  followRedirects = false,
 }: {
   timeout?: number
   responseMaxSize?: number
+  /**
+   * Follow redirects instead of failing on them. The SSRF checks apply to
+   * every redirect hop, and the timeout covers the whole chain.
+   */
+  followRedirects?: boolean
 } = {}) => {
   const safeFetch = safeFetchWrap({
     allowCustomPort: true,
@@ -19,7 +25,10 @@ export const createSafeFetch = ({
   })
 
   return (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) =>
-    safeFetch(input, { ...init, redirect: 'error' })
+    safeFetch(input, {
+      ...init,
+      redirect: followRedirects ? 'follow' : 'error',
+    })
 }
 
 export class BodyTimeoutTransform extends Transform {

@@ -1,7 +1,10 @@
 import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo, LookupFunction } from 'node:net'
-import { describe, expect, it, vi } from 'vitest'
+import { Agent as Undici6Agent } from 'undici_v6'
+import { Agent as Undici7Agent } from 'undici_v7'
+import { Agent as Undici8Agent } from 'undici_v8'
+import { assert, describe, expect, it, test, vi } from 'vitest'
 import { stubResolvers } from './_stub-resolvers.test.js'
 import { createSafeFetch } from './safe.js'
 
@@ -224,6 +227,80 @@ describe(createSafeFetch, () => {
     expect(target.requests).toEqual(['POST /final {"replayed":true}'])
   })
 
+  describe('redirect: "follow" with ssrf protection', () => {
+    test.each<{
+      note: string
+      location: string
+      zone: Record<string, string[]>
+      reason: string
+    }>([
+      {
+        note: 'to http',
+        location: 'http://hop.custom.com/final',
+        zone: {},
+        reason:
+          'Blocked by url policy (http://hop.custom.com): Forbidden protocol "http:"',
+      },
+      {
+        note: 'to a loopback ip',
+        location: 'https://127.0.0.1/final',
+        zone: {},
+        reason:
+          'Blocked by url policy (https://127.0.0.1): Hostname is a non-unicast address',
+      },
+      {
+        note: 'to a private ip',
+        location: 'https://10.0.0.1/final',
+        zone: {},
+        reason:
+          'Blocked by url policy (https://10.0.0.1): Hostname is a non-unicast address',
+      },
+      {
+        note: 'to a link-local ip',
+        location: 'https://169.254.169.254/latest/meta-data',
+        zone: {},
+        reason:
+          'Blocked by url policy (https://169.254.169.254): Hostname is a non-unicast address',
+      },
+      {
+        note: 'to an ipv6 loopback ip',
+        location: 'https://[::1]/final',
+        zone: {},
+        reason:
+          'Blocked by url policy (https://[::1]): Hostname is a non-unicast address',
+      },
+      {
+        note: 'to a hostname resolving to a private ip',
+        location: 'https://internal.custom.com/final',
+        zone: { 'internal.custom.com': ['10.0.0.1'] },
+        reason: 'Hostname resolved to non-unicast address',
+      },
+      {
+        note: 'to a hostname resolving to a public and a loopback ip',
+        location: 'https://mixed.custom.com/final',
+        zone: { 'mixed.custom.com': ['93.184.215.14', '127.0.0.1'] },
+        reason: 'Hostname resolved to non-unicast address',
+      },
+    ])('rejects a redirect $note', async ({ location, zone, reason }) => {
+      using _resolvers = stubResolvers(zone)
+      await using entry = await recordingServer((req, res) => {
+        res.writeHead(302, { location }).end()
+      })
+      await using routed = routeOrigin('https://pds.custom.com', entry)
+
+      // The library defaults: http, custom ports and non-unicast addresses
+      // are all refused.
+      await using safeFetch = createSafeFetch({ fetch: routed.fetch })
+
+      await expect(
+        safeFetch('https://pds.custom.com/start', { redirect: 'follow' }),
+      ).rejects.toSatisfy(causedBy(reason))
+
+      // The entry point was reached: the rejection is the redirect hop's.
+      expect(entry.requests).toEqual(['GET /start '])
+    })
+  })
+
   describe('custom lookup', () => {
     it('applies the unicast check to its result', async () => {
       await using target = await recordingServer()
@@ -351,6 +428,45 @@ describe(createSafeFetch, () => {
     })
   })
 })
+
+/**
+ * A fetch for {@link createSafeFetch}'s `fetch` option that serves `origin`
+ * from a local test server, through an unguarded agent, and dispatches every
+ * other request (each redirect hop) through the guarded dispatcher it is
+ * handed. It stands in for a public entry point, which ssrf protection would
+ * otherwise refuse to reach on the loopback interface.
+ */
+function routeOrigin(origin: string, server: TestServer) {
+  type Dispatcher = {
+    dispatch(opts: { origin: string | URL }, handler: unknown): boolean
+  }
+  const Agent = {
+    6: Undici6Agent,
+    7: Undici7Agent,
+    8: Undici8Agent,
+  }[Number(process.versions.undici?.split('.')[0])]
+  assert(Agent, `unsupported undici version ${process.versions.undici}`)
+  const agent = new Agent()
+
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const guarded = (init as { dispatcher: Dispatcher }).dispatcher
+    const dispatcher: Dispatcher = {
+      dispatch: (opts, handler) =>
+        new URL(String(opts.origin)).origin === origin
+          ? (agent as unknown as Dispatcher).dispatch(
+              { ...opts, origin: server.origin() },
+              handler,
+            )
+          : guarded.dispatch(opts, handler),
+    }
+    return globalThis.fetch(input, { ...init, dispatcher } as RequestInit)
+  }
+
+  return {
+    fetch,
+    [Symbol.asyncDispose]: () => agent.destroy(),
+  }
+}
 
 /**
  * A lookup that resolves every hostname to the loopback address the test
