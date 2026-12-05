@@ -136,6 +136,10 @@ export class Database {
     this.destroyed = true
   }
 
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
+  }
+
   // Lightweight connectivity check for readiness probes. Throws if the database
   // is unreachable.
   async ping(): Promise<void> {

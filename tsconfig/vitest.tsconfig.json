@@ -1,8 +1,20 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": ["./node.tsconfig.json"],
+  // Tests run on Node 24+
+  "extends": ["./base.tsconfig.json", "@tsconfig/node24/tsconfig.json"],
   "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "lib": [
+      "es2024",
+      "ESNext.Array",
+      "ESNext.Collection",
+      "ESNext.Error",
+      "ESNext.Iterator",
+      "ESNext.Promise",
+      "ESNext.Disposable",
+      "DOM",
+      "DOM.Iterable",
+    ],
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "composite": false,

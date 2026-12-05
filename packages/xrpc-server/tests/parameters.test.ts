@@ -1,15 +1,12 @@
-import type * as http from 'node:http'
+import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
+import { describe, expect, test } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import {
-  buildAddLexicons,
-  buildMethodLexicons,
-  closeServer,
-  createServer,
-} from './_util.js'
+import { serveFixture, serverUrl } from './_fixtures.js'
+import { buildAddLexicons, buildMethodLexicons, createServer } from './_util.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -37,28 +34,84 @@ const LEXICONS: LexiconDoc[] = [
   },
 ]
 
+const REPEATED_ARRAY_LEXICONS: LexiconDoc[] = [
+  {
+    lexicon: 1,
+    id: 'io.example.repeatedArrayQueryTest',
+    defs: {
+      main: {
+        type: 'query',
+        parameters: {
+          type: 'params',
+          required: ['dids'],
+          properties: {
+            dids: {
+              type: 'array',
+              items: { type: 'string', format: 'did' },
+              maxLength: 100,
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+        },
+      },
+    },
+  },
+]
+
+const it = test
+  .extend(
+    'url',
+    { scope: 'file' },
+    serveFixture(() => {
+      const server = xrpcServer.createServer(LEXICONS)
+      server.method('io.example.paramTest', (ctx) => ({
+        encoding: 'json',
+        body: ctx.params,
+      }))
+      return server
+    }),
+  )
+  .extend(
+    'client',
+    { scope: 'file' },
+    ({ url }) => new XrpcClient(url, structuredClone(LEXICONS)),
+  )
+  .extend('repeatedArrayUrl', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const server = xrpcServer.createServer(REPEATED_ARRAY_LEXICONS)
+    server.method('io.example.repeatedArrayQueryTest', (ctx) => ({
+      encoding: 'application/json',
+      body: ctx.params,
+    }))
+
+    const app = express()
+    app.set('query parser', (queryString: string) => {
+      const parsed: Record<string, unknown> = {}
+      const searchParams = new URLSearchParams(queryString)
+      for (const key of new Set(searchParams.keys())) {
+        const values = searchParams.getAll(key)
+        parsed[key] =
+          values.length > 20
+            ? Object.fromEntries(values.map((value, index) => [index, value]))
+            : values.length === 1
+              ? values[0]
+              : values
+      }
+      return parsed
+    })
+    app.use(server.router)
+
+    await using stack = new AsyncDisposableStack()
+    const s = stack.use(app.listen(0))
+    await once(s, 'listening')
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return serverUrl(s)
+  })
+
 describe('Parameters', () => {
-  let s: http.Server
-  const server = xrpcServer.createServer(LEXICONS)
-  server.method('io.example.paramTest', (ctx) => ({
-    encoding: 'json',
-    body: ctx.params,
-  }))
-
-  let client: XrpcClient
-  beforeAll(async () => {
-    s = await createServer(server)
-    const { port } = s.address() as AddressInfo
-    client = new XrpcClient(
-      `http://localhost:${port}`,
-      structuredClone(LEXICONS),
-    )
-  })
-  afterAll(async () => {
-    await closeServer(s)
-  })
-
-  it('validates query params', async () => {
+  it('validates query params', async ({ client }) => {
     const res1 = await client.call('io.example.paramTest', {
       str: 'valid',
       int: 5,
@@ -163,70 +216,9 @@ describe('Parameters', () => {
 })
 
 describe('Express query parsing compatibility', () => {
-  let s: http.Server
-  let url: string
-
-  const lexicons: LexiconDoc[] = [
-    {
-      lexicon: 1,
-      id: 'io.example.repeatedArrayQueryTest',
-      defs: {
-        main: {
-          type: 'query',
-          parameters: {
-            type: 'params',
-            required: ['dids'],
-            properties: {
-              dids: {
-                type: 'array',
-                items: { type: 'string', format: 'did' },
-                maxLength: 100,
-              },
-            },
-          },
-          output: {
-            encoding: 'application/json',
-          },
-        },
-      },
-    },
-  ]
-
-  beforeAll(async () => {
-    const server = xrpcServer.createServer(lexicons)
-    server.method('io.example.repeatedArrayQueryTest', (ctx) => ({
-      encoding: 'application/json',
-      body: ctx.params,
-    }))
-
-    const app = express()
-    app.set('query parser', (queryString: string) => {
-      const parsed: Record<string, unknown> = {}
-      const searchParams = new URLSearchParams(queryString)
-      for (const key of new Set(searchParams.keys())) {
-        const values = searchParams.getAll(key)
-        parsed[key] =
-          values.length > 20
-            ? Object.fromEntries(values.map((value, index) => [index, value]))
-            : values.length === 1
-              ? values[0]
-              : values
-      }
-      return parsed
-    })
-    app.use(server.router)
-
-    s = app.listen(0)
-    await new Promise((resolve) => s.once('listening', resolve))
-    const { port } = s.address() as AddressInfo
-    url = `http://localhost:${port}`
-  })
-
-  afterAll(async () => {
-    await closeServer(s)
-  })
-
-  it('handles repeated array params above Express query parser array limits', async () => {
+  it('handles repeated array params above Express query parser array limits', async ({
+    repeatedArrayUrl: url,
+  }) => {
     const did = 'did:plc:t76alsfrlr2zewmi2nsy6rls'
     const params = new URLSearchParams()
     for (let index = 0; index < 21; index++) {
@@ -267,12 +259,11 @@ const LOOSE_PARAMS_LEXICONS = [
 ] as const satisfies LexiconDoc[]
 
 for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
-  describe(buildServer, () => {
-    let s: http.Server
-    let url: string
-
-    beforeAll(async () => {
-      const server = await buildServer(LOOSE_PARAMS_LEXICONS, {
+  const it = test.extend(
+    'url',
+    { scope: 'file' },
+    serveFixture(() =>
+      buildServer(LOOSE_PARAMS_LEXICONS, {
         'io.example.looseParamsTest': {
           opts:
             buildServer === buildAddLexicons
@@ -283,17 +274,14 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
             body: ctx.params,
           }),
         },
-      })
-      s = await createServer(server)
-      const { port } = s.address() as AddressInfo
-      url = `http://localhost:${port}`
-    })
+      }),
+    ),
+  )
 
-    afterAll(async () => {
-      await closeServer(s)
-    })
-
-    it('converts bracket[] array syntax to standard params', async () => {
+  describe(buildServer, () => {
+    it('converts bracket[] array syntax to standard params', async ({
+      url,
+    }) => {
       const res = await fetch(
         `${url}/xrpc/io.example.looseParamsTest?str=hello&arr[]=one&arr[]=two`,
       )
@@ -303,7 +291,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(body.arr).toEqual(['one', 'two'])
     })
 
-    it('converts bracket[n] array syntax to standard params', async () => {
+    it('converts bracket[n] array syntax to standard params', async ({
+      url,
+    }) => {
       const res = await fetch(
         `${url}/xrpc/io.example.looseParamsTest?str=hello&arr[0]=one&arr[1]=two`,
       )
@@ -313,7 +303,9 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(body.arr).toEqual(['one', 'two'])
     })
 
-    it('ignores empty indices when using bracket[n] syntax', async () => {
+    it('ignores empty indices when using bracket[n] syntax', async ({
+      url,
+    }) => {
       const res = await fetch(
         `${url}/xrpc/io.example.looseParamsTest?str=hello&arr[4]=one&arr[9]=two`,
       )
@@ -323,7 +315,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(body.arr).toEqual(['one', 'two'])
     })
 
-    it('still handles standard array syntax', async () => {
+    it('still handles standard array syntax', async ({ url }) => {
       const res = await fetch(
         `${url}/xrpc/io.example.looseParamsTest?str=hello&arr=one&arr=two`,
       )
@@ -333,7 +325,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(body.arr).toEqual(['one', 'two'])
     })
 
-    it('handles single bracket value', async () => {
+    it('handles single bracket value', async ({ url }) => {
       const res = await fetch(
         `${url}/xrpc/io.example.looseParamsTest?str=hello&arr[]=only`,
       )
@@ -343,7 +335,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(body.arr).toEqual(['only'])
     })
 
-    it('handles single indexed bracket value', async () => {
+    it('handles single indexed bracket value', async ({ url }) => {
       const res = await fetch(
         `${url}/xrpc/io.example.looseParamsTest?str=hello&arr[0]=only`,
       )

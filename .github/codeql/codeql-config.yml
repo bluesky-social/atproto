@@ -1,0 +1,10 @@
+# Merged into code scanning's default setup, through the repository's
+# `github-codeql-config-file` property (set to this file's path). Test code and
+# the test tooling (dev-env, dev-infra) serve no traffic: their mock servers,
+# stubs and seed data only make findings noise.
+paths-ignore:
+  - '**/tests/**'
+  - '**/*.test.ts'
+  - '**/__snapshots__/**'
+  - 'packages/dev-env/**'
+  - 'packages/dev-infra/**'

@@ -1,4 +1,5 @@
-import 'core-js/es/symbol/dispose.js'
+// Must be first!
+import './polyfill.js'
 
 export * from '@atproto-labs/did-resolver'
 export {

@@ -2,10 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { jest } from '@jest/globals'
 import type { Kysely } from 'kysely'
 import { sql } from 'kysely'
 import type { Migration } from 'kysely/migration'
+import { describe, expect, test, vi } from 'vitest'
 import { Database } from './db.js'
 import { Migrator } from './migrator.js'
 
@@ -38,18 +38,28 @@ const tableNames = async (db: Database<unknown>): Promise<string[]> => {
 const resultNames = (results: { migrationName: string }[]) =>
   results.map((result) => result.migrationName)
 
-describe('Migrator', () => {
-  let db: Database<unknown>
-
-  beforeEach(() => {
-    db = Database.sqlite(':memory:')
+const it = test
+  .extend('db', ({}, { onCleanup }) => {
+    const db = Database.sqlite(':memory:')
+    onCleanup(() => db.close())
+    return db
   })
-
-  afterEach(async () => {
+  // The path of a database file in WAL mode, in a temp dir of its own
+  .extend('file', async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const dir = await mkdtemp(path.join(tmpdir(), 'pds-migrator-'))
+    stack.defer(() => rm(dir, { recursive: true, force: true }))
+    const file = path.join(dir, 'test.sqlite')
+    const db = Database.sqlite(file)
+    await db.ensureWal()
     await db.close()
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return file
   })
 
-  it('runs all known migrations on a fresh database', async () => {
+describe('Migrator', () => {
+  it('runs all known migrations on a fresh database', async ({ db }) => {
     const results = await new Migrator(
       db.db,
       migrationsFor('001', '002'),
@@ -60,7 +70,7 @@ describe('Migrator', () => {
     expect(await executedNames(db)).toEqual(['001', '002'])
   })
 
-  it('tolerates later migrations it does not know', async () => {
+  it('tolerates later migrations it does not know', async ({ db }) => {
     await new Migrator(
       db.db,
       migrationsFor('001', '002', '003'),
@@ -76,7 +86,9 @@ describe('Migrator', () => {
     expect(await tableNames(db)).toEqual(['t_001', 't_002', 't_003'])
   })
 
-  it('can reuse a migrator for repeated runs without retaining tolerated migrations', async () => {
+  it('can reuse a migrator for repeated runs without retaining tolerated migrations', async ({
+    db,
+  }) => {
     await new Migrator(
       db.db,
       migrationsFor('001', '002', '003'),
@@ -93,7 +105,9 @@ describe('Migrator', () => {
     }
   })
 
-  it('compares tolerated migration names in the same order as Kysely definitions', async () => {
+  it('compares tolerated migration names in the same order as Kysely definitions', async ({
+    db,
+  }) => {
     await new Migrator(
       db.db,
       migrationsFor('001Z', '001a'),
@@ -113,7 +127,9 @@ describe('Migrator', () => {
     expect(await tableNames(db)).toEqual(['t_001Z', 't_001a'])
   })
 
-  it('runs its own pending migrations alongside tolerated later ones', async () => {
+  it('runs its own pending migrations alongside tolerated later ones', async ({
+    db,
+  }) => {
     // A newer version ran 001-003, an older version (knowing 001-002) then
     // booted, and a newer-again version adds 004.
     await new Migrator(
@@ -135,7 +151,9 @@ describe('Migrator', () => {
     expect(await executedNames(db)).toEqual(['001', '002', '003', '004'])
   })
 
-  it('still rejects an unknown migration that sorts before its latest', async () => {
+  it('still rejects an unknown migration that sorts before its latest', async ({
+    db,
+  }) => {
     await new Migrator(
       db.db,
       migrationsFor('001', '002'),
@@ -146,7 +164,9 @@ describe('Migrator', () => {
     ).rejects.toThrow(/corrupted migrations/)
   })
 
-  it('still rejects a known migration missing before tolerated ones', async () => {
+  it('still rejects a known migration missing before tolerated ones', async ({
+    db,
+  }) => {
     await new Migrator(
       db.db,
       migrationsFor('001', '003'),
@@ -157,7 +177,9 @@ describe('Migrator', () => {
     ).rejects.toThrow(/corrupted migrations/)
   })
 
-  it('reports failures from migrateToLatest as a result, like kysely', async () => {
+  it('reports failures from migrateToLatest as a result, like kysely', async ({
+    db,
+  }) => {
     // A migration table this code can't read
     await sql`create table kysely_migration (x integer)`.execute(db.db)
 
@@ -169,7 +191,7 @@ describe('Migrator', () => {
     expect(results).toBeUndefined()
   })
 
-  it('forwards migrateToLatest options to kysely', async () => {
+  it('forwards migrateToLatest options to kysely', async ({ db }) => {
     // Without a transaction, a failing migration leaves its earlier effects,
     // which shows the option reached kysely.
     const { error } = await new Migrator(db.db, {
@@ -185,7 +207,9 @@ describe('Migrator', () => {
     expect(await tableNames(db)).toEqual(['t_001'])
   })
 
-  it('never migrates down past later migrations it does not know', async () => {
+  it('never migrates down past later migrations it does not know', async ({
+    db,
+  }) => {
     // Migrating "to" an earlier name is a rollback in kysely. With unknown
     // later migrations present it must fail, not delete their rows.
     await new Migrator(
@@ -201,22 +225,9 @@ describe('Migrator', () => {
 })
 
 describe('Migrator on a shared database file', () => {
-  let dir: string
-  let file: string
-
-  beforeEach(async () => {
-    dir = await mkdtemp(path.join(tmpdir(), 'pds-migrator-'))
-    file = path.join(dir, 'test.sqlite')
-    const db = Database.sqlite(file)
-    await db.ensureWal()
-    await db.close()
-  })
-
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
-  it('resets the lock flag after back-to-back migration runs', async () => {
+  it('resets the lock flag after back-to-back migration runs', async ({
+    file,
+  }) => {
     await using db = Database.sqlite(file)
     const migrations: Record<string, Migration> = {}
 
@@ -245,7 +256,9 @@ describe('Migrator on a shared database file', () => {
     expect(await tableNames(db)).toEqual(['t_001', 't_002', 't_003'])
   })
 
-  it('serializes concurrent migrations from two connections', async () => {
+  it('serializes concurrent migrations from two connections', async ({
+    file,
+  }) => {
     const migrations: Record<string, Migration> = {
       '001': {
         async up(db: Kysely<unknown>) {
@@ -257,67 +270,61 @@ describe('Migrator on a shared database file', () => {
       },
       '002': createsTable('t_c'),
     }
-    const db1 = Database.sqlite(file)
-    const db2 = Database.sqlite(file)
-    try {
-      const [results1, results2] = await Promise.all([
-        new Migrator(db1.db, migrations).migrateToLatestOrThrow(),
-        new Migrator(db2.db, migrations).migrateToLatestOrThrow(),
-      ])
+    await using db1 = Database.sqlite(file)
+    await using db2 = Database.sqlite(file)
+    const [results1, results2] = await Promise.all([
+      new Migrator(db1.db, migrations).migrateToLatestOrThrow(),
+      new Migrator(db2.db, migrations).migrateToLatestOrThrow(),
+    ])
 
-      // Exactly one connection did the work; the other found nothing pending
-      expect([resultNames(results1), resultNames(results2)].sort()).toEqual([
-        [],
-        ['001', '002'],
-      ])
-      expect(await tableNames(db1)).toEqual(['t_a', 't_b', 't_c'])
-      expect(await executedNames(db1)).toEqual(['001', '002'])
-    } finally {
-      await db1.close()
-      await db2.close()
-    }
+    // Exactly one connection did the work; the other found nothing pending
+    expect([resultNames(results1), resultNames(results2)].sort()).toEqual([
+      [],
+      ['001', '002'],
+    ])
+    expect(await tableNames(db1)).toEqual(['t_a', 't_b', 't_c'])
+    expect(await executedNames(db1)).toEqual(['001', '002'])
   })
 
-  it('retries once when a newer version migrates between its read and its lock', async () => {
-    const older = Database.sqlite(file)
-    const newer = Database.sqlite(file)
-    try {
-      await new Migrator(
-        older.db,
-        migrationsFor('001', '002'),
-      ).migrateToLatestOrThrow()
+  it('retries once when a newer version migrates between its read and its lock', async ({
+    file,
+  }) => {
+    await using older = Database.sqlite(file)
+    await using newer = Database.sqlite(file)
+    await new Migrator(
+      older.db,
+      migrationsFor('001', '002'),
+    ).migrateToLatestOrThrow()
 
-      // Right after the older migrator's unlocked read, a newer version
-      // commits 003, before the older one takes the migration lock.
-      const migrator = new Migrator(older.db, migrationsFor('001', '002'))
-      const read = migrator['readExecutedNames'].bind(migrator)
-      let interleaved = false
-      using spy = jest
-        .spyOn(migrator as any, 'readExecutedNames')
-        .mockImplementation(async () => {
-          const names = await read()
-          if (!interleaved) {
-            interleaved = true
-            await new Migrator(
-              newer.db,
-              migrationsFor('001', '002', '003'),
-            ).migrateToLatestOrThrow()
-          }
-          return names
-        })
+    // Right after the older migrator's unlocked read, a newer version
+    // commits 003, before the older one takes the migration lock.
+    const migrator = new Migrator(older.db, migrationsFor('001', '002'))
+    const read = migrator['readExecutedNames'].bind(migrator)
+    let interleaved = false
+    using spy = vi
+      .spyOn(migrator as any, 'readExecutedNames')
+      .mockImplementation(async () => {
+        const names = await read()
+        if (!interleaved) {
+          interleaved = true
+          await new Migrator(
+            newer.db,
+            migrationsFor('001', '002', '003'),
+          ).migrateToLatestOrThrow()
+        }
+        return names
+      })
 
-      const results = await migrator.migrateToLatestOrThrow()
+    const results = await migrator.migrateToLatestOrThrow()
 
-      expect(results).toEqual([])
-      expect(spy).toHaveBeenCalledTimes(2)
-      expect(await executedNames(older)).toEqual(['001', '002', '003'])
-    } finally {
-      await older.close()
-      await newer.close()
-    }
+    expect(results).toEqual([])
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(await executedNames(older)).toEqual(['001', '002', '003'])
   })
 
-  it('does not retry an unknown migration that sorts before its latest', async () => {
+  it('does not retry an unknown migration that sorts before its latest', async ({
+    file,
+  }) => {
     const db = Database.sqlite(file)
     try {
       await new Migrator(
@@ -326,7 +333,7 @@ describe('Migrator on a shared database file', () => {
       ).migrateToLatestOrThrow()
 
       const migrator = new Migrator(db.db, migrationsFor('001', '003'))
-      using spy = jest.spyOn(migrator as any, 'readExecutedNames')
+      using spy = vi.spyOn(migrator as any, 'readExecutedNames')
 
       await expect(migrator.migrateToLatestOrThrow()).rejects.toThrow(
         /corrupted migrations/,
@@ -338,7 +345,7 @@ describe('Migrator on a shared database file', () => {
     }
   })
 
-  it('rolls back every pending migration when one fails', async () => {
+  it('rolls back every pending migration when one fails', async ({ file }) => {
     const db = Database.sqlite(file)
     try {
       await expect(

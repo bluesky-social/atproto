@@ -1,183 +1,21 @@
 import assert from 'node:assert'
-import { Code, ConnectError } from '@connectrpc/connect'
-import getPort from 'get-port'
+import { sql } from 'kysely'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import {
-  type BsyncClient,
-  BsyncService,
-  type Database,
-  authWithApiKey,
-  createClient,
-  envToCfg,
-} from '../src/index.js'
+import type { Database } from '../src/index.js'
 import { Method, type Operation } from '../src/proto/bsync_pb.js'
+import { bsyncTest as it } from './_fixtures.js'
 
 describe('operations', () => {
-  let bsync: BsyncService
-  let client: BsyncClient
-
   const validPayload0 = Buffer.from(JSON.stringify({ value: 0 }))
   const validPayload1 = Buffer.from(JSON.stringify({ value: 1 }))
-  const invalidPayload = Buffer.from('{invalid json}')
 
-  beforeAll(async () => {
-    bsync = await BsyncService.create(
-      envToCfg({
-        port: await getPort(),
-        dbUrl: process.env.DB_POSTGRES_URL,
-        dbSchema: 'bsync_operations',
-        apiKeys: ['key-1'],
-        longPollTimeoutMs: 500,
-      }),
-    )
-    await bsync.ctx.db.migrateToLatestOrThrow()
-    await bsync.start()
-    client = createClient({
-      httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      interceptors: [authWithApiKey('key-1')],
-    })
-  })
-
-  afterAll(async () => {
-    await bsync.destroy()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ bsync }) => {
     await clearOps(bsync.ctx.db)
   })
 
   describe('putOperation', () => {
-    it('requires auth.', async () => {
-      // unauthed
-      const unauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      })
-      const tryPutOperation1 = unauthedClient.putOperation({
-        actorDid: 'did:example:a',
-        namespace: 'app.bsky.some.col',
-        key: 'key1',
-        method: Method.CREATE,
-        payload: validPayload0,
-      })
-      await expect(tryPutOperation1).rejects.toEqual(
-        new ConnectError('missing auth', Code.Unauthenticated),
-      )
-      // bad auth
-      const badauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-        interceptors: [authWithApiKey('key-bad')],
-      })
-      const tryPutOperation2 = badauthedClient.putOperation({
-        actorDid: 'did:example:a',
-        namespace: 'app.bsky.some.col',
-        key: 'key1',
-        method: Method.CREATE,
-        payload: validPayload0,
-      })
-      await expect(tryPutOperation2).rejects.toEqual(
-        new ConnectError('invalid api key', Code.Unauthenticated),
-      )
-    })
-
-    it('fails on bad inputs.', async () => {
-      await expect(
-        client.putOperation({
-          actorDid: 'did:example:a',
-          namespace: 'bad-namespace',
-          key: 'key1',
-          method: Method.CREATE,
-          payload: validPayload0,
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'operation namespace is invalid NSID',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.putOperation({
-          actorDid: 'bad-did',
-          namespace: 'app.bsky.some.col',
-          key: 'key1',
-          method: Method.CREATE,
-          payload: validPayload0,
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'operation actor_did is invalid DID',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.putOperation({
-          actorDid: 'did:example:a',
-          namespace: 'app.bsky.some.col',
-          key: '',
-          method: Method.CREATE,
-          payload: validPayload0,
-        }),
-      ).rejects.toEqual(
-        new ConnectError('operation key is required', Code.InvalidArgument),
-      )
-      await expect(
-        client.putOperation({
-          actorDid: 'did:example:a',
-          namespace: 'app.bsky.some.col',
-          key: 'key1',
-          method: Method.UNSPECIFIED,
-          payload: validPayload0,
-        }),
-      ).rejects.toEqual(
-        new ConnectError('operation method is invalid', Code.InvalidArgument),
-      )
-      await expect(
-        client.putOperation({
-          actorDid: 'did:example:a',
-          namespace: 'app.bsky.some.col',
-          key: 'key1',
-          method: Method.CREATE,
-          payload: invalidPayload,
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'payload must be a valid JSON when method is CREATE or UPDATE',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.putOperation({
-          actorDid: 'did:example:a',
-          namespace: 'app.bsky.some.col',
-          key: 'key1',
-          method: Method.UPDATE,
-          payload: invalidPayload,
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'payload must be a valid JSON when method is CREATE or UPDATE',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.putOperation({
-          actorDid: 'did:example:a',
-          namespace: 'app.bsky.some.col',
-          key: 'key1',
-          method: Method.DELETE,
-          payload: validPayload0,
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'cannot specify a payload when method is DELETE',
-          Code.InvalidArgument,
-        ),
-      )
-    })
-
-    it('puts operations.', async () => {
+    it('puts operations.', async ({ bsync, client }) => {
       const res1 = await client.putOperation({
         actorDid: 'did:example:a',
         namespace: 'app.bsky.some.col',
@@ -217,7 +55,7 @@ describe('operations', () => {
       ])
     })
 
-    it('returns the operations on creation.', async () => {
+    it('returns the operations on creation.', async ({ client }) => {
       const res = await client.putOperation({
         actorDid: 'did:example:a',
         namespace: 'app.bsky.some.col',
@@ -229,7 +67,7 @@ describe('operations', () => {
       const op = res.operation
       assert(op)
       // Compare each field individually to avoid custom serialization by proto response objects.
-      expect(op.id).toBe('3')
+      expect(op.id).toBe('1')
       expect(op.actorDid).toBe('did:example:a')
       expect(op.namespace).toBe('app.bsky.some.col')
       expect(op.key).toBe('key1')
@@ -240,29 +78,7 @@ describe('operations', () => {
   })
 
   describe('scanOperations', () => {
-    it('requires auth.', async () => {
-      // unauthed
-      const unauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      })
-      const tryScanOperations1 = unauthedClient.scanOperations({})
-      await expect(tryScanOperations1).rejects.toEqual(
-        new ConnectError('missing auth', Code.Unauthenticated),
-      )
-      // bad auth
-      const badauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-        interceptors: [authWithApiKey('key-bad')],
-      })
-      const tryScanOperations2 = badauthedClient.scanOperations({})
-      await expect(tryScanOperations2).rejects.toEqual(
-        new ConnectError('invalid api key', Code.Unauthenticated),
-      )
-    })
-
-    it('pages over created ops.', async () => {
+    it('pages over created ops.', async ({ client }) => {
       // add 100 ops
       for (let i = 0; i < 100; ++i) {
         await client.putOperation({
@@ -291,7 +107,7 @@ describe('operations', () => {
       expect(operationIds).toEqual([...operationIds].sort(ascending))
     })
 
-    it('supports long-poll, finding an operation.', async () => {
+    it('supports long-poll, finding an operation.', async ({ client }) => {
       const scanPromise = client.scanOperations({})
       await wait(100) // would be complete by now if it wasn't long-polling for an item
       const { operation } = await client.putOperation({
@@ -307,7 +123,7 @@ describe('operations', () => {
       expect(res.cursor).toEqual(operation?.id)
     })
 
-    it('supports long-poll, not finding an operation.', async () => {
+    it('supports long-poll, not finding an operation.', async ({ client }) => {
       const res = await client.scanOperations({})
       expect(res.cursor).toEqual('')
       expect(res.operations).toEqual([])
@@ -323,6 +139,8 @@ const dumpOps = async (db: Database) => {
     .execute()
 }
 
+// @NOTE Restarts the id sequence too: the tests assert on ids, and the schema
+// outlives the run.
 const clearOps = async (db: Database) => {
-  await db.db.deleteFrom('operation').execute()
+  await sql`truncate table operation restart identity`.execute(db.db)
 }

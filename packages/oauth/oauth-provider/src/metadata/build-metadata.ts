@@ -10,6 +10,17 @@ import { VERIFY_ALGOS } from '../lib/util/crypto.js'
 export type CustomMetadata = {
   authorization_details_types_supported?: string[]
   protected_resources?: string[]
+
+  /**
+   * Whether the authorization endpoint only accepts authorization requests
+   * created through PAR, refusing (with an `invalid_request` error) those
+   * passed by value, as plain parameters or as a request object.
+   *
+   * @default true
+   * @see {@link https://datatracker.ietf.org/doc/html/rfc9126#section-4}
+   * @see {@link https://datatracker.ietf.org/doc/html/rfc9126#section-5}
+   */
+  require_pushed_authorization_requests?: boolean
 }
 
 /**
@@ -122,8 +133,8 @@ export function buildMetadata(
 
     // https://datatracker.ietf.org/doc/html/rfc9126#section-5
     pushed_authorization_request_endpoint: new URL('/oauth/par', issuer).href,
-
-    require_pushed_authorization_requests: true,
+    require_pushed_authorization_requests:
+      customMetadata?.require_pushed_authorization_requests ?? true,
 
     // https://datatracker.ietf.org/doc/html/rfc9449#section-5.1
     dpop_signing_alg_values_supported: [...VERIFY_ALGOS],

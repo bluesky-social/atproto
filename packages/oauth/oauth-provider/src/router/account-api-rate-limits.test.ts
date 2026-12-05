@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 import { once } from 'node:events'
-import { type Server, createServer, request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Account } from '@atproto/oauth-provider-api'
 import {
   API_ENDPOINT_PREFIX,
@@ -69,14 +69,6 @@ function memoryFactory() {
   }
   return { factory, consumed }
 }
-
-const servers: Server[] = []
-
-afterEach(async () => {
-  await Promise.all(
-    servers.splice(0).map((s) => new Promise((resolve) => s.close(resolve))),
-  )
-})
 
 async function startApi({
   rateLimits,
@@ -169,10 +161,11 @@ async function startApi({
     ...hooks,
   })
 
-  const server = createServer(asHandler(createApiMiddleware(provider, {})))
-  servers.push(server)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(
+    createServer(asHandler(createApiMiddleware(provider, {}))),
+  )
+  await once(server.listen(0, '127.0.0.1'), 'listening')
 
   // node:http rather than fetch(): Sec-Fetch-* are forbidden header names.
   const post = (endpoint: string, body: unknown) =>
@@ -215,7 +208,13 @@ async function startApi({
       req.end(payload)
     })
 
-  return { post, store, hooks }
+  const resources = stack.move()
+  return {
+    post,
+    store,
+    hooks,
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  }
 }
 
 describe('/sign-in', () => {
@@ -226,7 +225,7 @@ describe('/sign-in', () => {
 
   it('counts every attempt, whatever its outcome', async () => {
     const { factory, consumed } = memoryFactory()
-    const { post, store } = await startApi({
+    await using api = await startApi({
       hcaptcha,
       rateLimits: {
         factory,
@@ -243,6 +242,7 @@ describe('/sign-in', () => {
         },
       },
     })
+    const { post, store } = api
 
     await expect(signIn(post, 'password')).resolves.toMatchObject({
       status: 200,
@@ -266,7 +266,7 @@ describe('/sign-in', () => {
 
   it('responds with 429 and a Retry-After header once blocked', async () => {
     const { factory } = memoryFactory()
-    const { post, store } = await startApi({
+    await using api = await startApi({
       rateLimits: {
         factory,
         policies: {
@@ -276,6 +276,7 @@ describe('/sign-in', () => {
         },
       },
     })
+    const { post, store } = api
 
     await expect(signIn(post, 'password')).resolves.toMatchObject({
       status: 200,
@@ -290,7 +291,8 @@ describe('/sign-in', () => {
   }, 5_000)
 
   it('forwards the form input, hCaptcha token included, to the hooks', async () => {
-    const { post, hooks } = await startApi({})
+    await using api = await startApi({})
+    const { post, hooks } = api
     const input = {
       locale: 'en',
       identifier: 'alice.test',
@@ -316,7 +318,8 @@ describe('/sign-up', () => {
       rateLimits: { factory: memoryFactory().factory },
     },
   ])('always requires a captcha $note', async ({ rateLimits }) => {
-    const { post, store } = await startApi({ hcaptcha, rateLimits })
+    await using api = await startApi({ hcaptcha, rateLimits })
+    const { post, store } = api
 
     await expect(
       post('/sign-up', {
@@ -342,7 +345,8 @@ describe('/sign-up', () => {
         hostname: 'pds.example.com',
       }),
     )
-    const { post, store } = await startApi({ hcaptcha })
+    await using api = await startApi({ hcaptcha })
+    const { post, store } = api
 
     await expect(
       post('/sign-up', {
@@ -369,7 +373,8 @@ describe('/sign-up', () => {
         hostname: 'pds.example.com',
       }),
     )
-    const { post, hooks } = await startApi({ hcaptcha })
+    await using api = await startApi({ hcaptcha })
+    const { post, hooks } = api
 
     await expect(
       post('/sign-up', {
@@ -392,7 +397,8 @@ describe('/sign-up', () => {
 
 describe('/reset-password-request', () => {
   it('forwards the form input, hCaptcha token included, to the store and hooks', async () => {
-    const { post, store, hooks } = await startApi({})
+    await using api = await startApi({})
+    const { post, store, hooks } = api
     const input = {
       identifier: 'alice@example.com',
       locale: 'en',
@@ -412,7 +418,7 @@ describe('/reset-password-request', () => {
 
 describe('/reset-password-confirm', () => {
   it('requires a captcha once its captcha tier is exceeded', async () => {
-    const { post, store } = await startApi({
+    await using api = await startApi({
       hcaptcha,
       rateLimits: {
         factory: memoryFactory().factory,
@@ -423,6 +429,7 @@ describe('/reset-password-confirm', () => {
         },
       },
     })
+    const { post, store } = api
     const input = { token: 'AAAAA-AAAAA', password: 'correct horse battery' }
 
     await expect(post('/reset-password-confirm', input)).resolves.toMatchObject(

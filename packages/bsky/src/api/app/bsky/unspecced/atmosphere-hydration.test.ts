@@ -562,6 +562,56 @@ describe('AtmosphereTimelineHydrator', () => {
     )
   })
 
+  it('keeps records with oversized images and their associated posts', async () => {
+    const oversized = {
+      $type: 'blob' as const,
+      ref: parseCid(
+        'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku',
+      ),
+      mimeType: 'image/jpeg',
+      size: 1_000_001,
+    }
+    const ref = { uri: postUri, cid }
+    const expected = {
+      view: { image: expect.stringContaining(oversized.ref.toString()) },
+      bskyPostRef: ref,
+    }
+    const setupOversized = () => {
+      const f = setup()
+      Object.assign(f.records.get(documentUri)!, {
+        coverImage: oversized,
+        bskyPostRef: ref,
+      })
+      Object.assign(f.records.get(streamUri)!, { thumb: oversized, post: ref })
+      return f
+    }
+    const roots = [documentUri, streamUri]
+
+    const f = setupOversized()
+    await f.timeline.hydrate(roots)
+    for (const uri of roots) {
+      expect(f.timeline.item(f.timeline.activity(uri, now)!)).toMatchObject({
+        ...expected,
+        viewBskyPost: { uri: postUri },
+      })
+    }
+
+    const v2 = setupOversized()
+    const timeline = new AtmosphereTimelineHydratorV2(
+      { hydrator: v2.hydrator, views: v2.views },
+      v2.ctx,
+      now,
+      new AbortController().signal,
+    )
+    await timeline.hydrate(roots)
+    for (const uri of roots) {
+      expect(timeline.subject(timeline.activity(uri, now)!)).toMatchObject({
+        ...expected,
+        bskyPostView: { uri: postUri },
+      })
+    }
+  })
+
   it.each(['missing', 'takedown', 'unavailable', 'blocked', 'review'])(
     'keeps articles visible without their %s associated post',
     async (kind) => {

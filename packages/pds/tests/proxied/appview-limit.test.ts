@@ -4,24 +4,22 @@ import net from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as plc from '@did-plc/lib'
+import { describe, expect, test } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
 import { TestNetworkNoAppView, type TestServerParams } from '@atproto/dev-env'
 
 const APPVIEW_DID = 'did:example:fakeappview'
 
-describe('PDS requests to a fake AppView', () => {
-  let appview: FakeUpstream
-  let otherService: FakeUpstream
-  let otherServiceDid: string
-  let network: TestNetworkNoAppView
-  let accessJwt: string
+const it = test
+  // A PDS sending to a fake AppView with no limit, alice's account on it, and
+  // another service that an atproto-proxy header can name.
+  .extend('unlimited', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const appview = stack.use(await FakeUpstream.start())
+    const network = stack.use(await createNetworkWithAppView(appview))
 
-  beforeAll(async () => {
-    appview = await FakeUpstream.start()
-    network = await createNetworkWithAppView(appview)
-
-    otherService = await FakeUpstream.start()
-    otherServiceDid = await registerServiceDid(
+    const otherService = stack.use(await FakeUpstream.start())
+    const otherServiceDid = await registerServiceDid(
       network.pds.ctx.plcClient,
       network.pds.ctx.plcRotationKey,
       'proxy_test',
@@ -33,24 +31,133 @@ describe('PDS requests to a fake AppView', () => {
       handle: 'alice.test',
       password: 'alice-pass',
     })
-    accessJwt = res.data.accessJwt
+    const accessJwt = res.data.accessJwt
     await network.processAll()
+
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return { appview, otherService, otherServiceDid, network, accessJwt }
+  })
+  // The same, with a limit on concurrent requests to the AppView.
+  .extend('limited', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const appview = stack.use(await FakeUpstream.start())
+    // One request in flight and one waiting, so that a test can fill both
+    // with two requests. No rate limit: the tests do not depend on the clock.
+    const network = stack.use(
+      await createNetworkWithAppView(appview, {
+        bskyAppViewMaxRequestsPerSecond: 0,
+        bskyAppViewMaxConcurrentRequests: 1,
+        bskyAppViewMaxQueuedRequests: 1,
+        bskyAppViewMaxQueueMs: 60_000,
+      }),
+    )
+
+    const otherService = stack.use(await FakeUpstream.start())
+    const otherServiceDid = await registerServiceDid(
+      network.pds.ctx.plcClient,
+      network.pds.ctx.plcRotationKey,
+      'proxy_test',
+      otherService.url,
+    )
+
+    const res = await network.pds.getAgent().createAccount({
+      email: 'alice@test.com',
+      handle: 'alice.test',
+      password: 'alice-pass',
+    })
+    const accessJwt = res.data.accessJwt
+    await network.processAll()
+
+    const getAuthorFeed = () =>
+      pdsGet(
+        network.pds.url,
+        'app.bsky.feed.getAuthorFeed',
+        { actor: 'did:example:alice' },
+        { accessJwt },
+      )
+
+    const getLikes = () =>
+      pdsGet(
+        network.pds.url,
+        'app.bsky.feed.getLikes',
+        { uri: 'at://did:example:alice/app.bsky.feed.post/1' },
+        { accessJwt },
+      )
+
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return {
+      appview,
+      otherService,
+      otherServiceDid,
+      network,
+      accessJwt,
+      getAuthorFeed,
+      getLikes,
+    }
+  })
+  // A PDS sending to a fake AppView with a rate limit, and alice's account.
+  .extend('rateLimited', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const appview = stack.use(await FakeUpstream.start())
+    // One request a second and no queue: the request a test sends takes the
+    // grant, and the lookup the PDS makes while answering it is turned away.
+    const network = stack.use(
+      await createNetworkWithAppView(appview, {
+        bskyAppViewMaxRequestsPerSecond: 1,
+        bskyAppViewMaxConcurrentRequests: 0,
+        bskyAppViewMaxQueuedRequests: 0,
+      }),
+    )
+    const res = await network.pds.getAgent().createAccount({
+      email: 'alice@test.com',
+      handle: 'alice.test',
+      password: 'alice-pass',
+    })
+    const accessJwt = res.data.accessJwt
+    const did = res.data.did
+    await network.processAll()
+
+    const createPost = async (record: Record<string, unknown>) => {
+      const res = await pdsPost(
+        network.pds.url,
+        'com.atproto.repo.createRecord',
+        {
+          repo: did,
+          collection: 'app.bsky.feed.post',
+          record: {
+            $type: 'app.bsky.feed.post',
+            createdAt: new Date().toISOString(),
+            ...record,
+          },
+        },
+        { accessJwt },
+      )
+      expect(res.status).toBe(200)
+      return (await res.json()) as {
+        uri: string
+        cid: string
+        commit: { rev: string }
+      }
+    }
+
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return { appview, network, accessJwt, createPost }
   })
 
-  afterAll(async () => {
-    await network?.close()
-    await otherService?.close()
-    await appview?.close()
-  })
-
-  beforeEach(() => {
+describe('PDS requests to a fake AppView', () => {
+  it.beforeEach(({ unlimited: { appview, otherService } }) => {
     appview.reset()
     otherService.reset()
   })
 
   // Catch-all path: the PDS has no handler for app.bsky.feed.getLikes, so
   // proxyHandler() forwards it with appViewProxyAgent.stream().
-  it('forwards an unhandled app.bsky method to the AppView (catch-all)', async () => {
+  it('forwards an unhandled app.bsky method to the AppView (catch-all)', async ({
+    unlimited: { appview, network, accessJwt },
+  }) => {
     const res = await pdsGet(
       network.pds.url,
       'app.bsky.feed.getLikes',
@@ -71,7 +178,9 @@ describe('PDS requests to a fake AppView', () => {
   // prior AppView call (getFeed first fetches the feed record through
   // bskyAppView.client; getPreferences only pipes through to a different
   // AppView; read-after-write handlers need an account and munge responses).
-  it('forwards a pipethrough() handler request to the AppView (buffered)', async () => {
+  it('forwards a pipethrough() handler request to the AppView (buffered)', async ({
+    unlimited: { appview, network },
+  }) => {
     const res = await pdsGet(network.pds.url, 'com.atproto.repo.getRecord', {
       repo: 'did:plc:notonthispds',
       collection: 'app.bsky.feed.post',
@@ -87,7 +196,9 @@ describe('PDS requests to a fake AppView', () => {
 
   // An atproto-proxy header naming another service selects ctx.proxyAgent,
   // not appViewProxyAgent.
-  it('sends an atproto-proxy request for another service there, not to the AppView', async () => {
+  it('sends an atproto-proxy request for another service there, not to the AppView', async ({
+    unlimited: { appview, otherService, otherServiceDid, network, accessJwt },
+  }) => {
     const res = await pdsGet(
       network.pds.url,
       'app.bsky.feed.getLikes',
@@ -101,7 +212,9 @@ describe('PDS requests to a fake AppView', () => {
     expect(appview.arrivals).toHaveLength(0)
   })
 
-  it('holds AppView responses open until released', async () => {
+  it('holds AppView responses open until released', async ({
+    unlimited: { appview, network, accessJwt },
+  }) => {
     appview.hold()
     const pending = [1, 2].map(() =>
       pdsGet(
@@ -128,68 +241,14 @@ describe('PDS requests to a fake AppView', () => {
 })
 
 describe('PDS limit on requests to the AppView', () => {
-  let appview: FakeUpstream
-  let otherService: FakeUpstream
-  let otherServiceDid: string
-  let network: TestNetworkNoAppView
-  let accessJwt: string
-
-  const getAuthorFeed = () =>
-    pdsGet(
-      network.pds.url,
-      'app.bsky.feed.getAuthorFeed',
-      { actor: 'did:example:alice' },
-      { accessJwt },
-    )
-
-  const getLikes = () =>
-    pdsGet(
-      network.pds.url,
-      'app.bsky.feed.getLikes',
-      { uri: 'at://did:example:alice/app.bsky.feed.post/1' },
-      { accessJwt },
-    )
-
-  beforeAll(async () => {
-    appview = await FakeUpstream.start()
-    // One request in flight and one waiting, so that a test can fill both
-    // with two requests. No rate limit: the tests do not depend on the clock.
-    network = await createNetworkWithAppView(appview, {
-      bskyAppViewMaxRequestsPerSecond: 0,
-      bskyAppViewMaxConcurrentRequests: 1,
-      bskyAppViewMaxQueuedRequests: 1,
-      bskyAppViewMaxQueueMs: 60_000,
-    })
-
-    otherService = await FakeUpstream.start()
-    otherServiceDid = await registerServiceDid(
-      network.pds.ctx.plcClient,
-      network.pds.ctx.plcRotationKey,
-      'proxy_test',
-      otherService.url,
-    )
-
-    const res = await network.pds.getAgent().createAccount({
-      email: 'alice@test.com',
-      handle: 'alice.test',
-      password: 'alice-pass',
-    })
-    accessJwt = res.data.accessJwt
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-    await otherService?.close()
-    await appview?.close()
-  })
-
-  beforeEach(() => {
+  it.beforeEach(({ limited: { appview, otherService } }) => {
     appview.reset()
     otherService.reset()
   })
 
-  it('sends no more requests to the AppView than the concurrency cap allows', async () => {
+  it('sends no more requests to the AppView than the concurrency cap allows', async ({
+    limited: { appview, getLikes },
+  }) => {
     appview.hold()
     const pending = [getLikes(), getLikes()]
 
@@ -207,7 +266,9 @@ describe('PDS limit on requests to the AppView', () => {
   })
 
   // Catch-all path (appViewProxyAgent.stream()).
-  it('answers 429 with Retry-After when the queue is full', async () => {
+  it('answers 429 with Retry-After when the queue is full', async ({
+    limited: { appview, getLikes },
+  }) => {
     appview.hold()
     const inFlight = getLikes()
     await appview.waitForArrivals(1)
@@ -232,7 +293,9 @@ describe('PDS limit on requests to the AppView', () => {
 
   // Buffered path (pipethrough(), appViewProxyAgent.request()): the handler
   // has only `req`, so this also proves the header reaches the response there.
-  it('answers 429 with Retry-After from a pipethrough() handler too', async () => {
+  it('answers 429 with Retry-After from a pipethrough() handler too', async ({
+    limited: { appview, network, getLikes },
+  }) => {
     appview.hold()
     const inFlight = getLikes()
     await appview.waitForArrivals(1)
@@ -263,7 +326,9 @@ describe('PDS limit on requests to the AppView', () => {
   // com.atproto.identity.resolveHandle asks the AppView itself, with
   // ctx.bskyAppView.client, for a handle this PDS does not host. That call
   // does not go through appViewProxyAgent.
-  it("counts a handler's own call to the AppView against the cap", async () => {
+  it("counts a handler's own call to the AppView against the cap", async ({
+    limited: { appview, network, getLikes },
+  }) => {
     appview.hold()
     const inFlight = getLikes()
     await appview.waitForArrivals(1)
@@ -290,7 +355,9 @@ describe('PDS limit on requests to the AppView', () => {
   // app.bsky.feed.getFeed first fetches the feed's record from the AppView
   // with ctx.bskyAppView.client. A limiter rejection there comes back from the
   // lex client wrapped in a fetch error, which would otherwise answer 502.
-  it("answers 429 with Retry-After when the limit turns away a handler's own call", async () => {
+  it("answers 429 with Retry-After when the limit turns away a handler's own call", async ({
+    limited: { appview, network, accessJwt, getLikes },
+  }) => {
     appview.hold()
     const inFlight = getLikes()
     await appview.waitForArrivals(1)
@@ -317,43 +384,50 @@ describe('PDS limit on requests to the AppView', () => {
 
   // Both handlers send the AppView a POST themselves, with
   // ctx.bskyAppView.client, when the push service named is the AppView.
-  it.each([
+  it.for([
     'app.bsky.notification.registerPush',
     'app.bsky.notification.unregisterPush',
-  ])('answers 429 with Retry-After from %s too', async (nsid) => {
-    appview.hold()
-    const inFlight = getLikes()
-    await appview.waitForArrivals(1)
-    const queued = getLikes()
-    await sleep(200)
+  ])(
+    'answers 429 with Retry-After from %s too',
+    async (nsid, { limited: { appview, network, accessJwt, getLikes } }) => {
+      appview.hold()
+      const inFlight = getLikes()
+      await appview.waitForArrivals(1)
+      const queued = getLikes()
+      await sleep(200)
 
-    const rejected = await pdsPost(
-      network.pds.url,
-      nsid,
-      {
-        serviceDid: APPVIEW_DID,
-        token: 'push-token',
-        platform: 'ios',
-        appId: 'xyz.blueskyweb.app',
-      },
-      { accessJwt },
-    )
-    expect(rejected.status).toBe(429)
-    expect(await rejected.json()).toMatchObject({ error: 'RateLimitExceeded' })
-    expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThanOrEqual(
-      1,
-    )
-    expect(appview.arrivalsFor(nsid)).toHaveLength(0)
+      const rejected = await pdsPost(
+        network.pds.url,
+        nsid,
+        {
+          serviceDid: APPVIEW_DID,
+          token: 'push-token',
+          platform: 'ios',
+          appId: 'xyz.blueskyweb.app',
+        },
+        { accessJwt },
+      )
+      expect(rejected.status).toBe(429)
+      expect(await rejected.json()).toMatchObject({
+        error: 'RateLimitExceeded',
+      })
+      expect(
+        Number(rejected.headers.get('retry-after')),
+      ).toBeGreaterThanOrEqual(1)
+      expect(appview.arrivalsFor(nsid)).toHaveLength(0)
 
-    appview.release()
-    const responses = await Promise.all([inFlight, queued])
-    await Promise.all(responses.map((r) => r.text()))
-  })
+      appview.release()
+      const responses = await Promise.all([inFlight, queued])
+      await Promise.all(responses.map((r) => r.text()))
+    },
+  )
 
   // resolveHandle answers every failure of its AppView lookup with 400
   // "Unable to resolve handle". A limiter rejection is not one of those: the
   // handle was never looked up, and a client told 400 would not try again.
-  it('answers 429, not 400, when the limit turns away a handle lookup', async () => {
+  it('answers 429, not 400, when the limit turns away a handle lookup', async ({
+    limited: { appview, network, getLikes },
+  }) => {
     appview.hold()
     const inFlight = getLikes()
     await appview.waitForArrivals(1)
@@ -379,7 +453,9 @@ describe('PDS limit on requests to the AppView', () => {
     await Promise.all(responses.map((r) => r.text()))
   })
 
-  it('frees the slot of a client that does not read the response', async () => {
+  it('frees the slot of a client that does not read the response', async ({
+    limited: { appview, network, accessJwt, getAuthorFeed },
+  }) => {
     // More than the PDS and its sockets buffer, so the PDS has to wait for
     // the client before it can finish writing the response.
     appview.respondTo('app.bsky.feed.getLikes', {
@@ -401,7 +477,9 @@ describe('PDS limit on requests to the AppView', () => {
     }
   })
 
-  it('holds no slot for a client that stalls while sending its request', async () => {
+  it('holds no slot for a client that stalls while sending its request', async ({
+    limited: { appview, network, accessJwt, getAuthorFeed },
+  }) => {
     const stalled = await openStalledRequest(
       network.pds.url,
       'POST /xrpc/app.bsky.graph.muteActor',
@@ -418,7 +496,16 @@ describe('PDS limit on requests to the AppView', () => {
     }
   })
 
-  it('does not apply the AppView limit to other proxied services', async () => {
+  it('does not apply the AppView limit to other proxied services', async ({
+    limited: {
+      appview,
+      otherService,
+      otherServiceDid,
+      network,
+      accessJwt,
+      getLikes,
+    },
+  }) => {
     appview.hold()
     const inFlight = getLikes()
     await appview.waitForArrivals(1)
@@ -443,62 +530,12 @@ describe('PDS limit on requests to the AppView', () => {
 })
 
 describe('PDS limit on a read-after-write lookup', () => {
-  let appview: FakeUpstream
-  let network: TestNetworkNoAppView
-  let accessJwt: string
-  let did: string
-
-  const createPost = async (record: Record<string, unknown>) => {
-    const res = await pdsPost(
-      network.pds.url,
-      'com.atproto.repo.createRecord',
-      {
-        repo: did,
-        collection: 'app.bsky.feed.post',
-        record: {
-          $type: 'app.bsky.feed.post',
-          createdAt: new Date().toISOString(),
-          ...record,
-        },
-      },
-      { accessJwt },
-    )
-    expect(res.status).toBe(200)
-    return (await res.json()) as {
-      uri: string
-      cid: string
-      commit: { rev: string }
-    }
-  }
-
-  beforeAll(async () => {
-    appview = await FakeUpstream.start()
-    // One request a second and no queue: the request a test sends takes the
-    // grant, and the lookup the PDS makes while answering it is turned away.
-    network = await createNetworkWithAppView(appview, {
-      bskyAppViewMaxRequestsPerSecond: 1,
-      bskyAppViewMaxConcurrentRequests: 0,
-      bskyAppViewMaxQueuedRequests: 0,
-    })
-    const res = await network.pds.getAgent().createAccount({
-      email: 'alice@test.com',
-      handle: 'alice.test',
-      password: 'alice-pass',
-    })
-    accessJwt = res.data.accessJwt
-    did = res.data.did
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-    await appview?.close()
-  })
-
   // When the AppView has not indexed the requester's new post yet,
   // getPostThread builds the thread from the local record. For a quote post
   // that takes a lookup of the quoted post, with ctx.bskyAppView.client.
-  it('answers 429 with Retry-After when the limit turns away the lookup of a quoted post', async () => {
+  it('answers 429 with Retry-After when the limit turns away the lookup of a quoted post', async ({
+    rateLimited: { appview, network, accessJwt, createPost },
+  }) => {
     const quoted = await createPost({ text: 'first' })
     const quote = await createPost({
       text: 'second',
@@ -678,9 +715,9 @@ class FakeUpstream {
   ) {}
 
   static async start(): Promise<FakeUpstream> {
-    const server = http.createServer()
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
+    await using stack = new AsyncDisposableStack()
+    const server = stack.use(http.createServer())
+    await once(server.listen(0, '127.0.0.1'), 'listening')
     const address = server.address()
     if (address === null || typeof address === 'string') {
       throw new Error('expected a TCP address')
@@ -691,6 +728,8 @@ class FakeUpstream {
       `http://127.0.0.1:${address.port}`,
     )
     server.on('request', (req, res) => upstream.onRequest(req, res))
+    // The instance closes the server from here on.
+    stack.move()
     return upstream
   }
 
@@ -736,10 +775,12 @@ class FakeUpstream {
 
   async close(): Promise<void> {
     this.release()
-    const closed = once(this.server, 'close')
-    this.server.close()
     this.server.closeAllConnections()
-    await closed
+    await this.server[Symbol.asyncDispose]()
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 
   private onRequest(req: http.IncomingMessage, res: http.ServerResponse) {

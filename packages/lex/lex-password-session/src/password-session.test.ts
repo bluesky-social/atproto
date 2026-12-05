@@ -1,13 +1,13 @@
 /* eslint-disable @typescript-eslint/no-namespace */
 
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, test, vi } from 'vitest'
 import { XrpcAuthenticationError, buildAgent, xrpcSafe } from '@atproto/lex-rpc'
 import { l } from '@atproto/lex-schema'
 import { LexRouter, LexServerAuthError } from '@atproto/lex-server'
-import { type Server, serve } from '@atproto/lex-server/nodejs'
+import { serve } from '@atproto/lex-server/nodejs'
+import { AuthVerifier } from './_auth-verifier.test.js'
 import { LexAuthFactorError } from './error.js'
 import { com } from './lexicons/index.js'
-import { AuthVerifier } from './password-session-utils.test.js'
 import {
   PasswordSession,
   type PasswordSessionOptions,
@@ -48,45 +48,42 @@ namespace app {
   }
 }
 
-describe(PasswordSession, () => {
-  let entrywayServer: Server
-  let entrywayOrigin: string
-
-  let pdsServer: Server
-  let pdsOrigin: string
-
-  beforeAll(async () => {
-    const authVerifier = new AuthVerifier()
-
-    const entrywayRouter = new LexRouter()
-      .add(com.atproto.server.createSession, async ({ input }) => {
-        const session = await authVerifier.create(input.body)
-
-        const body: com.atproto.server.createSession.$OutputBody = {
-          accessJwt: session.accessJwt,
-          refreshJwt: session.refreshJwt,
-
-          did: session.did,
-          didDoc: {
-            '@context': 'https://w3.org/ns/did/v1',
-            id: session.did,
-            service: [
-              {
-                id: `${session.did}#atproto_pds`,
-                type: 'AtprotoPersonalDataServer',
-                serviceEndpoint: pdsUrl,
-              },
-            ],
+const it = test
+  // Shared by both servers: the PDS accepts the sessions the entryway creates
+  .extend('authVerifier', { scope: 'file' }, () => new AuthVerifier())
+  .extend(
+    'pdsOrigin',
+    { scope: 'file' },
+    async ({ authVerifier }, { onCleanup }) => {
+      const pdsRouter = new LexRouter()
+        .add(app.example.customMethod, {
+          auth: authVerifier.accessStrategy,
+          handler: async ({ input, credentials: { session } }) => {
+            return { body: { message: input.body.message, did: session.did } }
           },
-          handle: session.handle,
-        }
+        })
+        .add(app.example.expiredToken, async () => {
+          throw new LexServerAuthError('ExpiredToken', 'Token expired')
+        })
 
-        return { body }
-      })
-      .add(com.atproto.server.getSession, {
-        auth: authVerifier.accessStrategy,
-        handler: async ({ credentials: { session } }) => {
-          const body: com.atproto.server.getSession.$OutputBody = {
+      const pdsServer = await serve(pdsRouter)
+      onCleanup(() => pdsServer[Symbol.asyncDispose]())
+      const { port } = pdsServer.address() as { port: number }
+      return `http://localhost:${port}`
+    },
+  )
+  .extend(
+    'entrywayOrigin',
+    { scope: 'file' },
+    async ({ authVerifier, pdsOrigin }, { onCleanup }) => {
+      const entrywayRouter = new LexRouter()
+        .add(com.atproto.server.createSession, async ({ input }) => {
+          const session = await authVerifier.create(input.body)
+
+          const body: com.atproto.server.createSession.$OutputBody = {
+            accessJwt: session.accessJwt,
+            refreshJwt: session.refreshJwt,
+
             did: session.did,
             didDoc: {
               '@context': 'https://w3.org/ns/did/v1',
@@ -100,73 +97,76 @@ describe(PasswordSession, () => {
               ],
             },
             handle: session.handle,
-            email: session.email,
-            emailConfirmed: true,
-            emailAuthFactor: false,
-            active: true,
-            status: 'active',
           }
 
           return { body }
-        },
-      })
-      .add(com.atproto.server.refreshSession, {
-        auth: authVerifier.refreshStrategy,
-        handler: async ({ credentials: { session } }) => {
-          await session.rotate()
+        })
+        .add(com.atproto.server.getSession, {
+          auth: authVerifier.accessStrategy,
+          handler: async ({ credentials: { session } }) => {
+            const body: com.atproto.server.getSession.$OutputBody = {
+              did: session.did,
+              didDoc: {
+                '@context': 'https://w3.org/ns/did/v1',
+                id: session.did,
+                service: [
+                  {
+                    id: `${session.did}#atproto_pds`,
+                    type: 'AtprotoPersonalDataServer',
+                    serviceEndpoint: pdsOrigin,
+                  },
+                ],
+              },
+              handle: session.handle,
+              email: session.email,
+              emailConfirmed: true,
+              emailAuthFactor: false,
+              active: true,
+              status: 'active',
+            }
 
-          // Note, we omit email and didDoc here to test that they are properly
-          // fetched via getSession in the agent
-          const body: com.atproto.server.refreshSession.$OutputBody = {
-            accessJwt: session.accessJwt,
-            refreshJwt: session.refreshJwt,
+            return { body }
+          },
+        })
+        .add(com.atproto.server.refreshSession, {
+          auth: authVerifier.refreshStrategy,
+          handler: async ({ credentials: { session } }) => {
+            await session.rotate()
 
-            did: session.did,
-            didDoc: undefined,
-            handle: session.handle,
+            // Note, we omit email and didDoc here to test that they are properly
+            // fetched via getSession in the agent
+            const body: com.atproto.server.refreshSession.$OutputBody = {
+              accessJwt: session.accessJwt,
+              refreshJwt: session.refreshJwt,
 
-            email: undefined,
-            emailConfirmed: undefined,
-          }
+              did: session.did,
+              didDoc: undefined,
+              handle: session.handle,
 
-          return { body }
-        },
-      })
-      .add(com.atproto.server.deleteSession, {
-        auth: authVerifier.refreshStrategy,
-        handler: async ({ credentials: { session } }) => {
-          await session.destroy()
-          return {}
-        },
-      })
+              email: undefined,
+              emailConfirmed: undefined,
+            }
 
-    entrywayServer = await serve(entrywayRouter)
-    const { port } = entrywayServer.address() as { port: number }
-    entrywayOrigin = `http://localhost:${port}`
+            return { body }
+          },
+        })
+        .add(com.atproto.server.deleteSession, {
+          auth: authVerifier.refreshStrategy,
+          handler: async ({ credentials: { session } }) => {
+            await session.destroy()
+            return {}
+          },
+        })
 
-    const pdsRouter = new LexRouter()
-      .add(app.example.customMethod, {
-        auth: authVerifier.accessStrategy,
-        handler: async ({ input, credentials: { session } }) => {
-          return { body: { message: input.body.message, did: session.did } }
-        },
-      })
-      .add(app.example.expiredToken, async () => {
-        throw new LexServerAuthError('ExpiredToken', 'Token expired')
-      })
+      const entrywayServer = await serve(entrywayRouter)
+      onCleanup(() => entrywayServer[Symbol.asyncDispose]())
+      const { port } = entrywayServer.address() as { port: number }
+      return `http://localhost:${port}`
+    },
+  )
 
-    pdsServer = await serve(pdsRouter)
-    const { port: pdsPort } = pdsServer.address() as { port: number }
-    pdsOrigin = `http://localhost:${pdsPort}`
-    const pdsUrl = pdsOrigin
-  })
-
-  afterAll(async () => {
-    entrywayServer.close()
-    pdsServer.close()
-  })
-
-  it('fails with invalid credentials', async () => {
+describe(PasswordSession, () => {
+  it('fails with invalid credentials', async ({ entrywayOrigin }) => {
     const onDeleted: PasswordSessionOptions['onDeleted'] = vi.fn()
     const onUpdated: PasswordSessionOptions['onUpdated'] = vi.fn()
 
@@ -188,7 +188,7 @@ describe(PasswordSession, () => {
     expect(onUpdated).not.toHaveBeenCalled()
   })
 
-  it('requires 2fa', async () => {
+  it('requires 2fa', async ({ entrywayOrigin }) => {
     const onDeleted: PasswordSessionOptions['onDeleted'] = vi.fn()
     const onUpdated: PasswordSessionOptions['onUpdated'] = vi.fn()
 
@@ -212,7 +212,7 @@ describe(PasswordSession, () => {
     expect(onUpdated).not.toHaveBeenCalled()
   })
 
-  it('logs in', async () => {
+  it('logs in', async ({ entrywayOrigin }) => {
     const onDeleted: PasswordSessionOptions['onDeleted'] = vi.fn()
     const onUpdated: PasswordSessionOptions['onUpdated'] = vi.fn()
 
@@ -265,7 +265,7 @@ describe(PasswordSession, () => {
     })
   })
 
-  it('fails to perform unauthenticated call', async () => {
+  it('fails to perform unauthenticated call', async ({ pdsOrigin }) => {
     const agent = buildAgent(pdsOrigin)
     const result = await xrpcSafe(agent, app.example.customMethod, {
       body: { message: 'hello' },
@@ -282,7 +282,7 @@ describe(PasswordSession, () => {
     })
   })
 
-  it('refreshes expired token', async () => {
+  it('refreshes expired token', async ({ entrywayOrigin }) => {
     const onDeleted: PasswordSessionOptions['onDeleted'] = vi.fn()
     const onUpdated: PasswordSessionOptions['onUpdated'] = vi.fn()
 
@@ -342,7 +342,7 @@ describe(PasswordSession, () => {
     })
   })
 
-  it('restores session from storage', async () => {
+  it('restores session from storage', async ({ entrywayOrigin }) => {
     const onDeleted: PasswordSessionOptions['onDeleted'] = vi.fn()
     const onUpdated: PasswordSessionOptions['onUpdated'] = vi.fn()
 
@@ -406,7 +406,7 @@ describe(PasswordSession, () => {
     expect(onUpdated).toHaveBeenCalledTimes(2)
   })
 
-  it('silently ignores expected logout errors', async () => {
+  it('silently ignores expected logout errors', async ({ entrywayOrigin }) => {
     let sessionData: SessionData | null = null
 
     const session = await PasswordSession.login({

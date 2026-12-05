@@ -1,61 +1,60 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { type TestNetwork, usersSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from './_fixtures.js'
+
+const it = networkTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  const { network } = sc
+  const { alice, bob, carol } = sc.dids
+  const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
+  const labeler2Did = network.bsky.ctx.cfg.labelsFromIssuerDids[1]
+  await createLabel(network, { src: alice, uri: carol, cid: '', val: 'spam' })
+  await createLabel(network, {
+    src: bob,
+    uri: carol,
+    cid: '',
+    val: 'impersonation',
+  })
+  await createLabel(network, {
+    src: labelerDid,
+    uri: carol,
+    cid: '',
+    val: 'misleading',
+  })
+  await createLabel(network, {
+    src: labeler2Did,
+    uri: carol,
+    cid: '',
+    val: 'expired',
+    exp: new Date(Date.now() - MINUTE).toISOString(),
+  })
+  await createLabel(network, {
+    src: labeler2Did,
+    uri: carol,
+    cid: '',
+    val: 'not-expired',
+    exp: new Date(Date.now() + MINUTE).toISOString(),
+  })
+})
+  // Shared by the tests: they configure its labelers, and the last one relies
+  // on those of the test before it.
+  .extend('pdsAgent', { scope: 'file' }, ({ network }) =>
+    network.pds.getAgent(),
+  )
 
 describe('label hydration', () => {
-  let network: TestNetwork
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let labelerDid: DidString
-  let labeler2Did: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_label_hydration',
-    })
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
-    labeler2Did = network.bsky.ctx.cfg.labelsFromIssuerDids[1]
-    await createLabel({ src: alice, uri: carol, cid: '', val: 'spam' })
-    await createLabel({ src: bob, uri: carol, cid: '', val: 'impersonation' })
-    await createLabel({
-      src: labelerDid,
-      uri: carol,
-      cid: '',
-      val: 'misleading',
-    })
-    await createLabel({
-      src: labeler2Did,
-      uri: carol,
-      cid: '',
-      val: 'expired',
-      exp: new Date(Date.now() - MINUTE).toISOString(),
-    })
-    await createLabel({
-      src: labeler2Did,
-      uri: carol,
-      cid: '',
-      val: 'not-expired',
-      exp: new Date(Date.now() + MINUTE).toISOString(),
-    })
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-
-  it('hydrates labels based on a supplied labeler header', async () => {
+  it('hydrates labels based on a supplied labeler header', async ({
+    network,
+    sc,
+    pdsAgent,
+  }) => {
+    const { alice, bob, carol } = sc.dids
+    const labeler2Did = network.bsky.ctx.cfg.labelsFromIssuerDids[1]
     AtpAgent.configure({ appLabelers: [alice] })
     pdsAgent.configureLabelers([labeler2Did])
     const res = await pdsAgent.api.app.bsky.actor.getProfile(
@@ -86,7 +85,13 @@ describe('label hydration', () => {
     )
   })
 
-  it('hydrates labels based on multiple a supplied labelers', async () => {
+  it('hydrates labels based on multiple a supplied labelers', async ({
+    network,
+    sc,
+    pdsAgent,
+  }) => {
+    const { alice, bob, carol } = sc.dids
+    const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
     AtpAgent.configure({ appLabelers: [bob] })
     pdsAgent.configureLabelers([alice])
 
@@ -116,7 +121,13 @@ describe('label hydration', () => {
     )
   })
 
-  it('defaults to service labels when no labeler header is provided', async () => {
+  it('defaults to service labels when no labeler header is provided', async ({
+    network,
+    sc,
+  }) => {
+    const { bob, carol } = sc.dids
+    const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
+    const labeler2Did = network.bsky.ctx.cfg.labelsFromIssuerDids[1]
     const res = await fetch(
       `${network.pds.url}/xrpc/app.bsky.actor.getProfile?actor=${carol}`,
       { headers: sc.getHeaders(bob) },
@@ -145,7 +156,8 @@ describe('label hydration', () => {
     )
   })
 
-  it('hydrates labels without duplication', async () => {
+  it('hydrates labels without duplication', async ({ sc, pdsAgent }) => {
+    const { alice, bob, carol } = sc.dids
     AtpAgent.configure({ appLabelers: [alice] })
     pdsAgent.configureLabelers([])
     const res = await pdsAgent.api.app.bsky.actor.getProfiles(
@@ -158,7 +170,12 @@ describe('label hydration', () => {
     ])
   })
 
-  it('does not hydrate labels from takendown labeler', async () => {
+  it('does not hydrate labels from takendown labeler', async ({
+    network,
+    sc,
+    pdsAgent,
+  }) => {
+    const { alice, bob, carol } = sc.dids
     AtpAgent.configure({ appLabelers: [alice, sc.dids.dan] })
     pdsAgent.configureLabelers([])
     await network.bsky.ctx.dataplane.takedownActor({ did: alice })
@@ -174,7 +191,9 @@ describe('label hydration', () => {
     await network.bsky.ctx.dataplane.untakedownActor({ did: alice })
   })
 
-  it('hydrates labels onto list views.', async () => {
+  it('hydrates labels onto list views.', async ({ network, sc, pdsAgent }) => {
+    const { alice } = sc.dids
+    const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
     AtpAgent.configure({ appLabelers: [labelerDid] })
     pdsAgent.configureLabelers([])
 
@@ -188,7 +207,7 @@ describe('label hydration', () => {
       sc.getHeaders(alice),
     )
     await network.processAll()
-    await createLabel({ uri: list.uri, cid: list.cid, val: 'spam' })
+    await createLabel(network, { uri: list.uri, cid: list.cid, val: 'spam' })
     const res = await pdsAgent.api.app.bsky.graph.getList(
       { list: list.uri },
       { headers: sc.getHeaders(alice) },
@@ -199,7 +218,13 @@ describe('label hydration', () => {
     expect(others.length).toBe(0)
   })
 
-  it('hydrates labels onto feed generator views.', async () => {
+  it('hydrates labels onto feed generator views.', async ({
+    network,
+    sc,
+    pdsAgent,
+  }) => {
+    const { alice } = sc.dids
+    const labelerDid = network.bsky.ctx.cfg.labelsFromIssuerDids[0]
     const feedgen = await pdsAgent.api.app.bsky.feed.generator.create(
       { repo: alice },
       {
@@ -210,7 +235,11 @@ describe('label hydration', () => {
       sc.getHeaders(alice),
     )
     await network.processAll()
-    await createLabel({ uri: feedgen.uri, cid: feedgen.cid, val: 'spam' })
+    await createLabel(network, {
+      uri: feedgen.uri,
+      cid: feedgen.cid,
+      val: 'spam',
+    })
     const res = await pdsAgent.api.app.bsky.feed.getFeedGenerators(
       { feeds: [feedgen.uri] },
       { headers: sc.getHeaders(alice) },
@@ -221,25 +250,28 @@ describe('label hydration', () => {
     expect(label?.val).toBe('spam')
     expect(others.length).toBe(0)
   })
+})
 
-  const createLabel = async (opts: {
+const createLabel = async (
+  network: TestNetwork,
+  opts: {
     src?: string
     uri: string
     cid: string
     val: string
     exp?: string
-  }) => {
-    await network.bsky.db.db
-      .insertInto('label')
-      .values({
-        uri: opts.uri,
-        cid: opts.cid,
-        val: opts.val,
-        cts: new Date().toISOString(),
-        exp: opts.exp ?? null,
-        neg: false,
-        src: opts.src ?? labelerDid,
-      })
-      .execute()
-  }
-})
+  },
+) => {
+  await network.bsky.db.db
+    .insertInto('label')
+    .values({
+      uri: opts.uri,
+      cid: opts.cid,
+      val: opts.val,
+      cts: new Date().toISOString(),
+      exp: opts.exp ?? null,
+      neg: false,
+      src: opts.src ?? network.bsky.ctx.cfg.labelsFromIssuerDids[0],
+    })
+    .execute()
+}

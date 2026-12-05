@@ -122,6 +122,16 @@
           "knownValues": ["approved", "denied"],
           "description": "Decision on a resolved appeal."
         },
+        "appealedAction": {
+          "type": "string",
+          "knownValues": ["takedown", "label"],
+          "description": "The action linked when the appeal was filed, when known."
+        },
+        "resolutionAction": {
+          "type": "string",
+          "knownValues": ["takedownReversed", "labelRemoved"],
+          "description": "The corrective action linked to an approved appeal, when known."
+        },
         "appealableUntil": {
           "type": "string",
           "format": "datetime"

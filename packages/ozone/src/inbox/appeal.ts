@@ -23,9 +23,14 @@ import type { ModerationSubjectStatusRow } from '../mod-service/types.js'
 import { findMatchingQueue, getQueueRoutingNote } from '../queue/service.js'
 import {
   type AppealOutcome,
+  type AppealResolutionAction,
+  type AppealedAction,
   appealActivityOutcome,
   appealReportSelection,
+  appealResolutionAction,
   appealResolutionFilter,
+  appealedActionFilter,
+  appealedActionType,
 } from './appeal-outcome.js'
 
 export const APPEAL_REASON_TYPE = tools.ozone.report.defs.ReasonAppeal
@@ -50,6 +55,8 @@ export type AppealReport = {
   updatedAt: DatetimeString
   closedAt: DatetimeString | null
   outcome?: AppealOutcome | null
+  appealedAction?: AppealedAction | null
+  resolutionAction?: AppealResolutionAction | null
 }
 
 export type AppealEligibility = {
@@ -167,6 +174,13 @@ export const toAppealState = ({
     if (state === 'resolved' && report.closedAt)
       view.resolvedAt = report.closedAt
     if (state === 'resolved' && report.outcome) view.outcome = report.outcome
+    if (report.appealedAction) view.appealedAction = report.appealedAction
+    if (
+      state === 'resolved' &&
+      report.outcome === 'approved' &&
+      report.resolutionAction
+    )
+      view.resolutionAction = report.resolutionAction
   }
   if (appealableUntil) view.appealableUntil = appealableUntil
 
@@ -420,6 +434,7 @@ export const findAppealEligibility = async (
 const findAppealReport = async (
   db: Database,
   reportId: number,
+  startAt?: DatetimeString,
 ): Promise<AppealReport | null> => {
   const report = await db.db
     .selectFrom(
@@ -446,6 +461,10 @@ const findAppealReport = async (
     .leftJoin('moderation_event as resolution', (join) =>
       join.on(appealResolutionFilter('report', 'closure')),
     )
+    .leftJoin('moderation_event as appealed', (join) => {
+      const matched = join.on(appealedActionFilter())
+      return startAt ? matched.on('appealed.createdAt', '>=', startAt) : matched
+    })
     .select([
       'report.id',
       'report.status',
@@ -454,16 +473,23 @@ const findAppealReport = async (
       'report.closedAt',
     ])
     .select(appealActivityOutcome('report', 'closure').as('outcome'))
+    .select(appealedActionType().as('appealedAction'))
+    .select(appealResolutionAction().as('resolutionAction'))
     .executeTakeFirst()
   return report ?? null
 }
 
-export const findAppealHistory = async (db: Database, subject: ModSubject) => {
+export const findAppealHistory = async (
+  db: Database,
+  subject: ModSubject,
+  startAt?: DatetimeString,
+) => {
   const candidates = await findAppealCandidates(db, subject)
   const reportId = candidates.activeId ?? candidates.closedId
   return {
     eligibility: eligibilityFromCandidates(candidates),
-    report: reportId === null ? null : await findAppealReport(db, reportId),
+    report:
+      reportId === null ? null : await findAppealReport(db, reportId, startAt),
   }
 }
 

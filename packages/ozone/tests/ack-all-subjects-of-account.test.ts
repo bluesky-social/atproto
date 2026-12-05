@@ -1,49 +1,26 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ComAtprotoAdminDefs,
   ComAtprotoModerationDefs,
   ComAtprotoRepoStrongRef,
   ToolsOzoneModerationDefs,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { RecordRef } from '@atproto/dev-env'
+import { postsTest } from './_fixtures.js'
 
-describe('acknowledge all subjects of account', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
+const repoSubject = (did: string) => ({
+  $type: 'com.atproto.admin.defs#repoRef',
+  did,
+})
 
-  const repoSubject = (did: string) => ({
-    $type: 'com.atproto.admin.defs#repoRef',
-    did,
-  })
+const recordSubject = (ref: RecordRef) => ({
+  $type: 'com.atproto.repo.strongRef',
+  uri: ref.uriStr,
+  cid: ref.cidStr,
+})
 
-  const recordSubject = (ref: RecordRef) => ({
-    $type: 'com.atproto.repo.strongRef',
-    uri: ref.uriStr,
-    cid: ref.cidStr,
-  })
-
-  const getReviewStateBySubject = (
-    subjects: ToolsOzoneModerationDefs.SubjectStatusView[],
-  ) => {
-    const states = new Map<string, ToolsOzoneModerationDefs.SubjectStatusView>()
-
-    subjects.forEach((item) => {
-      if (ComAtprotoRepoStrongRef.isMain(item.subject)) {
-        states.set(item.subject.uri, item)
-      } else if (ComAtprotoAdminDefs.isRepoRef(item.subject)) {
-        states.set(item.subject.did, item)
-      }
-    })
-
-    return states
-  }
+const it = postsTest.extend('acks', { scope: 'file' }, ({ network, sc }) => {
+  const modClient = network.ozone.getModClient()
 
   const reportUserAndPost = async (did: string) => {
     const postOne = sc.posts[did][0].ref
@@ -95,21 +72,32 @@ describe('acknowledge all subjects of account', () => {
     )
   }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_ack_all_subjects_of_account',
+  return { reportUserAndPost, expectAppealResolutionEvents }
+})
+
+describe('acknowledge all subjects of account', () => {
+  const getReviewStateBySubject = (
+    subjects: ToolsOzoneModerationDefs.SubjectStatusView[],
+  ) => {
+    const states = new Map<string, ToolsOzoneModerationDefs.SubjectStatusView>()
+
+    subjects.forEach((item) => {
+      if (ComAtprotoRepoStrongRef.isMain(item.subject)) {
+        states.set(item.subject.uri, item)
+      } else if (ComAtprotoAdminDefs.isRepoRef(item.subject)) {
+        states.set(item.subject.did, item)
+      }
     })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
 
-  afterAll(async () => {
-    await network?.close()
-  })
+    return states
+  }
 
-  it('acknowledges all open/escalated review subjects with takedown.', async () => {
+  it('acknowledges all open/escalated review subjects with takedown.', async ({
+    network,
+    sc,
+    acks: { reportUserAndPost, expectAppealResolutionEvents },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const { postOne, postTwo } = await reportUserAndPost(sc.dids.bob)
 
     const { subjectStatuses: statusesBefore } = await modClient.queryStatuses({
@@ -156,7 +144,12 @@ describe('acknowledge all subjects of account', () => {
     )
   })
 
-  it('acknowledges all open/escalated review subjects with acknowledge.', async () => {
+  it('acknowledges all open/escalated review subjects with acknowledge.', async ({
+    network,
+    sc,
+    acks: { reportUserAndPost, expectAppealResolutionEvents },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const { postOne, postTwo } = await reportUserAndPost(sc.dids.alice)
 
     const { subjectStatuses: statusesBefore } = await modClient.queryStatuses({

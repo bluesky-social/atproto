@@ -213,6 +213,7 @@ export class BskyAppView {
       threadTagsHide: [...config.threadTagsHide],
       visibilityTagHide: config.visibilityTagHide,
       visibilityTagRankPrefix: config.visibilityTagRankPrefix,
+      externalRecordsSafeDomains: config.externalRecordsSafeDomains,
     })
 
     const bsyncClient = createBsyncClient({
@@ -350,7 +351,10 @@ export class BskyAppView {
     const server = this.app.listen(this.ctx.cfg.port)
     this.server = server
     server.keepAliveTimeout = 90000
-    this.terminator = createHttpTerminator({ server })
+    this.terminator = createHttpTerminator({
+      server,
+      gracefulTerminationTimeout: this.ctx.cfg.httpDrainTimeoutMs,
+    })
     await events.once(server, 'listening')
     const { port } = server.address() as AddressInfo
     this.ctx.cfg.assignPort(port)

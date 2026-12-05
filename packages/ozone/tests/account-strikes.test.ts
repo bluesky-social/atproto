@@ -1,13 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  usersSeed,
-} from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
 import { SeverityLevelSettingKey } from '../src/setting/constants.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
 const strikeConfig = {
@@ -22,65 +17,47 @@ const strikeConfig = {
   'sev-5': { needsTakedown: true },
 }
 
-describe('account-strikes', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
+const it = ozoneTestWithSeed(async (sc) => {
+  const { network } = sc
+  const agent = network.ozone.getAgent()
+  await usersSeed(sc)
+  // @NOTE Avoid the unrelated background work from the full seed.
+  await sc.post(sc.dids.alice, 'hey there')
+  const root = await sc.post(sc.dids.alice, 'again')
+  await sc.post(sc.dids.alice, 'yoohoo label_me')
+  const bobReply = await sc.reply(sc.dids.bob, root.ref, root.ref, 'hear that')
+  await sc.reply(sc.dids.alice, root.ref, bobReply.ref, 'thanks bob')
+  await network.processAll()
+  // Configure severity level settings
+  await agent.tools.ozone.setting.upsertOption(
+    {
+      scope: 'instance',
+      key: SeverityLevelSettingKey,
+      value: strikeConfig,
+      description: 'Severity level configuration for strike system',
+      managerRole: 'tools.ozone.team.defs#roleAdmin',
+    },
+    {
+      encoding: 'application/json',
+      headers: await network.ozone.modHeaders(
+        ids.ToolsOzoneSettingUpsertOption,
+        'admin',
+      ),
+    },
+  )
+})
 
+describe('account-strikes', () => {
   const repoSubject = (did: string) => ({
     $type: 'com.atproto.admin.defs#repoRef',
     did,
   })
 
-  const configureSeverityLevels = async () => {
-    // Configure severity level settings
-    await agent.tools.ozone.setting.upsertOption(
-      {
-        scope: 'instance',
-        key: SeverityLevelSettingKey,
-        value: strikeConfig,
-        description: 'Severity level configuration for strike system',
-        managerRole: 'tools.ozone.team.defs#roleAdmin',
-      },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneSettingUpsertOption,
-          'admin',
-        ),
-      },
-    )
-  }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_account_strikes',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await usersSeed(sc)
-    // @NOTE Avoid the unrelated background work from the full seed.
-    await sc.post(sc.dids.alice, 'hey there')
-    const root = await sc.post(sc.dids.alice, 'again')
-    await sc.post(sc.dids.alice, 'yoohoo label_me')
-    const bobReply = await sc.reply(
-      sc.dids.bob,
-      root.ref,
-      root.ref,
-      'hear that',
-    )
-    await sc.reply(sc.dids.alice, root.ref, bobReply.ref, 'thanks bob')
-    await network.processAll()
-    await configureSeverityLevels()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('tracks strikes and exposes them through queryStatuses and queryEvents', async () => {
+  it('tracks strikes and exposes them through queryStatuses and queryEvents', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const aliceSubject = repoSubject(sc.dids.alice)
     const alicePost = {
       $type: 'com.atproto.repo.strongRef',
@@ -193,7 +170,11 @@ describe('account-strikes', () => {
 
     expect(forSnapshot(eventsWithStrikes.events)).toMatchSnapshot()
   })
-  it('returns client-supplied reversal expiry and excludes expired signed adjustments', async () => {
+  it('returns client-supplied reversal expiry and excludes expired signed adjustments', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const subject = repoSubject(sc.dids.bob)
     const strikeExpiresAt = '2000-01-01T00:00:00.000Z'
     const takedown = await modClient.emitEvent({

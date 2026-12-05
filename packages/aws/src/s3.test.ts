@@ -1,9 +1,10 @@
+import { once } from 'node:events'
 import http from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { S3 } from '@aws-sdk/client-s3'
 import { CID } from 'multiformats/cid'
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, test, vi } from 'vitest'
 import { S3BlobStore } from './s3.js'
 
 const testCid = CID.parse(
@@ -20,7 +21,7 @@ type RequestHandler = (
  * {@link FakeS3Server.handler} via `vi.spyOn(server, 'handler')` to control how
  * each incoming request is handled.
  */
-class FakeS3Server {
+class FakeS3Server implements AsyncDisposable {
   server: http.Server
   connectionCount = 0
   private sockets = new Set<Socket>()
@@ -41,10 +42,12 @@ class FakeS3Server {
     res.writeHead(501).end()
   }
 
-  async listen(): Promise<string> {
-    await new Promise<void>((resolve) =>
-      this.server.listen(0, '127.0.0.1', resolve),
-    )
+  async listen(): Promise<void> {
+    this.server.listen(0, '127.0.0.1')
+    await once(this.server, 'listening')
+  }
+
+  get endpoint(): string {
     const { port } = this.server.address() as AddressInfo
     return `http://127.0.0.1:${port}`
   }
@@ -56,9 +59,11 @@ class FakeS3Server {
 
   async close(): Promise<void> {
     for (const socket of this.sockets) socket.destroy()
-    await new Promise<void>((resolve, reject) =>
-      this.server.close((err) => (err ? reject(err) : resolve())),
-    )
+    await this.server[Symbol.asyncDispose]()
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 }
 
@@ -90,37 +95,38 @@ const okHandler: RequestHandler = (req, res) => {
   })
 }
 
-describe(S3BlobStore, () => {
-  let server: FakeS3Server
-  let endpoint: string
+type StoreOptions = {
+  uploadTimeoutMs?: number
+  requestTimeoutMs?: number
+  maxAttempts?: number
+}
 
-  beforeEach(async () => {
-    server = new FakeS3Server()
-    endpoint = await server.listen()
+const it = test
+  .extend('server', async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const server = stack.use(new FakeS3Server())
+    await server.listen()
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return server
   })
-
-  afterEach(async () => {
-    await server.close()
-  })
-
-  const createConfig = (cfg: {
-    uploadTimeoutMs?: number
-    requestTimeoutMs?: number
-    maxAttempts?: number
-  }) => ({
+  .extend('createConfig', ({ server }) => (cfg: StoreOptions) => ({
     bucket: 'test-bucket',
     region: 'us-east-1',
-    endpoint,
+    endpoint: server.endpoint,
     forcePathStyle: true,
     credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
     ...cfg,
+  }))
+  .extend('createBlobStore', ({ createConfig }) => (cfg: StoreOptions) => {
+    return new S3BlobStore('did:example:alice', createConfig(cfg))
   })
 
-  const createBlobStore = (cfg: Parameters<typeof createConfig>[0]) => {
-    return new S3BlobStore('did:example:alice', createConfig(cfg))
-  }
-
-  it('reaps stalled requests at requestTimeoutMs and succeeds on retry', async () => {
+describe(S3BlobStore, () => {
+  it('reaps stalled requests at requestTimeoutMs and succeeds on retry', async ({
+    server,
+    createBlobStore,
+  }) => {
     // First request stalls, second succeeds. The SDK should reap the stalled
     // request after "requestTimeoutMs" and transparently retry, well within
     // the total "uploadTimeoutMs" budget.
@@ -146,7 +152,10 @@ describe(S3BlobStore, () => {
     expect(putCalls.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('translates stalled connection errors into "Blob upload timed out"', async () => {
+  it('translates stalled connection errors into "Blob upload timed out"', async ({
+    server,
+    createBlobStore,
+  }) => {
     // All requests stall. With retries disabled, the socket idle timeout
     // ("requestTimeoutMs") should reject the upload long before the total
     // upload budget ("uploadTimeoutMs") is exhausted.
@@ -173,7 +182,10 @@ describe(S3BlobStore, () => {
     expect(Date.now() - start).toBeLessThan(10_000)
   })
 
-  it('aborts the upload after uploadTimeoutMs', async () => {
+  it('aborts the upload after uploadTimeoutMs', async ({
+    server,
+    createBlobStore,
+  }) => {
     // All requests stall, and the socket idle timeout is larger than the
     // total upload budget: the AbortSignal based upload timeout should kick
     // in.
@@ -210,7 +222,10 @@ describe(S3BlobStore, () => {
     // 3s (unless stalled), the idle timeout does not apply while the response
     // body is being streamed.
 
-    it('does not reap slow downloads mid-stream (requestTimeoutMs >= 6s)', async () => {
+    it('does not reap slow downloads mid-stream (requestTimeoutMs >= 6s)', async ({
+      server,
+      createBlobStore,
+    }) => {
       const idleMs = 7_000
       using _handlerMock = vi
         .spyOn(server, 'handler')
@@ -230,7 +245,10 @@ describe(S3BlobStore, () => {
       expect(Date.now() - start).toBeGreaterThanOrEqual(idleMs)
     }, 15_000)
 
-    it('reaps stalled downloads that never receive response headers', async () => {
+    it('reaps stalled downloads that never receive response headers', async ({
+      server,
+      createBlobStore,
+    }) => {
       using _handlerMock = vi
         .spyOn(server, 'handler')
         .mockImplementation(stallHandler)
@@ -249,7 +267,10 @@ describe(S3BlobStore, () => {
       expect(Date.now() - start).toBeLessThan(6_000)
     })
 
-    it('reaps slow downloads mid-stream when requestTimeoutMs < 6s', async () => {
+    it('reaps slow downloads mid-stream when requestTimeoutMs < 6s', async ({
+      server,
+      createBlobStore,
+    }) => {
       // @NOTE This characterizes why "requestTimeoutMs" should be kept above
       // 6s: below that threshold, @smithy/node-http-handler arms the socket
       // idle timeout immediately and keeps it armed while the response body
@@ -273,7 +294,10 @@ describe(S3BlobStore, () => {
   })
 
   describe('connection reuse', () => {
-    it('shares one connection pool across stores from creator()', async () => {
+    it('shares one connection pool across stores from creator()', async ({
+      server,
+      createConfig,
+    }) => {
       using _handlerMock = vi
         .spyOn(server, 'handler')
         .mockImplementation((req, res) => {
@@ -289,7 +313,10 @@ describe(S3BlobStore, () => {
       expect(server.connectionCount).toBe(1)
     })
 
-    it('does not cap concurrent connections', async () => {
+    it('does not cap concurrent connections', async ({
+      server,
+      createConfig,
+    }) => {
       // Hold every response open until all requests have reached the server.
       // A capped pool (the SDK defaults to 50 sockets) would queue the excess
       // requests and never get there.
@@ -326,7 +353,10 @@ describe(S3BlobStore, () => {
       res.writeHead(200, { 'content-length': '3' }).end('foo')
     }
 
-    it('destroys its owned client and frees its sockets on dispose', async () => {
+    it('destroys its owned client and frees its sockets on dispose', async ({
+      server,
+      createBlobStore,
+    }) => {
       using _handlerMock = vi
         .spyOn(server, 'handler')
         .mockImplementation(getHandler)
@@ -347,14 +377,17 @@ describe(S3BlobStore, () => {
       await waitFor(() => server.openConnections === 0)
     })
 
-    it('does not destroy an externally-provided client on dispose', async () => {
+    it('does not destroy an externally-provided client on dispose', async ({
+      server,
+      createConfig,
+    }) => {
       using _handlerMock = vi
         .spyOn(server, 'handler')
         .mockImplementation(getHandler)
 
       const client = new S3({
         region: 'us-east-1',
-        endpoint,
+        endpoint: server.endpoint,
         forcePathStyle: true,
         credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
       })
@@ -377,7 +410,10 @@ describe(S3BlobStore, () => {
       }
     })
 
-    it('destroys the shared client when the creator is disposed', async () => {
+    it('destroys the shared client when the creator is disposed', async ({
+      server,
+      createConfig,
+    }) => {
       using _handlerMock = vi
         .spyOn(server, 'handler')
         .mockImplementation(getHandler)
@@ -398,7 +434,10 @@ describe(S3BlobStore, () => {
       await waitFor(() => server.openConnections === 0)
     })
 
-    it('does not destroy the shared client when a creator store is disposed', async () => {
+    it('does not destroy the shared client when a creator store is disposed', async ({
+      server,
+      createConfig,
+    }) => {
       using _handlerMock = vi
         .spyOn(server, 'handler')
         .mockImplementation(getHandler)

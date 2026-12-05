@@ -16,7 +16,7 @@ export type LexiconAuthorityIntrospection = {
   pds: string
 }
 
-export class IntrospectServer {
+export class IntrospectServer implements AsyncDisposable {
   private terminator: HttpTerminator
   constructor(
     public port: number,
@@ -87,5 +87,9 @@ export class IntrospectServer {
 
   async close() {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.close()
   }
 }

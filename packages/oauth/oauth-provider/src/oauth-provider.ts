@@ -13,7 +13,6 @@ import {
   type OAuthAuthorizationRequestPar,
   type OAuthAuthorizationRequestParameters,
   type OAuthAuthorizationRequestQuery,
-  type OAuthAuthorizationRequestUri,
   type OAuthAuthorizationServerMetadata,
   type OAuthClientCredentials,
   type OAuthClientMetadata,
@@ -62,6 +61,7 @@ import {
   type CustomizationConfig,
   customizationSchema,
 } from './customization/customization.js'
+import type { DeviceId } from './device/device-id.js'
 import {
   type DeviceInfo,
   DeviceManager,
@@ -101,6 +101,7 @@ import {
 import { RateLimitManager } from './rate-limit/rate-limit-manager.js'
 import {
   DEFAULT_RATE_LIMIT_POLICIES,
+  type RateLimitAuthorizationContext,
   type RateLimitClientContext,
   type RateLimitContext,
   type RateLimitDeviceContext,
@@ -112,6 +113,7 @@ import {
   type RateLimitRule,
   type RateLimitsOptions,
   authenticatedClientKey,
+  clientIpKey,
   identifierIpKey,
   identifierKey,
   ipKey,
@@ -126,7 +128,7 @@ import { type ReplayStore, ifReplayStore } from './replay/replay-store.js'
 import { codeSchema } from './request/code.js'
 import { RequestManager } from './request/request-manager.js'
 import { type RequestStore, asRequestStore } from './request/request-store.js'
-import { parseRequestUri } from './request/request-uri.js'
+import { type RequestUri, parseRequestUri } from './request/request-uri.js'
 import type { AuthorizationRedirectParameters } from './result/authorization-redirect-parameters.js'
 import type { AuthorizationResultAuthorize } from './result/authorization-result-authorize.js'
 import type { AuthorizationResultRedirect } from './result/authorization-result-redirect.js'
@@ -156,6 +158,7 @@ export {
   AccessTokenMode,
   DEFAULT_RATE_LIMIT_POLICIES,
   authenticatedClientKey,
+  clientIpKey,
   identifierIpKey,
   identifierKey,
   ipKey,
@@ -177,6 +180,7 @@ export type {
   LoopbackMetadataGetter,
   MultiLangString,
   OAuthAuthorizationServerMetadata,
+  RateLimitAuthorizationContext,
   RateLimitClientContext,
   RateLimitContext,
   RateLimitDeviceContext,
@@ -707,31 +711,107 @@ export class OAuthProvider extends OAuthVerifier {
     }
   }
 
+  private async processAuthorizationRequest(
+    client: Client,
+    deviceId: DeviceId,
+    deviceMetadata: RequestMetadata,
+    query: OAuthAuthorizationRequestQuery,
+  ): Promise<{
+    parameters: OAuthAuthorizationRequestParameters
+    requestUri: RequestUri
+  }> {
+    // PAR
+    if ('request_uri' in query) {
+      const requestUri = parseRequestUri(query.request_uri, {
+        path: ['query', 'request_uri'],
+      })
+      return this.requestManager.get(requestUri, deviceId, client.id)
+    }
+
+    // https://datatracker.ietf.org/doc/html/rfc9126#section-4
+    //
+    // > [...] the authorization server will refuse, using the "invalid_request"
+    // > error code, to process any request to the authorization endpoint that
+    // > does not have a "request_uri" parameter with a value obtained from the
+    // > PAR endpoint.
+    if (this.metadata.require_pushed_authorization_requests) {
+      // @NOTE Not an AuthorizationError, which would redirect the user to a
+      // redirect_uri that was never validated against the client metadata.
+      throw new InvalidRequestError('Pushed authorization request required')
+    }
+
+    // Requests passed by value are created (and stored) here, on behalf of
+    // a client that is not authenticated. Pushed authorization requests are
+    // rate limited by the PAR endpoint instead.
+    //
+    // @NOTE Not wrapped in an AuthorizationError, which would redirect the
+    // user to a redirect_uri that was not validated yet.
+    await this.rateLimitManager.consume('authorization-request', {
+      kind: 'authorization',
+      deviceId,
+      deviceMetadata,
+      client,
+    })
+
+    // JAR
+    if ('request' in query) {
+      // @NOTE Since JAR are signed with the client's private key, a JAR *could*
+      // technically be used to authenticate the client when requests are
+      // created without PAR (i.e. created on the fly by the authorize
+      // endpoint). This implementation actually used to support this
+      // (un-spec'd) behavior. That support was removed:
+      // - Because it was not actually used
+      // - Because it was not part of any standard
+      // - Because it makes extending the client authentication mechanism more
+      //   complex since any extension would not only need to affect the
+      //   "private_key_jwt" auth method but also the JAR "request" object.
+      const parameters = await this.decodeJAR(client, query)
+
+      return this.requestManager.createAuthorizationRequest(
+        client,
+        null,
+        parameters,
+        deviceId,
+      )
+    }
+
+    // "Regular" authorization request (created on the fly by directing the user
+    // to the authorization endpoint with all the parameters in the url).
+    return this.requestManager.createAuthorizationRequest(
+      client,
+      null,
+      query,
+      deviceId,
+    )
+  }
+
   /**
-   * Only requests created through
-   * {@link OAuthProvider.pushedAuthorizationRequest PAR} are accepted.
+   * Processes a request to the authorization endpoint: either a reference to
+   * a request created through
+   * {@link OAuthProvider.pushedAuthorizationRequest PAR}, or an authorization
+   * request passed by value (as a request object or as plain parameters).
+   *
+   * Requests passed by value are refused when PAR is required (see
+   * {@link CustomMetadata.require_pushed_authorization_requests}), and are
+   * otherwise rate limited by client and IP address (the
+   * `authorization-request` policy).
    *
    * @see {@link https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-11#section-4.1.1}
    * @see {@link https://datatracker.ietf.org/doc/html/rfc9126#section-4}
    */
   public async authorize(
-    query: Extract<
-      OAuthAuthorizationRequestQuery,
-      OAuthAuthorizationRequestUri
-    >,
+    query: OAuthAuthorizationRequestQuery,
     { deviceId, deviceMetadata }: DeviceInfo,
   ): Promise<AuthorizationResultRedirect | AuthorizationResultAuthorize> {
     const { issuer } = this
 
     const client = await this.clientManager.getClient(query.client_id)
 
-    const requestUri = parseRequestUri(query.request_uri, {
-      path: ['query', 'request_uri'],
-    })
-    const { parameters } = await this.requestManager.get(
-      requestUri,
+    const { parameters, requestUri } = await this.processAuthorizationRequest(
+      client,
       deviceId,
-      client.id,
+      deviceMetadata,
+      query,
     )
 
     try {

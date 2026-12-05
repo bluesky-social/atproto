@@ -6,6 +6,14 @@ import n from 'eslint-plugin-n'
 import prettierRecommended from 'eslint-plugin-prettier/recommended'
 import globals from 'globals'
 
+// Test code that imports a collected test file (one without the `_` prefix
+// that keeps it out of vitest's collection) registers its tests again.
+const testFileImportPattern = {
+  regex: '(^|/)[^_/][^/]*\\.test(\\.[cm]?[jt]s)?$',
+  message:
+    'Importing a collected test file runs its tests again: move what both files need into a `_<name>.test.ts` helper.',
+}
+
 export default [
   {
     ignores: [
@@ -178,11 +186,23 @@ export default [
     },
   },
   {
+    // Vitest reads a fixture's dependencies from the destructuring of its first
+    // parameter, so a fixture without any destructures an empty object.
+    files: [
+      '**/*.test.ts',
+      '**/tests/**/*.ts',
+      'packages/{dev-env,dev-infra}/src/fixtures.ts',
+    ],
+    rules: {
+      'no-empty-pattern': ['error', { allowObjectPatternsAsParameters: true }],
+    },
+  },
+  {
     files: ['**/*.test.ts', '**/tests/**/*.ts'],
     rules: {
       'n/no-extraneous-import': [
         'error',
-        { allowModules: ['@atproto/dev-env'] },
+        { allowModules: ['@atproto/dev-env', '@atproto/dev-infra'] },
       ],
       '@typescript-eslint/no-unused-vars': [
         'error',
@@ -191,6 +211,90 @@ export default [
           varsIgnorePattern: '^_',
           caughtErrorsIgnorePattern: '^_|^err$|^error$',
           ignoreRestSiblings: true,
+        },
+      ],
+    },
+  },
+  {
+    files: ['**/*.test.ts', '**/tests/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [testFileImportPattern] }],
+    },
+  },
+  {
+    // Integration tests take their network and other file-level state from
+    // the fixtures of their package's tests/_fixtures.ts, which vitest creates
+    // on first use and closes with the file, on a database of the file's own.
+    files: ['packages/{bsky,bsync,ozone,pds}/tests/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          // Replaces the options of the block above for these files
+          patterns: [testFileImportPattern],
+          paths: [
+            {
+              name: 'vitest',
+              importNames: ['beforeAll', 'afterAll'],
+              message:
+                "Set the file up in fixtures (tests/_fixtures.ts), or use the extended test's hooks (it.beforeAll), which see them.",
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.object.name='TestNetwork'][callee.property.name='create']",
+          message:
+            'Take the network from the fixtures of tests/_fixtures.ts (networkTest, createNetwork, …), which give it a database of its own.',
+        },
+        {
+          selector: "CallExpression[callee.property.name='override']",
+          message:
+            "Extend the test at the file's top level instead: with isolate: false, an override leaks into the worker's later files.",
+        },
+      ],
+    },
+  },
+  {
+    // @atproto/dev-env, and its fixtures, resolve from
+    // the repo root in every package, so these two blocks are what keep them
+    // in the service packages' integration tests. They use typescript-eslint's
+    // copy of `no-restricted-imports`, so that their options don't replace the
+    // @atproto/lex restriction above.
+    files: ['**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
+    ignores: ['packages/{bsky,bsync,ozone,pds,dev-env,dev-infra}/**'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: ['@atproto/dev-env', '@atproto/dev-env/fixtures'].map(
+            (name) => ({
+              name,
+              message: `Only the service packages (bsky, bsync, ozone, pds) test with ${name}: stub the server instead, and test PDS behavior in packages/pds.`,
+            }),
+          ),
+        },
+      ],
+    },
+  },
+  {
+    // Only services packages's integration tests use `@atproto/dev-env`. Unit
+    // tests and other packages (libraries) should mock or stub what they need.
+    files: ['packages/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
+    ignores: ['packages/{bsky,bsync,ozone,pds}/tests/**'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: ['@atproto/dev-env', '@atproto/dev-env/fixtures'].map(
+            (name) => ({
+              name,
+              message: `Only ./tests suites use ${name}: production code never does, and a colocated test stubs what it needs or moves to ./tests.`,
+            }),
+          ),
         },
       ],
     },

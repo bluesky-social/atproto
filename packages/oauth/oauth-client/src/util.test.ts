@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import { timeoutSignal } from './util.js'
 
 describe(timeoutSignal, () => {
@@ -24,20 +24,23 @@ describe(timeoutSignal, () => {
   })
 
   describe('without native AbortSignal.timeout (e.g. React Native)', () => {
-    let original: typeof AbortSignal.timeout
-
-    beforeEach(() => {
-      vi.useFakeTimers()
-      original = AbortSignal.timeout
-      // Simulate a runtime that does not implement the static method.
-      // @ts-expect-error intentionally removing a built-in to emulate RN
-      AbortSignal.timeout = undefined
-    })
-
-    afterEach(() => {
-      AbortSignal.timeout = original
-      vi.useRealTimers()
-    })
+    // Only this describe's tests run without the native method, hence a chain
+    // of its own.
+    const it = test.extend(
+      'withoutNativeTimeout',
+      { auto: true },
+      ({}, { onCleanup }) => {
+        vi.useFakeTimers()
+        const original = AbortSignal.timeout
+        // Simulate a runtime that does not implement the static method.
+        // @ts-expect-error intentionally removing a built-in to emulate RN
+        AbortSignal.timeout = undefined
+        onCleanup(() => {
+          AbortSignal.timeout = original
+          vi.useRealTimers()
+        })
+      },
+    )
 
     it('does not throw and returns a usable AbortSignal', () => {
       const signal = timeoutSignal(1000)

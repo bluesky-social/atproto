@@ -13,12 +13,12 @@ install dependencies and build the generated schemas, services, and PDS UI:
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-cd packages/dev-env
-pnpm start
+make run-dev-env
 ```
 
-Docker must be running. The startup helper starts disposable PostgreSQL and Redis
-containers, or reuses the existing test containers. Use a fresh database for a
+Docker must be running. `make run-dev-env` starts disposable PostgreSQL and Redis
+containers (with [`with-dev-infra`](../dev-infra/README.md#with-dev-infra)), or
+reuses the existing test containers. Use a fresh database for a
 fresh fixture set; the seed is intended to run once per environment. Stopping the
 helper removes containers it created. Do not reset shared test containers while
 another test or development environment is using them.
@@ -49,6 +49,20 @@ Create a new user.
 ### `user(handle: string): ServiceClient`
 
 Get the `ServiceClient` for the given user.
+
+## Test fixtures
+
+`@atproto/dev-env/fixtures` exports networks and seeds as [vitest fixture](https://vitest.dev/guide/test-context.html) functions (without depending on vitest), for test suites to compose with the databases of `@atproto/dev-infra/fixtures`, as the service packages do in their `tests/_fixtures.ts`:
+
+| Function                  | Fixture                                                                                    | Uses                      |
+| ------------------------- | ------------------------------------------------------------------------------------------ | ------------------------- |
+| `migrateNetwork(dbUrl)`   | not a fixture: sets a template database up for the networks, as `dbTemplateFixture`'s init | —                         |
+| `networkFixture`          | a `TestNetwork` on a copy of that template, created with `networkOptions`                  | `dbUrl`, `networkOptions` |
+| `createNetworkFixture`    | a function creating more networks, each on a copy of its own                               | `dbCopies`                |
+| `noAppViewNetworkFixture` | a `TestNetworkNoAppView` (a PDS and its PLC), which needs no database                      | `networkOptions`          |
+| `seededFixture(seed)`     | the seed client of `network`, once `seed` ran and the network processed what it wrote      | `network`                 |
+
+Vitest runs a file fixture that threw again for every test that uses it: `networkFixture` and `seededFixture` keep their first attempt, so that every test reports its error.
 
 ## License
 
