@@ -110,8 +110,8 @@ export class ServerMailer {
     })
   }
 
-  // Putting the code in a plain "Your X code is Y" subject lets mail clients
-  // (e.g. Gmail's "Copy code" button) recognize it as a one-time code.
+  // @NOTE a plain "Your X code is Y" subject lets mail clients such as Gmail
+  // recognize the one-time code and offer to copy it.
   private codeSubject(purpose: string, token: string): string {
     return `Your ${this.config.serviceName} ${purpose} code is ${token}`
   }

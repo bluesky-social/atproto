@@ -2,8 +2,8 @@ import type { SendMailOptions, Transporter } from 'nodemailer'
 import { describe, expect, it, test, vi } from 'vitest'
 import { ServerMailer } from './index.js'
 
-// The `.hbs` templates are only compiled into `dist`, and the bodies don't
-// matter here.
+// @NOTE the `.hbs` templates are only compiled into `dist`, and the bodies
+// don't matter here.
 vi.mock('./templates.js', () => {
   const render = () => '<p>body</p>'
   return {
@@ -36,8 +36,6 @@ function createMailer(sendMail: SendMail, name?: string) {
 }
 
 describe(ServerMailer, () => {
-  // Mail clients such as Gmail look for the code in a plain
-  // "Your X code is Y" subject to offer a "Copy code" button.
   test.each([
     {
       note: 'sendSignInAuthFactor',

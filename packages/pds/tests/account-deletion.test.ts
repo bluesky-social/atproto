@@ -67,7 +67,9 @@ describe('account deletion', () => {
 
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toEqual(carol.email)
-    expect(mail.subject).toBe('Account Deletion Requested')
+    expect(mail.subject).toBe(
+      `Your Development PDS account deletion code is ${params.token}`,
+    )
     expect(mail.html).toContain('To permanently delete your account')
 
     deletion.token = params.token
