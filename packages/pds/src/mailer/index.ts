@@ -44,7 +44,7 @@ export class ServerMailer {
   ) {
     // @TODO (later) handle locale in the template
     await this.sendTemplate('resetPassword', params, {
-      subject: 'Password Reset Requested',
+      subject: this.codeSubject('password reset', params.token),
       ...mailOpts,
     })
   }
@@ -55,7 +55,7 @@ export class ServerMailer {
   ) {
     // @TODO (later) handle locale in the template
     await this.sendTemplate('deleteAccount', params, {
-      subject: 'Account Deletion Requested',
+      subject: this.codeSubject('account deletion', params.token),
       ...mailOpts,
     })
   }
@@ -66,7 +66,7 @@ export class ServerMailer {
   ) {
     // @TODO (later) handle locale in the template
     await this.sendTemplate('confirmEmail', params, {
-      subject: 'Email Confirmation',
+      subject: this.codeSubject('email confirmation', params.token),
       ...mailOpts,
     })
   }
@@ -77,7 +77,7 @@ export class ServerMailer {
   ) {
     // @TODO (later) handle locale in the template
     await this.sendTemplate('updateEmail', params, {
-      subject: 'Email Update Requested',
+      subject: this.codeSubject('email update', params.token),
       ...mailOpts,
     })
   }
@@ -97,7 +97,7 @@ export class ServerMailer {
         ).toString(),
       },
       {
-        subject: 'Sign-in Confirmation',
+        subject: this.codeSubject('sign-in', params.token),
         ...mailOpts,
       },
     )
@@ -105,9 +105,15 @@ export class ServerMailer {
 
   async sendPlcOperation(params: { token: string }, mailOpts: SendMailOptions) {
     await this.sendTemplate('plcOperation', params, {
-      subject: 'PLC Update Operation Requested',
+      subject: this.codeSubject('PLC update', params.token),
       ...mailOpts,
     })
+  }
+
+  // Putting the code in a plain "Your X code is Y" subject lets mail clients
+  // (e.g. Gmail's "Copy code" button) recognize it as a one-time code.
+  private codeSubject(purpose: string, token: string): string {
+    return `Your ${this.config.serviceName} ${purpose} code is ${token}`
   }
 
   private async sendTemplate<K extends keyof typeof templates>(
