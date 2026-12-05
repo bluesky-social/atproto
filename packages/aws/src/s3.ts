@@ -71,6 +71,14 @@ export type S3Config = {
    * Defaults to `Infinity`.
    */
   maxSockets?: number
+  /**
+   * Whether {@link S3BlobStore.getDownloadUrl} issues presigned download URLs.
+   * Disable this when clients cannot reach the S3 endpoint, so that downloads
+   * are streamed through the caller instead.
+   *
+   * Defaults to `true`.
+   */
+  presignedDownloads?: boolean
 } & Omit<S3ClientConfig, 'apiVersion' | 'requestHandler'>
 
 const DEFAULT_UPLOAD_TIMEOUT_MS = 10 * SECOND
@@ -90,6 +98,7 @@ function createS3Client(cfg: S3Config): S3 {
     ),
     connectionTimeoutMs = 5 * SECOND,
     maxSockets = Infinity,
+    presignedDownloads,
     ...rest
   } = cfg
   return new S3({
@@ -115,6 +124,7 @@ export class S3BlobStore implements BlobStore {
   private readonly client: S3
   private readonly bucket: string
   private readonly uploadTimeoutMs: number
+  private readonly presignedDownloads: boolean
 
   /**
    * @param client Shared by every store returned from
@@ -128,6 +138,7 @@ export class S3BlobStore implements BlobStore {
   ) {
     this.bucket = cfg.bucket
     this.uploadTimeoutMs = cfg.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
+    this.presignedDownloads = cfg.presignedDownloads ?? true
     this.client = client ?? createS3Client(cfg)
     this.clientOwned = client === undefined
   }
@@ -294,8 +305,16 @@ export class S3BlobStore implements BlobStore {
     return this.getObject(cid)
   }
 
-  /** Creates a one-minute presigned GET URL with attachment response headers. */
-  async getDownloadUrl(cid: Cid, mimeType: string): Promise<string> {
+  /**
+   * Creates a one-minute presigned GET URL with attachment response headers.
+   * Resolves `undefined`, without contacting S3, when
+   * {@link S3Config.presignedDownloads} is disabled.
+   */
+  async getDownloadUrl(
+    cid: Cid,
+    mimeType: string,
+  ): Promise<string | undefined> {
+    if (!this.presignedDownloads) return undefined
     const params = { Bucket: this.bucket, Key: this.getStoredPath(cid) }
     try {
       await this.client.headObject(params)

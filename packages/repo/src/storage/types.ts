@@ -59,8 +59,12 @@ export interface BlobStore extends AsyncDisposable {
   unquarantine(cid: Cid): Promise<void>
   getBytes(cid: Cid): Promise<Uint8Array>
   getStream(cid: Cid): Promise<AsyncIterable<Uint8Array>>
-  /** Returns a short-lived attachment download URL for a stored blob, if supported. */
-  getDownloadUrl?(cid: Cid, mimeType: string): Promise<string>
+  /**
+   * Returns a short-lived attachment download URL for a stored blob, if
+   * supported. Resolves `undefined` when downloads should be streamed instead
+   * (e.g. disabled by configuration).
+   */
+  getDownloadUrl?(cid: Cid, mimeType: string): Promise<string | undefined>
   hasTemp(key: string): Promise<boolean>
   hasStored(cid: Cid): Promise<boolean>
   delete(cid: Cid): Promise<void>

@@ -100,6 +100,7 @@ type StoreOptions = {
   uploadTimeoutMs?: number
   requestTimeoutMs?: number
   maxAttempts?: number
+  presignedDownloads?: boolean
 }
 
 const it = test
@@ -172,7 +173,9 @@ describe(S3BlobStore, () => {
             sessionToken: 'session-token',
           },
         })
-        const url = new URL(await store.getDownloadUrl(testCid, 'image/jpeg'))
+        const location = await store.getDownloadUrl(testCid, 'image/jpeg')
+        assert(location)
+        const url = new URL(location)
         expect(url.host).toBe(host)
         expect(decodeURIComponent(url.pathname)).toBe(
           `${prefix}/blocks/did:example:alice/${testCid}`,
@@ -214,13 +217,27 @@ describe(S3BlobStore, () => {
           res.writeHead(200).end()
         })
       await using store = createBlobStore({})
-      const url = new URL(await store.getDownloadUrl(testCid, 'text/html'))
+      const location = await store.getDownloadUrl(testCid, 'text/html')
+      assert(location)
+      const url = new URL(location)
       expect(url.origin).toBe(server.endpoint)
       expect(url.searchParams.get('response-content-type')).toBe('text/html')
       expect(url.searchParams.get('response-content-disposition')).toContain(
         'attachment;',
       )
       expect(handler).toHaveBeenCalledOnce()
+    })
+
+    it('issues no URL when presigned downloads are disabled', async ({
+      server,
+      createBlobStore,
+    }) => {
+      using handler = vi.spyOn(server, 'handler')
+      await using store = createBlobStore({ presignedDownloads: false })
+      await expect(
+        store.getDownloadUrl(testCid, 'image/jpeg'),
+      ).resolves.toBeUndefined()
+      expect(handler).not.toHaveBeenCalled()
     })
 
     it('rejects missing objects before issuing a URL', async ({

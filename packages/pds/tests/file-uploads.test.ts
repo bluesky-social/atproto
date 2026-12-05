@@ -228,6 +228,50 @@ describe('file uploads', () => {
       expect(requests).toEqual(['HEAD', 'HEAD', 'GET'])
     })
 
+    it('streams through the PDS when presigned downloads are disabled', async ({
+      network,
+      sc,
+      uploads,
+    }) => {
+      const ctx = network.pds.ctx
+      const { alice } = sc.dids
+      const { smallBlob, smallFile } = uploads
+      const requests: string[] = []
+      await using s3 = createServer((req, res) => {
+        requests.push(req.method as string)
+        res.writeHead(200).end(smallFile)
+      })
+      await once(s3.listen(0, '127.0.0.1'), 'listening')
+      const { port } = s3.address() as AddressInfo
+      await using creator = S3BlobStore.creator({
+        bucket: 'blobs',
+        endpoint: `http://127.0.0.1:${port}`,
+        region: 'auto',
+        forcePathStyle: true,
+        credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+        presignedDownloads: false,
+      })
+      using _blobstore = vi
+        .spyOn(ctx.actorStore.resources, 'blobstore')
+        .mockImplementation(creator)
+
+      const url = new URL(
+        `/xrpc/${com.atproto.sync.getBlob.$lxm}`,
+        network.pds.url,
+      )
+      url.searchParams.set('did', alice)
+      url.searchParams.set('cid', smallBlob.ref.toString())
+      const res = await fetch(url, { redirect: 'manual' })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('location')).toBeNull()
+      expect(res.headers.get('content-disposition')).toBe(
+        `attachment; filename="${smallBlob.ref}"`,
+      )
+      const body = new Uint8Array(await res.arrayBuffer())
+      expect(uint8arrays.equals(smallFile, body)).toBeTruthy()
+      expect(requests).toEqual(['GET'])
+    })
+
     it('checks blob metadata before asking S3 for a URL', async ({
       network,
       sc,
