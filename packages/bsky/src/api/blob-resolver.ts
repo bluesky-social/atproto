@@ -30,6 +30,7 @@ import {
   proxyResponseHeaders,
   responseSignal,
 } from '../util/http.js'
+import { RATE_LIMIT_BYPASS_HEADER } from './blob-dispatcher.js'
 import { BSKY_USER_AGENT } from './util.js'
 
 export function createMiddleware(ctx: AppContext): Middleware {
@@ -348,7 +349,7 @@ function getBlobHeaders(
       : url.hostname === bypassHostname
 
     if (matchesUrl) {
-      headers.set('x-ratelimit-bypass', bypassKey)
+      headers.set(RATE_LIMIT_BYPASS_HEADER, bypassKey)
     }
   }
 
