@@ -286,7 +286,8 @@ export class MockEntryway {
                 signer: opts.plcRotationKey,
               })
 
-          // Create account on PDS (no auth needed — userServiceAuthOptional)
+          // Create account on PDS. No auth needed: the PDS checks that the
+          // genesis op is signed by the entryway's rotation key.
           await pdsAgent.com.atproto.server.createAccount({
             did: plcCreate.did,
             handle,

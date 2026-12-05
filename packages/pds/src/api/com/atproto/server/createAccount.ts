@@ -304,8 +304,7 @@ const validateInputsForEntrywayMigration = async (
     signingKey,
     kemKey,
     plcOp: null,
-    // The brought DID doesn't name the KEM key yet: the entryway publishes it
-    // later, as for any account it migrates to spaces
+    // The brought DID doesn't name the KEM key created from this PDS yet
     kemPublished: false,
     deactivated: true,
   }
