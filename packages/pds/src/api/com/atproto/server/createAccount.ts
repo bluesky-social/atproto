@@ -289,8 +289,11 @@ const validateInputsForEntrywayMigration = async (
   }
 
   const signingKey =
-    (await ctx.actorStore.getReservedKeypair(did)) ??
+    (await ctx.actorStore.getReservedSigningKeypair(did)) ??
     (await Secp256k1Keypair.create({ exportable: true }))
+  const kemKey =
+    (await ctx.actorStore.getReservedKemKeypair(did)) ??
+    (await P256Keypair.create({ exportable: true }))
 
   return {
     did,
@@ -299,7 +302,11 @@ const validateInputsForEntrywayMigration = async (
     password: undefined,
     inviteCode: undefined,
     signingKey,
+    kemKey,
     plcOp: null,
+    // The brought DID doesn't name the KEM key yet: the entryway publishes it
+    // later, as for any account it migrates to spaces
+    kemPublished: false,
     deactivated: true,
   }
 }
