@@ -1,4 +1,4 @@
-import { allFulfilled } from '@atproto/common'
+import { allFulfilled } from '@atproto/common-web'
 import type { ImageInvalidator } from './types.js'
 
 export type BunnyConfig = {

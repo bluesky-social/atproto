@@ -78,6 +78,7 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
       region: env.blobstoreS3Region,
       endpoint: env.blobstoreS3Endpoint,
       forcePathStyle: env.blobstoreS3ForcePathStyle,
+      presignedDownloads: env.blobstoreS3PresignedDownloads,
     }
     if (env.blobstoreS3AccessKeyId || env.blobstoreS3SecretAccessKey) {
       if (!env.blobstoreS3AccessKeyId || !env.blobstoreS3SecretAccessKey) {
@@ -479,6 +480,8 @@ export type S3BlobstoreConfig = {
   forcePathStyle?: boolean
   uploadTimeoutMs?: number
   requestTimeoutMs?: number
+  /** Whether `getBlob` redirects to presigned S3 download URLs. Defaults to `true`. */
+  presignedDownloads?: boolean
   credentials?: {
     accessKeyId: string
     secretAccessKey: string
