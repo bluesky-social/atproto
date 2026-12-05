@@ -1,84 +1,74 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   AppBskyEmbedRecord,
   AppBskyLabelerDefs,
-  type AtpAgent,
   ComAtprotoModerationDefs,
   ids,
 } from '@atproto/api'
-import {
-  RecordRef,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { RecordRef, usersSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot, stripViewerFromLabeler } from '../_util.js'
 
-describe('labeler service views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
+const it = networkTestWithSeed(async (sc) => {
+  const pdsAgent = sc.network.pds.getAgent()
+  await usersSeed(sc)
+  const { alice, bob, carol } = sc.dids
+  await sc.follow(alice, bob)
+  await sc.follow(bob, alice)
+  await sc.follow(bob, carol)
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
+  const aliceRes = await pdsAgent.api.com.atproto.repo.createRecord(
+    {
+      repo: alice,
+      collection: ids.AppBskyLabelerService,
+      rkey: 'self',
+      record: {
+        policies: {
+          labelValues: ['spam', '!hide', 'scam', 'impersonation'],
+        },
+        createdAt: new Date().toISOString(),
+      },
+    },
+    { headers: sc.getHeaders(alice), encoding: 'application/json' },
+  )
+  await pdsAgent.api.com.atproto.repo.createRecord(
+    {
+      repo: bob,
+      collection: ids.AppBskyLabelerService,
+      rkey: 'self',
+      record: {
+        policies: {
+          labelValues: ['nudity', 'sexual', 'porn'],
+        },
+        createdAt: new Date().toISOString(),
+      },
+    },
+    { headers: sc.getHeaders(bob), encoding: 'application/json' },
+  )
 
-  let aliceService: RecordRef
+  const aliceService = new RecordRef(aliceRes.data.uri, aliceRes.data.cid)
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_labeler_service',
+  await sc.like(bob, aliceService)
+})
+  // The ref of alice's labeler service, which the seed created.
+  .extend('aliceService', { scope: 'file' }, async ({ network, sc }) => {
+    const pdsAgent = network.pds.getAgent()
+    const { data } = await pdsAgent.api.com.atproto.repo.getRecord({
+      repo: sc.dids.alice,
+      collection: ids.AppBskyLabelerService,
+      rkey: 'self',
     })
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-
-    const aliceRes = await pdsAgent.api.com.atproto.repo.createRecord(
-      {
-        repo: alice,
-        collection: ids.AppBskyLabelerService,
-        rkey: 'self',
-        record: {
-          policies: {
-            labelValues: ['spam', '!hide', 'scam', 'impersonation'],
-          },
-          createdAt: new Date().toISOString(),
-        },
-      },
-      { headers: sc.getHeaders(alice), encoding: 'application/json' },
-    )
-    await pdsAgent.api.com.atproto.repo.createRecord(
-      {
-        repo: bob,
-        collection: ids.AppBskyLabelerService,
-        rkey: 'self',
-        record: {
-          policies: {
-            labelValues: ['nudity', 'sexual', 'porn'],
-          },
-          createdAt: new Date().toISOString(),
-        },
-      },
-      { headers: sc.getHeaders(bob), encoding: 'application/json' },
-    )
-
-    aliceService = new RecordRef(aliceRes.data.uri, aliceRes.data.cid)
-
-    await sc.like(bob, aliceService)
+    assert(data.cid)
+    return new RecordRef(data.uri, data.cid)
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+describe('labeler service views', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
-  it('fetches labelers', async () => {
+  it('fetches labelers', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const view = await agent.api.app.bsky.labeler.getServices(
       { dids: [alice, bob, 'did:example:missing'] },
       {
@@ -92,7 +82,9 @@ describe('labeler service views', () => {
     expect(forSnapshot(view.data)).toMatchSnapshot()
   })
 
-  it('fetches labelers detailed', async () => {
+  it('fetches labelers detailed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const view = await agent.api.app.bsky.labeler.getServices(
       { dids: [alice, bob, 'did:example:missing'], detailed: true },
       {
@@ -106,7 +98,9 @@ describe('labeler service views', () => {
     expect(forSnapshot(view.data)).toMatchSnapshot()
   })
 
-  it('fetches labelers unauthed', async () => {
+  it('fetches labelers unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: authed } = await agent.api.app.bsky.labeler.getServices(
       { dids: [alice] },
       {
@@ -122,7 +116,9 @@ describe('labeler service views', () => {
     expect(unauthed.views).toEqual(authed.views.map(stripViewerFromLabeler))
   })
 
-  it('fetches multiple labelers unauthed', async () => {
+  it('fetches multiple labelers unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: authed } = await agent.api.app.bsky.labeler.getServices(
       {
         dids: [alice, bob, 'did:example:missing'],
@@ -141,7 +137,14 @@ describe('labeler service views', () => {
     expect(unauthed.views).toEqual(authed.views.map(stripViewerFromLabeler))
   })
 
-  it('renders a post embed of a labeler', async () => {
+  it('renders a post embed of a labeler', async ({
+    network,
+    sc,
+    aliceService,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { alice } = sc.dids
     const postRes = await pdsAgent.api.app.bsky.feed.post.create(
       { repo: sc.dids.bob },
       {
@@ -169,7 +172,12 @@ describe('labeler service views', () => {
     )
   })
 
-  it('renders profile as labeler in non-detailed profile views', async () => {
+  it('renders profile as labeler in non-detailed profile views', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: res } = await agent.api.app.bsky.actor.searchActors(
       { q: sc.accounts[alice].handle },
       {
@@ -183,7 +191,9 @@ describe('labeler service views', () => {
     expect(res.actors[0].associated?.labeler).toBe(true)
   })
 
-  it('blocked by labeler takedown', async () => {
+  it('blocked by labeler takedown', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     await network.bsky.ctx.dataplane.takedownActor({ did: alice })
     const res = await agent.api.app.bsky.labeler.getServices(
       { dids: [alice, bob] },
@@ -202,7 +212,10 @@ describe('labeler service views', () => {
     await network.bsky.ctx.dataplane.untakedownActor({ did: alice })
   })
 
-  it(`returns additional labeler data`, async () => {
+  it(`returns additional labeler data`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { bob, carol } = sc.dids
     await pdsAgent.api.com.atproto.repo.createRecord(
       {
         repo: carol,

@@ -1,9 +1,9 @@
 import { mkdirSync } from 'node:fs'
-import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { cidForLex } from '@atproto/lex-cbor'
+import { tempDirTest } from './_fixtures.test.js'
 import { writeJsonFile } from './fs.js'
 import type { LexInstallerOptions } from './lex-installer.js'
 import { LexInstaller } from './lex-installer.js'
@@ -51,46 +51,79 @@ async function writeLexicon(
   return path
 }
 
-describe('LexInstaller', () => {
-  let dir: string
+const it = tempDirTest
+  // Builds a `TestInstaller` installing to `out` and `lexicons.json` in `dir`
+  .extend(
+    'makeInstaller',
+    ({ dir }) =>
+      (
+        manifest?: LexiconsManifestV2,
+        overrides: Partial<LexInstallerOptions> = {},
+      ) => {
+        // Any directory referenced from "resolvers" needs to exist
+        for (const resolver of manifest?.resolvers ?? []) {
+          if (resolver.type === 'directory') {
+            mkdirSync(join(dir, resolver.path), { recursive: true })
+          }
+        }
 
-  function makeInstaller(
-    manifest?: LexiconsManifestV2,
-    overrides: Partial<LexInstallerOptions> = {},
-  ) {
-    // Any directory referenced from "resolvers" needs to exist
-    for (const resolver of manifest?.resolvers ?? []) {
-      if (resolver.type === 'directory') {
-        mkdirSync(join(dir, resolver.path), { recursive: true })
-      }
-    }
-
-    return new TestInstaller(
-      {
-        lexicons: join(dir, 'out'),
-        manifest: join(dir, 'lexicons.json'),
-        ...overrides,
+        return new TestInstaller(
+          {
+            lexicons: join(dir, 'out'),
+            manifest: join(dir, 'lexicons.json'),
+            ...overrides,
+          },
+          manifest,
+        )
       },
-      manifest,
-    )
-  }
+  )
+  // Lock `com.example.foo` to the CID of its default document, under a remote
+  // at:// uri, wire a resolver that always throws (a transient outage), and
+  // optionally write a committed copy whose `fileDescription` controls whether
+  // its CID matches the lock.
+  .extend(
+    'makeFailingInstaller',
+    ({ dir, makeInstaller }) =>
+      async (fileDescription?: string) => {
+        const lockedUri =
+          'at://did:plc:z72i7hdynmk6r22z27h6tvur/com.atproto.lexicon.schema/com.example.foo'
+        const cid = (await cidForLex(lexiconDoc('com.example.foo'))).toString()
+        if (fileDescription !== undefined) {
+          await writeLexicon(
+            join(dir, 'out'),
+            'com.example.foo',
+            'com.example.foo',
+            fileDescription,
+          )
+        }
 
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'lex-installer-'))
-  })
+        const installer = makeInstaller({
+          version: 2,
+          lexicons: ['com.example.foo'],
+          resolutions: { 'com.example.foo': { cid, uri: lockedUri } },
+        })
+        installer.useResolver({
+          resolve: async () => {
+            throw new Error('network down')
+          },
+        })
+        return { installer, cid }
+      },
+  )
 
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
+describe('LexInstaller', () => {
   describe('requiresSave', () => {
-    it('returns true when constructed without a baseline manifest', async () => {
+    it('returns true when constructed without a baseline manifest', async ({
+      makeInstaller,
+    }) => {
       // A missing lockfile is drift to report, not an unchanged state.
       await using installer = makeInstaller()
       expect(installer.requiresSave()).toBe(true)
     })
 
-    it('returns false after a no-op install when a baseline manifest was given', async () => {
+    it('returns false after a no-op install when a baseline manifest was given', async ({
+      makeInstaller,
+    }) => {
       const manifest: LexiconsManifestV2 = {
         version: 2,
         lexicons: [],
@@ -103,7 +136,10 @@ describe('LexInstaller', () => {
   })
 
   describe('install from a directory resolver', () => {
-    it('symlinks the source into the output tree and locks it with a relative file://', async () => {
+    it('symlinks the source into the output tree and locks it with a relative file://', async ({
+      dir,
+      makeInstaller,
+    }) => {
       await writeLexicon(join(dir, 'canonical'), 'com.example.foo')
       const manifest: LexiconsManifestV2 = {
         version: 2,
@@ -123,7 +159,10 @@ describe('LexInstaller', () => {
       expect(installer.lexicons).toContain('com.example.foo')
     })
 
-    it('leaves the file in place when the source already lives at the output path', async () => {
+    it('leaves the file in place when the source already lives at the output path', async ({
+      dir,
+      makeInstaller,
+    }) => {
       // Resolver points at the output dir itself: dest === source, no symlink.
       const source = await writeLexicon(join(dir, 'out'), 'com.example.foo')
       const manifest: LexiconsManifestV2 = {
@@ -139,7 +178,10 @@ describe('LexInstaller', () => {
       expect((await lstat(source)).isSymbolicLink()).toBe(false)
     })
 
-    it('consults resolvers in priority order (first match wins)', async () => {
+    it('consults resolvers in priority order (first match wins)', async ({
+      dir,
+      makeInstaller,
+    }) => {
       await writeLexicon(join(dir, 'a'), 'com.example.foo')
       await writeLexicon(join(dir, 'b'), 'com.example.foo')
       const manifest: LexiconsManifestV2 = {
@@ -159,7 +201,10 @@ describe('LexInstaller', () => {
       expect(installer.resolutions['com.example.foo']?.uri).toContain('/a/')
     })
 
-    it('installs the collections of a space as its dependencies', async () => {
+    it('installs the collections of a space as its dependencies', async ({
+      dir,
+      makeInstaller,
+    }) => {
       const canonical = join(dir, 'canonical')
       await writeJsonFile(join(canonical, 'com', 'example', 'group.json'), {
         lexicon: 1,
@@ -198,7 +243,10 @@ describe('LexInstaller', () => {
   })
 
   describe('install from an existing lock (file reuse)', () => {
-    it('resolves a locked relative file:// source against the manifest directory', async () => {
+    it('resolves a locked relative file:// source against the manifest directory', async ({
+      dir,
+      makeInstaller,
+    }) => {
       // Source lives at <dir>/vendored/com/example/foo.json; the manifest file is
       // <dir>/lexicons.json, so the lock records it relative to <dir>.
       const source = await writeLexicon(
@@ -236,7 +284,10 @@ describe('LexInstaller', () => {
       )
     })
 
-    it('preserves a relative file:// lock across a re-install from a foreign cwd', async () => {
+    it('preserves a relative file:// lock across a re-install from a foreign cwd', async ({
+      dir,
+      makeInstaller,
+    }) => {
       // The temp manifest dir is never the process cwd, so re-normalizing the
       // already-relative lock against cwd (the old bug) would corrupt it.
       await writeLexicon(join(dir, 'canonical'), 'com.example.foo')
@@ -273,7 +324,10 @@ describe('LexInstaller', () => {
     const lockedUri =
       'at://did:plc:z72i7hdynmk6r22z27h6tvur/com.atproto.lexicon.schema/com.example.foo'
 
-    it('accepts re-resolved content whose CID matches the lock', async () => {
+    it('accepts re-resolved content whose CID matches the lock', async ({
+      dir,
+      makeInstaller,
+    }) => {
       const cid = (
         await cidForLex(lexiconDoc('com.example.foo', 'stable'))
       ).toString()
@@ -302,37 +356,10 @@ describe('LexInstaller', () => {
     // install aborts loudly rather than silently relocking to the committed
     // on-disk copy — even when that copy's CID matches the lock. The fallback to
     // a committed file only applies outside update mode.
-    const lockedUri =
-      'at://did:plc:z72i7hdynmk6r22z27h6tvur/com.atproto.lexicon.schema/com.example.foo'
 
-    // Lock `com.example.foo` to the CID of its default document, wire a resolver
-    // that always throws (a transient outage), and optionally write a committed
-    // copy whose `fileDescription` controls whether its CID matches the lock.
-    async function makeFailingInstaller(fileDescription?: string) {
-      const cid = (await cidForLex(lexiconDoc('com.example.foo'))).toString()
-      if (fileDescription !== undefined) {
-        await writeLexicon(
-          join(dir, 'out'),
-          'com.example.foo',
-          'com.example.foo',
-          fileDescription,
-        )
-      }
-
-      const installer = makeInstaller({
-        version: 2,
-        lexicons: ['com.example.foo'],
-        resolutions: { 'com.example.foo': { cid, uri: lockedUri } },
-      })
-      installer.useResolver({
-        resolve: async () => {
-          throw new Error('network down')
-        },
-      })
-      return { installer, cid }
-    }
-
-    it('rethrows even when the committed file CID matches the lock', async () => {
+    it('rethrows even when the committed file CID matches the lock', async ({
+      makeFailingInstaller,
+    }) => {
       // Transient resolve failure during `pnpm lex:update`: even though the
       // on-disk copy is exactly the locked version (default description ⇒ CID
       // matches), update mode never falls back — it aborts loudly rather than
@@ -345,7 +372,9 @@ describe('LexInstaller', () => {
       )
     })
 
-    it('rethrows when resolve fails and the committed file CID does not match the lock', async () => {
+    it('rethrows when resolve fails and the committed file CID does not match the lock', async ({
+      makeFailingInstaller,
+    }) => {
       // The on-disk copy diverges from the locked CID (hand-edited or stale), so
       // the fallback must refuse it and fail loudly rather than lock mismatched
       // content.
@@ -357,7 +386,9 @@ describe('LexInstaller', () => {
       )
     })
 
-    it('rethrows when resolve fails and no committed file exists', async () => {
+    it('rethrows when resolve fails and no committed file exists', async ({
+      makeFailingInstaller,
+    }) => {
       // Nothing on disk to fall back to ⇒ loud failure.
       const { installer } = await makeFailingInstaller()
       await using _installer = installer

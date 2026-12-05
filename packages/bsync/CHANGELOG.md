@@ -1,5 +1,11 @@
 # @atproto/bsync
 
+## 0.1.17
+
+### Patch Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `BsyncService.fromEnv()`, which creates the service from its environment configuration
+
 ## 0.1.16
 
 ### Patch Changes

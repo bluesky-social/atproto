@@ -1,13 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import {
-  AppBskyFeedDefs,
-  type AppBskyGraphGetMutes,
-  type AtpAgent,
-  ids,
-} from '@atproto/api'
+import { describe, expect } from 'vitest'
+import { AppBskyFeedDefs, type AppBskyGraphGetMutes, ids } from '@atproto/api'
 import {
   type SeedClient,
-  TestNetwork,
+  type TestNetwork,
   basicSeed,
   usersBulkSeed,
 } from '@atproto/dev-env'
@@ -16,60 +11,46 @@ import type {
   DidString,
   HandleString,
 } from '@atproto/syntax'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot, getOriginator, paginateAll } from '../_util.js'
 
+/** The actors alice mutes. */
+const mutedActors = (sc: SeedClient<TestNetwork>): AtIdentifierString[] => [
+  sc.dids.bob,
+  sc.dids.carol,
+  'aliya-hodkiewicz.test',
+  'adrienne49.test',
+  'jeffrey-sawayn87.test',
+  'nicolas-krajcik10.test',
+  'magnus53.test',
+  'elta48.test',
+]
+
+const it = networkTestWithSeed(async (sc) => {
+  const { network } = sc
+  const agent = network.bsky.getAgent()
+  await basicSeed(sc)
+  await usersBulkSeed(sc, 10)
+  const { alice } = sc.dids
+  const mutes = mutedActors(sc)
+  await network.processAll()
+  for (const did of mutes) {
+    await agent.api.app.bsky.graph.muteActor(
+      { actor: did },
+      {
+        headers: await network.serviceHeaders(alice, ids.AppBskyGraphMuteActor),
+        encoding: 'application/json',
+      },
+    )
+  }
+})
+
 describe('mute views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
+  it.beforeEach(({ network }) => network.processAll())
 
-  let mutes: AtIdentifierString[]
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_mutes',
-    })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await usersBulkSeed(sc, 10)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    mutes = [
-      bob,
-      carol,
-      'aliya-hodkiewicz.test',
-      'adrienne49.test',
-      'jeffrey-sawayn87.test',
-      'nicolas-krajcik10.test',
-      'magnus53.test',
-      'elta48.test',
-    ]
-    await network.processAll()
-    for (const did of mutes) {
-      await agent.api.app.bsky.graph.muteActor(
-        { actor: did },
-        {
-          headers: await network.serviceHeaders(
-            alice,
-            ids.AppBskyGraphMuteActor,
-          ),
-          encoding: 'application/json',
-        },
-      )
-    }
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-
-  it('flags mutes in threads', async () => {
+  it('flags mutes in threads', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.app.bsky.feed.getPostThread(
       { depth: 1, uri: sc.posts[alice][1].ref.uriStr },
       {
@@ -82,7 +63,12 @@ describe('mute views', () => {
     expect(forSnapshot(res.data.thread)).toMatchSnapshot()
   })
 
-  it('does not show reposted content from a muted account in author feed', async () => {
+  it('does not show reposted content from a muted account in author feed', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     await sc.repost(dan, sc.posts[bob][0].ref)
     await sc.repost(dan, sc.posts[bob][1].ref)
     await network.processAll()
@@ -103,7 +89,12 @@ describe('mute views', () => {
     ).toBe(false)
   })
 
-  it('removes content from muted users on getTimeline', async () => {
+  it('removes content from muted users on getTimeline', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol } = sc.dids
     const res = await agent.api.app.bsky.feed.getTimeline(
       { limit: 100 },
       {
@@ -120,7 +111,12 @@ describe('mute views', () => {
     ).toBe(false)
   })
 
-  it('removes content from muted users on getListFeed', async () => {
+  it('removes content from muted users on getListFeed', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const listRef = await sc.createList(bob, 'test list', 'curate')
     await sc.addToList(alice, bob, listRef)
     await sc.addToList(alice, carol, listRef)
@@ -141,7 +137,9 @@ describe('mute views', () => {
     ).toBe(false)
   })
 
-  it('returns mute status on getProfile', async () => {
+  it('returns mute status on getProfile', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const res = await agent.api.app.bsky.actor.getProfile(
       { actor: bob },
       {
@@ -154,7 +152,12 @@ describe('mute views', () => {
     expect(res.data.viewer?.muted).toBe(true)
   })
 
-  it('supports muting only reposts from an account', async () => {
+  it('supports muting only reposts from an account', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     let cleanedUp = false
     await agent.api.app.bsky.graph.muteActor(
       { actor: dan, onlyReposts: true },
@@ -372,7 +375,12 @@ describe('mute views', () => {
     }
   })
 
-  it('supports muting only quote posts from an account', async () => {
+  it('supports muting only quote posts from an account', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     await agent.api.app.bsky.graph.muteActor(
       { actor: dan, onlyQuoteposts: true },
       {
@@ -480,7 +488,12 @@ describe('mute views', () => {
     }
   })
 
-  it('suppresses scoped mute flags when a mutelist fully mutes the account', async () => {
+  it('suppresses scoped mute flags when a mutelist fully mutes the account', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     // a scoped direct mute overlapping a mutelist mute must not surface
     // both muted and a mutedOnly* flag: the scoped flags are exclusive
     // with muted, which wins.
@@ -569,7 +582,9 @@ describe('mute views', () => {
     }
   })
 
-  it('returns mute status on getProfiles', async () => {
+  it('returns mute status on getProfiles', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const res = await agent.api.app.bsky.actor.getProfiles(
       { actors: [bob, carol, dan] },
       {
@@ -584,7 +599,9 @@ describe('mute views', () => {
     expect(res.data.profiles[2].viewer?.muted).toBe(false)
   })
 
-  it('does not return notifs for muted accounts', async () => {
+  it('does not return notifs for muted accounts', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol } = sc.dids
     const res = await agent.api.app.bsky.notification.listNotifications(
       {
         limit: 100,
@@ -603,7 +620,10 @@ describe('mute views', () => {
     ).toBeFalsy()
   })
 
-  it('flags muted accounts in get suggestions', async () => {
+  it('flags muted accounts in get suggestions', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol } = sc.dids
+    const mutes = mutedActors(sc)
     // unfollow so they _would_ show up in suggestions if not for mute
     await sc.unfollow(alice, bob)
     await sc.unfollow(alice, carol)
@@ -633,7 +653,9 @@ describe('mute views', () => {
     }
   })
 
-  it('fetches mutes for the logged-in user.', async () => {
+  it('fetches mutes for the logged-in user.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: view } = await agent.api.app.bsky.graph.getMutes(
       {},
       {
@@ -643,7 +665,11 @@ describe('mute views', () => {
     expect(forSnapshot(view.mutes)).toMatchSnapshot()
   })
 
-  it('getMutes only returns a dataplane cursor when another raw row exists', async () => {
+  it('getMutes only returns a dataplane cursor when another raw row exists', async ({
+    network,
+    sc,
+  }) => {
+    const { alice } = sc.dids
     const exact = await network.bsky.ctx.dataplane.getMutes({
       actorDid: alice,
       limit: 8,
@@ -658,7 +684,9 @@ describe('mute views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
-  it('paginates.', async () => {
+  it('paginates.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (results: AppBskyGraphGetMutes.OutputSchema[]) =>
       results.flatMap((res) => res.mutes)
     const paginator = async (cursor?: string) => {
@@ -690,7 +718,9 @@ describe('mute views', () => {
     expect(results(paginatedAll)).toEqual(results([full.data]))
   })
 
-  it('removes mute.', async () => {
+  it('removes mute.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: initial } = await agent.api.app.bsky.graph.getMutes(
       {},
       {
@@ -730,7 +760,9 @@ describe('mute views', () => {
     )
   })
 
-  it('does not allow muting self.', async () => {
+  it('does not allow muting self.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const promise = agent.api.app.bsky.graph.muteActor(
       { actor: alice },
       {

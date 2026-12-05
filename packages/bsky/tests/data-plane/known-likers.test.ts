@@ -1,25 +1,23 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { TestNetwork } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { networkTest } from '../_fixtures.js'
 
-describe('data plane known likers', () => {
-  let network: TestNetwork
+const viewer = 'did:plc:viewer'
+const subjectA = 'at://did:plc:author/app.bsky.feed.post/a'
+const subjectB = 'at://did:plc:author/app.bsky.feed.post/b'
+const cutoffSubject = 'at://did:plc:author/app.bsky.feed.post/cutoff'
+const missingSubject = 'at://did:plc:author/app.bsky.feed.post/missing'
+const known1 = 'did:plc:known1'
+const known2 = 'did:plc:known2'
+const known3 = 'did:plc:known3'
+const oldKnown = 'did:plc:old-known'
+const newKnown = 'did:plc:new-known'
 
-  const viewer = 'did:plc:viewer'
-  const subjectA = 'at://did:plc:author/app.bsky.feed.post/a'
-  const subjectB = 'at://did:plc:author/app.bsky.feed.post/b'
-  const cutoffSubject = 'at://did:plc:author/app.bsky.feed.post/cutoff'
-  const missingSubject = 'at://did:plc:author/app.bsky.feed.post/missing'
-  const known1 = 'did:plc:known1'
-  const known2 = 'did:plc:known2'
-  const known3 = 'did:plc:known3'
-  const oldKnown = 'did:plc:old-known'
-  const newKnown = 'did:plc:new-known'
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_known_likers',
-    })
-
+// Written before the first test: the tests read these rows through `network`
+// rather than `sc`, so a seed would not run.
+const it = networkTest.extend(
+  'likes',
+  { scope: 'file', auto: true },
+  async ({ network }) => {
     const { db } = network.bsky.db
     const followedDids = [known1, known2, known3, oldKnown, newKnown]
     await db
@@ -56,11 +54,11 @@ describe('data plane known likers', () => {
       ),
     ]
     await db.insertInto('like').values(likes).execute()
-  })
+  },
+)
 
-  afterAll(async () => network?.close())
-
-  it('returns multiple subjects in input order', async () => {
+describe('data plane known likers', () => {
+  it('returns multiple subjects in input order', async ({ network }) => {
     const { results } = await network.bsky.ctx.dataplane.getKnownLikers({
       actorDid: viewer,
       subjectUris: [subjectA, missingSubject, subjectB, subjectA],
@@ -75,7 +73,7 @@ describe('data plane known likers', () => {
     ])
   })
 
-  it('only considers the 500 most recent likes', async () => {
+  it('only considers the 500 most recent likes', async ({ network }) => {
     const { results } = await network.bsky.ctx.dataplane.getKnownLikers({
       actorDid: viewer,
       subjectUris: [cutoffSubject],
@@ -87,7 +85,9 @@ describe('data plane known likers', () => {
     ])
   })
 
-  it('handles non-positive limits and empty subject lists', async () => {
+  it('handles non-positive limits and empty subject lists', async ({
+    network,
+  }) => {
     await expect(
       network.bsky.ctx.dataplane.getKnownLikers({
         actorDid: viewer,

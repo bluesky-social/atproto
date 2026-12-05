@@ -1,47 +1,48 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type AtpAgent, ToolsOzoneTeamDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { ToolsOzoneTeamDefs } from '@atproto/api'
+import { usersSeed } from '@atproto/dev-env'
+import { ozoneTestWithSeed } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
-describe('team management', () => {
-  let network: TestNetwork
-  let adminAgent: AtpAgent
-  let triageAgent: AtpAgent
-  let sc: SeedClient
+const it = ozoneTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  const { network } = sc
+  await network.processAll()
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_team_test',
+  await network.ozone.addAdminDid(sc.dids.alice)
+  await network.ozone.addModeratorDid(sc.dids.bob)
+  await network.ozone.addTriageDid(sc.dids.carol)
+  await network.processAll()
+  await network.ozone.daemon.ctx.teamProfileSynchronizer.run()
+})
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
       ozone: {
         dbTeamProfileRefreshIntervalMs: 100,
       },
-    })
-    adminAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-
-    await network.ozone.addAdminDid(sc.dids.alice)
-    await network.ozone.addModeratorDid(sc.dids.bob)
-    await network.ozone.addTriageDid(sc.dids.carol)
+    },
+  )
+  .extend('agents', { scope: 'file' }, async ({ network, sc }) => {
+    const adminAgent = network.pds.getAgent()
     await adminAgent.login({
       identifier: sc.accounts[sc.dids.alice].handle,
       password: sc.accounts[sc.dids.alice].password,
     })
-    triageAgent = network.pds.getAgent()
+    const triageAgent = network.pds.getAgent()
     await triageAgent.login({
       identifier: sc.accounts[sc.dids.carol].handle,
       password: sc.accounts[sc.dids.carol].password,
     })
-    await network.processAll()
+    return { adminAgent, triageAgent }
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
+describe('team management', () => {
   describe('listMembers', () => {
-    it('allows all members to list all members', async () => {
+    it('allows all members to list all members', async ({
+      agents: { adminAgent, triageAgent },
+    }) => {
       const [{ data: forAdmin }, { data: forTriage }] = await Promise.all([
         adminAgent.tools.ozone.team.listMembers({}),
         triageAgent.tools.ozone.team.listMembers({}),
@@ -61,7 +62,9 @@ describe('team management', () => {
 
       expect(forAdmin.members.length).toEqual(forTriage.members.length)
     })
-    it('allows filtering members by role', async () => {
+    it('allows filtering members by role', async ({
+      agents: { adminAgent },
+    }) => {
       const [{ data: onlyAdmins }, { data: onlyTriage }] = await Promise.all([
         adminAgent.tools.ozone.team.listMembers({
           roles: [ToolsOzoneTeamDefs.ROLEADMIN],
@@ -83,7 +86,9 @@ describe('team management', () => {
         ),
       ).toBeUndefined()
     })
-    it('allows filtering members by disabled status', async () => {
+    it('allows filtering members by disabled status', async ({
+      agents: { adminAgent },
+    }) => {
       const [{ data: onlyDisabled }, { data: onlyEnabled }] = await Promise.all(
         [
           adminAgent.tools.ozone.team.listMembers({
@@ -103,7 +108,9 @@ describe('team management', () => {
         onlyEnabled.members.find(({ disabled }) => disabled),
       ).toBeUndefined()
     })
-    it('allows filtering members by handle/display name', async () => {
+    it('allows filtering members by handle/display name', async ({
+      agents: { adminAgent },
+    }) => {
       const [{ data: matchingHandle }, { data: matchingName }] =
         await Promise.all([
           adminAgent.tools.ozone.team.listMembers({
@@ -129,7 +136,9 @@ describe('team management', () => {
       role: 'tools.ozone.team.defs#roleAdmin',
       disabled: false,
     }
-    it('only allows admins to add member', async () => {
+    it('only allows admins to add member', async ({
+      agents: { adminAgent, triageAgent },
+    }) => {
       await expect(
         triageAgent.tools.ozone.team.addMember(newMemberData),
       ).rejects.toThrow('Must be an admin to add a member')
@@ -137,14 +146,19 @@ describe('team management', () => {
         await adminAgent.tools.ozone.team.addMember(newMemberData)
       expect(forSnapshot(newMember)).toMatchSnapshot()
     })
-    it('throws error when trying to add existing member', async () => {
+    it('throws error when trying to add existing member', async ({
+      agents: { adminAgent },
+    }) => {
       await expect(
         adminAgent.tools.ozone.team.addMember(newMemberData),
       ).rejects.toThrow('member already exists')
     })
   })
   describe('deleteMember', () => {
-    it('only allows admins to delete members', async () => {
+    it('only allows admins to delete members', async ({
+      sc,
+      agents: { adminAgent, triageAgent },
+    }) => {
       const {
         data: { members: initialMembers },
       } = await adminAgent.tools.ozone.team.listMembers({})
@@ -167,7 +181,9 @@ describe('team management', () => {
       )
     })
 
-    it('throws error when trying to remove non-existent member', async () => {
+    it('throws error when trying to remove non-existent member', async ({
+      agents: { adminAgent },
+    }) => {
       await expect(
         adminAgent.tools.ozone.team.deleteMember({
           did: 'did:plc:test',
@@ -176,7 +192,10 @@ describe('team management', () => {
     })
   })
   describe('updateMember', () => {
-    it('allows admins to update member', async () => {
+    it('allows admins to update member', async ({
+      sc,
+      agents: { adminAgent, triageAgent },
+    }) => {
       const getCarol = async () => {
         const {
           data: { members },
@@ -212,7 +231,9 @@ describe('team management', () => {
       // Verify that params that we didn't send did not get updated
       expect(carolAfterDisable?.role).toEqual('tools.ozone.team.defs#roleAdmin')
     })
-    it('throws error when trying to update non-existent member', async () => {
+    it('throws error when trying to update non-existent member', async ({
+      agents: { adminAgent },
+    }) => {
       await expect(
         adminAgent.tools.ozone.team.updateMember({
           disabled: false,

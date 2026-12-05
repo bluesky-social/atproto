@@ -1,28 +1,29 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { com } from '../src/lexicons/index.js'
 import {
   CHAT_CONVO_COLLECTION,
   CHAT_MESSAGE_COLLECTION,
 } from '../src/mod-service/subject.js'
-import { setupCloseReports } from './_close-reports.js'
+import { closeReportsTest } from './_close-reports.js'
+
+const it = closeReportsTest()
 
 describe('report-close-reports', () => {
-  const t = setupCloseReports('ozone_report_close_reports')
-  const {
-    closeReports,
-    listActivities,
-    fixture,
-    reports,
-    detail,
-    setStatus,
-    snapshotReports,
-    expectUnchanged,
-  } = t
-
   describe.each(['account', 'record', 'message', 'conversation'] as const)(
     '%s explicitly targeted report',
     (kind) => {
-      it('closes the current assigned report and eligible matching reports', async () => {
+      it('closes the current assigned report and eligible matching reports', async ({
+        closing: {
+          closeReports,
+          listActivities,
+          fixture,
+          reports,
+          detail,
+          setStatus,
+          snapshotReports,
+          expectUnchanged,
+        },
+      }) => {
         const f = await fixture()
         const [
           current,
@@ -94,9 +95,12 @@ describe('report-close-reports', () => {
     },
   )
 
-  it.each([false, true])(
+  it.for([false, true])(
     'closes the current report with all eligible reports when includeAllOwned is %s',
-    async (includeAllOwned) => {
+    async (
+      includeAllOwned,
+      { closing: { closeReports, fixture, reports, detail, setStatus } },
+    ) => {
       const f = await fixture()
       const [current, otherAccount, record, protectedRecord] = await reports([
         f.account,
@@ -126,7 +130,16 @@ describe('report-close-reports', () => {
     },
   )
 
-  it('does not allow an explicit report outside the subject scope or excluded types', async () => {
+  it('does not allow an explicit report outside the subject scope or excluded types', async ({
+    closing: {
+      closeReports,
+      fixture,
+      reports,
+      setStatus,
+      snapshotReports,
+      expectUnchanged,
+    },
+  }) => {
     const f = await fixture()
     const [outside, excluded] = await reports([
       f.record,
@@ -167,9 +180,12 @@ describe('report-close-reports', () => {
     })
   })
 
-  it.each([undefined, false])(
+  it.for([undefined, false])(
     'keeps account closure exact when includeAllOwned is %s',
-    async (includeAllOwned) => {
+    async (
+      includeAllOwned,
+      { closing: { closeReports, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const [selected, ...untouched] = await reports([
         f.account,
@@ -185,9 +201,12 @@ describe('report-close-reports', () => {
     },
   )
 
-  it.each([undefined, false])(
+  it.for([undefined, false])(
     'keeps record closure exact when includeAllOwned is %s',
-    async (includeAllOwned) => {
+    async (
+      includeAllOwned,
+      { closing: { closeReports, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const [selected, ...untouched] = await reports([
         f.record,
@@ -203,7 +222,9 @@ describe('report-close-reports', () => {
     },
   )
 
-  it('closes every same-DID subject from an account input and isolates shared chat IDs', async () => {
+  it('closes every same-DID subject from an account input and isolates shared chat IDs', async ({
+    closing: { closeReports, listActivities, fixture, reports, detail },
+  }) => {
     const f = await fixture()
     const foreign = await fixture()
     const created = await reports([
@@ -248,9 +269,12 @@ describe('report-close-reports', () => {
     })
   })
 
-  it.each(['record', 'message', 'conversation'] as const)(
+  it.for(['record', 'message', 'conversation'] as const)(
     'rejects includeAllOwned for a %s AT-URI without closing any reports',
-    async (kind) => {
+    async (
+      kind,
+      { closing: { closeReports, listActivities, fixture, reports, detail } },
+    ) => {
       const f = await fixture()
       const [selected, ...untouched] = await reports([
         f[kind],

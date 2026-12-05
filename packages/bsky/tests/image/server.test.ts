@@ -1,32 +1,16 @@
 import { Readable } from 'node:stream'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { cidForCbor } from '@atproto/common'
-import { TestNetwork, basicSeed } from '@atproto/dev-env'
-import type { Cid } from '@atproto/lex'
+import { describe, expect, vi } from 'vitest'
+import { cidForCbor, wait } from '@atproto/common'
 import { getInfo } from '../../src/image/sharp.js'
 import { ImageUriBuilder } from '../../src/image/uri.js'
+import { postsTest } from '../_fixtures.js'
+
+const it = postsTest
 
 describe('image processing server', () => {
-  let network: TestNetwork
-  let fileDid: string
-  let fileCid: Cid
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_image_processing_server',
-    })
-    const sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    fileDid = sc.dids.carol
-    fileCid = sc.posts[fileDid][0].images[0].image.ref
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('processes image from blob resolver.', async () => {
+  it('processes image from blob resolver.', async ({ network, sc }) => {
+    const fileDid = sc.dids.carol
+    const fileCid = sc.posts[fileDid][0].images[0].image.ref
     const res = await fetch(
       new URL(
         `/img${ImageUriBuilder.getPath({
@@ -56,7 +40,9 @@ describe('image processing server', () => {
     )
   })
 
-  it('caches results.', async () => {
+  it('caches results.', async ({ network, sc }) => {
+    const fileDid = sc.dids.carol
+    const fileCid = sc.posts[fileDid][0].images[0].image.ref
     const path = ImageUriBuilder.getPath({
       preset: 'avatar',
       did: fileDid,
@@ -67,9 +53,17 @@ describe('image processing server', () => {
     const res1 = await fetch(url)
     expect(res1.headers.get('x-cache')).toEqual('miss')
     const bytes1 = new Uint8Array(await res1.arrayBuffer())
-    const res2 = await fetch(url)
-    expect(res2.headers.get('x-cache')).toEqual('hit')
-    const bytes2 = new Uint8Array(await res2.arrayBuffer())
+    // The cache entry is written alongside the response, and can land after it
+    await wait(5) // usually enough for it to land, sparing a miss
+    const bytes2 = await vi.waitFor(
+      async () => {
+        const res2 = await fetch(url)
+        const bytes = new Uint8Array(await res2.arrayBuffer())
+        expect(res2.headers.get('x-cache')).toEqual('hit')
+        return bytes
+      },
+      { timeout: 10_000 },
+    )
     const res3 = await fetch(url)
     expect(res3.headers.get('x-cache')).toEqual('hit')
     const bytes3 = new Uint8Array(await res3.arrayBuffer())
@@ -77,7 +71,8 @@ describe('image processing server', () => {
     expect(Buffer.compare(bytes1, bytes3)).toEqual(0)
   })
 
-  it('errors on missing file.', async () => {
+  it('errors on missing file.', async ({ network, sc }) => {
+    const fileDid = sc.dids.carol
     const missingCid = await cidForCbor('missing-file')
 
     const path = ImageUriBuilder.getPath({

@@ -1,89 +1,77 @@
-import type * as DnsPromises from 'node:dns/promises'
-import { jest } from '@jest/globals'
-import type { AtpAgent } from '@atproto/api'
-import type { SeedClient } from '@atproto/dev-env'
-import type { AtIdentifierString, DidString } from '@atproto/syntax'
-import type { AppContext } from '../src/index.js'
+import dns from 'node:dns/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import { describe, expect, vi } from 'vitest'
+import type { SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { IdResolver } from '@atproto/identity'
+import type { AtIdentifierString } from '@atproto/syntax'
+import { noAppViewTestWithSeed } from './_fixtures.js'
+import basicSeed from './seeds/basic.js'
 
-// outside of suite so they can be used in mock
-let alice: DidString
-let bob: DidString
-
-jest.unstable_mockModule('node:dns/promises', () => {
-  const originalModule =
-    jest.requireActual<typeof DnsPromises>('node:dns/promises')
-
-  return {
-    ...originalModule,
-    resolveTxt: (domain: string) => {
-      if (domain === '_atproto.alice.external') {
-        return [[`did=${alice}`]]
-      }
-      if (domain === '_atproto.bob.external') {
-        return [[`did=${bob}`]]
-      }
-      return []
+const it = noAppViewTestWithSeed(basicSeed)
+  .extend(
+    'resolveTxt',
+    { scope: 'file', auto: true },
+    ({ sc }, { onCleanup }) => {
+      const { alice, bob } = sc.dids
+      // @NOTE The PDS (dist, loaded natively) imports node:dns/promises outside
+      // vitest's module graph, so vi.mock can't reach it. Patch the builtin's
+      // shared exports object and sync its ESM bindings instead.
+      const resolveTxt = vi
+        .spyOn(dns, 'resolveTxt')
+        .mockImplementation(async (hostname) => {
+          if (hostname === '_atproto.alice.external') return [[`did=${alice}`]]
+          if (hostname === '_atproto.bob.external') return [[`did=${bob}`]]
+          return []
+        })
+      syncBuiltinESMExports()
+      onCleanup(() => {
+        resolveTxt.mockRestore()
+        syncBuiltinESMExports()
+      })
+      return resolveTxt
     },
-  }
-})
-
-// Dynamic imports so jest.unstable_mockModule() registers before these modules
-// load node:dns/promises. Static imports link the full dep graph before any code
-// evaluates, which would bypass the mock. Remove once migrated to vitest.
-const { IdResolver } = await import('@atproto/identity')
-const { TestNetworkNoAppView } = await import('@atproto/dev-env')
-const { default: basicSeed } = await import('./seeds/basic.js')
-
-describe('handles', () => {
-  let network: InstanceType<typeof TestNetworkNoAppView>
-  let agent: AtpAgent
-  let sc: SeedClient
-  let ctx: AppContext
-  let idResolver: InstanceType<typeof IdResolver>
-
-  const newHandle = 'alice2.test'
-
-  const tryHandle = async (handle: string) => {
-    await agent.com.atproto.identity.updateHandle(
-      { handle },
-      { headers: sc.getHeaders(alice), encoding: 'application/json' },
-    )
-  }
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'handles',
-    })
-    ctx = network.pds.ctx
-    idResolver = new IdResolver({
+  )
+  .extend('idResolver', { scope: 'file' }, ({ network }) => {
+    const ctx = network.pds.ctx
+    return new IdResolver({
       plcUrl: ctx.cfg.identity.plcUrl,
       fetch: globalThis.fetch,
     })
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
+const tryHandle = async (
+  network: TestNetworkNoAppView,
+  sc: SeedClient,
+  handle: string,
+) => {
+  const agent = network.pds.getAgent()
+  await agent.com.atproto.identity.updateHandle(
+    { handle },
+    { headers: sc.getHeaders(sc.dids.alice), encoding: 'application/json' },
+  )
+}
 
-  const getHandleFromDb = async (
-    did: AtIdentifierString,
-  ): Promise<string | undefined> => {
-    const res = await ctx.accountManager.getAccount(did)
-    return res?.handle ?? undefined
-  }
+const getHandleFromDb = async (
+  network: TestNetworkNoAppView,
+  did: AtIdentifierString,
+): Promise<string | undefined> => {
+  const res = await network.pds.ctx.accountManager.getAccount(did)
+  return res?.handle ?? undefined
+}
 
-  it('resolves handles', async () => {
+describe('handles', () => {
+  const newHandle = 'alice2.test'
+
+  it('resolves handles', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.com.atproto.identity.resolveHandle({
       handle: 'alice.test',
     })
     expect(res.data.did).toBe(alice)
   })
-  it('does not resolve unknown handles', async () => {
+  it('does not resolve unknown handles', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const promise = agent.api.com.atproto.identity.resolveHandle({
       handle: 'john.test',
     })
@@ -93,14 +81,18 @@ describe('handles', () => {
     })
   })
 
-  it('resolves non-normalize handles', async () => {
+  it('resolves non-normalize handles', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.com.atproto.identity.resolveHandle({
       handle: 'aLicE.tEst',
     })
     expect(res.data.did).toBe(alice)
   })
 
-  it('allows a user to change their handle', async () => {
+  it('allows a user to change their handle', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await agent.api.com.atproto.identity.updateHandle(
       { handle: newHandle },
       { headers: sc.getHeaders(alice), encoding: 'application/json' },
@@ -115,12 +107,18 @@ describe('handles', () => {
     expect(attemptNew.data.did).toBe(alice)
   })
 
-  it('updates their did document', async () => {
+  it('updates their did document', async ({ sc, idResolver }) => {
+    const { alice } = sc.dids
     const data = await idResolver.did.resolveAtprotoData(alice)
     expect(data.handle).toBe(newHandle)
   })
 
-  it('allows a user to login with their new handle', async () => {
+  it('allows a user to login with their new handle', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.api.com.atproto.server.createSession({
       identifier: newHandle,
       password: sc.accounts[alice].password,
@@ -129,7 +127,12 @@ describe('handles', () => {
     sc.accounts[alice].refreshJwt = res.data.refreshJwt
   })
 
-  it('does not allow taking a handle that already exists', async () => {
+  it('does not allow taking a handle that already exists', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const attempt = agent.api.com.atproto.identity.updateHandle(
       { handle: 'Bob.test' },
       { headers: sc.getHeaders(alice), encoding: 'application/json' },
@@ -137,25 +140,34 @@ describe('handles', () => {
     await expect(attempt).rejects.toThrow('Handle already taken: bob.test')
   })
 
-  it('handle updates are idempotent', async () => {
+  it('handle updates are idempotent', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { bob } = sc.dids
     await agent.api.com.atproto.identity.updateHandle(
       { handle: 'Bob.test' },
       { headers: sc.getHeaders(bob), encoding: 'application/json' },
     )
   })
 
-  it('if handle update fails, it does not update their did document', async () => {
+  it('if handle update fails, it does not update their did document', async ({
+    sc,
+    idResolver,
+  }) => {
+    const { alice } = sc.dids
     const data = await idResolver.did.resolveAtprotoData(alice)
     expect(data.handle).toBe(newHandle)
   })
 
-  it('disallows handles that do not resolve to a DID', async () => {
-    await expect(tryHandle('john.bsky.io')).rejects.toThrow(
+  it('disallows handles that do not resolve to a DID', async ({
+    network,
+    sc,
+  }) => {
+    await expect(tryHandle(network, sc, 'john.bsky.io')).rejects.toThrow(
       'External handle did not resolve to DID',
     )
   })
 
-  it('validates input through lexicon schema', async () => {
+  it('validates input through lexicon schema', async ({ network, sc }) => {
     for (const invalidHandle of [
       'did:john',
       'jo_hn.test',
@@ -167,52 +179,70 @@ describe('handles', () => {
       'jo:hn.test',
       'jo/hn.test',
     ]) {
-      await expect(tryHandle(invalidHandle)).rejects.toMatchObject({
-        error: 'InvalidRequest',
-        message: expect.stringContaining('handle'),
-      })
+      await expect(tryHandle(network, sc, invalidHandle)).rejects.toMatchObject(
+        {
+          error: 'InvalidRequest',
+          message: expect.stringContaining('handle'),
+        },
+      )
     }
   })
 
-  it('applies PDS specific handle length constraints', async () => {
-    await expect(tryHandle('j.test')).rejects.toMatchObject({
+  it('applies PDS specific handle length constraints', async ({
+    network,
+    sc,
+  }) => {
+    await expect(tryHandle(network, sc, 'j.test')).rejects.toMatchObject({
       error: 'InvalidHandle',
       message: 'Handle too short',
     })
     await expect(
-      tryHandle('jayromy-johnber12345678910.test'),
+      tryHandle(network, sc, 'jayromy-johnber12345678910.test'),
     ).rejects.toMatchObject({
       error: 'InvalidHandle',
       message: 'Handle too long',
     })
   })
 
-  it('disallows reserved handles', async () => {
-    await expect(tryHandle('about.test')).rejects.toMatchObject({
+  it('disallows reserved handles', async ({ network, sc }) => {
+    await expect(tryHandle(network, sc, 'about.test')).rejects.toMatchObject({
       error: 'HandleNotAvailable',
       message: 'Reserved handle',
     })
-    await expect(tryHandle('atp.test')).rejects.toMatchObject({
+    await expect(tryHandle(network, sc, 'atp.test')).rejects.toMatchObject({
       error: 'HandleNotAvailable',
       message: 'Reserved handle',
     })
   })
 
-  it('allows updating to a dns handles', async () => {
+  it('allows updating to a dns handles', async ({
+    network,
+    sc,
+    idResolver,
+    resolveTxt,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await agent.api.com.atproto.identity.updateHandle(
       {
         handle: 'alice.external',
       },
       { headers: sc.getHeaders(alice), encoding: 'application/json' },
     )
-    const dbHandle = await getHandleFromDb(alice)
+    expect(resolveTxt).toHaveBeenCalledWith('_atproto.alice.external')
+    const dbHandle = await getHandleFromDb(network, alice)
     expect(dbHandle).toBe('alice.external')
 
     const data = await idResolver.did.resolveAtprotoData(alice)
     expect(data.handle).toBe('alice.external')
   })
 
-  it('does not allow updating to an invalid dns handle', async () => {
+  it('does not allow updating to an invalid dns handle', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const attempt = agent.api.com.atproto.identity.updateHandle(
       {
         handle: 'bob.external',
@@ -233,11 +263,13 @@ describe('handles', () => {
       'External handle did not resolve to DID',
     )
 
-    const dbHandle = await getHandleFromDb(alice)
+    const dbHandle = await getHandleFromDb(network, alice)
     expect(dbHandle).toBe('alice.external')
   })
 
-  it('allows admin overrules of service domains', async () => {
+  it('allows admin overrules of service domains', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { bob } = sc.dids
     await agent.api.com.atproto.admin.updateAccountHandle(
       {
         did: bob,
@@ -249,11 +281,13 @@ describe('handles', () => {
       },
     )
 
-    const dbHandle = await getHandleFromDb(bob)
+    const dbHandle = await getHandleFromDb(network, bob)
     expect(dbHandle).toBe('bob-alt.test')
   })
 
-  it('allows admin override of reserved domains', async () => {
+  it('allows admin override of reserved domains', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { bob } = sc.dids
     await agent.api.com.atproto.admin.updateAccountHandle(
       {
         did: bob,
@@ -265,11 +299,13 @@ describe('handles', () => {
       },
     )
 
-    const dbHandle = await getHandleFromDb(bob)
+    const dbHandle = await getHandleFromDb(network, bob)
     expect(dbHandle).toBe('dril.test')
   })
 
-  it('requires admin auth', async () => {
+  it('requires admin auth', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { bob } = sc.dids
     const attempt = agent.api.com.atproto.admin.updateAccountHandle(
       {
         did: bob,

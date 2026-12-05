@@ -1,5 +1,17 @@
 # @atproto/api
 
+## 0.33.1
+
+### Patch Changes
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+
+## 0.33.0
+
+### Minor Changes
+
+- [#6012](https://github.com/bluesky-social/atproto/pull/6012) [`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae) Thanks [@treethought](https://github.com/treethought)! - Add AppView support for accepted post version history.
+
 ## 0.32.11
 
 ### Patch Changes

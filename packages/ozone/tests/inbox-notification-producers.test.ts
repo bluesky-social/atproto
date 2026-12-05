@@ -1,39 +1,25 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { postsSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { parseStrikeSuspensionConfig } from '../src/config/strike-suspension.js'
 import { APPEAL_REASON_TYPE } from '../src/inbox/appeal.js'
 import { chat, tools } from '../src/lexicons/index.js'
 import { RepoSubject } from '../src/mod-service/subject.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
 import {
   inboxHeaders,
   reportForEvent,
   withNotificationInsertFailure,
 } from './_inbox.js'
 
-describe('inbox notification producers', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_notification_producers_review',
-    })
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    Object.assign(
-      network.ozone.ctx.cfg.strikeSuspension,
-      parseStrikeSuspensionConfig('4:72,8:168,12:336,16:Infinity'),
-    )
-  })
-  afterAll(async () => network?.close())
-
-  function repo(did: DidString) {
-    return { $type: 'com.atproto.admin.defs#repoRef' as const, did }
-  }
-
+const it = ozoneTestWithSeed(async (sc) => {
+  await postsSeed(sc)
+  Object.assign(
+    sc.network.ozone.ctx.cfg.strikeSuspension,
+    parseStrikeSuspensionConfig('4:72,8:168,12:336,16:Infinity'),
+  )
+}).extend('inbox', { scope: 'file' }, async ({ network, sc }) => {
   async function notifications(did: DidString, reasons?: string[]) {
     const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
       { reasons },
@@ -73,7 +59,18 @@ describe('inbox notification producers', () => {
     )
   }
 
-  it('notifies the reporter about transitions and excludes all moderator note text', async () => {
+  return { notifications, createReport, activity }
+})
+
+function repo(did: DidString) {
+  return { $type: 'com.atproto.admin.defs#repoRef' as const, did }
+}
+
+describe('inbox notification producers', () => {
+  it('notifies the reporter about transitions and excludes all moderator note text', async ({
+    sc,
+    inbox: { notifications, createReport, activity },
+  }) => {
     const report = await createReport(sc.dids.alice, sc.dids.bob)
     await activity(report.id, 'closeActivity', 'Reviewed')
     await activity(report.id, 'reopenActivity')
@@ -94,7 +91,11 @@ describe('inbox notification producers', () => {
     ).toHaveLength(0)
   })
 
-  it('notifies reporters when a subject is closed in bulk', async () => {
+  it('notifies reporters when a subject is closed in bulk', async ({
+    network,
+    sc,
+    inbox: { notifications, createReport },
+  }) => {
     const reports = await Promise.all([
       createReport(sc.dids.carol, sc.dids.bob),
       createReport(sc.dids.carol, sc.dids.dan),
@@ -123,7 +124,10 @@ describe('inbox notification producers', () => {
     }
   })
 
-  it('notifies appeal resolution in the subject section without note text', async () => {
+  it('notifies appeal resolution in the subject section without note text', async ({
+    sc,
+    inbox: { notifications, createReport, activity },
+  }) => {
     const report = await createReport(
       sc.dids.alice,
       sc.dids.alice,
@@ -145,7 +149,11 @@ describe('inbox notification producers', () => {
     ).not.toContain('Appeal accepted')
   })
 
-  it('notifies report authors when an event closes a report', async () => {
+  it('notifies report authors when an event closes a report', async ({
+    network,
+    sc,
+    inbox: { notifications, createReport },
+  }) => {
     const report = await createReport(sc.dids.carol, sc.dids.bob)
     await network.ozone.getModClient().emitEvent({
       event: { $type: 'tools.ozone.moderation.defs#modEventComment' },
@@ -164,7 +172,11 @@ describe('inbox notification producers', () => {
     )
   })
 
-  it('notifies only the moderated account about actions and label reversals', async () => {
+  it('notifies only the moderated account about actions and label reversals', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const mod = network.ozone.getModClient()
     const event = await mod.emitEvent({
       event: {
@@ -209,7 +221,11 @@ describe('inbox notification producers', () => {
     ).toBe(false)
   })
 
-  it('tracks standing on account takedown and reversal without strikes', async () => {
+  it('tracks standing on account takedown and reversal without strikes', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const mod = network.ozone.getModClient()
     await mod.emitEvent({
       event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
@@ -229,7 +245,11 @@ describe('inbox notification producers', () => {
     ])
   })
 
-  it('uses the second and third configured strike thresholds and agrees with account status', async () => {
+  it('uses the second and third configured strike thresholds and agrees with account status', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const did = sc.dids.bob
     await sc.post(did, 'Third strike fixture')
     await network.processAll()
@@ -262,7 +282,11 @@ describe('inbox notification producers', () => {
     ])
   })
 
-  it('notifies only about standing when message strikes change its tier', async () => {
+  it('notifies only about standing when message strikes change its tier', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const { did } = await sc.createAccount('message-standing', {
       handle: 'message-standing.test',
       email: 'message-standing@test.com',
@@ -301,7 +325,11 @@ describe('inbox notification producers', () => {
     ])
   })
 
-  it('notifies when expiring strikes improve standing', async () => {
+  it('notifies when expiring strikes improve standing', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const did = sc.dids.carol
     const post = sc.posts[did][0].ref
     await network.ozone.getModClient().emitEvent({
@@ -323,7 +351,11 @@ describe('inbox notification producers', () => {
     ).toMatchObject({ standing: 'good', previousStanding: 'warning' })
   })
 
-  it('notifies about automatic reversals through the common moderation service', async () => {
+  it('notifies about automatic reversals through the common moderation service', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const subject = repo(sc.dids.dan)
     await network.ozone.getModClient().emitEvent({
       event: {
@@ -347,7 +379,11 @@ describe('inbox notification producers', () => {
     )
   })
 
-  it('serializes concurrent record strikes into one standing transition', async () => {
+  it('serializes concurrent record strikes into one standing transition', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     const did = sc.dids.dan
     await Promise.all(
       sc.posts[did].slice(0, 2).map(({ ref }) =>
@@ -379,7 +415,11 @@ describe('inbox notification producers', () => {
     expect(data.standing).toBe('warning')
   })
 
-  it('commits moderation events even when notification SQL fails', async () => {
+  it('commits moderation events even when notification SQL fails', async ({
+    network,
+    sc,
+    inbox: { notifications },
+  }) => {
     await withNotificationInsertFailure(network.ozone.ctx.db, async () => {
       const event = await network.ozone.getModClient().emitEvent({
         event: {
@@ -401,7 +441,11 @@ describe('inbox notification producers', () => {
     })
   })
 
-  it('commits report closure even when notification SQL fails', async () => {
+  it('commits report closure even when notification SQL fails', async ({
+    network,
+    sc,
+    inbox: { createReport, activity },
+  }) => {
     const report = await createReport(sc.dids.dan, sc.dids.bob)
     await withNotificationInsertFailure(network.ozone.ctx.db, async () => {
       await activity(report.id, 'closeActivity')

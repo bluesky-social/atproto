@@ -1,34 +1,14 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoAdminDefs, ComAtprotoModerationDefs } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { postsTest } from './_fixtures.js'
+
+const it = postsTest
 
 describe('moderation-status-tags', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_moderation_status_tags',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
   describe('manage tags on subject status', () => {
-    it('adds and removes tags on a subject', async () => {
+    it('adds and removes tags on a subject', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const bobsAccount = {
         $type: 'com.atproto.admin.defs#repoRef',
         did: sc.dids.bob,
@@ -74,7 +54,8 @@ describe('moderation-status-tags', () => {
       )
     })
 
-    it('allows filtering by tags', async () => {
+    it('allows filtering by tags', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.emitEvent({
         subject: {
           $type: 'com.atproto.admin.defs#repoRef',
@@ -114,7 +95,8 @@ describe('moderation-status-tags', () => {
       expect(englishOrJapaneseDids).toContain(sc.dids.bob)
     })
 
-    it('adds tag to conversation', async () => {
+    it('adds tag to conversation', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subject = {
         $type: 'chat.bsky.convo.defs#convoRef',
         did: sc.dids.alice,

@@ -1,25 +1,20 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
 import { type DidString, toDatetimeString } from '@atproto/lex'
+import { ozoneTestWithSeed } from './_fixtures.js'
 import { reportForEvent } from './_inbox.js'
 
-describe('moderator inbox preview', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let aliceReportId: number
-  let danReportId: number
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_preview',
-    })
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    await network.ozone.addModeratorDid(sc.dids.bob)
-    await network.ozone.addTriageDid(sc.dids.carol)
-
+const it = ozoneTestWithSeed(async (sc) => {
+  const { network } = sc
+  await usersSeed(sc)
+  await network.processAll()
+  await network.ozone.addModeratorDid(sc.dids.bob)
+  await network.ozone.addTriageDid(sc.dids.carol)
+})
+  // Reports on bob by alice and dan, labels on alice and dan, and alice's seen
+  // state: every test previews them.
+  .extend('reports', { scope: 'file', auto: true }, async ({ network, sc }) => {
     const subject = { $type: 'com.atproto.admin.defs#repoRef' as const }
     const aliceReport = await sc.createReport({
       reasonType: ComAtprotoModerationDefs.REASONSPAM,
@@ -33,8 +28,8 @@ describe('moderator inbox preview', () => {
     })
     await network.processAll()
     const mod = network.ozone.getModClient()
-    aliceReportId = (await reportForEvent(mod, aliceReport.id)).id
-    danReportId = (await reportForEvent(mod, danReport.id)).id
+    const aliceReportId = (await reportForEvent(mod, aliceReport.id)).id
+    const danReportId = (await reportForEvent(mod, danReport.id)).id
 
     for (const did of [sc.dids.alice, sc.dids.dan]) {
       await mod.emitEvent({
@@ -61,20 +56,27 @@ describe('moderator inbox preview', () => {
         },
       ])
       .execute()
+    return { aliceReportId, danReportId }
+  })
+  .extend('inbox', { scope: 'file' }, async ({ network, sc }) => {
+    function call(did: DidString, method: string, params: object = {}) {
+      return sc.agent.call(method, params, undefined, {
+        headers: {
+          ...sc.getHeaders(did),
+          'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+        },
+      })
+    }
+
+    return { call }
   })
 
-  afterAll(async () => network?.close())
-
-  function call(did: DidString, method: string, params: object = {}) {
-    return sc.agent.call(method, params, undefined, {
-      headers: {
-        ...sc.getHeaders(did),
-        'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
-      },
-    })
-  }
-
-  it('previews only the target reports and uses the target seen state', async () => {
+describe('moderator inbox preview', () => {
+  it('previews only the target reports and uses the target seen state', async ({
+    sc,
+    inbox: { call },
+    reports: { aliceReportId, danReportId },
+  }) => {
     const method = 'tools.ozone.inbox.listReports'
     const { data: own } = await call(sc.dids.dan, method)
     const { data: self } = await call(sc.dids.dan, method, {
@@ -109,7 +111,10 @@ describe('moderator inbox preview', () => {
     }
   })
 
-  it('previews only the target subjects and uses the target seen state', async () => {
+  it('previews only the target subjects and uses the target seen state', async ({
+    sc,
+    inbox: { call },
+  }) => {
     const method = 'tools.ozone.inbox.listActionedSubjects'
     const { data: own } = await call(sc.dids.dan, method)
     const { data: self } = await call(sc.dids.dan, method, {
@@ -140,7 +145,11 @@ describe('moderator inbox preview', () => {
     }
   })
 
-  it('rejects cross-account preview by an ordinary or disabled member', async () => {
+  it('rejects cross-account preview by an ordinary or disabled member', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
     for (const method of [
       'tools.ozone.inbox.listReports',
       'tools.ozone.inbox.listActionedSubjects',

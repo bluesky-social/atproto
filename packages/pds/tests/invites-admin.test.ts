@@ -1,94 +1,80 @@
-import type { AtpAgent } from '@atproto/api'
+import { describe, expect } from 'vitest'
 import { randomStr } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { noAppViewTestWithSeed } from './_fixtures.js'
+
+const it = noAppViewTestWithSeed(async (sc) => {
+  const { network } = sc
+  const agent = network.pds.getAgent()
+  const adminCode = await agent.api.com.atproto.server.createInviteCode(
+    { useCount: 10 },
+    { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
+  )
+
+  await sc.createAccount('alice', {
+    handle: 'alice.test',
+    email: 'alice@test.com',
+    password: 'alice',
+    inviteCode: adminCode.data.code,
+  })
+  await sc.createAccount('bob', {
+    handle: 'bob.test',
+    email: 'bob@test.com',
+    password: 'bob',
+    inviteCode: adminCode.data.code,
+  })
+  await sc.createAccount('carol', {
+    handle: 'carol.test',
+    email: 'carol@test.com',
+    password: 'carol',
+    inviteCode: adminCode.data.code,
+  })
+
+  const { alice, bob } = sc.dids
+
+  const aliceCodes = await agent.api.com.atproto.server.getAccountInviteCodes(
+    {},
+    { headers: sc.getHeaders(alice) },
+  )
+  await agent.api.com.atproto.server.getAccountInviteCodes(
+    {},
+    { headers: sc.getHeaders(bob) },
+  )
+  await agent.api.com.atproto.server.createInviteCode(
+    { useCount: 5, forAccount: alice },
+    { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
+  )
+  await agent.api.com.atproto.admin.disableInviteCodes(
+    { codes: [adminCode.data.code], accounts: [bob] },
+    { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
+  )
+
+  const useCode = async (code: string) => {
+    const name = randomStr(8, 'base32')
+    await agent.api.com.atproto.server.createAccount({
+      handle: `${name}.test`,
+      email: `${name}@test.com`,
+      password: name,
+      inviteCode: code,
+    })
+  }
+
+  await useCode(aliceCodes.data.codes[0].code)
+  await useCode(aliceCodes.data.codes[1].code)
+}).extend(
+  'networkOptions',
+  { scope: 'file' },
+  {
+    pds: {
+      inviteRequired: true,
+      inviteInterval: 1,
+    },
+  },
+)
 
 describe('pds admin invite views', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'views_admin_invites',
-      pds: {
-        inviteRequired: true,
-        inviteInterval: 1,
-      },
-    })
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-
-  beforeAll(async () => {
-    const adminCode = await agent.api.com.atproto.server.createInviteCode(
-      { useCount: 10 },
-      { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
-    )
-
-    await sc.createAccount('alice', {
-      handle: 'alice.test',
-      email: 'alice@test.com',
-      password: 'alice',
-      inviteCode: adminCode.data.code,
-    })
-    await sc.createAccount('bob', {
-      handle: 'bob.test',
-      email: 'bob@test.com',
-      password: 'bob',
-      inviteCode: adminCode.data.code,
-    })
-    await sc.createAccount('carol', {
-      handle: 'carol.test',
-      email: 'carol@test.com',
-      password: 'carol',
-      inviteCode: adminCode.data.code,
-    })
-
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-
-    const aliceCodes = await agent.api.com.atproto.server.getAccountInviteCodes(
-      {},
-      { headers: sc.getHeaders(alice) },
-    )
-    await agent.api.com.atproto.server.getAccountInviteCodes(
-      {},
-      { headers: sc.getHeaders(bob) },
-    )
-    await agent.api.com.atproto.server.createInviteCode(
-      { useCount: 5, forAccount: alice },
-      { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
-    )
-    await agent.api.com.atproto.admin.disableInviteCodes(
-      { codes: [adminCode.data.code], accounts: [bob] },
-      { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
-    )
-
-    const useCode = async (code: string) => {
-      const name = randomStr(8, 'base32')
-      await agent.api.com.atproto.server.createAccount({
-        handle: `${name}.test`,
-        email: `${name}@test.com`,
-        password: name,
-        inviteCode: code,
-      })
-    }
-
-    await useCode(aliceCodes.data.codes[0].code)
-    await useCode(aliceCodes.data.codes[1].code)
-  })
-
-  it('gets a list of invite codes by recency', async () => {
+  it('gets a list of invite codes by recency', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const result = await agent.api.com.atproto.admin.getInviteCodes(
       {},
       { headers: network.pds.adminAuthHeaders() },
@@ -115,7 +101,8 @@ describe('pds admin invite views', () => {
     expect(result.data.codes.at(-1)?.uses.length).toBe(3)
   })
 
-  it('paginates by recency', async () => {
+  it('paginates by recency', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const full = await agent.api.com.atproto.admin.getInviteCodes(
       {},
       { headers: network.pds.adminAuthHeaders() },
@@ -132,7 +119,8 @@ describe('pds admin invite views', () => {
     expect(combined).toEqual(full.data.codes)
   })
 
-  it('gets a list of invite codes by usage', async () => {
+  it('gets a list of invite codes by usage', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const result = await agent.api.com.atproto.admin.getInviteCodes(
       { sort: 'usage' },
       { headers: network.pds.adminAuthHeaders() },
@@ -151,7 +139,8 @@ describe('pds admin invite views', () => {
     expect(result.data.codes[0].uses.length).toBe(3)
   })
 
-  it('paginates by usage', async () => {
+  it('paginates by usage', async ({ network }) => {
+    const agent = network.pds.getAgent()
     const full = await agent.api.com.atproto.admin.getInviteCodes(
       { sort: 'usage' },
       { headers: network.pds.adminAuthHeaders() },
@@ -168,7 +157,9 @@ describe('pds admin invite views', () => {
     expect(combined).toEqual(full.data.codes)
   })
 
-  it('hydrates invites into admin.getAccountInfo', async () => {
+  it('hydrates invites into admin.getAccountInfo', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const aliceView = await agent.api.com.atproto.admin.getAccountInfo(
       { did: alice },
       { headers: network.pds.adminAuthHeaders() },
@@ -178,7 +169,12 @@ describe('pds admin invite views', () => {
     expect(aliceView.data.invites?.length).toBe(6)
   })
 
-  it('disables an account from getting additional invite codes', async () => {
+  it('disables an account from getting additional invite codes', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { carol } = sc.dids
     await agent.api.com.atproto.admin.disableAccountInvites(
       { account: carol },
       { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
@@ -197,7 +193,12 @@ describe('pds admin invite views', () => {
     expect(invRes.data.codes.length).toBe(0)
   })
 
-  it('allows setting reason when enabling and disabling invite codes', async () => {
+  it('allows setting reason when enabling and disabling invite codes', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const { carol } = sc.dids
     await agent.api.com.atproto.admin.enableAccountInvites(
       { account: carol },
       { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },
@@ -221,7 +222,11 @@ describe('pds admin invite views', () => {
     expect(afterDisable.data.invitesDisabled).toBe(true)
   })
 
-  it('creates codes in the background but disables them', async () => {
+  it('creates codes in the background but disables them', async ({
+    network,
+    sc,
+  }) => {
+    const { carol } = sc.dids
     const res = await network.pds.ctx.accountManager.db.db
       .selectFrom('invite_code')
       .where('forAccount', '=', carol)
@@ -231,7 +236,9 @@ describe('pds admin invite views', () => {
     expect(res.every((row) => row.disabled === 1))
   })
 
-  it('re-enables an accounts invites', async () => {
+  it('re-enables an accounts invites', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { carol } = sc.dids
     await agent.api.com.atproto.admin.enableAccountInvites(
       { account: carol },
       { encoding: 'application/json', headers: network.pds.adminAuthHeaders() },

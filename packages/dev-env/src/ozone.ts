@@ -91,7 +91,7 @@ export class TestOzone implements AsyncDisposable {
         schema: config.dbPostgresSchema,
         url: config.dbPostgresUrl,
       })
-      migrationStack.defer(() => migrationDb.close())
+      migrationStack.use(migrationDb)
       if (config.migration) {
         await migrationDb.migrateToOrThrow(config.migration)
       } else {

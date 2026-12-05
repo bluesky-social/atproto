@@ -31,6 +31,8 @@ import { recordUriOf, uriToDid } from '../../../../util/uris.js'
 import {
   externalRecordViewRefs,
   isRecordAvailable,
+  matchDocument,
+  matchLivestream,
 } from '../../../../views/external.js'
 import type { Views } from '../../../../views/index.js'
 import type { ExternalRecordView } from '../../../../views/types.js'
@@ -221,8 +223,9 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const view = this.externalView(viewUri, state)
     if (!view || app.bsky.embed.external.viewLivestream.$isTypeOf(view)) return
     const record = state.externalRecords?.get(viewUri)?.record
-    const publication = site.standard.document.$matches(record)
-      ? recordUriOf(record.site, site.standard.publication.$type)
+    const document = matchDocument(record)
+    const publication = document
+      ? recordUriOf(document.site, site.standard.publication.$type)
       : undefined
     const bskyPostRef = getAtmospherePostRef(record)
     return app.bsky.unspecced.getAtmosphereTimeline.activitySubject.$build({
@@ -320,9 +323,11 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         if (!target) return
         viewUri = target
       }
-      if (site.standard.document.$matches(record)) {
+      const document = matchDocument(record)
+      const livestream = matchLivestream(record)
+      if (document) {
         const publication = recordUriOf(
-          record.site,
+          document.site,
           site.standard.publication.$type,
         )
         const subscription = publication
@@ -330,8 +335,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
           : false
         subscribed = !!subscription
         groupable = subscription === false
-      } else if (place.stream.livestream.$matches(record)) {
-        groupable = !!record.endedAt
+      } else if (livestream) {
+        groupable = !!livestream.endedAt
       }
     }
     if (!info || !this.visibleExternal(viewUri, state)) return
@@ -383,7 +388,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
 }
 
 /** Collect associated posts after external records and action targets load. */
-export function getAtmospherePostUris(state: HydrationState): AtUriString[] {
+function getAtmospherePostUris(state: HydrationState): AtUriString[] {
   const uris = new Set<AtUriString>()
   for (const info of state.externalRecords?.values() ?? []) {
     const ref = getAtmospherePostRef(info?.record)
@@ -394,7 +399,7 @@ export function getAtmospherePostUris(state: HydrationState): AtUriString[] {
 }
 
 /** Compose an associated post without making it a required content dependency. */
-export function getAtmospherePostView(
+function getAtmospherePostView(
   views: Views,
   ref: com.atproto.repo.strongRef.Main | undefined,
   state: HydrationState,
@@ -408,9 +413,8 @@ export function getAtmospherePostView(
 }
 
 /** Read the author-declared reference independently of post availability. */
-export function getAtmospherePostRef(
+function getAtmospherePostRef(
   record: unknown,
 ): com.atproto.repo.strongRef.Main | undefined {
-  if (site.standard.document.$matches(record)) return record.bskyPostRef
-  if (place.stream.livestream.$matches(record)) return record.post
+  return matchDocument(record)?.bskyPostRef ?? matchLivestream(record)?.post
 }

@@ -1,58 +1,52 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { AtpAgent, BSKY_LABELER_DID, ids } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type RecordRef,
-  type SeedClient,
-  TestNetwork,
-  type TestOzone,
-  basicSeed,
-} from '@atproto/dev-env'
 import { TAKEDOWN_LABEL } from '../src/mod-service/index.js'
+import { usersTest } from './_fixtures.js'
+
+const it = usersTest
+  .extend('alicesList', { scope: 'file' }, async ({ network, sc }) => {
+    const alicesList = await sc.createList(sc.dids.alice, "Alice's List", 'mod')
+    await network.processAll()
+    return alicesList
+  })
+  // AtpAgent's app labelers are module state, shared with the worker's later
+  // files.
+  .extend(
+    'appLabelers',
+    { scope: 'file', auto: true },
+    ({ network }, { onCleanup }) => {
+      AtpAgent.configure({ appLabelers: [network.ozone.ctx.cfg.service.did] })
+      // @TODO figure out why we even need to restore this
+      onCleanup(() => {
+        AtpAgent.configure({ appLabelers: [BSKY_LABELER_DID] })
+      })
+    },
+  )
+  .extend('getAlicesList', { scope: 'file' }, ({ network, sc }) => {
+    const { ozone } = network
+    const agent = ozone.getAgent()
+    const appviewAgent = network.bsky.getAgent()
+    return async () => {
+      const [{ data: fromOzone }, { data: fromAppview }] = await Promise.all([
+        agent.api.app.bsky.graph.getLists(
+          { actor: sc.dids.alice },
+          { headers: await ozone.modHeaders(ids.AppBskyGraphGetLists) },
+        ),
+        appviewAgent.api.app.bsky.graph.getLists({ actor: sc.dids.alice }),
+      ])
+
+      return { fromOzone, fromAppview }
+    }
+  })
 
 describe('admin get lists', () => {
-  let network: TestNetwork
-  let ozone: TestOzone
-  let agent: AtpAgent
-  let appviewAgent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let alicesList: RecordRef
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_get_lists',
-    })
-    ozone = network.ozone
-    agent = ozone.getAgent()
-    appviewAgent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    modClient = ozone.getModClient()
-    await basicSeed(sc)
-    alicesList = await sc.createList(sc.dids.alice, "Alice's List", 'mod')
-    AtpAgent.configure({ appLabelers: [ozone.ctx.cfg.service.did] })
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    // @TODO figure out why we even need this in afterAll ?
-    AtpAgent.configure({ appLabelers: [BSKY_LABELER_DID] })
-    await network?.close()
-  })
-
-  const getAlicesList = async () => {
-    const [{ data: fromOzone }, { data: fromAppview }] = await Promise.all([
-      agent.api.app.bsky.graph.getLists(
-        { actor: sc.dids.alice },
-        { headers: await ozone.modHeaders(ids.AppBskyGraphGetLists) },
-      ),
-      appviewAgent.api.app.bsky.graph.getLists({ actor: sc.dids.alice }),
-    ])
-
-    return { fromOzone, fromAppview }
-  }
-
-  it('returns lists from takendown account', async () => {
+  it('returns lists from takendown account', async ({
+    network,
+    sc,
+    alicesList,
+    getAlicesList,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const beforeTakedown = await getAlicesList()
     expect(beforeTakedown.fromOzone.lists[0].uri).toEqual(alicesList.uriStr)
     expect(beforeTakedown.fromAppview.lists[0].uri).toEqual(alicesList.uriStr)
@@ -84,7 +78,12 @@ describe('admin get lists', () => {
     await network.processAll()
   })
 
-  it('returns takendown lists', async () => {
+  it('returns takendown lists', async ({
+    network,
+    alicesList,
+    getAlicesList,
+  }) => {
+    const { ozone } = network
     const beforeTakedown = await getAlicesList()
     expect(beforeTakedown.fromOzone.lists[0].uri).toEqual(alicesList.uriStr)
     expect(beforeTakedown.fromAppview.lists[0].uri).toEqual(alicesList.uriStr)

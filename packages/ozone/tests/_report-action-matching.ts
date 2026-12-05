@@ -1,16 +1,11 @@
-import { afterAll, beforeAll } from 'vitest'
 import {
   type ToolsOzoneModerationDefs,
   type ToolsOzoneReportDefs,
   ids,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
 import { com, tools } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
 import { createReports, pooled } from './_inbox.js'
 
 export const takedown = () =>
@@ -22,22 +17,22 @@ export const label = () =>
     negateLabelVals: [],
   })
 
-/** Boot a network for a report action matching suite and expose its shared helpers. */
-export function setupReportActionMatching(dbPostgresSchema: string) {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
+/**
+ * The test of a report action matching suite: `matching` (file) holds its
+ * shared helpers.
+ */
+export const reportActionMatchingTest = usersTest.extend(
+  'matching',
+  { scope: 'file' },
+  ({ network, sc }) => createReportActionMatching(network, sc),
+)
+
+function createReportActionMatching(
+  network: TestNetwork,
+  sc: SeedClient<TestNetwork>,
+) {
+  const mod = network.ozone.getModClient()
   let fixtureNumber = 0
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema })
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => network?.close())
 
   const fixture = pooled(createFixture, () => network.processAll())
 
@@ -190,12 +185,7 @@ export function setupReportActionMatching(dbPostgresSchema: string) {
   }
 
   return {
-    get network() {
-      return network
-    },
-    get mod() {
-      return mod
-    },
+    mod,
     fixture,
     reports,
     report,

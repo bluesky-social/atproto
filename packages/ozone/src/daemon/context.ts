@@ -230,7 +230,9 @@ export class DaemonContext {
     await this.eventPusher.processAll()
     // @NOTE Flush report ingestion and queue assignment before returning to tests.
     await this.queueRouter.routeReports()
-    await this.teamProfileSynchronizer.run()
+    // @NOTE The team profile sync is left out: it fetches every member's
+    // profile from the appview, which costs each processAll() a round trip.
+    // Tests that read synced member profiles run teamProfileSynchronizer.
   }
 
   async destroy() {

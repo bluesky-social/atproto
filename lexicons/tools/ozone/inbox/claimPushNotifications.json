@@ -63,6 +63,11 @@
             "tools.ozone.inbox.defs#standingRef"
           ]
         },
+        "suspensionDurationHours": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Original duration of an account suspension, when available."
+        },
         "createdAt": { "type": "string", "format": "datetime" }
       }
     }

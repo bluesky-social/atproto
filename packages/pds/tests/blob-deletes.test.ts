@@ -1,51 +1,42 @@
-import type { AtpAgent, BlobRef } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import type { BlobRef } from '@atproto/api'
+import { type SeedClient, assetPath } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
-import type { AppContext } from '../src/index.js'
+import { noAppViewTestWithSeed } from './_fixtures.js'
+
+const it = noAppViewTestWithSeed(async (sc) => {
+  await sc.createAccount('alice', {
+    email: 'alice@test.com',
+    handle: 'alice.test',
+    password: 'alice-pass',
+  })
+  await sc.createAccount('bob', {
+    email: 'bob@test.com',
+    handle: 'bob.test',
+    password: 'bob-pass',
+  })
+}).extend(
+  'getDbBlobsForDid',
+  { scope: 'file' },
+  ({ network }) =>
+    (did: DidString) => {
+      return network.pds.ctx.actorStore.read(did, (store) =>
+        store.repo.blob.getBlobCids(),
+      )
+    },
+)
 
 describe('blob deletes', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let ctx: AppContext
-
-  let alice: DidString
-  let bob: DidString
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'blob_deletes',
-    })
-    ctx = network.pds.ctx
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await sc.createAccount('alice', {
-      email: 'alice@test.com',
-      handle: 'alice.test',
-      password: 'alice-pass',
-    })
-    await sc.createAccount('bob', {
-      email: 'bob@test.com',
-      handle: 'bob.test',
-      password: 'bob-pass',
-    })
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const getDbBlobsForDid = (did: DidString) => {
-    return ctx.actorStore.read(did, (store) => store.repo.blob.getBlobCids())
-  }
-
-  it('deletes blob when record is deleted', async () => {
+  it('deletes blob when record is deleted', async ({
+    network,
+    sc,
+    getDbBlobsForDid,
+  }) => {
+    const ctx = network.pds.ctx
+    const { alice } = sc.dids
     const img = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-portrait-small.jpg',
+      assetPath('key-portrait-small.jpg'),
       'image/jpeg',
     )
     const post = await sc.post(alice, 'test', undefined, [img])
@@ -59,15 +50,21 @@ describe('blob deletes', () => {
     expect(hasImg).toBeFalsy()
   })
 
-  it('deletes blob when blob-ref in record is updated', async () => {
+  it('deletes blob when blob-ref in record is updated', async ({
+    network,
+    sc,
+    getDbBlobsForDid,
+  }) => {
+    const ctx = network.pds.ctx
+    const { alice } = sc.dids
     const img = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-portrait-small.jpg',
+      assetPath('key-portrait-small.jpg'),
       'image/jpeg',
     )
     const img2 = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     await updateProfile(sc, alice, img.image, img.image)
@@ -88,15 +85,21 @@ describe('blob deletes', () => {
     await updateProfile(sc, alice)
   })
 
-  it('does not delete blob when blob-ref in record is not updated', async () => {
+  it('does not delete blob when blob-ref in record is not updated', async ({
+    network,
+    sc,
+    getDbBlobsForDid,
+  }) => {
+    const ctx = network.pds.ctx
+    const { alice } = sc.dids
     const img = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-portrait-small.jpg',
+      assetPath('key-portrait-small.jpg'),
       'image/jpeg',
     )
     const img2 = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     await updateProfile(sc, alice, img.image, img.image)
@@ -114,10 +117,17 @@ describe('blob deletes', () => {
     await updateProfile(sc, alice)
   })
 
-  it('does not delete blob when blob is reused by another record in same commit', async () => {
+  it('does not delete blob when blob is reused by another record in same commit', async ({
+    network,
+    sc,
+    getDbBlobsForDid,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const img = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-portrait-small.jpg',
+      assetPath('key-portrait-small.jpg'),
       'image/jpeg',
     )
     const post = await sc.post(alice, 'post', undefined, [img])
@@ -161,15 +171,20 @@ describe('blob deletes', () => {
     expect(hasImg).toBeTruthy()
   })
 
-  it('does delete blob from user blob store if another user is using it', async () => {
+  it('does delete blob from user blob store if another user is using it', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const { alice, bob } = sc.dids
     const imgAlice = await sc.uploadFile(
       alice,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     const imgBob = await sc.uploadFile(
       bob,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     const postAlice = await sc.post(alice, 'post', undefined, [imgAlice])

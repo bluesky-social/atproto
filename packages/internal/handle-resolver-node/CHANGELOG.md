@@ -1,5 +1,12 @@
 # @atproto-labs/handle-resolver-node
 
+## 0.2.21
+
+### Patch Changes
+
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto-labs/fetch-node@0.6.0
+
 ## 0.2.20
 
 ### Patch Changes

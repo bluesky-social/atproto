@@ -1,12 +1,9 @@
-import assert from 'node:assert'
-import { jest } from '@jest/globals'
+import { assert, describe, expect, vi } from 'vitest'
 import { type AtpAgent, ComAtprotoServerResetPassword } from '@atproto/api'
 import * as crypto from '@atproto/crypto'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
-import type { IdResolver } from '@atproto/identity'
 import { isDidString } from '@atproto/lex'
 import type { DidString } from '@atproto/syntax'
-import type { AppContext } from '../src/index.js'
+import { noAppViewTest } from './_fixtures.js'
 
 const email = 'alice@test.com'
 const handle = 'alice.test'
@@ -14,53 +11,55 @@ const password = 'test123'
 const passwordAlt = 'test456'
 const minsToMs = 60 * 1000
 
-describe('account', () => {
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-  let agent: AtpAgent
-  let idResolver: IdResolver
-
-  const tryHandle = async (handle: string) => {
-    await agent.api.com.atproto.server.createAccount({
-      email: 'john@test.com',
-      handle,
-      password: 'test123',
-    })
-  }
-
-  let sendMailMock: jest.SpiedFunction<
-    AppContext['mailer']['transporter']['sendMail']
-  >
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account',
+const it = noAppViewTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
       pds: {
         contactEmailAddress: 'abuse@example.com',
         termsOfServiceUrl: 'https://example.com/tos',
         privacyPolicyUrl: 'https://example.com/privacy-policy',
         blobUploadLimit: 123_456,
       },
-    })
-    ctx = network.pds.ctx
-    idResolver = network.pds.ctx.idResolver
-    agent = network.pds.getAgent()
+    },
+  )
+  // One agent for the file: a test sets the authorization header that later
+  // tests send.
+  .extend('agent', { scope: 'file' }, ({ network }) => network.pds.getAgent())
+  .extend(
+    'sendMailMock',
+    { scope: 'file', auto: true },
+    ({ network }, { onCleanup }) => {
+      const sendMailMock = vi
+        .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
+        .mockImplementation(async () => {})
+      onCleanup(() => sendMailMock.mockRestore())
+      return sendMailMock
+    },
+  )
+  // The account of `email`, `handle` and `password`, once created.
+  .extend(
+    'alice',
+    { scope: 'file' },
+    () => ({}) as { did: DidString; jwt: string },
+  )
 
-    sendMailMock = jest
-      .spyOn(ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
+const tryHandle = async (agent: AtpAgent, handle: string) => {
+  await agent.api.com.atproto.server.createAccount({
+    email: 'john@test.com',
+    handle,
+    password: 'test123',
   })
+}
 
-  beforeEach(async () => {
+describe('account', () => {
+  it.beforeEach(async ({ sendMailMock }) => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('serves the accounts system config', async () => {
+  it('serves the accounts system config', async ({ agent }) => {
     const res = await agent.api.com.atproto.server.describeServer({})
     expect(res.data.inviteCodeRequired).toBe(false)
     expect(res.data.availableUserDomains[0]).toBe('.test')
@@ -73,7 +72,7 @@ describe('account', () => {
     expect(res.data.contact?.email).toBe('abuse@example.com')
   })
 
-  it('fails on invalid handles', async () => {
+  it('fails on invalid handles', async ({ agent }) => {
     const promise = agent.api.com.atproto.server.createAccount({
       email: 'bad-handle@test.com',
       handle: 'did:bad-handle.test',
@@ -87,7 +86,7 @@ describe('account', () => {
   })
 
   describe('email validation', () => {
-    it('succeeds on allowed emails', async () => {
+    it('succeeds on allowed emails', async ({ agent }) => {
       const promise = agent.api.com.atproto.server.createAccount({
         email: 'ok-email@gmail.com',
         handle: 'ok-email.test',
@@ -96,7 +95,7 @@ describe('account', () => {
       await expect(promise).resolves.toBeTruthy()
     })
 
-    it('fails on disallowed emails', async () => {
+    it('fails on disallowed emails', async ({ agent }) => {
       const promise = agent.api.com.atproto.server.createAccount({
         email: 'bad-email@disposeamail.com',
         handle: 'bad-email.test',
@@ -110,10 +109,7 @@ describe('account', () => {
     })
   })
 
-  let did: DidString
-  let jwt: string
-
-  it('creates an account', async () => {
+  it('creates an account', async ({ agent, alice }) => {
     const res = await agent.api.com.atproto.server.createAccount({
       email,
       handle,
@@ -124,11 +120,13 @@ describe('account', () => {
     assert(isDidString(res.data.did), 'Did is not a valid DidString')
     expect(res.data.handle).toEqual(handle)
 
-    did = res.data.did
-    jwt = res.data.accessJwt
+    alice.did = res.data.did
+    alice.jwt = res.data.accessJwt
   })
 
-  it('generates a properly formatted PLC DID', async () => {
+  it('generates a properly formatted PLC DID', async ({ network, alice }) => {
+    const idResolver = network.pds.ctx.idResolver
+    const { did } = alice
     const didData = await idResolver.did.resolveAtprotoData(did)
     const signingKey = await network.pds.ctx.actorStore.keypair(did)
 
@@ -138,7 +136,8 @@ describe('account', () => {
     expect(didData.pds).toBe(network.pds.url)
   })
 
-  it('allows a custom set recovery key', async () => {
+  it('allows a custom set recovery key', async ({ network, agent }) => {
+    const ctx = network.pds.ctx
     const recoveryKey = (await crypto.P256Keypair.create()).did()
     const res = await agent.api.com.atproto.server.createAccount({
       email: 'custom-recovery@test.com',
@@ -251,7 +250,13 @@ describe('account', () => {
   //   )
   // })
 
-  it('allows administrative email updates', async () => {
+  it('allows administrative email updates', async ({
+    network,
+    agent,
+    alice,
+  }) => {
+    const ctx = network.pds.ctx
+    const { did } = alice
     await agent.api.com.atproto.admin.updateAccountEmail(
       {
         account: handle,
@@ -281,7 +286,7 @@ describe('account', () => {
     expect(accnt2?.email).toBe(email)
   })
 
-  it('disallows duplicate email addresses and handles', async () => {
+  it('disallows duplicate email addresses and handles', async ({ agent }) => {
     const email = 'bob@test.com'
     const handle = 'bob.test'
     const password = 'test123'
@@ -308,7 +313,9 @@ describe('account', () => {
     ).rejects.toThrow('Handle already taken: bob.test')
   })
 
-  it('disallows the email and handle of a deactivated account', async () => {
+  it('disallows the email and handle of a deactivated account', async ({
+    agent,
+  }) => {
     const email = 'dan@test.com'
     const handle = 'dan.test'
     const password = 'test123'
@@ -343,7 +350,7 @@ describe('account', () => {
     ).rejects.toThrow(`Email already taken: ${email}`)
   })
 
-  it('validates input through lexicon schema', async () => {
+  it('validates input through lexicon schema', async ({ agent }) => {
     for (const invalidHandle of [
       'did:john',
       'jo_hn.test',
@@ -355,45 +362,45 @@ describe('account', () => {
       'jo:hn.test',
       'jo/hn.test',
     ]) {
-      await expect(tryHandle(invalidHandle)).rejects.toMatchObject({
+      await expect(tryHandle(agent, invalidHandle)).rejects.toMatchObject({
         error: 'InvalidRequest',
         message: expect.stringContaining('handle'),
       })
     }
   })
 
-  it('disallows improperly formatted handles', async () => {
-    await expect(tryHandle('j.test')).rejects.toMatchObject({
+  it('disallows improperly formatted handles', async ({ agent }) => {
+    await expect(tryHandle(agent, 'j.test')).rejects.toMatchObject({
       error: 'InvalidHandle',
       message: 'Handle too short',
     })
     await expect(
-      tryHandle('jayromy-johnber12345678910.test'),
+      tryHandle(agent, 'jayromy-johnber12345678910.test'),
     ).rejects.toMatchObject({
       error: 'InvalidHandle',
       message: 'Handle too long',
     })
   })
 
-  it('disallows reserved handles', async () => {
-    await expect(tryHandle('john.bsky.io')).rejects.toMatchObject({
+  it('disallows reserved handles', async ({ agent }) => {
+    await expect(tryHandle(agent, 'john.bsky.io')).rejects.toMatchObject({
       error: 'UnsupportedDomain',
       message: 'Not a supported handle domain',
     })
   })
 
-  it('disallows reserved handles', async () => {
-    await expect(tryHandle('about.test')).rejects.toMatchObject({
+  it('disallows reserved handles', async ({ agent }) => {
+    await expect(tryHandle(agent, 'about.test')).rejects.toMatchObject({
       error: 'HandleNotAvailable',
       message: 'Reserved handle',
     })
-    await expect(tryHandle('atp.test')).rejects.toMatchObject({
+    await expect(tryHandle(agent, 'atp.test')).rejects.toMatchObject({
       error: 'HandleNotAvailable',
       message: 'Reserved handle',
     })
   })
 
-  it('handles racing signups for same handle', async () => {
+  it('handles racing signups for same handle', async ({ agent }) => {
     const COUNT = 10
 
     let successes = 0
@@ -419,23 +426,25 @@ describe('account', () => {
     expect(failures).toBe(9)
   })
 
-  it('fails on unauthenticated requests', async () => {
+  it('fails on unauthenticated requests', async ({ agent }) => {
     await expect(agent.api.com.atproto.server.getSession({})).rejects.toThrow()
   })
 
-  it('logs in', async () => {
+  it('logs in', async ({ agent, alice }) => {
+    const { did } = alice
     const res = await agent.api.com.atproto.server.createSession({
       identifier: handle,
       password,
     })
-    jwt = res.data.accessJwt
-    expect(typeof jwt).toBe('string')
+    alice.jwt = res.data.accessJwt
+    expect(typeof alice.jwt).toBe('string')
     expect(res.data.handle).toBe('alice.test')
     expect(res.data.did).toBe(did)
     expect(res.data.email).toBe(email)
   })
 
-  it('can perform authenticated requests', async () => {
+  it('can perform authenticated requests', async ({ agent, alice }) => {
+    const { did, jwt } = alice
     // @TODO each test should be able to run independently & concurrently
     agent.api.setHeader('authorization', `Bearer ${jwt}`)
     const res = await agent.api.com.atproto.server.getSession({})
@@ -444,8 +453,9 @@ describe('account', () => {
     expect(res.data.email).toBe(email)
   })
 
-  it('can reset account password', async () => {
-    using sendResetPasswordMock = jest.spyOn(ctx.mailer, 'sendResetPassword')
+  it('can reset account password', async ({ network, agent, sendMailMock }) => {
+    const ctx = network.pds.ctx
+    using sendResetPasswordMock = vi.spyOn(ctx.mailer, 'sendResetPassword')
     await agent.api.com.atproto.server.requestPasswordReset({ email })
 
     expect(sendResetPasswordMock).toHaveBeenCalledTimes(1)
@@ -484,8 +494,12 @@ describe('account', () => {
     ).resolves.toBeDefined()
   })
 
-  it('allows only single-use of password reset token', async () => {
-    using sendResetPasswordMock = jest.spyOn(ctx.mailer, 'sendResetPassword')
+  it('allows only single-use of password reset token', async ({
+    network,
+    agent,
+  }) => {
+    const ctx = network.pds.ctx
+    using sendResetPasswordMock = vi.spyOn(ctx.mailer, 'sendResetPassword')
 
     await agent.api.com.atproto.server.requestPasswordReset({ email })
     expect(sendResetPasswordMock).toHaveBeenCalledTimes(1)
@@ -522,8 +536,12 @@ describe('account', () => {
     ).resolves.toBeDefined()
   })
 
-  it('changing password invalidates past refresh tokens', async () => {
-    using sendResetPasswordMock = jest.spyOn(ctx.mailer, 'sendResetPassword')
+  it('changing password invalidates past refresh tokens', async ({
+    network,
+    agent,
+  }) => {
+    const ctx = network.pds.ctx
+    using sendResetPasswordMock = vi.spyOn(ctx.mailer, 'sendResetPassword')
 
     await agent.api.com.atproto.server.requestPasswordReset({ email })
 
@@ -548,7 +566,13 @@ describe('account', () => {
     ).rejects.toThrow('Token has been revoked')
   })
 
-  it('allows only unexpired password reset tokens', async () => {
+  it('allows only unexpired password reset tokens', async ({
+    network,
+    agent,
+    alice,
+  }) => {
+    const ctx = network.pds.ctx
+    const { did } = alice
     await agent.api.com.atproto.server.requestPasswordReset({ email })
 
     const res = await ctx.accountManager.db.db
@@ -588,7 +612,12 @@ describe('account', () => {
     ).resolves.toBeDefined()
   })
 
-  it('allows an admin to update password', async () => {
+  it('allows an admin to update password', async ({
+    network,
+    agent,
+    alice,
+  }) => {
+    const { did } = alice
     const tryUnauthed = agent.api.com.atproto.admin.updateAccountPassword({
       did,
       password: 'new-admin-pass',

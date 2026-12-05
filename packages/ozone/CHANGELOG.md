@@ -1,5 +1,35 @@
 # @atproto/ozone
 
+## 0.16.13
+
+### Patch Changes
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+
+## 0.16.12
+
+### Patch Changes
+
+- [#6102](https://github.com/bluesky-social/atproto/pull/6102) [`b5dcee4`](https://github.com/bluesky-social/atproto/commit/b5dcee4525770752e54575e66d2f6ed4826d5594) Thanks [@foysalit](https://github.com/foysalit)! - Include suspension duration in moderation push claims and coalesce linked appeal updates.
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Implement `Symbol.asyncDispose` on `Database`, and stop syncing team member profiles in the daemon context's `processAll()`
+
+- [#6117](https://github.com/bluesky-social/atproto/pull/6117) [`b7fb8f6`](https://github.com/bluesky-social/atproto/commit/b7fb8f626b3c67911a330842a772aafb42c2dce5) Thanks [@haileyok](https://github.com/haileyok)! - Require admin authorization for proxied credential revocation and full moderator authorization for proxied account data and private preferences. Hide threat signatures and invite metadata from repo views shown to triage and verifier members.
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e)]:
+  - @atproto/xrpc-server@0.13.21
+
+## 0.16.11
+
+### Patch Changes
+
+- [#6033](https://github.com/bluesky-social/atproto/pull/6033) [`024939f`](https://github.com/bluesky-social/atproto/commit/024939fb69eefab328686f61bdd275f31c8583aa) Thanks [@mozzius](https://github.com/mozzius)! - Proxy `app.bsky.feed.getPostVersions` to the AppView, and resolve `tools.ozone.moderation.getRecord` for an earlier version of an edited post by its CID
+
+- [#6049](https://github.com/bluesky-social/atproto/pull/6049) [`62331a5`](https://github.com/bluesky-social/atproto/commit/62331a5da19d7f89334540e7196e4a6f84c6ca83) Thanks [@foysalit](https://github.com/foysalit)! - Restore message takedown and reversal events with report closure and strikes.
+  Notify users when those strikes change their account standing.
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto-labs/fetch-node@0.6.0
+  - @atproto/identity@0.5.29
+
 ## 0.16.10
 
 ### Patch Changes

@@ -10,6 +10,7 @@ import { app, site, social } from '../../../../lexicons/index.js'
 import { getAtprotoPassthroughHeaders } from '../../../../util/headers.js'
 import { recordUriOf } from '../../../../util/uris.js'
 import { resHeaders } from '../../../util.js'
+import { isAtmosphereContentVisible } from './atmosphere-visibility.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.unspecced.getAtmosphereRecommendedActivity, {
@@ -48,6 +49,8 @@ export default function (server: Server, ctx: AppContext) {
           validateResponse: true,
         },
       )
+      // @NOTE Mixed Activity only includes the kinds listed here, independent
+      // of what Iris or getAtmosphereRecommendations support.
       const feedContexts = new Map<AtUriString, string | undefined>()
       for (const { uri, feedContext } of recommendations.items.slice(
         0,
@@ -67,6 +70,7 @@ export default function (server: Server, ctx: AppContext) {
         { hydration: 'basic', knownInteractors: true },
       )
       const items = mapDefined(uris, (uri) => {
+        if (!isAtmosphereContentVisible(ctx.views, uri, state)) return
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
         const feedContext = feedContexts.get(uri)
@@ -79,7 +83,14 @@ export default function (server: Server, ctx: AppContext) {
       })
       return {
         encoding: 'application/json',
-        body: { items, recIdStr: recommendations.recIdStr },
+        body: {
+          items,
+          recIdStr: recommendations.recIdStr,
+          // @NOTE Feedback-only feed for this source; hardcoded to production for now.
+          feedUri:
+            'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/atmosphere-activity',
+          feedDid: 'did:web:discover.bsky.app',
+        },
         headers: resHeaders({ labelers: hydrateCtx.labelers }),
       }
     },

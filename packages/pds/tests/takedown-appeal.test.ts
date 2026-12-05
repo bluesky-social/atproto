@@ -1,35 +1,21 @@
-import { type AtpAgent, ComAtprotoModerationDefs } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { ComAtprotoModerationDefs } from '@atproto/api'
+import { networkTestWithSeed } from './_fixtures.js'
 import { forSubjectStatusSnapshot } from './_util.js'
 
+const it = networkTestWithSeed(async (sc) => {
+  const modAccount = await sc.createAccount('moderator', {
+    handle: 'testmod.test',
+    email: 'testmod@test.com',
+    password: 'testmod-pass',
+  })
+  await sc.network.ozone.addModeratorDid(modAccount.did)
+})
+
 describe('appeal account takedown', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let moderator: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'takedown_appeal',
-    })
-    sc = network.getSeedClient()
-    const modAccount = await sc.createAccount('moderator', {
-      handle: 'testmod.test',
-      email: 'testmod@test.com',
-      password: 'testmod-pass',
-    })
-    moderator = modAccount.did
-    await network.ozone.addModeratorDid(moderator)
-
-    agent = network.pds.getAgent()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('actor takedown allows appeal request.', async () => {
+  it('actor takedown allows appeal request.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { moderator } = sc.dids
     const { data: account } = await agent.com.atproto.server.createAccount({
       handle: 'jeff.test',
       email: 'jeff@test.com',
@@ -105,7 +91,10 @@ describe('appeal account takedown', () => {
     ).toMatchSnapshot()
   })
 
-  it('allows a takendown actor to appeal an action through the PDS', async () => {
+  it('allows a takendown actor to appeal an action through the PDS', async ({
+    network,
+  }) => {
+    const agent = network.pds.getAgent()
     const { data: account } = await agent.com.atproto.server.createAccount({
       handle: 'newappeal.test',
       email: 'newappeal@test.com',
@@ -162,7 +151,10 @@ describe('appeal account takedown', () => {
     expect(view.subject).toMatchObject({ did: account.did })
   })
 
-  it('takendown actor is not allowed to create reports.', async () => {
+  it('takendown actor is not allowed to create reports.', async ({
+    network,
+  }) => {
+    const agent = network.pds.getAgent()
     const { data: auth } = await agent.com.atproto.server.createSession({
       identifier: 'jeff.test',
       password: 'password',
@@ -192,7 +184,10 @@ describe('appeal account takedown', () => {
     })
   })
 
-  it('takendown actor is not allowed to create records.', async () => {
+  it('takendown actor is not allowed to create records.', async ({
+    network,
+  }) => {
+    const agent = network.pds.getAgent()
     const { data: auth } = await agent.com.atproto.server.createSession({
       identifier: 'jeff.test',
       password: 'password',

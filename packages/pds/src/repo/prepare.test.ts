@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest'
 import { MAX_RECORD_SIZE } from '@atproto/space'
 import { type NsidString, SpaceRef } from '@atproto/syntax'
 import { prepareCreate } from './prepare.js'
