@@ -91,7 +91,9 @@ describe('email confirmation', () => {
 
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toEqual(alice.email)
-    expect(mail.subject).toBe('Email Confirmation')
+    expect(mail.subject).toBe(
+      `Your Development PDS email confirmation code is ${params.token}`,
+    )
     expect(mail.html).toContain('Confirm your email')
     tokens.confirmToken = params.token
 
@@ -189,7 +191,9 @@ describe('email confirmation', () => {
     })
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toEqual(alice.email)
-    expect(mail.subject).toBe('Email Update Requested')
+    expect(mail.subject).toBe(
+      `Your Development PDS email update code is ${params.token}`,
+    )
     expect(mail.html).toContain('Update your email')
 
     tokens.updateToken = params.token

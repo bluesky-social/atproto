@@ -242,7 +242,9 @@ describe('plc operations', () => {
 
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toEqual(alice.email)
-    expect(mail.subject).toBe('PLC Update Operation Requested')
+    expect(mail.subject).toBe(
+      `Your Development PDS PLC update code is ${params.token}`,
+    )
     expect(mail.html).toContain('PLC update requested')
 
     signing.token = params.token
