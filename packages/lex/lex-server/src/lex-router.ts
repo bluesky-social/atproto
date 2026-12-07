@@ -1135,7 +1135,21 @@ async function getProcedureInput<M extends Procedure>(
 
   if (this.input.encoding === 'application/json') {
     // @TODO limit size?
-    const data = lexParse(await request.text())
+    const text = await request.text()
+    let data: LexValue
+    try {
+      data = lexParse(text)
+    } catch (cause) {
+      throw new LexServerError(
+        400,
+        {
+          error: 'InvalidRequest',
+          message: cause instanceof Error ? cause.message : String(cause),
+        },
+        undefined,
+        { cause },
+      )
+    }
     const body = this.input.schema ? this.input.schema.parse(data) : data
     return { encoding, body } as InferMethodInput<M, Body>
   } else if (this.input.encoding) {
