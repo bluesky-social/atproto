@@ -82,12 +82,17 @@ const presentation = (
     ctx.views,
   )
 
-  // @NOTE Trust must not depend on whether the records happen to be renderable.
+  // @NOTE URL consistency is not website confirmation and must remain
+  // independent of renderability.
   const verified = validateExternalEmbedRecord({
     ref: { uri: canonicalUri },
     url: params.url,
     state: hydration,
     safeDomains: ctx.cfg.externalRecordsSafeDomains,
+    allowDocumentSubpaths: params.hydrateCtx.features.checkGate(
+      params.hydrateCtx.features.Gate.AtmosphereRecordCompatibilityEnable,
+      { did: params.hydrateCtx.viewer },
+    ),
   })
 
   if (!verified) {

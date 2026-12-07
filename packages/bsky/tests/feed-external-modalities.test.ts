@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
 import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, test } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import {
   type AtUriString,
   type TypedLexMap,
@@ -14,6 +14,7 @@ import { createServer } from '@atproto/xrpc-server'
 import registerAuthorFeed from '../src/api/app/bsky/feed/getAuthorFeed.js'
 import registerPosts from '../src/api/app/bsky/feed/getPosts.js'
 import type { AppContext } from '../src/context.js'
+import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
 import { Hydrator } from '../src/hydration/hydrator.js'
 import { ImageUriBuilder } from '../src/image/uri.js'
@@ -65,7 +66,11 @@ const document = (title = 'Article') =>
     textContent: 'word '.repeat(201),
   })
 
-async function setup(domains = ['stream.example.com', 'grain.social']) {
+async function setup(
+  domains = ['stream.example.com', 'grain.social'],
+  compatibility?: boolean,
+) {
+  await using stack = new AsyncDisposableStack()
   const records = new Map<AtUriString, TypedLexMap>()
   const versions = new Map<string, TypedLexMap>()
   const latestCids = new Map<AtUriString, string>()
@@ -312,6 +317,16 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     }),
   )
   const featureGatesClient = new FeatureGatesClient({})
+  if (compatibility !== undefined) {
+    stack.use(vi.spyOn(featureGatesClient, 'scope')).mockReturnValue({
+      Gate,
+      checkGate: (gate, context) =>
+        compatibility &&
+        gate === Gate.AtmosphereRecordCompatibilityEnable &&
+        context?.did === viewer,
+      checkGates: () => new Map(),
+    })
+  }
   const hydrator = new Hydrator(dataplane, [labeler], {
     debugFieldAllowedDids: new Set(),
     featureGatesClient,
@@ -329,9 +344,12 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     visibilityTagRankPrefix: '',
     externalRecordsSafeDomains: domains,
   })
-  const anonymous = async () => ({
-    credentials: { type: 'none' as const, iss: null },
-  })
+  const authenticate: ReturnType<
+    AppContext['authVerifier']['standardReadOptional']
+  > = async ({ req }) =>
+    req.headers.authorization === 'Bearer viewer'
+      ? { credentials: { type: 'standard', iss: viewer, aud: author } }
+      : { credentials: { type: 'none', iss: null } }
   const ctx = {
     cfg: { externalRecordsSafeDomains: domains },
     dataplane,
@@ -340,15 +358,10 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     featureGatesClient,
     reqLabelers: () => ({ dids: [labeler], redact: new Set([labeler]) }),
     authVerifier: {
-      standardReadOptional:
-        () =>
-        async ({ req }) =>
-          req.headers.authorization === 'Bearer viewer'
-            ? { credentials: { type: 'standard', iss: viewer, aud: author } }
-            : anonymous(),
-      standardReadOrRoleOptional: anonymous,
-      parseCreds: () => ({
-        viewer: null,
+      standardReadOptional: () => authenticate,
+      standardReadOrRoleOptional: authenticate,
+      parseCreds: ({ credentials }) => ({
+        viewer: credentials.type === 'standard' ? credentials.iss : null,
         includeTakedowns: false,
         include3pBlocks: false,
         canPerformTakedown: false,
@@ -363,7 +376,6 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
   const xrpc = createServer([], { validateResponse: true })
   registerPosts(xrpc, ctx)
   registerAuthorFeed(xrpc, ctx)
-  await using stack = new AsyncDisposableStack()
   const server = stack.use(createHttpServer(xrpc.router))
   await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
@@ -404,10 +416,12 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
       )
       return body as app.bsky.feed.getPosts.$OutputBody
     },
-    feed: async () => {
-      const body = await request(app.bsky.feed.getAuthorFeed.$lxm, [
-        ['actor', author],
-      ])
+    feed: async (authenticated = false) => {
+      const body = await request(
+        app.bsky.feed.getAuthorFeed.$lxm,
+        [['actor', author]],
+        authenticated,
+      )
       return body as app.bsky.feed.getAuthorFeed.$OutputBody
     },
     async [Symbol.asyncDispose]() {
@@ -682,7 +696,61 @@ describe('feed external modality views over HTTP', () => {
     expect(fixture.latestLookups).not.toContain(docUri)
   })
 
+  describe.each([undefined, false, true])(
+    'saved document compatibility enabled: %s',
+    (enabled) => {
+      test.each([
+        { route: 'posts', nested: false },
+        { route: 'posts', nested: true },
+        { route: 'author feed', nested: false },
+        { route: 'author feed', nested: true },
+      ])(
+        'gates custom-domain subpaths on $route (record-with-media: $nested)',
+        async ({ route, nested }) => {
+          await using fixture = await setup(undefined, enabled)
+          const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
+          const uri = fixture.post('subpath', [ref(docUri)], url, nested)
+          fixture.feedUris.push(uri)
+          const posts =
+            route === 'posts'
+              ? (await fixture.posts([uri], true)).posts
+              : (await fixture.feed(true)).feed.map((item) => item.post)
+          expect(posts).toHaveLength(1)
+          const embed = externalView(posts[0])
+          if (!enabled) {
+            expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
+            expect(embed.data).toBeUndefined()
+            return
+          }
+          expect(embed.external).toMatchObject({
+            uri: url,
+            title: 'Article',
+            description: 'Article description',
+          })
+          const data = app.bsky.embed.external.viewArticle.$validate(embed.data)
+          expect(data.title).toBe('Article')
+          expect(data.associatedRefs?.[0]).toMatchObject(ref(docUri))
+          expect(fixture.exactLookups).toContainEqual(ref(docUri))
+          expect(fixture.latestLookups).not.toContain(docUri)
+        },
+      )
+    },
+  )
+
+  it('does not enable saved subpath enrichment for an untargeted anonymous viewer', async () => {
+    await using fixture = await setup(undefined, true)
+    const url = `${articleUrl}/l-quote/123`
+    const uri = fixture.post('anonymous-subpath', [ref(docUri)], url)
+    const { posts } = await fixture.posts([uri])
+    const embed = externalView(posts[0])
+    expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
+    expect(embed.data).toBeUndefined()
+  })
+
   test.each([
+    [docUri, `${articleUrl}-other/extra`],
+    [docUri, 'https://example.com.evil.test/blog/article/extra'],
+    [pubUri, articleUrl],
     [galleryUri, 'https://evil.example/gallery'],
     [galleryUri, 'https://stream.example.com/gallery'],
     [galleryUri, 'https://grain.social/profile/alice.test/gallery/other'],
@@ -701,9 +769,9 @@ describe('feed external modality views over HTTP', () => {
   ] as const)(
     'keeps the authored card when %s does not back %s',
     async (recordUri, url) => {
-      await using fixture = await setup()
+      await using fixture = await setup(undefined, true)
       const uri = fixture.post('mismatched-url', [ref(recordUri)], url)
-      const { posts } = await fixture.posts([uri])
+      const { posts } = await fixture.posts([uri], true)
       const embed = externalView(posts[0])
       expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
       expect(embed.data).toBeUndefined()
