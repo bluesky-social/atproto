@@ -2432,9 +2432,6 @@ export class Views {
           getBlobCidString(embed.external.thumb),
         )
       : undefined
-    if (data && app.bsky.embed.external.viewArticle.$isTypeOf(data)) {
-      data.image ??= embeddedThumb
-    }
     return app.bsky.embed.external.view.$build({
       external: {
         uri: embed.external.uri,
