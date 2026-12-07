@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, test } from 'vitest'
 import { hasDangerousPermissions } from './permission-level.ts'
 
 const thirdParty = { clientTrusted: false, clientFirstParty: false }
@@ -15,13 +15,18 @@ describe(hasDangerousPermissions, () => {
     )
   })
 
-  it('needs the app to be both trusted and first-party', () => {
-    for (const trust of [
-      { clientTrusted: true, clientFirstParty: false },
-      { clientTrusted: false, clientFirstParty: true },
-    ]) {
-      expect(hasDangerousPermissions('atproto identity:*', trust)).toBe(true)
-    }
+  // The identity is only trusted to an app that is both trusted and
+  // first-party.
+  test.each([
+    { note: 'a trusted third-party app', trusted: true, firstParty: false },
+    { note: 'an untrusted first-party app', trusted: false, firstParty: true },
+  ])('flags the identity for $note', ({ trusted, firstParty }) => {
+    expect(
+      hasDangerousPermissions('atproto identity:*', {
+        clientTrusted: trusted,
+        clientFirstParty: firstParty,
+      }),
+    ).toBe(true)
   })
 
   it('leaves changing the handle alone', () => {
