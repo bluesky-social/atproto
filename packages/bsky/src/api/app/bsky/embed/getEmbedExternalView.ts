@@ -82,12 +82,14 @@ const presentation = (
     ctx.views,
   )
 
-  // @NOTE Trust must not depend on whether the records happen to be renderable.
+  // @NOTE Compose checks URL consistency, not website confirmation. Keep this
+  // independent of renderability; saved embeds retain stricter subpath checks.
   const verified = validateExternalEmbedRecord({
     ref: { uri: canonicalUri },
     url: params.url,
     state: hydration,
     safeDomains: ctx.cfg.externalRecordsSafeDomains,
+    allowDocumentSubpaths: true,
   })
 
   if (!verified) {

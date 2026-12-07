@@ -64,8 +64,8 @@ const isSubpathFriendlyHost = (host: string): boolean => {
 /**
  * Return whether `recordUrl` and `assumedUrl` should validate as the same
  * canonical content. Strictly equal canonical forms always match. On
- * subpath-friendly hosts (see `SUBPATH_FRIENDLY_DOMAINS`), an `assumedUrl`
- * whose path extends `recordUrl`'s with extra segments is also accepted.
+ * subpath-friendly hosts (see `SUBPATH_FRIENDLY_DOMAINS`), or when explicitly
+ * enabled for compose, a path extending `recordUrl` is also accepted.
  *
  * Both inputs are pre-canonicalized strings (`canonicalizeHttpUrl` output)
  * with no trailing slash and no query/fragment.
@@ -73,12 +73,13 @@ const isSubpathFriendlyHost = (host: string): boolean => {
 const canonicalUrlMatchesAssumed = (
   canonicalRecordUrl: string,
   canonicalAssumedUrl: string,
+  allowDocumentSubpaths: boolean,
 ): boolean => {
   if (canonicalRecordUrl === canonicalAssumedUrl) return true
-  // Subpath fallback. Both strings are canonicalized, so a real
-  // path-segment boundary at `recordUrl + '/'` (e.g. `/foo` vs `/foo-bar`
-  // never matches; `/foo` vs `/foo/bar` does).
+  // @NOTE Canonical protocol/host plus '/' enforces the same origin and a
+  // path-segment boundary: /foo/bar can match /foo, but /foo-bar cannot.
   if (!canonicalAssumedUrl.startsWith(`${canonicalRecordUrl}/`)) return false
+  if (allowDocumentSubpaths) return true
   let host: string
   try {
     host = new URL(canonicalAssumedUrl).host
@@ -89,7 +90,8 @@ const canonicalUrlMatchesAssumed = (
 }
 
 /**
- * Confirm that the supplied SS records actually back `assumedUrl`. The
+ * Check that the supplied SS records' URLs are consistent with `assumedUrl`.
+ * This does not independently confirm a website-to-record association. The
  * record-side URL is built by concatenating the publication URL (or the
  * loose-doc site) with the document's `path` field, then both sides are
  * canonicalized for equality: lowercase host, query/fragment dropped,
@@ -115,6 +117,8 @@ const canonicalUrlMatchesAssumed = (
  * subdomains) accept an assumed URL whose path extends the canonical
  * record URL with additional segments — these are platforms where each
  * record's author owns the full subpath space under their claimed URL.
+ * Compose can opt into document subpaths on all domains; saved embeds retain
+ * the domain restriction until independent website confirmation is enforced.
  * Publication-only validation always requires exact match: there's no
  * coherent "subpath" of a publication's home page.
  *
@@ -140,6 +144,7 @@ export const validateStandardSiteForUrl = (
   publication:
     { ref: { uri: string }; info: { record: { url: string } } } | undefined,
   assumedUrl: string,
+  { allowDocumentSubpaths = false }: { allowDocumentSubpaths?: boolean } = {},
 ): boolean => {
   const canonicalAssumed = canonicalizeHttpUrl(assumedUrl)
   if (canonicalAssumed === null) return false
@@ -149,7 +154,12 @@ export const validateStandardSiteForUrl = (
       joinPath(publication.info.record.url, document.info.record.path ?? ''),
     )
     return (
-      joined !== null && canonicalUrlMatchesAssumed(joined, canonicalAssumed)
+      joined !== null &&
+      canonicalUrlMatchesAssumed(
+        joined,
+        canonicalAssumed,
+        allowDocumentSubpaths,
+      )
     )
   }
   if (document) {
@@ -157,7 +167,12 @@ export const validateStandardSiteForUrl = (
       joinPath(document.info.record.site, document.info.record.path ?? ''),
     )
     return (
-      joined !== null && canonicalUrlMatchesAssumed(joined, canonicalAssumed)
+      joined !== null &&
+      canonicalUrlMatchesAssumed(
+        joined,
+        canonicalAssumed,
+        allowDocumentSubpaths,
+      )
     )
   }
   if (publication) {
@@ -250,6 +265,7 @@ export const validateStandardSiteRecordsForUrl = (
   publication:
     AssociatedSiteStandardRecord<SiteStandardPublication> | undefined,
   assumedUrl: string,
+  options: { allowDocumentSubpaths?: boolean } = {},
 ): boolean => {
   if (!document && !publication) return false
   if (document) {
@@ -260,7 +276,7 @@ export const validateStandardSiteRecordsForUrl = (
       return false
     }
   }
-  return validateStandardSiteForUrl(document, publication, assumedUrl)
+  return validateStandardSiteForUrl(document, publication, assumedUrl, options)
 }
 
 const WORDS_PER_MINUTE = 200

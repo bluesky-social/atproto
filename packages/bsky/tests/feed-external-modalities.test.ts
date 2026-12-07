@@ -683,6 +683,7 @@ describe('feed external modality views over HTTP', () => {
   })
 
   test.each([
+    [docUri, `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`],
     [galleryUri, 'https://evil.example/gallery'],
     [galleryUri, 'https://stream.example.com/gallery'],
     [galleryUri, 'https://grain.social/profile/alice.test/gallery/other'],

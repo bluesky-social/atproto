@@ -681,6 +681,28 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       },
     )
 
+    test.each([
+      { canonicalUri: docUri, url: docUrl, refs: [docUri, pubUri] },
+      { canonicalUri: webDocUri, url: webDocUrl, refs: [webDocUri] },
+    ])(
+      'returns both preview formats for a custom-domain document subpath: $canonicalUri',
+      async ({ canonicalUri, url: articleUrl, refs }) => {
+        await using fixture = await setup()
+        const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
+        const { status, body } = await fixture.query({ canonicalUri, url })
+        expect(status).toBe(200)
+        expect(body.view?.external).toMatchObject({
+          uri: url,
+          associatedRefs: body.associatedRefs,
+        })
+        expect(app.bsky.embed.external.viewArticle.$matches(body.data)).toBe(
+          true,
+        )
+        expect(uriList(body.associatedRefs)).toEqual(refs)
+        expect(body.unverifiedAssociatedRefs).toBeUndefined()
+      },
+    )
+
     test.each(formats(pubUri, 'https://example.com/blog'))(
       'a publication returns a legacy view and publication data (%s)',
       async (_, query) => {
@@ -701,6 +723,13 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       ['a URL mismatch', docUri, 'https://example.com/blog/other'],
       ['a different host', docUri, 'https://evil.com/blog/story'],
       ['a publication URL mismatch', pubUri, 'https://example.com/other'],
+      ['a publication subpath', pubUri, docUrl],
+      ['a partial article slug', docUri, `${docUrl}-other/extra`],
+      [
+        'a lookalike origin',
+        docUri,
+        'https://example.com.evil.test/blog/story/extra',
+      ],
     ] as [string, AtUriString, string][])(
       'returns unverified output without building views for %s, even on an allowlisted host',
       async (_, uri, url) => {
