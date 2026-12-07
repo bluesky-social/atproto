@@ -1,5 +1,19 @@
 # @atproto/lex-server
 
+## 0.3.4
+
+### Patch Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Parse JSON payloads stored or received as bytes with `lexParseJsonBytes`.
+
+- [#6132](https://github.com/bluesky-social/atproto/pull/6132) [`971738c`](https://github.com/bluesky-social/atproto/commit/971738cff1d2d1a18292e24cb173c2918d65b859) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Respond with 400 `InvalidRequest` instead of 500 to JSON request bodies that cannot be parsed.
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/lex-data@0.1.12
+  - @atproto/lex-json@0.2.0
+  - @atproto/lex-rpc@0.3.3
+  - @atproto/lex-cbor@0.1.12
+  - @atproto/lex-schema@0.4.1
+
 ## 0.3.3
 
 ### Patch Changes

@@ -174,7 +174,12 @@ export class AuthVerifier {
           if (!token) {
             throw new AuthRequiredError('missing jwt', 'MissingJwt')
           }
-          const header = jose.decodeProtectedHeader(token)
+          let header: jose.ProtectedHeaderParameters
+          try {
+            header = jose.decodeProtectedHeader(token)
+          } catch {
+            throw new AuthRequiredError('Malformed token', 'InvalidToken')
+          }
           if (header.typ === BSG_JWT_TYP) {
             verifier = 'bsg'
             // await so a rejection is caught below and logged as a failure
