@@ -137,6 +137,16 @@ describe('auth', () => {
     ).rejects.toThrow('unsupported jwt iss service id: #atproto_other')
   })
 
+  it('rejects a bearer token that is not a JWT', async ({ network }) => {
+    const agent = network.bsky.getAgent()
+    await expect(
+      agent.api.app.bsky.feed.getTimeline(
+        {},
+        { headers: { authorization: 'Bearer something' } },
+      ),
+    ).rejects.toMatchObject({ status: 401, error: 'InvalidToken' })
+  })
+
   it('throws if the user key is incorrect', async ({ network, sc }) => {
     const agent = network.bsky.getAgent()
     const { alice, bob } = sc.dids
