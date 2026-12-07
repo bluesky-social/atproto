@@ -49,7 +49,7 @@
   },
   "devDependencies": {
     "@types/yargs": "^17.0.33",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "codegen:lex": "./bin/lex build --override --indexFile --lexicons ./lexicons --out ./tests/lexicons --lib @atproto/lex-schema",
