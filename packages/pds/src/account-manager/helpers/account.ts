@@ -205,8 +205,7 @@ export const deleteAccount = async (
   db: AccountDb,
   did: DidString,
 ): Promise<void> => {
-  // Not done in transaction because it would be too long, prone to contention.
-  // Also, this can safely be run multiple times if it fails.
+  // The caller may hold the write lock to check the takedown state before unlinking.
   await db.executeWithRetry(
     db.db.deleteFrom('repo_root').where('did', '=', did),
   )
@@ -310,9 +309,10 @@ export const getAccountAdminStatus = async (
     .where('did', '=', did)
     .executeTakeFirst()
   if (!res) return null
-  const takedown = res.takedownRef
-    ? { applied: true, ref: res.takedownRef }
-    : { applied: false }
+  const takedown =
+    res.takedownRef !== null
+      ? { applied: true, ref: res.takedownRef }
+      : { applied: false }
   const deactivated = res.deactivatedAt ? { applied: true } : { applied: false }
   return { takedown, deactivated }
 }

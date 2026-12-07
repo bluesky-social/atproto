@@ -103,6 +103,43 @@ describe('account deletion', () => {
     await expect(attempt).rejects.toThrow('Invalid did or password')
   })
 
+  it('blocks confirmation while the account is taken down', async ({
+    network,
+    sc,
+    deletion,
+  }) => {
+    const agent = network.pds.getAgent()
+    const carol = sc.accounts[sc.dids.carol]
+    const { token } = deletion
+    expect(token).toBeDefined()
+    const setTakedown = (applied: boolean) =>
+      agent.api.com.atproto.admin.updateSubjectStatus(
+        {
+          subject: {
+            $type: 'com.atproto.admin.defs#repoRef',
+            did: carol.did,
+          },
+          takedown: { applied },
+        },
+        {
+          encoding: 'application/json',
+          headers: network.pds.adminAuthHeaders(),
+        },
+      )
+    await setTakedown(true)
+    try {
+      await expect(
+        agent.api.com.atproto.server.deleteAccount({
+          token,
+          did: carol.did,
+          password: carol.password,
+        }),
+      ).rejects.toMatchObject({ error: 'AccountTakedown' })
+    } finally {
+      await setTakedown(false)
+    }
+  })
+
   it('deletes account with a valid token & password', async ({
     network,
     sc,
@@ -112,20 +149,6 @@ describe('account deletion', () => {
     const carol = sc.accounts[sc.dids.carol]
     const { token } = deletion
     expect(token).toBeDefined()
-    // Perform account deletion, including when the account is already "taken down"
-    await agent.api.com.atproto.admin.updateSubjectStatus(
-      {
-        subject: {
-          $type: 'com.atproto.admin.defs#repoRef',
-          did: carol.did,
-        },
-        takedown: { applied: true },
-      },
-      {
-        encoding: 'application/json',
-        headers: network.pds.adminAuthHeaders(),
-      },
-    )
     await agent.api.com.atproto.server.deleteAccount({
       token,
       did: carol.did,
@@ -257,7 +280,10 @@ describe('account deletion', () => {
     })
   })
 
-  it('can be performed by an administrator.', async ({ network, sc }) => {
+  it('lets an administrator delete a taken-down account', async ({
+    network,
+    sc,
+  }) => {
     const agent = network.pds.getAgent()
     const ferris = await sc.createAccount('ferris', {
       handle: 'ferris.test',
@@ -275,6 +301,14 @@ describe('account deletion', () => {
       { headers: network.pds.adminAuthHeaders() },
     )
     expect(acct.did).toBe(ferris.did)
+
+    await agent.api.com.atproto.admin.updateSubjectStatus(
+      {
+        subject: { $type: 'com.atproto.admin.defs#repoRef', did: ferris.did },
+        takedown: { applied: true },
+      },
+      { headers: network.pds.adminAuthHeaders() },
+    )
 
     await agent.api.com.atproto.admin.deleteAccount(
       { did: ferris.did },
