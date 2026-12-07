@@ -1,5 +1,12 @@
 # @atproto/pds
 
+## 0.6.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-provider@0.29.2
+
 ## 0.6.5
 
 ### Patch Changes
