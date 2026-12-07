@@ -207,7 +207,9 @@ describe('account migration', () => {
 
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toBe(alice.email)
-    expect(mail.subject).toEqual('PLC Update Operation Requested')
+    expect(mail.subject).toEqual(
+      `Your Development PDS PLC update code is ${params.token}`,
+    )
     expect(mail.html).toContain('We received a request to update your PLC')
 
     const plcOp = await oldAgent.com.atproto.identity.signPlcOperation({
