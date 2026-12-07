@@ -1,5 +1,12 @@
 # @atproto/identity
 
+## 0.5.30
+
+### Patch Changes
+
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/common-web@0.5.22
+
 ## 0.5.29
 
 ### Patch Changes

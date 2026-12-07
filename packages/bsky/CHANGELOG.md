@@ -1,5 +1,25 @@
 # @atproto/bsky
 
+## 0.5.33
+
+### Patch Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Parse JSON payloads stored or received as bytes with `lexParseJsonBytes`.
+
+- [#6137](https://github.com/bluesky-social/atproto/pull/6137) [`fde33b6`](https://github.com/bluesky-social/atproto/commit/fde33b678779a8baa234ae8c4da7f304dbb8a2f9) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Return 401 `InvalidToken` instead of 500 for a bearer token that isn't a JWT.
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/lex-data@0.1.12
+  - @atproto/lex-json@0.2.0
+  - @atproto/xrpc-server@0.13.22
+  - @atproto/common@0.8.16
+  - @atproto/lex-client@0.7.3
+  - @atproto/lex-schema@0.4.1
+  - @atproto/repo@0.12.1
+  - @atproto/sync@0.4.37
+  - @atproto/api@0.33.2
+  - @atproto/identity@0.5.30
+  - @atproto-labs/xrpc-utils@0.1.43
+
 ## 0.5.32
 
 ### Patch Changes

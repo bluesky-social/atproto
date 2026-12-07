@@ -1,5 +1,19 @@
 # @atproto/lex-json
 
+## 0.2.0
+
+### Minor Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Serialize and parse Lexicon data without recursion, enforcing configurable limits on nesting depth, container length and object key length. Unlike `JSON.stringify`, `lexStringify` no longer throws a `RangeError` on deeply nested data.
+
+### Patch Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add a `copyMode` option (`'lazy'`, `'always'` or `'mutate'`) to `jsonToLex` and `lexToJson`, controlling whether the containers of the input are copied only when needed (default), always, or transformed in place.
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Make `lexParseJsonBytes` reject malformed UTF-8 and a leading byte order mark in strict mode. In non-strict mode, it now ignores a leading byte order mark (like `Body#json()`) instead of rejecting it.
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/lex-data@0.1.12
+
 ## 0.1.11
 
 ### Patch Changes
