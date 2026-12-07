@@ -101,10 +101,15 @@ export function ConsentForm({
 
   // Any access <ScopeDescription /> marks as dangerous, whatever makes it so,
   // is acknowledged once, with a box that gates authorizing like the terms.
+  // Both rate the same inputs through `permissionLevels`.
   const needsAcknowledgment = useMemo(() => {
     if (!scope) return false
-    return hasDangerousPermissions(scope, { clientTrusted, clientFirstParty })
-  }, [scope, clientTrusted, clientFirstParty])
+    return hasDangerousPermissions(
+      scope,
+      { clientTrusted, clientFirstParty },
+      { spaces, spaceHandles, userDid },
+    )
+  }, [scope, clientTrusted, clientFirstParty, spaces, spaceHandles, userDid])
   const [acknowledged, setAcknowledged] = useState(false)
 
   // Authorizing stays disabled until the terms are loaded and every one of

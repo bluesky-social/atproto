@@ -33,15 +33,13 @@ import type {
 } from '#/hydration-data.d.ts'
 import {
   type PermissionLevel,
-  identityPermissionLevel,
-  spacePermissionLevel,
+  permissionLevels,
 } from '#/lib/permission-level.ts'
 import {
   SPACE_ACCESS_LEVELS,
   type SpaceAccessContext,
   type SpaceAccessRow,
   buildSpaceAccessRows,
-  highestSpaceAccessLevel,
 } from '#/lib/space-access.ts'
 import type { Override } from '#/lib/util'
 import { DescriptionCard } from './description-card.tsx'
@@ -106,6 +104,14 @@ export function ScopeDescription({
       spaceContext,
     )
   }, [permissions, spaceContext])
+  // The same levels `hasDangerousPermissions` reads, so a row is never raised
+  // to `danger` without the consent form asking for acknowledgment.
+  const levels = useMemo(() => {
+    return permissionLevels(permissions, spaceRows, {
+      clientTrusted,
+      clientFirstParty,
+    })
+  }, [permissions, spaceRows, clientTrusted, clientFirstParty])
 
   if (permissions.scopes.size === 0) return null
   if (permissions.scopes.size === 1 && permissions.scopes.has('atproto')) {
@@ -119,13 +125,7 @@ export function ScopeDescription({
         allowEmail={allowEmail}
         onAllowEmail={onAllowEmail}
       />
-      <IdentityPermissions
-        permissions={permissions}
-        level={identityPermissionLevel(permissions, {
-          clientTrusted,
-          clientFirstParty,
-        })}
-      />
+      <IdentityPermissions permissions={permissions} level={levels.identity} />
       <AccountPermissions permissions={permissions} />
 
       {/* Bluesky business logic specific scopes */}
@@ -140,7 +140,7 @@ export function ScopeDescription({
 
       <FineGrainedPermissions permissions={permissions} />
 
-      <SpacePermissions rows={spaceRows} />
+      <SpacePermissions rows={spaceRows} level={levels.spaces} />
     </div>
   )
 }
@@ -825,10 +825,16 @@ function RepoTable({ permissions, className, ...attrs }: RepoTableProps) {
 
 /**
  * Spaces of each named authority get a row of their own; every other space
- * shares one row, raised to the level of its most alarming grant (see
- * `spacePermissionLevel`).
+ * shares one row, raised to `level`. A named authority never raises the level,
+ * so that is the level of the most alarming grant in the shared row.
  */
-function SpacePermissions({ rows }: { rows: readonly SpaceAccessRow[] }) {
+function SpacePermissions({
+  rows,
+  level,
+}: {
+  rows: readonly SpaceAccessRow[]
+  level: PermissionLevel
+}) {
   const groups = useMemo(() => {
     const authorities = new Map<string, SpaceAccessRow[]>()
     const broad: SpaceAccessRow[] = []
@@ -862,7 +868,9 @@ function SpacePermissions({ rows }: { rows: readonly SpaceAccessRow[] }) {
           rows={authorityRows}
         />
       ))}
-      {groups.broad.length > 0 && <BroadSpaces rows={groups.broad} />}
+      {groups.broad.length > 0 && (
+        <BroadSpaces rows={groups.broad} level={level} />
+      )}
     </>
   )
 }
@@ -908,9 +916,14 @@ function AuthoritySpaces({
  * Spaces not tied to any one authority: a space type anywhere, the spaces the
  * user owns, or every space on the network.
  */
-function BroadSpaces({ rows }: { rows: readonly SpaceAccessRow[] }) {
+function BroadSpaces({
+  rows,
+  level,
+}: {
+  rows: readonly SpaceAccessRow[]
+  level: PermissionLevel
+}) {
   const { t } = useLingui()
-  const level = spacePermissionLevel(highestSpaceAccessLevel(rows))
 
   return (
     <DescriptionCard

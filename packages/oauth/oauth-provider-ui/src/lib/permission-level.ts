@@ -3,7 +3,9 @@ import {
   listSpacePermissions,
 } from '@atproto/oauth-scopes'
 import {
+  type SpaceAccessContext,
   type SpaceAccessLevel,
+  type SpaceAccessRow,
   buildSpaceAccessRows,
   highestSpaceAccessLevel,
 } from './space-access.ts'
@@ -41,16 +43,46 @@ export function spacePermissionLevel(
 }
 
 /**
- * Whether `scope` asks directly for any access at `danger`. Space access a
- * permission set carries never counts: its publisher vouches for it.
+ * The level of each row of the consent screen that can be raised above
+ * `default`. `<ScopeDescription />` raises its rows from this record, and
+ * {@link hasDangerousPermissions} asks for acknowledgment when any entry is at
+ * `danger`, so a row that can be raised must get its level from an entry here.
+ */
+export type PermissionLevels = {
+  identity: PermissionLevel
+  /**
+   * The spaces asked for directly. Space access a permission set carries
+   * never counts: its publisher vouches for it.
+   */
+  spaces: PermissionLevel
+}
+
+export function permissionLevels(
+  permissions: ScopePermissionsTransition,
+  spaceRows: readonly SpaceAccessRow[],
+  trust: ClientTrust,
+): PermissionLevels {
+  return {
+    identity: identityPermissionLevel(permissions, trust),
+    spaces: spacePermissionLevel(highestSpaceAccessLevel(spaceRows)),
+  }
+}
+
+/**
+ * Whether `scope` asks for any access the consent screen shows at `danger`.
+ * Give it the `context` `<ScopeDescription />` gets, so both rate the same
+ * rows.
  */
 export function hasDangerousPermissions(
   scope: string,
   trust: ClientTrust,
+  context?: SpaceAccessContext,
 ): boolean {
   const permissions = new ScopePermissionsTransition(scope)
-  if (identityPermissionLevel(permissions, trust) === 'danger') return true
-
-  const rows = buildSpaceAccessRows(listSpacePermissions(permissions.scopes))
-  return spacePermissionLevel(highestSpaceAccessLevel(rows)) === 'danger'
+  const spaceRows = buildSpaceAccessRows(
+    listSpacePermissions(permissions.scopes),
+    context,
+  )
+  const levels = permissionLevels(permissions, spaceRows, trust)
+  return Object.values(levels).includes('danger')
 }
