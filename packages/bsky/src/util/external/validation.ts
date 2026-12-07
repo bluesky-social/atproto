@@ -38,7 +38,7 @@ export function validateExternalEmbedRecord({
   url: string
   state: Pick<HydrationState, 'externalRecords' | 'externalRecordsByRef'>
   safeDomains?: readonly string[]
-  /** Compose-only consistency check; not independent website confirmation. */
+  /** Allow document path extensions; not independent website confirmation. */
   allowDocumentSubpaths?: boolean
 }): boolean {
   const parsed = parseAtUriString(ref.uri)

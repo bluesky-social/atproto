@@ -82,14 +82,17 @@ const presentation = (
     ctx.views,
   )
 
-  // @NOTE Compose checks URL consistency, not website confirmation. Keep this
-  // independent of renderability; saved embeds retain stricter subpath checks.
+  // @NOTE URL consistency is not website confirmation and must remain
+  // independent of renderability.
   const verified = validateExternalEmbedRecord({
     ref: { uri: canonicalUri },
     url: params.url,
     state: hydration,
     safeDomains: ctx.cfg.externalRecordsSafeDomains,
-    allowDocumentSubpaths: true,
+    allowDocumentSubpaths: params.hydrateCtx.features.checkGate(
+      params.hydrateCtx.features.Gate.AtmosphereRecordCompatibilityEnable,
+      { did: params.hydrateCtx.viewer },
+    ),
   })
 
   if (!verified) {

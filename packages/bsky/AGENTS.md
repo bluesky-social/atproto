@@ -29,7 +29,7 @@
 
 - Record-to-URL association validators in `util/external/validation.ts` and the per-type helpers are pure and synchronous over hydrated records and caller-supplied domain lists: no I/O, mutation, or view construction. Apply them when binding a record to an external embed URL (feed rendering or compose), never to standalone modality views. Validate the selected root before rendering; legacy enrichment and modality `data` must not depend on each other's renderability.
 - Feed and compose share the configured domain allowlist for non-Standard.site embeds. Allowlisting supplements collection-specific association checks; it never replaces them.
-- Only compose opts into Standard.site document subpaths on arbitrary domains. Saved embeds retain platform-limited subpath checks until independent website confirmation is enforced; a successful compose response is not that confirmation.
+- Compose and saved embeds share the viewer-targeted `AtmosphereRecordCompatibilityEnable` gate for Standard.site document subpaths on arbitrary domains. Pass gate results into the pure validators; URL consistency is not independent website confirmation. Coordinate broader enablement with website-association enforcement.
 
 # `app.bsky.embed.getEmbedExternalView`
 

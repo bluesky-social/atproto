@@ -19,9 +19,10 @@ import {
   post,
 } from '../api/app/bsky/notification/grouping/_fixtures.test.js'
 import type { NotificationGroup } from '../api/app/bsky/notification/grouping/grouping.js'
+import { FeatureGatesClient } from '../feature-gates/index.js'
 import type { Actor, ProfileLinks } from '../hydration/actor.js'
 import { type ExternalRecord, genericRecordKey } from '../hydration/external.js'
-import type { HydrationState } from '../hydration/hydrator.js'
+import { HydrateCtx, type HydrationState } from '../hydration/hydrator.js'
 import { type Label, Labels } from '../hydration/label.js'
 import { HydrationMap } from '../hydration/util.js'
 import { ImageUriBuilder } from '../image/uri.js'
@@ -402,7 +403,12 @@ describe('Views.externalEmbed Standard.site roots', () => {
     // Included takedowns bypass only the label gate.
     const included = stateOf()
     takedown(included, docUri, false)
-    included.ctx = { includeTakedowns: true } as HydrationState['ctx']
+    included.ctx = new HydrateCtx({
+      viewer: null,
+      labelers: { dids: [], redact: new Set() },
+      includeTakedowns: true,
+      features: new FeatureGatesClient({}).scope({}),
+    })
     expect(
       views.externalEmbed(author, embedOf(docRef, pubRef), included).external
         .title,

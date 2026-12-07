@@ -65,7 +65,7 @@ const isSubpathFriendlyHost = (host: string): boolean => {
  * Return whether `recordUrl` and `assumedUrl` should validate as the same
  * canonical content. Strictly equal canonical forms always match. On
  * subpath-friendly hosts (see `SUBPATH_FRIENDLY_DOMAINS`), or when explicitly
- * enabled for compose, a path extending `recordUrl` is also accepted.
+ * enabled by the caller, a path extending `recordUrl` is also accepted.
  *
  * Both inputs are pre-canonicalized strings (`canonicalizeHttpUrl` output)
  * with no trailing slash and no query/fragment.
@@ -117,8 +117,7 @@ const canonicalUrlMatchesAssumed = (
  * subdomains) accept an assumed URL whose path extends the canonical
  * record URL with additional segments — these are platforms where each
  * record's author owns the full subpath space under their claimed URL.
- * Compose can opt into document subpaths on all domains; saved embeds retain
- * the domain restriction until independent website confirmation is enforced.
+ * The record compatibility gate permits document subpaths on all domains.
  * Publication-only validation always requires exact match: there's no
  * coherent "subpath" of a publication's home page.
  *
