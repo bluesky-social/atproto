@@ -1,62 +1,57 @@
-import assert from 'node:assert'
-import { jest } from '@jest/globals'
-import type { AtpAgent } from '@atproto/api'
+import { assert, describe, expect, vi } from 'vitest'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
-import {
-  type ImageRef,
-  type SeedClient,
-  TestNetworkNoAppView,
-  basicSeed,
-} from '@atproto/dev-env'
+import { TestNetworkNoAppView, assetPath, basicSeed } from '@atproto/dev-env'
 import type { DidDocument } from '@atproto/identity'
 import type { DidString } from '@atproto/syntax'
 import { createServiceAuthHeaders } from '@atproto/xrpc-server'
 import { com } from '../src/lexicons/index.js'
+import { noAppViewTestWithSeed } from './_fixtures.js'
+
+const it = noAppViewTestWithSeed((sc) => basicSeed(sc))
+  // Alice's avatar exists before the first test deactivates her account.
+  .extend(
+    'aliceAvatar',
+    { scope: 'file', auto: true },
+    async ({ network, sc }) => {
+      const alice = sc.dids.alice
+      const aliceAvatar = await sc.uploadFile(
+        alice,
+        assetPath('key-portrait-small.jpg'),
+        'image/jpeg',
+      )
+      await sc.updateProfile(alice, {
+        avatar: aliceAvatar.image,
+      })
+
+      await network.processAll()
+      return aliceAvatar
+    },
+  )
+  .extend(
+    'spacesMigrationNetwork',
+    { scope: 'file' },
+    async ({}, { onCleanup }) => {
+      const network = await TestNetworkNoAppView.create({
+        pds: { spacesMigration: 'complete' },
+      })
+      onCleanup(() => network.close())
+      return network
+    },
+  )
 
 describe('account deactivation', () => {
-  let network: TestNetworkNoAppView
-
-  let sc: SeedClient
-  let agent: AtpAgent
-
-  let alice: DidString
-  let aliceAvatar: ImageRef
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_deactivation',
-    })
-
-    sc = network.getSeedClient()
-    agent = network.pds.getAgent()
-
-    await basicSeed(sc)
-    alice = sc.dids.alice
-
-    aliceAvatar = await sc.uploadFile(
-      alice,
-      '../dev-env/assets/key-portrait-small.jpg',
-      'image/jpeg',
-    )
-    await sc.updateProfile(alice, {
-      avatar: aliceAvatar.image,
-    })
-
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('deactivates account', async () => {
+  it('deactivates account', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await agent.com.atproto.server.deactivateAccount(
       {},
       { encoding: 'application/json', headers: sc.getHeaders(alice) },
     )
   })
 
-  it('returns deactivated status', async () => {
+  it('returns deactivated status', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.com.atproto.sync.getRepoStatus({ did: alice })
     expect(res.data).toEqual({
       did: alice,
@@ -73,7 +68,9 @@ describe('account deactivation', () => {
     expect(typeof adminRes.data.deactivatedAt).toBeDefined()
   })
 
-  it('no longer serves repo data', async () => {
+  it('no longer serves repo data', async ({ network, sc, aliceAvatar }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await expect(
       agent.com.atproto.sync.getRepo({ did: alice }),
     ).rejects.toThrow(/Repo has been deactivated/)
@@ -116,7 +113,9 @@ describe('account deactivation', () => {
     expect(listedAlice?.status).toBe('deactivated')
   })
 
-  it('no longer resolves handle', async () => {
+  it('no longer resolves handle', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await expect(
       agent.com.atproto.identity.resolveHandle({
         handle: sc.accounts[alice].handle,
@@ -124,7 +123,9 @@ describe('account deactivation', () => {
     ).rejects.toThrow()
   })
 
-  it('still allows login and returns status', async () => {
+  it('still allows login and returns status', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.com.atproto.server.createSession({
       identifier: alice,
       password: sc.accounts[alice].password,
@@ -132,14 +133,18 @@ describe('account deactivation', () => {
     expect(res.data.status).toEqual('deactivated')
   })
 
-  it('returns status on getSession', async () => {
+  it('returns status on getSession', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const res = await agent.com.atproto.server.getSession(undefined, {
       headers: sc.getHeaders(alice),
     })
     expect(res.data.status).toEqual('deactivated')
   })
 
-  it('does not allow writes', async () => {
+  it('does not allow writes', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     const createAttempt = agent.com.atproto.repo.createRecord(
       {
         repo: alice,
@@ -188,7 +193,9 @@ describe('account deactivation', () => {
     await expect(deleteAttempt).rejects.toThrow('Account is deactivated')
   })
 
-  it('reactivates', async () => {
+  it('reactivates', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     await agent.com.atproto.server.activateAccount(undefined, {
       headers: sc.getHeaders(alice),
     })
@@ -210,21 +217,9 @@ describe('account deactivation', () => {
 })
 
 describe('account reactivation once the spaces migration is complete', () => {
-  let network: TestNetworkNoAppView
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      pds: { spacesMigration: 'complete' },
-    })
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it.each(['missing', 'matching', 'mismatched', 'unsupported', 'malformed'])(
+  it.for(['missing', 'matching', 'mismatched', 'unsupported', 'malformed'])(
     'checks a did:web account with a %s KEM key when reactivating',
-    async (keyState) => {
+    async (keyState, { spacesMigrationNetwork: network }) => {
       const did: DidString = `did:web:${keyState}.example.com`
       const handle = `web-${keyState}.test`
       const originalKey = await Secp256k1Keypair.create()
@@ -249,7 +244,7 @@ describe('account reactivation once the spaces migration is complete', () => {
       }
       const resolver = network.pds.ctx.idResolver.did
       const resolve = resolver.resolve.bind(resolver)
-      using _resolveMock = jest
+      using _resolveMock = vi
         .spyOn(resolver, 'resolve')
         .mockImplementation((requestedDid, ...args) =>
           requestedDid === did

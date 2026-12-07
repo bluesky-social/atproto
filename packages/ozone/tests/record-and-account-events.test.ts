@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   ComAtprotoAdminDefs,
   ComAtprotoModerationDefs,
@@ -7,61 +7,68 @@ import {
   ToolsOzoneModerationDefs,
   type ToolsOzoneModerationEmitEvent,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { ModeratorClient } from '@atproto/dev-env'
+import { postsTest } from './_fixtures.js'
+
+const it = postsTest
+
+const getSubjectStatus = async (
+  modClient: ModeratorClient,
+  subject: string,
+): Promise<ToolsOzoneModerationDefs.SubjectStatusView | undefined> => {
+  const res = await modClient.queryStatuses({
+    subject,
+  })
+  return res.subjectStatuses[0]
+}
+
+const emitRecordEvent = async (
+  modClient: ModeratorClient,
+  subject: ToolsOzoneModerationEmitEvent.InputSchema['subject'],
+  op: 'create' | 'update' | 'delete',
+) => {
+  return await modClient.emitEvent(
+    {
+      event: {
+        op,
+        timestamp: new Date().toISOString(),
+        $type: 'tools.ozone.moderation.defs#recordEvent',
+      },
+      subject,
+      createdBy: 'did:example:admin',
+    },
+    'admin',
+  )
+}
+
+const emitAccountEvent = async (
+  modClient: ModeratorClient,
+  subject: ToolsOzoneModerationEmitEvent.InputSchema['subject'],
+  active: boolean,
+  status?: 'takendown' | 'deleted' | 'deactivated' | 'suspended',
+) => {
+  return await modClient.emitEvent(
+    {
+      event: {
+        status,
+        active,
+        timestamp: new Date().toISOString(),
+        $type: 'tools.ozone.moderation.defs#accountEvent',
+      },
+      subject,
+      createdBy: 'did:example:admin',
+    },
+    'admin',
+  )
+}
 
 describe('record and account events on moderation subjects', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_record_and_account_events',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const getSubjectStatus = async (
-    subject: string,
-  ): Promise<ToolsOzoneModerationDefs.SubjectStatusView | undefined> => {
-    const res = await modClient.queryStatuses({
-      subject,
-    })
-    return res.subjectStatuses[0]
-  }
-
   describe('record events', () => {
-    const emitRecordEvent = async (
-      subject: ToolsOzoneModerationEmitEvent.InputSchema['subject'],
-      op: 'create' | 'update' | 'delete',
-    ) => {
-      return await modClient.emitEvent(
-        {
-          event: {
-            op,
-            timestamp: new Date().toISOString(),
-            $type: 'tools.ozone.moderation.defs#recordEvent',
-          },
-          subject,
-          createdBy: 'did:example:admin',
-        },
-        'admin',
-      )
-    }
-
-    it('saves updated and deleted timestamps and record status', async () => {
+    it('saves updated and deleted timestamps and record status', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const bobsPostSubject = {
         $type: 'com.atproto.repo.strongRef',
         uri: sc.posts[sc.dids.bob][1].ref.uriStr,
@@ -75,15 +82,21 @@ describe('record and account events on moderation subjects', () => {
         subject: bobsPostSubject,
       })
 
-      await emitRecordEvent(bobsPostSubject, 'update')
-      const statusAfterUpdate = await getSubjectStatus(bobsPostSubject.uri)
+      await emitRecordEvent(modClient, bobsPostSubject, 'update')
+      const statusAfterUpdate = await getSubjectStatus(
+        modClient,
+        bobsPostSubject.uri,
+      )
       assert(
         ToolsOzoneModerationDefs.isRecordHosting(statusAfterUpdate?.hosting),
       )
       expect(statusAfterUpdate.hosting?.updatedAt).toBeTruthy()
 
-      await emitRecordEvent(bobsPostSubject, 'delete')
-      const statusAfterDelete = await getSubjectStatus(bobsPostSubject.uri)
+      await emitRecordEvent(modClient, bobsPostSubject, 'delete')
+      const statusAfterDelete = await getSubjectStatus(
+        modClient,
+        bobsPostSubject.uri,
+      )
       assert(
         ToolsOzoneModerationDefs.isRecordHosting(statusAfterDelete?.hosting),
       )
@@ -96,27 +109,11 @@ describe('record and account events on moderation subjects', () => {
     })
   })
   describe('account/identity events', () => {
-    const emitAccountEvent = async (
-      subject: ToolsOzoneModerationEmitEvent.InputSchema['subject'],
-      active: boolean,
-      status?: 'takendown' | 'deleted' | 'deactivated' | 'suspended',
-    ) => {
-      return await modClient.emitEvent(
-        {
-          event: {
-            status,
-            active,
-            timestamp: new Date().toISOString(),
-            $type: 'tools.ozone.moderation.defs#accountEvent',
-          },
-          subject,
-          createdBy: 'did:example:admin',
-        },
-        'admin',
-      )
-    }
-
-    it('saves updated and deleted timestamps and account status', async () => {
+    it('saves updated and deleted timestamps and account status', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const carolsAccountSubject = {
         $type: 'com.atproto.admin.defs#repoRef',
         did: sc.dids.carol,
@@ -129,8 +126,14 @@ describe('record and account events on moderation subjects', () => {
         subject: carolsAccountSubject,
       })
 
-      await emitAccountEvent(carolsAccountSubject, false, 'deactivated')
+      await emitAccountEvent(
+        modClient,
+        carolsAccountSubject,
+        false,
+        'deactivated',
+      )
       const statusAfterDeactivation = await getSubjectStatus(
+        modClient,
         carolsAccountSubject.did,
       )
       assert(
@@ -144,8 +147,9 @@ describe('record and account events on moderation subjects', () => {
         ToolsOzoneModerationDefs.REVIEWOPEN,
       )
 
-      await emitAccountEvent(carolsAccountSubject, true)
+      await emitAccountEvent(modClient, carolsAccountSubject, true)
       const statusAfterReactivation = await getSubjectStatus(
+        modClient,
         carolsAccountSubject.did,
       )
       assert(
@@ -158,9 +162,11 @@ describe('record and account events on moderation subjects', () => {
       expect(statusAfterReactivation.hosting.deletedAt).toBeFalsy()
     })
 
-    it('gets statuses by hosting properties', async () => {
+    it('gets statuses by hosting properties', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       await Promise.all([
         emitAccountEvent(
+          modClient,
           {
             $type: 'com.atproto.admin.defs#repoRef',
             did: sc.dids.carol,
@@ -169,6 +175,7 @@ describe('record and account events on moderation subjects', () => {
           'deactivated',
         ),
         emitAccountEvent(
+          modClient,
           {
             $type: 'com.atproto.admin.defs#repoRef',
             did: sc.dids.bob,

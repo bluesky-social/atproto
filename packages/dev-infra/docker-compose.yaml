@@ -3,8 +3,11 @@ services:
   db_test: &db_test
     image: postgres:14.4-alpine
     # We allow lots of connections to allow fast running computers to run
-    # tests in parallel without running into connection limits.
-    command: -c 'max_connections=1000'
+    # tests in parallel without running into connection limits. The data is
+    # thrown away after the run, so it is kept in memory and never flushed.
+    command: -c 'max_connections=1000' -c 'fsync=off' -c 'synchronous_commit=off' -c 'full_page_writes=off'
+    tmpfs:
+      - /var/lib/postgresql/data
     environment:
       - POSTGRES_USER=pg
       - POSTGRES_PASSWORD=password
@@ -19,6 +22,8 @@ services:
   # A persistently-stored postgres database
   db:
     <<: *db_test
+    command: -c 'max_connections=1000'
+    tmpfs: []
     ports:
       - '5432:5432'
     healthcheck:

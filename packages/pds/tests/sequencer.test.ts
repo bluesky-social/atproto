@@ -1,3 +1,4 @@
+import { describe, expect } from 'vitest'
 import {
   cborDecode,
   cborEncode,
@@ -5,78 +6,60 @@ import {
   wait,
 } from '@atproto/common'
 import { randomStr } from '@atproto/crypto'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import { readCarWithRoot } from '@atproto/repo'
 import type { DidString } from '@atproto/syntax'
 import {
   type SeqEvt,
-  type Sequencer,
   type SyncEvt,
   formatSeqSyncEvt,
 } from '../src/sequencer/index.js'
 import { Outbox } from '../src/sequencer/outbox.js'
+import { noAppViewTestWithSeed } from './_fixtures.js'
 import userSeed from './seeds/users.js'
 
-describe('sequencer', () => {
-  let network: TestNetworkNoAppView
-  let sequencer: Sequencer
-  let sc: SeedClient
-  let alice: DidString
-  let bob: DidString
+const it = noAppViewTestWithSeed(userSeed)
+  .extend('sequencing', { scope: 'file' }, ({ network, sc }) => {
+    const sequencer = network.pds.ctx.sequencer
+    const { alice, bob } = sc.dids
 
-  let totalEvts
-  let lastSeen: number
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'sequencer',
-    })
-    sequencer = network.pds.ctx.sequencer
-    sc = network.getSeedClient()
-    await userSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    // 18 events in userSeed
-    totalEvts = 18
-  })
-
-  beforeEach(async () => {
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const randomPost = async (by: DidString) =>
-    sc.post(by, randomStr(8, 'base32'))
-  const createPosts = async (count: number): Promise<void> => {
-    const promises: Promise<unknown>[] = []
-    for (let i = 0; i < count; i++) {
-      if (i % 2 === 0) {
-        promises.push(randomPost(alice))
-      } else {
-        promises.push(randomPost(bob))
+    const randomPost = async (by: DidString) =>
+      sc.post(by, randomStr(8, 'base32'))
+    const createPosts = async (count: number): Promise<void> => {
+      const promises: Promise<unknown>[] = []
+      for (let i = 0; i < count; i++) {
+        if (i % 2 === 0) {
+          promises.push(randomPost(alice))
+        } else {
+          promises.push(randomPost(bob))
+        }
+        await Promise.all(promises)
       }
-      await Promise.all(promises)
     }
-  }
 
-  const loadFromDb = (lastSeen: number) => {
-    return sequencer.db.db
-      .selectFrom('repo_seq')
-      .select([
-        'seq',
-        'did',
-        'eventType',
-        'event',
-        'invalidated',
-        'sequencedAt',
-      ])
-      .where('seq', '>', lastSeen)
-      .orderBy('seq', 'asc')
-      .execute()
-  }
+    const loadFromDb = (lastSeen: number) => {
+      return sequencer.db.db
+        .selectFrom('repo_seq')
+        .select([
+          'seq',
+          'did',
+          'eventType',
+          'event',
+          'invalidated',
+          'sequencedAt',
+        ])
+        .where('seq', '>', lastSeen)
+        .orderBy('seq', 'asc')
+        .execute()
+    }
+
+    return { sequencer, createPosts, loadFromDb }
+  })
+  // Handed from each test to the next: the events sequenced so far (18 in
+  // userSeed), and the last one read
+  .extend('seen', { scope: 'file' }, () => ({ totalEvts: 18, lastSeen: 0 }))
+
+describe('sequencer', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   const evtToDbRow = (e: SeqEvt) => {
     const did = e.type === 'commit' ? e.evt.repo : e.evt.did
@@ -99,45 +82,54 @@ describe('sequencer', () => {
     }
   }
 
-  it('sends to outbox', async () => {
+  it('sends to outbox', async ({
+    sequencing: { sequencer, createPosts, loadFromDb },
+    seen,
+  }) => {
     const count = 20
-    totalEvts += count
+    seen.totalEvts += count
     await createPosts(count)
     const outbox = new Outbox(sequencer)
     const evts = await readFromGenerator(outbox.events(-1), caughtUp(outbox))
-    expect(evts.length).toBe(totalEvts)
+    expect(evts.length).toBe(seen.totalEvts)
 
     const fromDb = await loadFromDb(-1)
     expect(evts.map(evtToDbRow)).toEqual(fromDb)
 
-    lastSeen = evts.at(-1)?.seq ?? lastSeen
+    seen.lastSeen = evts.at(-1)?.seq ?? seen.lastSeen
   })
 
-  it('handles cut over', async () => {
+  it('handles cut over', async ({
+    sequencing: { sequencer, createPosts, loadFromDb },
+    seen,
+  }) => {
     const count = 20
-    totalEvts += count
+    seen.totalEvts += count
     const outbox = new Outbox(sequencer)
     const createPromise = createPosts(count)
     const [evts] = await Promise.all([
       readFromGenerator(outbox.events(-1), caughtUp(outbox), createPromise),
       createPromise,
     ])
-    expect(evts.length).toBe(totalEvts)
+    expect(evts.length).toBe(seen.totalEvts)
 
     const fromDb = await loadFromDb(-1)
     expect(evts.map(evtToDbRow)).toEqual(fromDb)
 
-    lastSeen = evts.at(-1)?.seq ?? lastSeen
+    seen.lastSeen = evts.at(-1)?.seq ?? seen.lastSeen
   })
 
-  it('only gets events after cursor', async () => {
+  it('only gets events after cursor', async ({
+    sequencing: { sequencer, createPosts, loadFromDb },
+    seen,
+  }) => {
     const count = 20
-    totalEvts += count
+    seen.totalEvts += count
     const outbox = new Outbox(sequencer)
     const createPromise = createPosts(count)
     const [evts] = await Promise.all([
       readFromGenerator(
-        outbox.events(lastSeen),
+        outbox.events(seen.lastSeen),
         caughtUp(outbox),
         createPromise,
       ),
@@ -147,18 +139,21 @@ describe('sequencer', () => {
     // +1 because we send the lastSeen date as well
     expect(evts.length).toBe(count)
 
-    const fromDb = await loadFromDb(lastSeen)
+    const fromDb = await loadFromDb(seen.lastSeen)
     expect(evts.map(evtToDbRow)).toEqual(fromDb)
 
-    lastSeen = evts.at(-1)?.seq ?? lastSeen
+    seen.lastSeen = evts.at(-1)?.seq ?? seen.lastSeen
   })
 
-  it('buffers events that are not being read', async () => {
+  it('buffers events that are not being read', async ({
+    sequencing: { sequencer, createPosts, loadFromDb },
+    seen,
+  }) => {
     const count = 20
-    totalEvts += count
+    seen.totalEvts += count
     const outbox = new Outbox(sequencer)
     const createPromise = createPosts(count)
-    const gen = outbox.events(lastSeen)
+    const gen = outbox.events(seen.lastSeen)
     // read enough to start streaming then wait so that the rest go into the buffer,
     // then stream out from buffer
     const [firstPart] = await Promise.all([
@@ -173,17 +168,20 @@ describe('sequencer', () => {
     const evts = [...firstPart, ...secondPart]
     expect(evts.length).toBe(count)
 
-    const fromDb = await loadFromDb(lastSeen)
+    const fromDb = await loadFromDb(seen.lastSeen)
     expect(evts.map(evtToDbRow)).toEqual(fromDb)
 
-    lastSeen = evts.at(-1)?.seq ?? lastSeen
+    seen.lastSeen = evts.at(-1)?.seq ?? seen.lastSeen
   })
 
-  it('errors when buffer is overloaded', async () => {
+  it('errors when buffer is overloaded', async ({
+    sequencing: { sequencer, createPosts, loadFromDb },
+    seen,
+  }) => {
     const count = 20
-    totalEvts += count
+    seen.totalEvts += count
     const outbox = new Outbox(sequencer, { maxBufferSize: 5 })
-    const gen = outbox.events(lastSeen)
+    const gen = outbox.events(seen.lastSeen)
     const createPromise = createPosts(count)
     // read enough to start streaming then wait to stream rest until buffer is overloaded
     const overloadBuffer = async () => {
@@ -198,11 +196,14 @@ describe('sequencer', () => {
 
     await createPromise
 
-    const fromDb = await loadFromDb(lastSeen)
-    lastSeen = fromDb.at(-1)?.seq ?? lastSeen
+    const fromDb = await loadFromDb(seen.lastSeen)
+    seen.lastSeen = fromDb.at(-1)?.seq ?? seen.lastSeen
   })
 
-  it('handles many open connections', async () => {
+  it('handles many open connections', async ({
+    sequencing: { sequencer, createPosts, loadFromDb },
+    seen,
+  }) => {
     const count = 20
     const outboxes: Outbox[] = []
     for (let i = 0; i < 50; i++) {
@@ -211,20 +212,20 @@ describe('sequencer', () => {
     const createPromise = createPosts(count)
     const readOutboxes = Promise.all(
       outboxes.map((o) =>
-        readFromGenerator(o.events(lastSeen), caughtUp(o), createPromise),
+        readFromGenerator(o.events(seen.lastSeen), caughtUp(o), createPromise),
       ),
     )
     const [results] = await Promise.all([readOutboxes, createPromise])
-    const fromDb = await loadFromDb(lastSeen)
+    const fromDb = await loadFromDb(seen.lastSeen)
     for (let i = 0; i < 50; i++) {
       const evts = results[i]
       expect(evts.length).toBe(count)
       expect(evts.map(evtToDbRow)).toEqual(fromDb)
     }
-    lastSeen = results[0].at(-1)?.seq ?? lastSeen
+    seen.lastSeen = results[0].at(-1)?.seq ?? seen.lastSeen
   })
 
-  it('root block must be returned in sync event', async () => {
+  it('root block must be returned in sync event', async ({ network, sc }) => {
     const syncData = await network.pds.ctx.actorStore.read(
       sc.dids.alice,
       async (store) => {

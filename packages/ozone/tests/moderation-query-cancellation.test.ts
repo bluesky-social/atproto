@@ -1,52 +1,50 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import { TestNetwork } from '@atproto/dev-env'
 import { Database } from '../src/db/index.js'
 import { tools } from '../src/lexicons/index.js'
+import { ozoneTest } from './_fixtures.js'
 
-describe('moderation query cancellation', () => {
-  let network: TestNetwork
-  let db: Database
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_query_cancellation',
+const it = ozoneTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
       // @NOTE one connection is held by the label channel's LISTEN subscription.
       ozone: { dbPoolSize: 2 },
-    })
-    db = new Database({
+    },
+  )
+  .extend('db', { scope: 'file' }, async ({ network }, { onCleanup }) => {
+    const db = new Database({
       ...network.ozone.ctx.db.opts,
       pool: undefined,
       poolSize: 2,
     })
+    onCleanup(() => db.close())
+    return db
   })
 
-  afterAll(async () => {
-    await db?.close()
-    await network?.close()
-  })
+async function queryIsActive(db: Database, pattern: string) {
+  const { rows } = await sql<{ active: boolean }>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_stat_activity
+      WHERE pid <> pg_backend_pid() AND state = 'active'
+        AND query LIKE ${pattern}
+    ) AS active
+  `.execute(db.db)
+  return rows[0].active
+}
 
-  async function queryIsActive(pattern: string) {
-    const { rows } = await sql<{ active: boolean }>`
-      SELECT EXISTS (
-        SELECT 1 FROM pg_stat_activity
-        WHERE pid <> pg_backend_pid() AND state = 'active'
-          AND query LIKE ${pattern}
-      ) AS active
-    `.execute(db.db)
-    return rows[0].active
+async function until(check: () => Promise<boolean>) {
+  const deadline = performance.now() + 2000
+  while (!(await check())) {
+    if (performance.now() >= deadline) throw new Error('Condition timed out')
+    await wait(10)
   }
+}
 
-  async function until(check: () => Promise<boolean>) {
-    const deadline = performance.now() + 2000
-    while (!(await check())) {
-      if (performance.now() >= deadline) throw new Error('Condition timed out')
-      await wait(10)
-    }
-  }
-
-  it.each([
+describe('moderation query cancellation', () => {
+  it.for([
     [tools.ozone.moderation.queryEvents.$lxm, 'moderation_event', 'limit=1'],
     [tools.ozone.team.listOnlineMembers.$lxm, 'report_activity', 'limit=1'],
     [
@@ -61,7 +59,7 @@ describe('moderation query cancellation', () => {
     ],
   ])(
     'cancels %s SQL on HTTP disconnect with a full API pool',
-    async (nsid, table, params) => {
+    async ([nsid, table, params], { network, db }) => {
       const apiDb = network.ozone.ctx.db
       const locker = await db.pool.connect()
       const controller = new AbortController()
@@ -80,13 +78,13 @@ describe('moderation query cancellation', () => {
           headers: await network.ozone.modHeaders(nsid),
           signal: controller.signal,
         }).catch((err) => err)
-        await until(() => queryIsActive(pattern))
+        await until(() => queryIsActive(db, pattern))
         expect(apiDb.pool.totalCount).toBe(2)
         expect(apiDb.pool.idleCount).toBe(0)
         controller.abort()
         expect(await request).toMatchObject({ name: 'AbortError' })
         // @NOTE the table remains locked: disappearance proves SQL was cancelled.
-        await until(async () => !(await queryIsActive(pattern)))
+        await until(async () => !(await queryIsActive(db, pattern)))
         await until(async () => apiDb.pool.idleCount === 1)
       } finally {
         controller.abort()

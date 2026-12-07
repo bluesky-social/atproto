@@ -1,7 +1,7 @@
-import assert from 'node:assert'
 import * as plcLib from '@did-plc/lib'
 import getPort from 'get-port'
 import { request } from 'undici'
+import { assert, describe, expect, test } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { SeedClient, TestPds, TestPlc, mockResolvers } from '@atproto/dev-env'
@@ -9,59 +9,74 @@ import { isDidString } from '@atproto/lex'
 import type { DidString, HandleString } from '@atproto/syntax'
 import { MockEntryway } from './entryway-mock.js'
 
+const it = test
+  // What the PDS knows the entryway by.
+  .extend('entrywayKeys', { scope: 'file' }, async () => ({
+    jwtSigningKey: await Secp256k1Keypair.create({ exportable: true }),
+    plcRotationKey: await Secp256k1Keypair.create({ exportable: true }),
+    entrywayPort: await getPort(),
+  }))
+  .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plc = await TestPlc.create({})
+    onCleanup(() => plc.close())
+    return plc
+  })
+  .extend(
+    'pds',
+    { scope: 'file' },
+    async ({ entrywayKeys, plc }, { onCleanup }) => {
+      const { jwtSigningKey, plcRotationKey, entrywayPort } = entrywayKeys
+      const pds = await TestPds.create({
+        entrywayUrl: `http://localhost:${entrywayPort}`,
+        entrywayDid: 'did:example:entryway',
+        entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+        entrywayPlcRotationKey: plcRotationKey.did(),
+        adminPassword: 'admin-pass',
+        // matches the entryway's handle domains, which it makes resolvable
+        serviceHandleDomains: ['.test'],
+        bskyAppViewUrl: undefined,
+        bskyAppViewDid: undefined,
+        didPlcUrl: plc.url,
+        serviceDid: 'did:example:pds',
+        inviteRequired: false,
+      })
+      onCleanup(() => pds.close())
+      return pds
+    },
+  )
+  // The entryway, which both services resolve identities through: every test
+  // relies on it, hence `auto`.
+  .extend(
+    'entryway',
+    { scope: 'file', auto: true },
+    async ({ entrywayKeys, plc, pds }, { onCleanup }) => {
+      const { jwtSigningKey, plcRotationKey, entrywayPort } = entrywayKeys
+      const entryway = await MockEntryway.create({
+        port: entrywayPort,
+        serviceDid: 'did:example:entryway',
+        plcUrl: plc.url,
+        pdsUrl: pds.url,
+        pdsDid: 'did:example:pds',
+        adminPassword: 'admin-pass',
+        jwtSigningKey,
+        plcRotationKey,
+      })
+      onCleanup(() => entryway.destroy())
+      mockResolvers(pds.ctx.idResolver, pds, entryway.url)
+      mockResolvers(entryway.idResolver, pds, entryway.url)
+      return entryway
+    },
+  )
+  // The account the first test creates, for the tests after it.
+  .extend(
+    'session',
+    { scope: 'file' },
+    () => ({}) as { alice: DidString; accessToken: string },
+  )
+
 describe('entryway', () => {
-  let plc: TestPlc
-  let pds: TestPds
-  let entryway: MockEntryway
-  let pdsAgent: AtpAgent
-  let entrywayAgent: AtpAgent
-  let alice: DidString
-  let accessToken: string
-
-  beforeAll(async () => {
-    const jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
-    const plcRotationKey = await Secp256k1Keypair.create({ exportable: true })
-    const entrywayPort = await getPort()
-    plc = await TestPlc.create({})
-    pds = await TestPds.create({
-      entrywayUrl: `http://localhost:${entrywayPort}`,
-      entrywayDid: 'did:example:entryway',
-      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-      entrywayPlcRotationKey: plcRotationKey.did(),
-      adminPassword: 'admin-pass',
-      // matches the entryway's handle domains, which it makes resolvable
-      serviceHandleDomains: ['.test'],
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      didPlcUrl: plc.url,
-      serviceDid: 'did:example:pds',
-      inviteRequired: false,
-    })
-    entryway = await MockEntryway.create({
-      port: entrywayPort,
-      serviceDid: 'did:example:entryway',
-      plcUrl: plc.url,
-      pdsUrl: pds.url,
-      pdsDid: 'did:example:pds',
-      adminPassword: 'admin-pass',
-      jwtSigningKey,
-      plcRotationKey,
-    })
-    mockResolvers(pds.ctx.idResolver, pds, entryway.url)
-    mockResolvers(entryway.idResolver, pds, entryway.url)
-    pdsAgent = pds.getAgent()
-    entrywayAgent = new AtpAgent({
-      service: entryway.url,
-    })
-  })
-
-  afterAll(async () => {
-    await plc.close()
-    await entryway.destroy()
-    await pds.close()
-  })
-
-  it('creates account.', async () => {
+  it('creates account.', async ({ pds, entryway, session }) => {
+    const entrywayAgent = new AtpAgent({ service: entryway.url })
     const res = await entrywayAgent.api.com.atproto.server.createAccount({
       email: 'alice@test.com',
       handle: 'alice.test',
@@ -70,15 +85,15 @@ describe('entryway', () => {
 
     assert(isDidString(res.data.did), 'Account DID is not a valid DidString')
 
-    alice = res.data.did
-    accessToken = res.data.accessJwt
+    session.alice = res.data.did
+    session.accessToken = res.data.accessJwt
 
-    const account = await pds.ctx.accountManager.getAccount(alice)
-    expect(account?.did).toEqual(alice)
+    const account = await pds.ctx.accountManager.getAccount(session.alice)
+    expect(account?.did).toEqual(session.alice)
     expect(account?.handle).toEqual('alice.test')
   })
 
-  it('publishes the reserved KEM key.', async () => {
+  it('publishes the reserved KEM key.', async ({ pds, session: { alice } }) => {
     const kemKey = await pds.ctx.actorStore.kemKeypair(alice)
     assert(kemKey)
     const data = await pds.ctx.plcClient.getDocumentData(alice)
@@ -88,7 +103,13 @@ describe('entryway', () => {
     ).resolves.toBeUndefined()
   })
 
-  it('auths with both services.', async () => {
+  it('auths with both services.', async ({
+    pds,
+    entryway,
+    session: { accessToken },
+  }) => {
+    const pdsAgent = pds.getAgent()
+    const entrywayAgent = new AtpAgent({ service: entryway.url })
     const entrywaySession =
       await entrywayAgent.api.com.atproto.server.getSession(undefined, {
         headers: SeedClient.getHeaders(accessToken),
@@ -100,7 +121,12 @@ describe('entryway', () => {
     expect(entrywaySession.data).toEqual(pdsSession.data)
   })
 
-  it('updates handle from pds.', async () => {
+  it('updates handle from pds.', async ({
+    pds,
+    entryway,
+    session: { alice, accessToken },
+  }) => {
+    const pdsAgent = pds.getAgent()
     await pdsAgent.api.com.atproto.identity.updateHandle(
       { handle: 'alice2.test' },
       {
@@ -118,7 +144,12 @@ describe('entryway', () => {
     expect(accountFromEntryway?.handle).toEqual('alice2.test')
   })
 
-  it('updates handle from entryway.', async () => {
+  it('updates handle from entryway.', async ({
+    pds,
+    entryway,
+    session: { alice },
+  }) => {
+    const entrywayAgent = new AtpAgent({ service: entryway.url })
     await entrywayAgent.api.com.atproto.identity.updateHandle(
       { handle: 'alice3.test' },
       await pds.ctx.serviceAuthHeaders(
@@ -137,14 +168,22 @@ describe('entryway', () => {
     expect(accountFromEntryway?.handle).toEqual('alice3.test')
   })
 
-  it('resolves handle of local account via entryway.', async () => {
+  it('resolves handle of local account via entryway.', async ({
+    pds,
+    session: { alice },
+  }) => {
+    const pdsAgent = pds.getAgent()
     const res = await pdsAgent.api.com.atproto.identity.resolveHandle({
       handle: 'alice3.test',
     })
     expect(res.data.did).toEqual(alice)
   })
 
-  it('does not resolve handle from local account store.', async () => {
+  it('does not resolve handle from local account store.', async ({
+    pds,
+    session: { alice },
+  }) => {
+    const pdsAgent = pds.getAgent()
     // known locally but not by the entryway, e.g. local state that diverged
     await pds.ctx.accountManager.updateAccountHandle(
       alice,
@@ -163,7 +202,11 @@ describe('entryway', () => {
     }
   })
 
-  it('resolves handle of account behind entryway on another pds.', async () => {
+  it('resolves handle of account behind entryway on another pds.', async ({
+    pds,
+    entryway,
+  }) => {
+    const pdsAgent = pds.getAgent()
     entryway.addAccount({
       did: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa' as DidString,
       handle: 'sibling.test' as HandleString,
@@ -174,14 +217,19 @@ describe('entryway', () => {
     expect(res.data.did).toEqual('did:plc:aaaaaaaaaaaaaaaaaaaaaaaa')
   })
 
-  it('fails to resolve unknown handle on service domain.', async () => {
+  it('fails to resolve unknown handle on service domain.', async ({ pds }) => {
+    const pdsAgent = pds.getAgent()
     const attempt = pdsAgent.api.com.atproto.identity.resolveHandle({
       handle: 'nonexistent.test',
     })
     await expect(attempt).rejects.toThrow('Unable to resolve handle')
   })
 
-  it('defers handle resolution over well-known to entryway.', async () => {
+  it('defers handle resolution over well-known to entryway.', async ({
+    pds,
+    entryway,
+    session: { alice },
+  }) => {
     const resPds = await request(new URL('/.well-known/atproto-did', pds.url), {
       headers: { host: 'alice3.test' },
     })
@@ -196,7 +244,11 @@ describe('entryway', () => {
     await expect(resEntryway.body.text()).resolves.toEqual(alice)
   })
 
-  it('does not allow bringing own op to account creation.', async () => {
+  it('does not allow bringing own op to account creation.', async ({
+    pds,
+    entryway,
+  }) => {
+    const pdsAgent = pds.getAgent()
     const {
       data: { signingKey },
     } = await pdsAgent.api.com.atproto.server.reserveSigningKey({})
@@ -216,7 +268,11 @@ describe('entryway', () => {
     await expect(tryCreateAccount).rejects.toThrow('invalid plc operation')
   })
 
-  it('creates an account from an op without a KEM key.', async () => {
+  it('creates an account from an op without a KEM key.', async ({
+    pds,
+    entryway,
+  }) => {
+    const pdsAgent = pds.getAgent()
     const {
       data: { signingKey },
     } = await pdsAgent.api.com.atproto.server.reserveSigningKey({})
@@ -239,7 +295,11 @@ describe('entryway', () => {
     ).resolves.toBeDefined()
   })
 
-  it('rejects a KEM key that the pds did not reserve.', async () => {
+  it('rejects a KEM key that the pds did not reserve.', async ({
+    pds,
+    entryway,
+  }) => {
+    const pdsAgent = pds.getAgent()
     const {
       data: { signingKey },
     } = await pdsAgent.api.com.atproto.server.reserveSigningKey({})

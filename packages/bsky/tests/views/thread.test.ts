@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   AppBskyFeedDefs,
   AppBskyFeedGetPostThread,
@@ -7,49 +7,32 @@ import {
   AtpAgent,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { basicSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from '../_fixtures.js'
 import {
   assertIsThreadViewPost,
   forSnapshot,
   stripViewerFromThread,
 } from '../_util.js'
 
+const it = networkTestWithSeed(async (sc) => {
+  await basicSeed(sc)
+  const { alice, bob, carol } = sc.dids
+
+  await sc.like(alice, sc.replies[alice][0].ref)
+  await sc.like(alice, sc.replies[bob][0].ref)
+  await sc.like(alice, sc.replies[carol][0].ref)
+
+  // Add a repost of a reply so that we can confirm myState in the thread
+  await sc.repost(bob, sc.replies[alice][0].ref)
+})
+
 describe('appview thread views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_thread',
-    })
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-
-    await sc.like(alice, sc.replies[alice][0].ref)
-    await sc.like(alice, sc.replies[bob][0].ref)
-    await sc.like(alice, sc.replies[carol][0].ref)
-
-    // Add a repost of a reply so that we can confirm myState in the thread
-    await sc.repost(bob, sc.replies[alice][0].ref)
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-
-  it('fetches deep post thread', async () => {
+  it('fetches deep post thread', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const thread = await agent.api.app.bsky.feed.getPostThread(
       { uri: sc.posts[alice][1].ref.uriStr },
       {
@@ -63,7 +46,9 @@ describe('appview thread views', () => {
     expect(forSnapshot(thread.data.thread)).toMatchSnapshot()
   })
 
-  it('fetches shallow post thread', async () => {
+  it('fetches shallow post thread', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const thread = await agent.api.app.bsky.feed.getPostThread(
       { depth: 1, uri: sc.posts[alice][1].ref.uriStr },
       {
@@ -77,7 +62,9 @@ describe('appview thread views', () => {
     expect(forSnapshot(thread.data.thread)).toMatchSnapshot()
   })
 
-  it('fetches thread with handle in uri', async () => {
+  it('fetches thread with handle in uri', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const thread = await agent.api.app.bsky.feed.getPostThread(
       {
         depth: 1,
@@ -97,7 +84,9 @@ describe('appview thread views', () => {
     expect(forSnapshot(thread.data.thread)).toMatchSnapshot()
   })
 
-  it('fetches ancestors', async () => {
+  it('fetches ancestors', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const thread = await agent.api.app.bsky.feed.getPostThread(
       { depth: 1, uri: sc.replies[alice][0].ref.uriStr },
       {
@@ -111,7 +100,9 @@ describe('appview thread views', () => {
     expect(forSnapshot(thread.data.thread)).toMatchSnapshot()
   })
 
-  it('fails for an unknown post', async () => {
+  it('fails for an unknown post', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { bob } = sc.dids
     const promise = agent.api.app.bsky.feed.getPostThread(
       { uri: 'at://did:example:fake/does.not.exist/self' },
       {
@@ -127,7 +118,9 @@ describe('appview thread views', () => {
     )
   })
 
-  it('fetches post thread unauthed', async () => {
+  it('fetches post thread unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: authed } = await agent.api.app.bsky.feed.getPostThread(
       { uri: sc.posts[alice][1].ref.uriStr },
       {
@@ -143,7 +136,8 @@ describe('appview thread views', () => {
     expect(unauthed.thread).toEqual(stripViewerFromThread(authed.thread))
   })
 
-  it('handles deleted posts correctly', async () => {
+  it('handles deleted posts correctly', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const alice = sc.dids.alice
     const bob = sc.dids.bob
 
@@ -209,7 +203,12 @@ describe('appview thread views', () => {
     expect(forSnapshot(thread3.data.thread)).toMatchSnapshot()
   })
 
-  it('omits parents and replies w/ different root than anchor post.', async () => {
+  it('omits parents and replies w/ different root than anchor post.', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const badRoot = sc.posts[alice][0]
     const goodRoot = await sc.post(alice, 'good root')
     const goodReply1 = await sc.reply(
@@ -269,7 +268,9 @@ describe('appview thread views', () => {
     expect(badReplyThread.thread.parent).toBeUndefined() // is not goodReply1
   })
 
-  it('reflects self-labels', async () => {
+  it('reflects self-labels', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const { data: thread } = await agent.api.app.bsky.feed.getPostThread(
       { uri: sc.posts[alice][0].ref.uriStr },
       {
@@ -299,7 +300,9 @@ describe('appview thread views', () => {
   })
 
   describe('takedown', () => {
-    it('blocks post by actor', async () => {
+    it('blocks post by actor', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob } = sc.dids
       await network.bsky.ctx.dataplane.takedownActor({
         did: alice,
       })
@@ -325,7 +328,9 @@ describe('appview thread views', () => {
       })
     })
 
-    it('blocks replies by actor', async () => {
+    it('blocks replies by actor', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob, carol } = sc.dids
       await network.bsky.ctx.dataplane.takedownActor({
         did: carol,
       })
@@ -349,7 +354,9 @@ describe('appview thread views', () => {
       })
     })
 
-    it('blocks ancestors by actor', async () => {
+    it('blocks ancestors by actor', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob } = sc.dids
       await network.bsky.ctx.dataplane.takedownActor({
         did: bob,
       })
@@ -373,7 +380,9 @@ describe('appview thread views', () => {
       })
     })
 
-    it('blocks post by record', async () => {
+    it('blocks post by record', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob } = sc.dids
       const postRef = sc.posts[alice][1].ref
       await network.bsky.ctx.dataplane.takedownRecord({
         recordUri: postRef.uriStr,
@@ -399,7 +408,9 @@ describe('appview thread views', () => {
       })
     })
 
-    it('blocks ancestors by record', async () => {
+    it('blocks ancestors by record', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob } = sc.dids
       const threadPreTakedown = await agent.api.app.bsky.feed.getPostThread(
         { depth: 1, uri: sc.replies[alice][0].ref.uriStr },
         {
@@ -440,7 +451,9 @@ describe('appview thread views', () => {
       })
     })
 
-    it('blocks replies by record', async () => {
+    it('blocks replies by record', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice, bob } = sc.dids
       const threadPreTakedown = await agent.api.app.bsky.feed.getPostThread(
         { uri: sc.posts[alice][1].ref.uriStr },
         {
@@ -504,7 +517,13 @@ describe('appview thread views', () => {
   })
 
   describe('listblock', () => {
-    it(`doesn't apply listblock if list was taken down by private takedown`, async () => {
+    it(`doesn't apply listblock if list was taken down by private takedown`, async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
+      const { alice, bob, carol } = sc.dids
       const post = await sc.post(carol, `I'm carol`)
       const reply = await sc.reply(bob, post.ref, post.ref, `hi carol`)
 
@@ -563,7 +582,13 @@ describe('appview thread views', () => {
       await network.processAll()
     })
 
-    it(`doesn't apply listblock if list was taken down by takedown label`, async () => {
+    it(`doesn't apply listblock if list was taken down by takedown label`, async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
+      const { alice, bob, carol } = sc.dids
       const post = await sc.post(carol, `I'm carol`)
       const reply = await sc.reply(bob, post.ref, post.ref, `hi carol`)
 

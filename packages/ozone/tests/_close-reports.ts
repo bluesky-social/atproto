@@ -1,13 +1,13 @@
-import { afterAll, beforeAll, expect } from 'vitest'
+import { expect } from 'vitest'
 import {
   type ToolsOzoneInboxGetReport,
   type ToolsOzoneReportCloseReports,
   type ToolsOzoneReportDefs,
   ids,
 } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { type SeedClient, type TestNetwork, usersSeed } from '@atproto/dev-env'
 import { chat, com, tools } from '../src/lexicons/index.js'
+import { type Seed, ozoneTestWithSeed } from './_fixtures.js'
 import {
   type ReportSubject,
   createReports,
@@ -18,24 +18,21 @@ import {
 type ReportInput =
   ReportSubject | { subject: ReportSubject; reasonType: string }
 
-/** Boot a network for a closeReports suite and expose its shared helpers. */
-export function setupCloseReports(dbPostgresSchema: string) {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+/**
+ * The test of a closeReports suite, seeded with `seed`: `closing` (file) holds
+ * its shared helpers.
+ */
+export function closeReportsTest(seed: Seed = usersSeed) {
+  return ozoneTestWithSeed(seed).extend(
+    'closing',
+    { scope: 'file' },
+    ({ network, sc }) => createCloseReports(network, sc),
+  )
+}
+
+function createCloseReports(network: TestNetwork, sc: SeedClient<TestNetwork>) {
+  const agent = network.ozone.getAgent()
   let fixtureNumber = 0
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({ dbPostgresSchema })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
 
   const modHeaders = async (nsid: string) =>
     network.ozone.modHeaders(nsid, 'admin')
@@ -214,15 +211,7 @@ export function setupCloseReports(dbPostgresSchema: string) {
   }
 
   return {
-    get network() {
-      return network
-    },
-    get agent() {
-      return agent
-    },
-    get sc() {
-      return sc
-    },
+    agent,
     modHeaders,
     closeReports,
     listActivities,

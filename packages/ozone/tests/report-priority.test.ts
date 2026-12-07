@@ -1,38 +1,20 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { ids } from '@atproto/api'
 import { type DidString, toDatetimeString } from '@atproto/lex'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   PriorityLevelSettingKey,
   ReportPriorityLevelSettingKey,
 } from '../src/setting/constants.js'
+import { usersTest } from './_fixtures.js'
 
 const spam = com.atproto.moderation.defs.ReasonSpam
 const other = com.atproto.moderation.defs.ReasonOther
 const urgent = tools.ozone.report.defs.ReasonViolenceThreats
 
-describe('report priority', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let queueId: number
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_priority',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
+const it = usersTest
+  .extend('queueId', { scope: 'file' }, async ({ network }) => {
+    const agent = network.ozone.getAgent()
     const { data } = await agent.tools.ozone.queue.createQueue(
       {
         name: 'Priority reports',
@@ -47,10 +29,139 @@ describe('report priority', () => {
         ),
       },
     )
-    queueId = data.queue.id
+    return data.queue.id
   })
+  .extend(
+    'reportPriority',
+    { scope: 'file' },
+    async ({ network, sc, queueId }) => {
+      const agent = network.ozone.getAgent()
 
-  beforeEach(async () => {
+      async function upsertSetting(
+        key: string,
+        value: Record<string, unknown>,
+      ) {
+        await agent.tools.ozone.setting.upsertOption(
+          {
+            scope: 'instance',
+            key,
+            value,
+            managerRole: tools.ozone.team.defs.RoleAdmin,
+          },
+          {
+            encoding: 'application/json',
+            headers: await network.ozone.modHeaders(
+              ids.ToolsOzoneSettingUpsertOption,
+              'admin',
+            ),
+          },
+        )
+      }
+
+      async function configure() {
+        await upsertSetting(PriorityLevelSettingKey, {
+          urgent: { name: 'Urgent', targetResolutionMinutes: 10, score: 100 },
+          normal: { name: 'Normal', targetResolutionMinutes: 20, score: 0 },
+        })
+        await upsertSetting(ReportPriorityLevelSettingKey, {
+          [urgent]: 'urgent',
+          [spam]: 'normal',
+        })
+      }
+
+      async function createReport(
+        reasonType: string,
+        did: DidString = sc.dids.bob,
+      ) {
+        const event = await sc.createReport({
+          reasonType,
+          subject: { $type: com.atproto.admin.defs.repoRef.$type, did },
+          reportedBy: sc.dids.alice,
+        })
+        await network.ozone.daemon.ctx.queueRouter.routeReports()
+        return network.ozone.ctx.db.db
+          .selectFrom('report')
+          .selectAll()
+          .where('eventId', '=', event.id)
+          .executeTakeFirstOrThrow()
+      }
+
+      async function getReport(id: number) {
+        const { data } = await agent.tools.ozone.report.getReport(
+          { id },
+          {
+            headers: await network.ozone.modHeaders(
+              tools.ozone.report.getReport.$lxm,
+              'moderator',
+            ),
+          },
+        )
+        return data
+      }
+
+      async function routeReports(
+        startReportId: number,
+        endReportId = startReportId,
+      ) {
+        const { data } = await agent.tools.ozone.queue.routeReports(
+          { startReportId, endReportId },
+          {
+            encoding: 'application/json',
+            headers: await network.ozone.modHeaders(
+              tools.ozone.queue.routeReports.$lxm,
+              'admin',
+            ),
+          },
+        )
+        return data
+      }
+
+      async function setQueueEnabled(enabled: boolean) {
+        await agent.tools.ozone.queue.updateQueue(
+          { queueId, enabled },
+          {
+            encoding: 'application/json',
+            headers: await network.ozone.modHeaders(
+              tools.ozone.queue.updateQueue.$lxm,
+              'admin',
+            ),
+          },
+        )
+      }
+
+      async function changeReportStatus(id: number, close: boolean) {
+        return agent.tools.ozone.report.createActivity(
+          {
+            reportId: id,
+            activity: close
+              ? tools.ozone.report.defs.closeActivity.$build({})
+              : tools.ozone.report.defs.reopenActivity.$build({}),
+          },
+          {
+            encoding: 'application/json',
+            headers: await network.ozone.modHeaders(
+              tools.ozone.report.createActivity.$lxm,
+              'moderator',
+            ),
+          },
+        )
+      }
+
+      return {
+        upsertSetting,
+        configure,
+        createReport,
+        getReport,
+        routeReports,
+        setQueueEnabled,
+        changeReportStatus,
+      }
+    },
+  )
+
+describe('report priority', () => {
+  it.beforeEach(async ({ network }) => {
+    const agent = network.ozone.getAgent()
     const db = network.ozone.ctx.db.db
     await db.deleteFrom('report_activity').execute()
     await db.deleteFrom('report').execute()
@@ -69,116 +180,9 @@ describe('report priority', () => {
     )
   })
 
-  afterAll(async () => network?.close())
-
-  async function upsertSetting(key: string, value: Record<string, unknown>) {
-    await agent.tools.ozone.setting.upsertOption(
-      {
-        scope: 'instance',
-        key,
-        value,
-        managerRole: tools.ozone.team.defs.RoleAdmin,
-      },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneSettingUpsertOption,
-          'admin',
-        ),
-      },
-    )
-  }
-
-  async function configure() {
-    await upsertSetting(PriorityLevelSettingKey, {
-      urgent: { name: 'Urgent', targetResolutionMinutes: 10, score: 100 },
-      normal: { name: 'Normal', targetResolutionMinutes: 20, score: 0 },
-    })
-    await upsertSetting(ReportPriorityLevelSettingKey, {
-      [urgent]: 'urgent',
-      [spam]: 'normal',
-    })
-  }
-
-  async function createReport(
-    reasonType: string,
-    did: DidString = sc.dids.bob,
-  ) {
-    const event = await sc.createReport({
-      reasonType,
-      subject: { $type: com.atproto.admin.defs.repoRef.$type, did },
-      reportedBy: sc.dids.alice,
-    })
-    await network.ozone.daemon.ctx.queueRouter.routeReports()
-    return network.ozone.ctx.db.db
-      .selectFrom('report')
-      .selectAll()
-      .where('eventId', '=', event.id)
-      .executeTakeFirstOrThrow()
-  }
-
-  async function getReport(id: number) {
-    const { data } = await agent.tools.ozone.report.getReport(
-      { id },
-      {
-        headers: await network.ozone.modHeaders(
-          tools.ozone.report.getReport.$lxm,
-          'moderator',
-        ),
-      },
-    )
-    return data
-  }
-
-  async function routeReports(
-    startReportId: number,
-    endReportId = startReportId,
-  ) {
-    const { data } = await agent.tools.ozone.queue.routeReports(
-      { startReportId, endReportId },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          tools.ozone.queue.routeReports.$lxm,
-          'admin',
-        ),
-      },
-    )
-    return data
-  }
-
-  async function setQueueEnabled(enabled: boolean) {
-    await agent.tools.ozone.queue.updateQueue(
-      { queueId, enabled },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          tools.ozone.queue.updateQueue.$lxm,
-          'admin',
-        ),
-      },
-    )
-  }
-
-  async function changeReportStatus(id: number, close: boolean) {
-    return agent.tools.ozone.report.createActivity(
-      {
-        reportId: id,
-        activity: close
-          ? tools.ozone.report.defs.closeActivity.$build({})
-          : tools.ozone.report.defs.reopenActivity.$build({}),
-      },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          tools.ozone.report.createActivity.$lxm,
-          'moderator',
-        ),
-      },
-    )
-  }
-
-  it('leaves unknown and unmapped reasons unprioritized', async () => {
+  it('leaves unknown and unmapped reasons unprioritized', async ({
+    reportPriority: { configure, createReport },
+  }) => {
     await configure()
     for (const reason of [other, 'example.report#unknown']) {
       const report = await createReport(reason)
@@ -190,7 +194,9 @@ describe('report priority', () => {
     }
   })
 
-  it('does not assign priority when only levels are configured', async () => {
+  it('does not assign priority when only levels are configured', async ({
+    reportPriority: { upsertSetting, createReport },
+  }) => {
     await upsertSetting(PriorityLevelSettingKey, {
       urgent: { name: 'Invalid', targetResolutionMinutes: 1, score: 1 },
     })
@@ -202,7 +208,15 @@ describe('report priority', () => {
   })
 
   describe('manual routing', () => {
-    it('refreshes priority when no queues are enabled', async () => {
+    it('refreshes priority when no queues are enabled', async ({
+      reportPriority: {
+        configure,
+        createReport,
+        getReport,
+        routeReports,
+        setQueueEnabled,
+      },
+    }) => {
       await setQueueEnabled(false)
       try {
         const report = await createReport(urgent)
@@ -226,7 +240,17 @@ describe('report priority', () => {
       }
     })
 
-    it('refreshes each reason from current settings while preserving creation time and existing escalation', async () => {
+    it('refreshes each reason from current settings while preserving creation time and existing escalation', async ({
+      network,
+      queueId,
+      reportPriority: {
+        upsertSetting,
+        configure,
+        createReport,
+        getReport,
+        routeReports,
+      },
+    }) => {
       await configure()
       const first = await createReport(urgent)
       const second = await createReport(spam)
@@ -281,9 +305,21 @@ describe('report priority', () => {
       })
     })
 
-    it.each(['removed mapping', 'missing level'])(
+    it.for(['removed mapping', 'missing level'])(
       'clears a saved priority with a %s',
-      async (scenario) => {
+      async (
+        scenario,
+        {
+          network,
+          queueId,
+          reportPriority: {
+            upsertSetting,
+            configure,
+            createReport,
+            routeReports,
+          },
+        },
+      ) => {
         await configure()
         const report = await createReport(urgent)
         const db = network.ozone.ctx.db.db
@@ -321,7 +357,16 @@ describe('report priority', () => {
       },
     )
 
-    it('prioritizes legacy reports that remain unmatched', async () => {
+    it('prioritizes legacy reports that remain unmatched', async ({
+      network,
+      reportPriority: {
+        upsertSetting,
+        configure,
+        createReport,
+        getReport,
+        routeReports,
+      },
+    }) => {
       const reason = com.atproto.moderation.defs.ReasonMisleading
       const report = await createReport(reason)
       expect(report.queueId).toBe(-1)
@@ -348,7 +393,17 @@ describe('report priority', () => {
       expect(updated.queueId).toBe(-1)
     })
 
-    it('skips queued, closed, and out-of-range reports', async () => {
+    it('skips queued, closed, and out-of-range reports', async ({
+      network,
+      reportPriority: {
+        upsertSetting,
+        configure,
+        createReport,
+        getReport,
+        routeReports,
+        changeReportStatus,
+      },
+    }) => {
       await configure()
       const outside = await createReport(urgent)
       const queued = await createReport(urgent)
@@ -389,9 +444,23 @@ describe('report priority', () => {
   })
 
   describe('closure targets', () => {
-    it.each(['activity', 'bulk', 'acknowledge', 'label'] as const)(
+    it.for(['activity', 'bulk', 'acknowledge', 'label'] as const)(
       'calculates the resolution duration for %s closures',
-      async (method) => {
+      async (
+        method,
+        {
+          network,
+          sc,
+          reportPriority: {
+            configure,
+            createReport,
+            getReport,
+            changeReportStatus,
+          },
+        },
+      ) => {
+        const agent = network.ozone.getAgent()
+        const modClient = network.ozone.getModClient()
         await configure()
         const report = await createReport(urgent)
         const createdAt = toDatetimeString(Date.now() - 2 * 60_000)
@@ -451,74 +520,84 @@ describe('report priority', () => {
       },
     )
 
-    it.each([
+    it.for([
       { elapsedMs: 0, met: true, seconds: 0 },
       { elapsedMs: 599_999, met: true, seconds: 599 },
       { elapsedMs: 600_000, met: true, seconds: 600 },
       { elapsedMs: 600_001, met: false, seconds: 600 },
-    ])('checks the exact target boundary at $elapsedMs ms', async (fixture) => {
-      await configure()
-      const report = await createReport(urgent)
-      const createdAt = toDatetimeString('2026-09-01T20:00:00.000Z')
-      const closedAt = toDatetimeString(
-        Date.parse(createdAt) + fixture.elapsedMs,
-      )
-      const db = network.ozone.ctx.db.db
-      await db
-        .updateTable('report')
-        .set({ createdAt, status: 'closed', closedAt })
-        .where('id', '=', report.id)
-        .execute()
-      await db
-        .insertInto('report_activity')
-        .values({
-          reportId: report.id,
-          activityType: 'closeActivity',
-          previousStatus: 'open',
-          createdAt: closedAt,
-          createdBy: sc.dids.alice,
-          isAutomated: false,
-        })
-        .execute()
+    ])(
+      'checks the exact target boundary at $elapsedMs ms',
+      async (
+        fixture,
+        { network, sc, reportPriority: { configure, createReport, getReport } },
+      ) => {
+        const agent = network.ozone.getAgent()
+        const modClient = network.ozone.getModClient()
+        await configure()
+        const report = await createReport(urgent)
+        const createdAt = toDatetimeString('2026-09-01T20:00:00.000Z')
+        const closedAt = toDatetimeString(
+          Date.parse(createdAt) + fixture.elapsedMs,
+        )
+        const db = network.ozone.ctx.db.db
+        await db
+          .updateTable('report')
+          .set({ createdAt, status: 'closed', closedAt })
+          .where('id', '=', report.id)
+          .execute()
+        await db
+          .insertInto('report_activity')
+          .values({
+            reportId: report.id,
+            activityType: 'closeActivity',
+            previousStatus: 'open',
+            createdAt: closedAt,
+            createdBy: sc.dids.alice,
+            isAutomated: false,
+          })
+          .execute()
 
-      const expected = {
-        id: report.id,
-        resolutionTimeSec: fixture.seconds,
-        priorityTargetMet: fixture.met,
-      }
-      expect(await getReport(report.id)).toMatchObject(expected)
-      const { reports } = await modClient.queryReports({ status: 'closed' })
-      expect(reports).toHaveLength(1)
-      expect(reports[0]).toMatchObject(expected)
-      const { data: latest } = await agent.tools.ozone.report.getLatestReport(
-        {},
-        {
-          headers: await network.ozone.modHeaders(
-            tools.ozone.report.getLatestReport.$lxm,
-            'moderator',
-          ),
-        },
-      )
-      expect(latest.report).toMatchObject(expected)
-      const { data: activities } =
-        await agent.tools.ozone.report.queryActivities(
-          { activityTypes: ['closeActivity'] },
+        const expected = {
+          id: report.id,
+          resolutionTimeSec: fixture.seconds,
+          priorityTargetMet: fixture.met,
+        }
+        expect(await getReport(report.id)).toMatchObject(expected)
+        const { reports } = await modClient.queryReports({ status: 'closed' })
+        expect(reports).toHaveLength(1)
+        expect(reports[0]).toMatchObject(expected)
+        const { data: latest } = await agent.tools.ozone.report.getLatestReport(
+          {},
           {
             headers: await network.ozone.modHeaders(
-              tools.ozone.report.queryActivities.$lxm,
+              tools.ozone.report.getLatestReport.$lxm,
               'moderator',
             ),
           },
         )
-      expect(activities.activities).toHaveLength(1)
-      for (const activity of activities.activities) {
-        expect(activity.report).toMatchObject(expected)
-      }
-    })
+        expect(latest.report).toMatchObject(expected)
+        const { data: activities } =
+          await agent.tools.ozone.report.queryActivities(
+            { activityTypes: ['closeActivity'] },
+            {
+              headers: await network.ozone.modHeaders(
+                tools.ozone.report.queryActivities.$lxm,
+                'moderator',
+              ),
+            },
+          )
+        expect(activities.activities).toHaveLength(1)
+        for (const activity of activities.activities) {
+          expect(activity.report).toMatchObject(expected)
+        }
+      },
+    )
 
     it('clears results on reopen', async () => {})
 
-    it('returns a duration without a target result for unprioritized reports', async () => {
+    it('returns a duration without a target result for unprioritized reports', async ({
+      reportPriority: { createReport, getReport, changeReportStatus },
+    }) => {
       const report = await createReport(other)
       await changeReportStatus(report.id, true)
       const closed = await getReport(report.id)
@@ -526,7 +605,10 @@ describe('report priority', () => {
       expect(closed.priorityTargetMet).toBeUndefined()
     })
 
-    it('calculates closure metrics without activity history', async () => {
+    it('calculates closure metrics without activity history', async ({
+      network,
+      reportPriority: { configure, createReport, getReport },
+    }) => {
       await configure()
       const report = await createReport(urgent)
       await network.ozone.ctx.db.db
@@ -540,7 +622,10 @@ describe('report priority', () => {
     })
   })
 
-  it('leaves reports unprioritized when their mapped level is missing', async () => {
+  it('leaves reports unprioritized when their mapped level is missing', async ({
+    network,
+    reportPriority: { configure, createReport },
+  }) => {
     await configure()
 
     // simulate a dangling mapping
@@ -567,7 +652,13 @@ describe('report priority', () => {
     })
   })
 
-  it('keeps report priority independent of manual subject priority', async () => {
+  it('keeps report priority independent of manual subject priority', async ({
+    network,
+    sc,
+    queueId,
+    reportPriority: { configure, createReport },
+  }) => {
+    const modClient = network.ozone.getModClient()
     await configure()
     const high = await createReport(urgent, sc.dids.bob)
     const low = await createReport(spam, sc.dids.carol)

@@ -1,12 +1,11 @@
-import type * as http from 'node:http'
-import type { AddressInfo } from 'node:net'
 import type { RateLimiterAbstract } from 'rate-limiter-flexible'
+import { describe, expect, test } from 'vitest'
 import { MINUTE } from '@atproto/common'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
 import { MemoryRateLimiter } from '../src/index.js'
-import { closeServer, createServer } from './_util.js'
+import { serveFixture } from './_fixtures.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -153,8 +152,35 @@ const LEXICONS: LexiconDoc[] = [
   },
 ]
 
-describe('Parameters', () => {
-  let s: http.Server
+const it = test
+  .extend('url', { scope: 'file' }, serveFixture(createRateLimitedServer))
+  .extend(
+    'client',
+    { scope: 'file' },
+    ({ url }) => new XrpcClient(url, LEXICONS),
+  )
+  .extend(
+    'skipDefaultKeyedUrl',
+    { scope: 'file' },
+    serveFixture(createSkipDefaultKeyedServer),
+  )
+  .extend(
+    'skipDefaultKeyedClient',
+    { scope: 'file' },
+    ({ skipDefaultKeyedUrl }) => new XrpcClient(skipDefaultKeyedUrl, LEXICONS),
+  )
+  .extend(
+    'failingStoreUrl',
+    { scope: 'file' },
+    serveFixture(createFailingStoreServer),
+  )
+  .extend(
+    'failingStoreClient',
+    { scope: 'file' },
+    ({ failingStoreUrl }) => new XrpcClient(failingStoreUrl, LEXICONS),
+  )
+
+function createRateLimitedServer() {
   const server = xrpcServer.createServer(LEXICONS, {
     rateLimits: {
       creator: (opts) => new MemoryRateLimiter(opts),
@@ -260,18 +286,11 @@ describe('Parameters', () => {
       body: {},
     }),
   })
+  return server
+}
 
-  let client: XrpcClient
-  beforeAll(async () => {
-    s = await createServer(server)
-    const { port } = s.address() as AddressInfo
-    client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
-  })
-
-  it('rate limits a given route', async () => {
+describe('Parameters', () => {
+  it('rate limits a given route', async ({ client }) => {
     const makeCall = () => client.call('io.example.routeLimit', { str: 'test' })
     for (let i = 0; i < 5; i++) {
       await makeCall()
@@ -279,9 +298,10 @@ describe('Parameters', () => {
     await expect(makeCall).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('exposes rate limit headers to browsers (CORS)', async () => {
-    const { port } = s.address() as AddressInfo
-    const url = `http://localhost:${port}/xrpc/io.example.routeLimit?str=cors-headers`
+  it('exposes rate limit headers to browsers (CORS)', async ({
+    url: origin,
+  }) => {
+    const url = `${origin}/xrpc/io.example.routeLimit?str=cors-headers`
 
     const okRes = await fetch(url)
     await okRes.arrayBuffer()
@@ -308,7 +328,7 @@ describe('Parameters', () => {
     )
   })
 
-  it('can reset route rate limits', async () => {
+  it('can reset route rate limits', async ({ client }) => {
     // Limit is 2.
     // Call 0 is OK (1/2).
     // Call 1 is OK (2/2), and resets the limit.
@@ -324,7 +344,7 @@ describe('Parameters', () => {
     ).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('rate limits on a shared route', async () => {
+  it('rate limits on a shared route', async ({ client }) => {
     await client.call('io.example.sharedLimitOne', { points: 1 })
     await client.call('io.example.sharedLimitTwo', { points: 1 })
     await client.call('io.example.sharedLimitOne', { points: 2 })
@@ -337,7 +357,7 @@ describe('Parameters', () => {
     ).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('applies multiple rate-limits', async () => {
+  it('applies multiple rate-limits', async ({ client }) => {
     const makeCall = (shouldCount: boolean) =>
       client.call('io.example.toggleLimit', { shouldCount })
     for (let i = 0; i < 5; i++) {
@@ -350,7 +370,7 @@ describe('Parameters', () => {
     await expect(() => makeCall(false)).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('applies global limits', async () => {
+  it('applies global limits', async ({ client }) => {
     const makeCall = () => client.call('io.example.noLimit')
     const calls: Promise<unknown>[] = []
     for (let i = 0; i < 110; i++) {
@@ -359,12 +379,12 @@ describe('Parameters', () => {
     await expect(Promise.all(calls)).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('applies global limits to xrpc catchall', async () => {
+  it('applies global limits to xrpc catchall', async ({ client }) => {
     const makeCall = () => client.call('io.example.nonExistent')
     await expect(makeCall()).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('can bypass rate limits', async () => {
+  it('can bypass rate limits', async ({ client }) => {
     const makeCall = () =>
       client.call(
         'io.example.noLimit',
@@ -379,7 +399,7 @@ describe('Parameters', () => {
     await Promise.all(calls)
   })
 
-  it('can bypass rate limits based on the auth result', async () => {
+  it('can bypass rate limits based on the auth result', async ({ client }) => {
     const makeCall = (headers: Record<string, string>) =>
       client.call('io.example.authLimit', {}, {}, { headers })
     for (let i = 0; i < 3; i++) {
@@ -391,8 +411,7 @@ describe('Parameters', () => {
   })
 })
 
-describe('skipDefaultKeyedRouteLimits', () => {
-  let s: http.Server
+function createSkipDefaultKeyedServer() {
   const server = xrpcServer.createServer(LEXICONS, {
     rateLimits: {
       creator: (opts) => new MemoryRateLimiter(opts),
@@ -450,24 +469,21 @@ describe('skipDefaultKeyedRouteLimits', () => {
       body: ctx.params,
     }),
   })
+  return server
+}
 
-  let client: XrpcClient
-  beforeAll(async () => {
-    s = await createServer(server)
-    const { port } = s.address() as AddressInfo
-    client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
-  })
-
-  it('skips route limits without their own calcKey', async () => {
+describe('skipDefaultKeyedRouteLimits', () => {
+  it('skips route limits without their own calcKey', async ({
+    skipDefaultKeyedClient: client,
+  }) => {
     for (let i = 0; i < 3; i++) {
       await client.call('io.example.defaultKeyLimit')
     }
   })
 
-  it('applies route limits with their own calcKey', async () => {
+  it('applies route limits with their own calcKey', async ({
+    skipDefaultKeyedClient: client,
+  }) => {
     const makeCall = (str: string) =>
       client.call('io.example.routeLimit', { str })
     await makeCall('a')
@@ -476,7 +492,7 @@ describe('skipDefaultKeyedRouteLimits', () => {
     await makeCall('b')
   })
 
-  it('applies shared limits', async () => {
+  it('applies shared limits', async ({ skipDefaultKeyedClient: client }) => {
     await client.call('io.example.sharedLimitOne', { points: 1 })
     await client.call('io.example.sharedLimitOne', { points: 1 })
     await expect(
@@ -484,7 +500,9 @@ describe('skipDefaultKeyedRouteLimits', () => {
     ).rejects.toThrow('Rate Limit Exceeded')
   })
 
-  it('applies global limits to routes whose limits were all skipped', async () => {
+  it('applies global limits to routes whose limits were all skipped', async ({
+    skipDefaultKeyedClient: client,
+  }) => {
     const makeCall = () => client.call('io.example.defaultKeyLimit')
     const calls: Promise<unknown>[] = []
     for (let i = 0; i < 110; i++) {
@@ -494,8 +512,7 @@ describe('skipDefaultKeyedRouteLimits', () => {
   })
 })
 
-describe('a failing rate-limit store', () => {
-  let s: http.Server
+function createFailingStoreServer() {
   // Every consume fails with a system error, as against a Redis that's down.
   const storeDown = {
     consume: async () => {
@@ -526,24 +543,21 @@ describe('a failing rate-limit store', () => {
       body: {},
     }),
   })
+  return server
+}
 
-  let client: XrpcClient
-  beforeAll(async () => {
-    s = await createServer(server)
-    const { port } = s.address() as AddressInfo
-    client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
-  })
-
-  it('lets requests through a route limit', async () => {
+describe('a failing rate-limit store', () => {
+  it('lets requests through a route limit', async ({
+    failingStoreClient: client,
+  }) => {
     for (let i = 0; i < 3; i++) {
       await client.call('io.example.routeLimit', { str: 'a' })
     }
   })
 
-  it('fails a route limit that asks to fail closed', async () => {
+  it('fails a route limit that asks to fail closed', async ({
+    failingStoreClient: client,
+  }) => {
     await expect(client.call('io.example.noLimit')).rejects.toThrow()
   })
 })

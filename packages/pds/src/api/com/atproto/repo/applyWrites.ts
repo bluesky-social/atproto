@@ -15,6 +15,7 @@ import {
   prepareDelete,
   prepareUpdate,
 } from '../../../../repo/index.js'
+import { recordWriteInputOptions } from '../../../record-input.js'
 
 const ratelimitPoints = ({
   input,
@@ -66,6 +67,8 @@ export default function (server: Server, ctx: AppContext) {
 
     opts: {
       jsonLimit: 1_000_000,
+      // Records are at body.writes[i].value
+      inputProcessingOptions: recordWriteInputOptions(3),
     },
 
     handler: async ({ input, auth }) => {

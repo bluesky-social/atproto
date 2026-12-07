@@ -1,71 +1,105 @@
-import { jest } from '@jest/globals'
 import * as jose from 'jose'
 import { request as undiciRequest } from 'undici'
-import type { AtpAgent } from '@atproto/api'
-import { SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import { SeedClient } from '@atproto/dev-env'
 import { createRefreshToken } from '../src/account-manager/helpers/auth.js'
-import type { AppContext } from '../src/index.js'
+import { noAppViewTest } from './_fixtures.js'
 
-describe('auth', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
+const it = noAppViewTest
+  .extend(
+    'sendMailMock',
+    { scope: 'file', auto: true },
+    ({ network }, { onCleanup }) => {
+      // Catch-all: never actually deliver, but keep recording calls. Per-test
+      // spies on the individual mailer methods stay un-stubbed, so the real
+      // template still renders into the call this records.
+      const sendMailMock = vi
+        .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
+        .mockImplementation(async () => {})
+      onCleanup(() => sendMailMock.mockRestore())
+      return sendMailMock
+    },
+  )
+  .extend('sessions', { scope: 'file' }, ({ network }) => {
+    const agent = network.pds.getAgent()
 
-  let sendMailMock: jest.SpiedFunction<
-    AppContext['mailer']['transporter']['sendMail']
-  >
+    const createAccount = async (info) => {
+      const { data } = await agent.com.atproto.server.createAccount(info)
+      return data
+    }
+    const getSession = async (jwt) => {
+      const { data } = await agent.com.atproto.server.getSession(
+        {},
+        {
+          headers: SeedClient.getHeaders(jwt),
+        },
+      )
+      return data
+    }
+    const createSession = async (info) => {
+      const { data } = await agent.com.atproto.server.createSession(info)
+      return data
+    }
+    const deleteSession = async (jwt) => {
+      await agent.com.atproto.server.deleteSession(undefined, {
+        headers: SeedClient.getHeaders(jwt),
+      })
+    }
+    const refreshSession = async (jwt: string) => {
+      const { data } = await agent.com.atproto.server.refreshSession(
+        undefined,
+        {
+          headers: SeedClient.getHeaders(jwt),
+        },
+      )
+      return data
+    }
 
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'auth',
+    return {
+      createAccount,
+      getSession,
+      createSession,
+      deleteSession,
+      refreshSession,
+    }
+  })
+  // Jane, with 2FA enabled, for the tests of 'when 2FA is enabled', which rely
+  // on her account without all reading it.
+  .extend('jane', { scope: 'file', auto: true }, async ({ network }) => {
+    const sc = network.getSeedClient()
+
+    const jane = await sc.createAccount('jane', {
+      email: 'jane@test.com',
+      handle: 'jane.test',
+      password: 'jane-pass',
     })
-    agent = network.pds.getAgent()
 
-    // Catch-all: never actually deliver, but keep recording calls. Per-test
-    // spies on the individual mailer methods stay un-stubbed, so the real
-    // template still renders into the call this records.
-    sendMailMock = jest
-      .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
+    const confirmationToken =
+      await network.pds.ctx.accountManager.createEmailToken(
+        jane.did,
+        'confirm_email',
+      )
+
+    await network.pds.ctx.accountManager.confirmEmail(
+      jane.did,
+      jane.email,
+      confirmationToken,
+    )
+
+    await network.pds.ctx.accountManager.enableEmailAuthFactor({
+      did: jane.did,
+    })
+    return jane
   })
 
-  beforeEach(() => {
+describe('auth', () => {
+  it.beforeEach(({ sendMailMock }) => {
     sendMailMock.mockClear()
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const createAccount = async (info) => {
-    const { data } = await agent.com.atproto.server.createAccount(info)
-    return data
-  }
-  const getSession = async (jwt) => {
-    const { data } = await agent.com.atproto.server.getSession(
-      {},
-      {
-        headers: SeedClient.getHeaders(jwt),
-      },
-    )
-    return data
-  }
-  const createSession = async (info) => {
-    const { data } = await agent.com.atproto.server.createSession(info)
-    return data
-  }
-  const deleteSession = async (jwt) => {
-    await agent.com.atproto.server.deleteSession(undefined, {
-      headers: SeedClient.getHeaders(jwt),
-    })
-  }
-  const refreshSession = async (jwt: string) => {
-    const { data } = await agent.com.atproto.server.refreshSession(undefined, {
-      headers: SeedClient.getHeaders(jwt),
-    })
-    return data
-  }
-
-  it('provides valid access and refresh token on account creation.', async () => {
+  it('provides valid access and refresh token on account creation.', async ({
+    sessions: { createAccount, getSession, refreshSession },
+  }) => {
     const email = 'alice@test.com'
     const account = await createAccount({
       handle: 'alice.test',
@@ -92,7 +126,9 @@ describe('auth', () => {
     )
   })
 
-  it('provides valid access and refresh token on session creation.', async () => {
+  it('provides valid access and refresh token on session creation.', async ({
+    sessions: { createAccount, createSession, getSession, refreshSession },
+  }) => {
     const email = 'bob@test.com'
     await createAccount({
       handle: 'bob.test',
@@ -123,7 +159,9 @@ describe('auth', () => {
     )
   })
 
-  it('allows session creation using email address.', async () => {
+  it('allows session creation using email address.', async ({
+    sessions: { createSession },
+  }) => {
     const session = await createSession({
       identifier: 'bob@TEST.com',
       password: 'password',
@@ -131,7 +169,9 @@ describe('auth', () => {
     expect(session.handle).toEqual('bob.test')
   })
 
-  it('fails on session creation with a bad password.', async () => {
+  it('fails on session creation with a bad password.', async ({
+    sessions: { createSession },
+  }) => {
     const sessionPromise = createSession({
       identifier: 'bob.test',
       password: 'wrong-pass',
@@ -141,7 +181,9 @@ describe('auth', () => {
     )
   })
 
-  it('returns identical error responses for unknown identifier and known-identifier-with-wrong-password.', async () => {
+  it('returns identical error responses for unknown identifier and known-identifier-with-wrong-password.', async ({
+    network,
+  }) => {
     const probe = async (info: { identifier: string; password: string }) => {
       const res = await fetch(
         `${network.pds.url}/xrpc/com.atproto.server.createSession`,
@@ -174,7 +216,9 @@ describe('auth', () => {
     })
   })
 
-  it('returns identical error responses for unknown identifier and known-identifier-with-wrong-password in the OAuth sign-in flow.', async () => {
+  it('returns identical error responses for unknown identifier and known-identifier-with-wrong-password in the OAuth sign-in flow.', async ({
+    network,
+  }) => {
     const issuer = new URL(network.pds.url)
     const csrfToken = 'a'.repeat(24)
     const probe = async (credentials: {
@@ -229,7 +273,9 @@ describe('auth', () => {
     })
   })
 
-  it('provides valid access and refresh token on session refresh.', async () => {
+  it('provides valid access and refresh token on session refresh.', async ({
+    sessions: { createAccount, getSession, refreshSession },
+  }) => {
     const email = 'carol@test.com'
     const account = await createAccount({
       handle: 'carol.test',
@@ -257,7 +303,9 @@ describe('auth', () => {
     )
   })
 
-  it('handles racing refreshes', async () => {
+  it('handles racing refreshes', async ({
+    sessions: { createAccount, refreshSession },
+  }) => {
     const email = 'dan@test.com'
     const account = await createAccount({
       handle: 'dan.test',
@@ -282,7 +330,9 @@ describe('auth', () => {
     }
   })
 
-  it('refresh token provides new token with same id on multiple uses during grace period.', async () => {
+  it('refresh token provides new token with same id on multiple uses during grace period.', async ({
+    sessions: { createAccount, refreshSession },
+  }) => {
     const account = await createAccount({
       handle: 'eve.test',
       email: 'eve@test.com',
@@ -301,7 +351,10 @@ describe('auth', () => {
     expect(token2?.jti).not.toEqual(token0?.jti)
   })
 
-  it('refresh token is revoked after grace period completes.', async () => {
+  it('refresh token is revoked after grace period completes.', async ({
+    network,
+    sessions: { createAccount, refreshSession },
+  }) => {
     const { db } = network.pds.ctx.accountManager
     const account = await createAccount({
       handle: 'evan.test',
@@ -332,7 +385,9 @@ describe('auth', () => {
     expect(refreshInfo).toBeUndefined()
   })
 
-  it('refresh token is revoked when session is deleted.', async () => {
+  it('refresh token is revoked when session is deleted.', async ({
+    sessions: { createAccount, deleteSession, refreshSession },
+  }) => {
     const account = await createAccount({
       handle: 'finn.test',
       email: 'finn@test.com',
@@ -344,7 +399,9 @@ describe('auth', () => {
     await deleteSession(account.refreshJwt) // No problem double-revoking a token
   })
 
-  it('access token cannot be used to refresh a session.', async () => {
+  it('access token cannot be used to refresh a session.', async ({
+    sessions: { createAccount, refreshSession },
+  }) => {
     const account = await createAccount({
       handle: 'gordon.test',
       email: 'gordon@test.com',
@@ -356,7 +413,10 @@ describe('auth', () => {
     )
   })
 
-  it('expired refresh token cannot be used to refresh a session.', async () => {
+  it('expired refresh token cannot be used to refresh a session.', async ({
+    network,
+    sessions: { createAccount, deleteSession, refreshSession },
+  }) => {
     const account = await createAccount({
       handle: 'holga.test',
       email: 'holga@test.com',
@@ -373,7 +433,11 @@ describe('auth', () => {
     await deleteSession(refreshJwt) // No problem revoking an expired token
   })
 
-  it('actor takedown disallows fresh session.', async () => {
+  it('actor takedown disallows fresh session.', async ({
+    network,
+    sessions: { createAccount, createSession },
+  }) => {
+    const agent = network.pds.getAgent()
     const account = await createAccount({
       handle: 'iris.test',
       email: 'iris@test.com',
@@ -399,7 +463,11 @@ describe('auth', () => {
     })
   })
 
-  it('actor takedown disallows refresh session.', async () => {
+  it('actor takedown disallows refresh session.', async ({
+    network,
+    sessions: { createAccount, refreshSession },
+  }) => {
+    const agent = network.pds.getAgent()
     const account = await createAccount({
       handle: 'jared.test',
       email: 'jared@test.com',
@@ -424,34 +492,9 @@ describe('auth', () => {
   })
 
   describe('when 2FA is enabled', () => {
-    let jane
-    beforeAll(async () => {
-      const sc = network.getSeedClient()
-
-      jane = await sc.createAccount('jane', {
-        email: 'jane@test.com',
-        handle: 'jane.test',
-        password: 'jane-pass',
-      })
-
-      const confirmationToken =
-        await network.pds.ctx.accountManager.createEmailToken(
-          jane.did,
-          'confirm_email',
-        )
-
-      await network.pds.ctx.accountManager.confirmEmail(
-        jane.did,
-        jane.email,
-        confirmationToken,
-      )
-
-      await network.pds.ctx.accountManager.enableEmailAuthFactor({
-        did: jane.did,
-      })
-    })
-
-    it('challenges for a 2FA token on session creation', async () => {
+    it('challenges for a 2FA token on session creation', async ({
+      sessions: { createSession },
+    }) => {
       const sessionPromise = createSession({
         identifier: 'jane.test',
         password: 'jane-pass',
@@ -464,8 +507,13 @@ describe('auth', () => {
       })
     })
 
-    it('accepts a 2FA token after challenging on session creation', async () => {
-      using sendSignInAuthFactorMock = jest.spyOn(
+    it('accepts a 2FA token after challenging on session creation', async ({
+      network,
+      sendMailMock,
+      sessions: { createSession },
+      jane,
+    }) => {
+      using sendSignInAuthFactorMock = vi.spyOn(
         network.pds.ctx.mailer,
         'sendSignInAuthFactor',
       )
@@ -506,8 +554,12 @@ describe('auth', () => {
         }),
       )
     })
-    it('rejects an invalid 2FA token after challenging on session creation', async () => {
-      using sendSignInAuthFactorMock = jest.spyOn(
+    it('rejects an invalid 2FA token after challenging on session creation', async ({
+      network,
+      sessions: { createSession },
+      jane,
+    }) => {
+      using sendSignInAuthFactorMock = vi.spyOn(
         network.pds.ctx.mailer,
         'sendSignInAuthFactor',
       )

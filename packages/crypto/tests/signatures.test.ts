@@ -1,9 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { p256 as nobleP256 } from '@noble/curves/p256'
 import { secp256k1 as nobleK256 } from '@noble/curves/secp256k1'
 import * as uint8arrays from 'uint8arrays'
+import { describe, expect, it } from 'vitest'
 import { cborEncode } from '@atproto/common'
 import {
   P256_JWT_ALG,
@@ -18,18 +16,11 @@ import { P256Keypair } from '../src/p256/keypair.js'
 import * as p256 from '../src/p256/operations.js'
 import { Secp256k1Keypair } from '../src/secp256k1/keypair.js'
 import * as secp from '../src/secp256k1/operations.js'
+import signatureFixtures from './signature-fixtures.json' with { type: 'json' }
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const vectors: TestVector[] = signatureFixtures
 
 describe('signatures', () => {
-  let vectors: TestVector[]
-
-  beforeAll(() => {
-    vectors = JSON.parse(
-      fs.readFileSync(`${__dirname}/signature-fixtures.json`).toString(),
-    )
-  })
-
   it('verifies secp256k1 and P-256 test vectors', async () => {
     for (const vector of vectors) {
       const messageBytes = uint8arrays.fromString(

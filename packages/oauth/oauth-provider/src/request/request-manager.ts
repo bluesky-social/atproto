@@ -92,6 +92,20 @@ export class RequestManager {
     clientAuth: null | ClientAuth,
     parameters: Readonly<OAuthAuthorizationRequestParameters>,
   ): Promise<Readonly<OAuthAuthorizationRequestParameters>> {
+    // -----------------------
+    // Validate against client
+    // -----------------------
+
+    // @NOTE Must come first, as it validates the redirect_uri, which the
+    // AuthorizationErrors thrown below would redirect the user to.
+    parameters = client.validateRequest(parameters)
+
+    if (!parameters.redirect_uri) {
+      // Should already be ensured by client.validateRequest(). Adding here for
+      // clarity & extra safety.
+      throw new InvalidRequestError('Missing "redirect_uri"')
+    }
+
     // -------------------------------
     // Validate unsupported parameters
     // -------------------------------
@@ -149,21 +163,9 @@ export class RequestManager {
       }
     }
 
-    // -----------------------
-    // Validate against client
-    // -----------------------
-
-    parameters = client.validateRequest(parameters)
-
     // -------------------
     // Validate parameters
     // -------------------
-
-    if (!parameters.redirect_uri) {
-      // Should already be ensured by client.validateRequest(). Adding here for
-      // clarity & extra safety.
-      throw new AuthorizationError(parameters, 'Missing "redirect_uri"')
-    }
 
     // https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-10#section-1.4.1
     // > The authorization server MAY fully or partially ignore the scope

@@ -551,6 +551,62 @@ describe('record modality views', () => {
     },
   )
 
+  describe('images that fail their Lexicon constraints', () => {
+    const oversized = { ...blob, size: 1_000_001 }
+    const notAnImage = { ...blob, mimeType: 'application/pdf' }
+
+    it('keeps an oversized article cover image and publication icon', () => {
+      const state = createState()
+      addPublication(state)
+      addArticle(state)
+      state.externalRecords.get(pubUri)!.record.icon = oversized
+      state.externalRecords.get(docUri)!.record.coverImage = oversized
+      const view = views.externalRecordView(docUri, state)
+      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+      assertValid(view)
+      expect(view.image).toContain(blob.ref.toString())
+      expect(view.publisher?.logo).toContain(blob.ref.toString())
+    })
+
+    it('omits a cover image and icon with a non-image MIME type', () => {
+      const state = createState()
+      addPublication(state)
+      addArticle(state)
+      state.externalRecords.get(pubUri)!.record.icon = notAnImage
+      state.externalRecords.get(docUri)!.record.coverImage = notAnImage
+      const view = views.externalRecordView(docUri, state)
+      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+      assertValid(view)
+      expect(view.image).toBeUndefined()
+      expect(view.publisher?.title).toBe('A publication')
+      expect(view.publisher?.logo).toBeUndefined()
+    })
+
+    it('keeps an oversized livestream thumbnail', () => {
+      const state = createState()
+      addRecord(
+        state,
+        streamUri,
+        place.stream.livestream.$build({
+          title: 'A stream',
+          createdAt,
+          thumb: oversized,
+        }),
+      )
+      const view = views.externalRecordView(streamUri, state)
+      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+      expect(view.image).toContain(blob.ref.toString())
+    })
+
+    it('still rejects a record that is invalid apart from its image', () => {
+      const state = createState()
+      addArticle(state, 'https://example.com/blog')
+      state.externalRecords.get(docUri)!.record.coverImage = oversized
+      state.externalRecords.get(docUri)!.record.title = 1
+      expect(views.externalRecordView(docUri, state)).toBeUndefined()
+    })
+  })
+
   it('builds a gallery in position order, defaulting missing positions without mutating records', () => {
     const state = createState()
     addGallery(state)
@@ -807,13 +863,45 @@ describe('record modality views', () => {
       })
     })
 
-    it('does not fall back to a recent createdAt without a heartbeat', () => {
-      const view = streamView({ createdAt: seenAgo(SECOND) })
-      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
-      assertValid(view)
-      expect(view.active).toBe(false)
-      expect(view.endedAt).toBeUndefined()
+    test.each([
+      { note: 'recent', ago: SECOND, active: true },
+      { note: 'at the window boundary', ago: window, active: false },
+      { note: 'stale', ago: 10 * MINUTE, active: false },
+      { note: 'slightly future', ago: -SECOND, active: true },
+      { note: 'far future', ago: -DAY, active: false },
+    ])(
+      'uses a $note createdAt before the first heartbeat',
+      ({ ago, active }) => {
+        const view = streamView({ createdAt: seenAgo(ago) })
+        assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+        assertValid(view)
+        expect(view.active).toBe(active)
+        expect(view.lastSeenAt).toBeUndefined()
+        expect(view.endedAt).toBeUndefined()
+      },
+    )
+
+    it('does not let a recent createdAt override a stale heartbeat', () => {
+      expect(
+        activity({
+          createdAt: seenAgo(SECOND),
+          lastSeenAt: seenAgo(10 * MINUTE),
+        }),
+      ).toBe(false)
     })
+
+    test.each([
+      { note: 'past', ago: SECOND, active: false },
+      { note: 'present', ago: 0, active: false },
+      { note: 'future', ago: -SECOND, active: true },
+    ])(
+      'honors a $note endedAt before the first heartbeat',
+      ({ ago, active }) => {
+        expect(
+          activity({ createdAt: seenAgo(SECOND), endedAt: seenAgo(ago) }),
+        ).toBe(active)
+      },
+    )
 
     it('rejects a record with an invalid lastSeenAt', () => {
       expect(
@@ -1216,18 +1304,6 @@ describe('record modality views', () => {
       expect(lexStringify(state.externalRecords.get(uri)!.record)).toBe(before)
     })
 
-    it('rejects an article whose publisher fails strict blob validation', () => {
-      const state = createState()
-      addPublication(state)
-      addArticle(state)
-      state.externalRecords.get(pubUri)!.record.icon = {
-        ...blob,
-        mimeType: 'application/pdf',
-      }
-      expect(views.externalRecordView(pubUri, state)).toBeUndefined()
-      expect(views.externalRecordView(docUri, state)).toBeUndefined()
-    })
-
     it('omits gallery items and photos with timezone-less timestamps', () => {
       const state = createState()
       addGallery(state)
@@ -1351,90 +1427,6 @@ describe('record modality views', () => {
       galleryUri,
       docUri,
     ])
-  })
-})
-
-describe('legacy Standard.site overlay validation', () => {
-  const slot = <T extends TypedLexMap>(uri: AtUriString, record: T) => ({
-    ref: { uri, cid },
-    info: {
-      record,
-      cid,
-      indexedAt: new Date(createdAt),
-      sortedAt: new Date(createdAt),
-      takedownRef: undefined,
-    },
-  })
-  const makePublication = (uri: AtUriString = pubUri) =>
-    slot(
-      uri,
-      site.standard.publication.$build({
-        name: 'A publication',
-        url: 'https://example.com/blog',
-      }),
-    )
-
-  const build = (
-    documentSite: string,
-    publication: ReturnType<typeof makePublication> | undefined,
-    assumedUrl: string,
-  ) => {
-    const state = createState()
-    return views.externalEmbedFromStandardSiteRecords({
-      document: slot(
-        docUri,
-        site.standard.document.$build({
-          site: documentSite as site.standard.document.Main['site'],
-          path: '/article',
-          title: 'An article',
-          publishedAt: createdAt,
-        }),
-      ),
-      publication,
-      state,
-      assumedUrl,
-    })
-  }
-  it('renders a document with the publication it names', () => {
-    const overlay = build(
-      pubUri,
-      makePublication(),
-      'https://example.com/blog/article',
-    )
-    expect(overlay).toMatchObject({
-      uri: 'https://example.com/blog/article',
-      title: 'An article',
-    })
-  })
-
-  it('rejects a document paired with a publication it does not name', () => {
-    const other = atUri(publisherDid, site.standard.publication.$type, 'other')
-    expect(
-      build(pubUri, makePublication(other), 'https://example.com/blog/article'),
-    ).toBeUndefined()
-  })
-
-  it('rejects a document naming a publication that is not supplied', () => {
-    expect(
-      build(pubUri, undefined, 'https://example.com/blog/article'),
-    ).toBeUndefined()
-  })
-
-  it('renders a web-URL document alone and rejects a URL mismatch', () => {
-    expect(
-      build(
-        'https://example.com/blog',
-        undefined,
-        'https://example.com/blog/article',
-      ),
-    ).toMatchObject({ title: 'An article' })
-    expect(
-      build(
-        'https://example.com/blog',
-        undefined,
-        'https://evil.example/blog/article',
-      ),
-    ).toBeUndefined()
   })
 })
 

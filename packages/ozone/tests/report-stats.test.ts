@@ -1,153 +1,179 @@
 import { sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
 import { currentDatetimeString, toDatetimeString } from '@atproto/lex'
 import type { DatetimeString, DidString } from '@atproto/lex'
 import type { DateString } from '../src/db/schema/report_stat.js'
 import { jsonb } from '../src/db/types.js'
 import { com, tools } from '../src/lexicons/index.js'
 import { REPORT_TYPE_GROUPS, ReportStatsService } from '../src/report/stats.js'
+import { usersTest } from './_fixtures.js'
+
+const it = usersTest
+  .extend('reportStats', { scope: 'file' }, ({ network }) => {
+    const agent = network.ozone.getAgent()
+
+    const createQueue = async (input: {
+      name: string
+      subjectTypes: string[]
+      reportTypes: string[]
+      collection?: string
+    }) => {
+      const { data } = await agent.tools.ozone.queue.createQueue(input, {
+        encoding: 'application/json',
+        headers: await network.ozone.modHeaders(
+          ids.ToolsOzoneQueueCreateQueue,
+          'admin',
+        ),
+      })
+      return data.queue
+    }
+
+    const getLiveStats = async (params?: {
+      queueId?: number
+      moderatorDid?: string
+      reportTypes?: string[]
+    }) => {
+      const { data } = await agent.tools.ozone.report.getLiveStats(params, {
+        headers: await network.ozone.modHeaders(
+          ids.ToolsOzoneReportGetLiveStats,
+          'admin',
+        ),
+      })
+      return data.stats
+    }
+
+    const getHistoricalStats = async (params?: {
+      queueId?: number
+      moderatorDid?: string
+      reportTypes?: string[]
+      startDate?: string
+      endDate?: string
+      limit?: number
+      cursor?: string
+    }) => {
+      const { data } = await agent.tools.ozone.report.getHistoricalStats(
+        params,
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneReportGetHistoricalStats,
+            'admin',
+          ),
+        },
+      )
+      return data
+    }
+
+    const refreshStats = async (
+      input: tools.ozone.report.refreshStats.$InputBody,
+    ) => {
+      await agent.tools.ozone.report.refreshStats(input, {
+        encoding: 'application/json',
+        headers: await network.ozone.modHeaders(
+          ids.ToolsOzoneReportRefreshStats,
+          'admin',
+        ),
+      })
+    }
+
+    return { createQueue, getLiveStats, getHistoricalStats, refreshStats }
+  })
+  // Every test reads stats that count these reports.
+  .extend(
+    'queues',
+    { scope: 'file', auto: true },
+    async ({ network, sc, reportStats: { createQueue } }) => {
+      const modClient = network.ozone.getModClient()
+
+      // seed queues
+      const spamQueue = await createQueue({
+        name: 'Stats: Spam Accounts',
+        subjectTypes: ['account'],
+        reportTypes: ['com.atproto.moderation.defs#reasonSpam'],
+      })
+      const threatQueue = await createQueue({
+        name: 'Stats: Threat Accounts',
+        subjectTypes: ['account'],
+        reportTypes: ['tools.ozone.report.defs#reasonViolenceThreats'],
+      })
+
+      // seed reports
+      await sc.createReport({
+        reasonType: 'com.atproto.moderation.defs#reasonSpam',
+        subject: {
+          $type: 'com.atproto.admin.defs#repoRef',
+          did: sc.dids.alice as DidString,
+        },
+        reportedBy: sc.dids.bob,
+      })
+      await sc.createReport({
+        reasonType: 'com.atproto.moderation.defs#reasonSpam',
+        subject: {
+          $type: 'com.atproto.admin.defs#repoRef',
+          did: sc.dids.bob as DidString,
+        },
+        reportedBy: sc.dids.alice,
+      })
+      await sc.createReport({
+        reasonType: 'tools.ozone.report.defs#reasonViolenceThreats',
+        subject: {
+          $type: 'com.atproto.admin.defs#repoRef',
+          did: sc.dids.carol as DidString,
+        },
+        reportedBy: sc.dids.alice,
+      })
+      await network.ozone.daemon.ctx.queueRouter.routeReports()
+      await modClient.computeStats()
+
+      return { spamQueueId: spamQueue.id, threatQueueId: threatQueue.id }
+    },
+  )
+
+const createReport = async (
+  network: TestNetwork,
+  sc: SeedClient<TestNetwork>,
+  assignedTo?: DidString,
+  createdAt = currentDatetimeString(),
+) => {
+  const event = await sc.createReport({
+    reasonType: com.atproto.moderation.defs.ReasonOther,
+    subject: {
+      $type: com.atproto.admin.defs.repoRef.$type,
+      did: sc.dids.alice,
+    },
+    reportedBy: sc.dids.bob,
+  })
+  await network.processAll()
+  return network.ozone.ctx.db.db
+    .updateTable('report')
+    .set({
+      status: assignedTo ? 'assigned' : 'open',
+      assignedTo: assignedTo ?? null,
+      assignedAt: assignedTo ? createdAt : null,
+      createdAt,
+    })
+    .where('eventId', '=', event.id)
+    .returning('id')
+    .executeTakeFirstOrThrow()
+}
 
 describe('report-stats', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let spamQueueId: number
-  let threatQueueId: number
-
-  const createQueue = async (input: {
-    name: string
-    subjectTypes: string[]
-    reportTypes: string[]
-    collection?: string
-  }) => {
-    const { data } = await agent.tools.ozone.queue.createQueue(input, {
-      encoding: 'application/json',
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneQueueCreateQueue,
-        'admin',
-      ),
-    })
-    return data.queue
-  }
-
-  const getLiveStats = async (params?: {
-    queueId?: number
-    moderatorDid?: string
-    reportTypes?: string[]
-  }) => {
-    const { data } = await agent.tools.ozone.report.getLiveStats(params, {
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneReportGetLiveStats,
-        'admin',
-      ),
-    })
-    return data.stats
-  }
-
-  const getHistoricalStats = async (params?: {
-    queueId?: number
-    moderatorDid?: string
-    reportTypes?: string[]
-    startDate?: string
-    endDate?: string
-    limit?: number
-    cursor?: string
-  }) => {
-    const { data } = await agent.tools.ozone.report.getHistoricalStats(params, {
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneReportGetHistoricalStats,
-        'admin',
-      ),
-    })
-    return data
-  }
-
-  const refreshStats = async (
-    input: tools.ozone.report.refreshStats.$InputBody,
-  ) => {
-    await agent.tools.ozone.report.refreshStats(input, {
-      encoding: 'application/json',
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneReportRefreshStats,
-        'admin',
-      ),
-    })
-  }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_stats',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-
-    // seed queues
-    const spamQueue = await createQueue({
-      name: 'Stats: Spam Accounts',
-      subjectTypes: ['account'],
-      reportTypes: ['com.atproto.moderation.defs#reasonSpam'],
-    })
-    const threatQueue = await createQueue({
-      name: 'Stats: Threat Accounts',
-      subjectTypes: ['account'],
-      reportTypes: ['tools.ozone.report.defs#reasonViolenceThreats'],
-    })
-    spamQueueId = spamQueue.id
-    threatQueueId = threatQueue.id
-
-    // seed reports
-    await sc.createReport({
-      reasonType: 'com.atproto.moderation.defs#reasonSpam',
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.alice as DidString,
-      },
-      reportedBy: sc.dids.bob,
-    })
-    await sc.createReport({
-      reasonType: 'com.atproto.moderation.defs#reasonSpam',
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.bob as DidString,
-      },
-      reportedBy: sc.dids.alice,
-    })
-    await sc.createReport({
-      reasonType: 'tools.ozone.report.defs#reasonViolenceThreats',
-      subject: {
-        $type: 'com.atproto.admin.defs#repoRef',
-        did: sc.dids.carol as DidString,
-      },
-      reportedBy: sc.dids.alice,
-    })
-    await network.ozone.daemon.ctx.queueRouter.routeReports()
-    await modClient.computeStats()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
   describe('aggregate', () => {
-    it('returns aggregate stats when no params provided', async () => {
+    it('returns aggregate stats when no params provided', async ({
+      reportStats: { getLiveStats },
+    }) => {
       const stats = await getLiveStats()
       expect(stats.inboundCount).toBeGreaterThanOrEqual(3)
       expect(stats.lastUpdated).toBeDefined()
     })
 
-    it('includes unqueued reports in aggregate', async () => {
+    it('includes unqueued reports in aggregate', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await sc.createReport({
         reasonType: 'com.atproto.moderation.defs#reasonMisleading',
         subject: {
@@ -162,7 +188,13 @@ describe('report-stats', () => {
       expect(stats.pendingCount).toBeGreaterThanOrEqual(1)
     })
 
-    it('pendingCount includes reports created before the time window', async () => {
+    it('pendingCount includes reports created before the time window', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+      queues: { spamQueueId },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const db = network.ozone.ctx.db
 
       await sc.createReport({
@@ -201,7 +233,11 @@ describe('report-stats', () => {
       expect(queueStats.pendingCount).toBeGreaterThanOrEqual(1)
     })
 
-    it('omitting reportTypes returns aggregate across all types', async () => {
+    it('omitting reportTypes returns aggregate across all types', async ({
+      network,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       // No params = aggregate; reportTypes omitted should yield same result
@@ -212,18 +248,30 @@ describe('report-stats', () => {
   })
 
   describe('queue', () => {
-    it('returns per-queue stats for spam queue', async () => {
+    it('returns per-queue stats for spam queue', async ({
+      reportStats: { getLiveStats },
+      queues: { spamQueueId },
+    }) => {
       const stats = await getLiveStats({ queueId: spamQueueId })
       expect(stats.pendingCount).toBeGreaterThanOrEqual(2)
       expect(stats.inboundCount).toBeGreaterThanOrEqual(2)
     })
 
-    it('returns per-queue stats for threat queue', async () => {
+    it('returns per-queue stats for threat queue', async ({
+      reportStats: { getLiveStats },
+      queues: { threatQueueId },
+    }) => {
       const stats = await getLiveStats({ queueId: threatQueueId })
       expect(stats.pendingCount).toBeGreaterThanOrEqual(1)
     })
 
-    it('reflects status changes after recompute', async () => {
+    it('reflects status changes after recompute', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+      queues: { spamQueueId },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const stats1 = await getLiveStats({ queueId: spamQueueId })
 
       await sc.createReport({
@@ -242,7 +290,11 @@ describe('report-stats', () => {
       expect(stats2.inboundCount! - stats1.inboundCount!).toBe(1)
     })
 
-    it('returns zeroed stats for empty queue', async () => {
+    it('returns zeroed stats for empty queue', async ({
+      network,
+      reportStats: { createQueue, getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const emptyQueue = await createQueue({
         name: 'Stats: Empty Queue',
         subjectTypes: ['record'],
@@ -257,7 +309,12 @@ describe('report-stats', () => {
       expect(stats.avgResolutionTimeSec).toBeUndefined()
     })
 
-    it('computes stats for unqueued reports (queueId = -1)', async () => {
+    it('computes stats for unqueued reports (queueId = -1)', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const db = network.ozone.ctx.db
 
       const unqueuedBefore = await db.db
@@ -292,7 +349,11 @@ describe('report-stats', () => {
       expect(stats.lastUpdated).toBeDefined()
     })
 
-    it('unqueued stats are separate from aggregate stats', async () => {
+    it('unqueued stats are separate from aggregate stats', async ({
+      network,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const aggregateStats = await getLiveStats()
@@ -305,7 +366,12 @@ describe('report-stats', () => {
   })
 
   describe('moderator', () => {
-    it('returns per-moderator stats after action', async () => {
+    it('returns per-moderator stats after action', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const moderatorDid = network.ozone.moderatorAccnt.did
       const db = network.ozone.ctx.db
 
@@ -364,7 +430,11 @@ describe('report-stats', () => {
       expect(stats.avgHandlingTimeSec).toBeLessThanOrEqual(avgHandlingTime + 5)
     })
 
-    it('returns zeroed per-moderator stats for inactive moderator', async () => {
+    it('returns zeroed per-moderator stats for inactive moderator', async ({
+      network,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const triageDid = network.ozone.triageAccnt.did
       await modClient.computeStats()
       const stats = await getLiveStats({ moderatorDid: triageDid })
@@ -377,7 +447,11 @@ describe('report-stats', () => {
   })
 
   describe('report type group', () => {
-    it('computes per-group stats for Legacy group', async () => {
+    it('computes per-group stats for Legacy group', async ({
+      network,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const legacyStats = await getLiveStats({
@@ -394,7 +468,11 @@ describe('report-stats', () => {
       )
     })
 
-    it('only counts matching report types within group', async () => {
+    it('only counts matching report types within group', async ({
+      network,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const legacyStats = await getLiveStats({
@@ -412,7 +490,12 @@ describe('report-stats', () => {
       expect(violenceStats.pendingCount).toBeGreaterThanOrEqual(1)
     })
 
-    it('tracks escalated counts within group', async () => {
+    it('tracks escalated counts within group', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const db = network.ozone.ctx.db
 
       await sc.createReport({
@@ -459,7 +542,11 @@ describe('report-stats', () => {
       expect(stats.escalatedCount).toBeGreaterThanOrEqual(1)
     })
 
-    it('returns zeroed stats for unused report type group', async () => {
+    it('returns zeroed stats for unused report type group', async ({
+      network,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       // Civic group has no seeded reports: all counts should be 0
@@ -470,7 +557,12 @@ describe('report-stats', () => {
       expect(stats.pendingCount).toBe(0)
     })
 
-    it('calculates handling and resolution time for the current close', async () => {
+    it('calculates handling and resolution time for the current close', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const db = network.ozone.ctx.db
 
       await sc.createReport({
@@ -565,7 +657,12 @@ describe('report-stats', () => {
       expect(reclosed.avgResolutionTimeSec).toBeGreaterThanOrEqual(115)
     })
 
-    it('classifies label and takedown closures as actioned', async () => {
+    it('classifies label and takedown closures as actioned', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const db = network.ozone.ctx.db
       const before = await getLiveStats()
 
@@ -637,7 +734,12 @@ describe('report-stats', () => {
     })
   })
 
-  it('uses the last linked action and preserves missing or zero handling samples', async () => {
+  it('uses the last linked action and preserves missing or zero handling samples', async ({
+    network,
+    sc,
+    reportStats: { createQueue, getLiveStats },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const db = network.ozone.ctx.db.db
     const queue = await createQueue({
       name: 'Stats: Closure Outcomes',
@@ -739,40 +841,19 @@ describe('report-stats', () => {
   })
 
   describe('group aggregation', () => {
-    const createReport = async (
-      assignedTo?: DidString,
-      createdAt = currentDatetimeString(),
-    ) => {
-      const event = await sc.createReport({
-        reasonType: com.atproto.moderation.defs.ReasonOther,
-        subject: {
-          $type: com.atproto.admin.defs.repoRef.$type,
-          did: sc.dids.alice,
-        },
-        reportedBy: sc.dids.bob,
-      })
-      await network.processAll()
-      return network.ozone.ctx.db.db
-        .updateTable('report')
-        .set({
-          status: assignedTo ? 'assigned' : 'open',
-          assignedTo: assignedTo ?? null,
-          assignedAt: assignedTo ? createdAt : null,
-          createdAt,
-        })
-        .where('eventId', '=', event.id)
-        .returning('id')
-        .executeTakeFirstOrThrow()
-    }
-
-    it('preserves aggregate lifecycle totals alongside moderator totals', async () => {
+    it('preserves aggregate lifecycle totals alongside moderator totals', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const moderatorDid = network.ozone.moderatorAccnt.did
       await modClient.computeStats()
       const before = await getLiveStats()
       const moderatorBefore = await getLiveStats({ moderatorDid })
 
       for (const assignedTo of [moderatorDid, undefined]) {
-        const report = await createReport(assignedTo)
+        const report = await createReport(network, sc, assignedTo)
         for (const event of [
           { $type: tools.ozone.moderation.defs.modEventEscalate.$type },
           { $type: tools.ozone.moderation.defs.modEventAcknowledge.$type },
@@ -809,13 +890,20 @@ describe('report-stats', () => {
       expect(moderatorAfter.pendingCount).toBeUndefined()
     })
 
-    it('counts moderator inbound reports without lifecycle activity only in their creation day', async () => {
+    it('counts moderator inbound reports without lifecycle activity only in their creation day', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const moderatorDid = network.ozone.triageAccnt.did
       await modClient.computeStats()
       const before = await getLiveStats({ moderatorDid })
 
-      await createReport(moderatorDid)
+      await createReport(network, sc, moderatorDid)
       await createReport(
+        network,
+        sc,
         moderatorDid,
         toDatetimeString(Date.now() - 24 * 60 * 60 * 1000),
       )
@@ -828,14 +916,19 @@ describe('report-stats', () => {
       expect(after.pendingCount).toBeUndefined()
     })
 
-    it('combines null and unmatched queue IDs across all metrics', async () => {
+    it('combines null and unmatched queue IDs across all metrics', async ({
+      network,
+      sc,
+      reportStats: { getLiveStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const moderatorDid = network.ozone.moderatorAccnt.did
       await modClient.computeStats()
       const before = await getLiveStats({ queueId: -1 })
       const aggregateBefore = await getLiveStats()
       const reports = [
-        await createReport(moderatorDid),
-        await createReport(moderatorDid),
+        await createReport(network, sc, moderatorDid),
+        await createReport(network, sc, moderatorDid),
       ]
       await network.ozone.ctx.db.db
         .updateTable('report')
@@ -898,7 +991,7 @@ describe('report-stats', () => {
     const cutoff = '2001-01-02T00:00:00.000Z'
     const nextCutoff = '2001-01-03T00:00:00.000Z'
 
-    it.each([
+    it.for([
       ...['open', 'queued', 'assigned', 'escalated'].map((status) => ({
         name: `old ${status} report`,
         status,
@@ -969,97 +1062,112 @@ describe('report-stats', () => {
         transitions: [beforeWindow, cutoff, cutoff],
         expected: [0, 0],
       },
-    ])('reconstructs end-of-day backlog: $name', async (fixture) => {
-      const db = network.ozone.ctx.db.db
-      await sc.createReport({
-        reasonType: com.atproto.moderation.defs.ReasonSpam,
-        subject: {
-          $type: com.atproto.admin.defs.repoRef.$type,
-          did: sc.dids.alice as DidString,
+    ])(
+      'reconstructs end-of-day backlog: $name',
+      async (
+        fixture,
+        {
+          network,
+          sc,
+          reportStats: { getHistoricalStats, refreshStats },
+          queues: { spamQueueId },
         },
-        reportedBy: sc.dids.bob,
-      })
-      await network.ozone.daemon.ctx.queueRouter.routeReports()
-      const report = await db
-        .selectFrom('report')
-        .select('id')
-        .orderBy('id', 'desc')
-        .executeTakeFirstOrThrow()
-      const closed = fixture.transitions.length % 2 === 1
-      await db
-        .updateTable('report')
-        .set({
-          createdAt: (fixture.createdAt ?? beforeWindow) as DatetimeString,
-          status: closed
-            ? 'closed'
-            : 'status' in fixture
-              ? fixture.status
-              : 'open',
-          closedAt: closed
-            ? (fixture.transitions.at(-1) as DatetimeString)
-            : null,
+      ) => {
+        const db = network.ozone.ctx.db.db
+        await sc.createReport({
+          reasonType: com.atproto.moderation.defs.ReasonSpam,
+          subject: {
+            $type: com.atproto.admin.defs.repoRef.$type,
+            did: sc.dids.alice as DidString,
+          },
+          reportedBy: sc.dids.bob,
         })
-        .where('id', '=', report.id)
-        .execute()
-      await db
-        .deleteFrom('report_activity')
-        .where('reportId', '=', report.id)
-        .execute()
-      const transitions = 'skipHistory' in fixture ? [] : fixture.transitions
-      for (const [index, createdAt] of transitions.entries()) {
+        await network.ozone.daemon.ctx.queueRouter.routeReports()
+        const report = await db
+          .selectFrom('report')
+          .select('id')
+          .orderBy('id', 'desc')
+          .executeTakeFirstOrThrow()
+        const closed = fixture.transitions.length % 2 === 1
         await db
-          .insertInto('report_activity')
-          .values({
-            reportId: report.id,
-            activityType: index % 2 === 0 ? 'closeActivity' : 'reopenActivity',
-            previousStatus: index % 2 === 0 ? 'open' : 'closed',
-            internalNote: null,
-            publicNote: null,
-            meta: null,
-            isAutomated: false,
-            createdBy: sc.dids.alice as DidString,
-            createdAt: createdAt as DatetimeString,
+          .updateTable('report')
+          .set({
+            createdAt: (fixture.createdAt ?? beforeWindow) as DatetimeString,
+            status: closed
+              ? 'closed'
+              : 'status' in fixture
+                ? fixture.status
+                : 'open',
+            closedAt: closed
+              ? (fixture.transitions.at(-1) as DatetimeString)
+              : null,
           })
+          .where('id', '=', report.id)
           .execute()
-      }
-
-      try {
-        await refreshStats({ startDate: firstDate, endDate: secondDate })
-        await refreshStats({
-          startDate: firstDate,
-          endDate: secondDate,
-          queueIds: [spamQueueId],
-        })
-        for (const filters of [
-          {},
-          { queueId: spamQueueId },
-          { reportTypes: REPORT_TYPE_GROUPS.Legacy },
-        ]) {
-          const { stats } = await getHistoricalStats({
-            ...filters,
-            startDate: `${firstDate}T00:00:00.000Z`,
-            endDate: `${secondDate}T23:59:59.999Z`,
-          })
-          expect(stats).toHaveLength(2)
-          expect(
-            stats.find((row) => row.date === firstDate)?.pendingCount,
-          ).toBe(fixture.expected[0])
-          expect(
-            stats.find((row) => row.date === secondDate)?.pendingCount,
-          ).toBe(fixture.expected[1])
-        }
-      } finally {
         await db
           .deleteFrom('report_activity')
           .where('reportId', '=', report.id)
           .execute()
-        await db.deleteFrom('report').where('id', '=', report.id).execute()
-      }
-    })
+        const transitions = 'skipHistory' in fixture ? [] : fixture.transitions
+        for (const [index, createdAt] of transitions.entries()) {
+          await db
+            .insertInto('report_activity')
+            .values({
+              reportId: report.id,
+              activityType:
+                index % 2 === 0 ? 'closeActivity' : 'reopenActivity',
+              previousStatus: index % 2 === 0 ? 'open' : 'closed',
+              internalNote: null,
+              publicNote: null,
+              meta: null,
+              isAutomated: false,
+              createdBy: sc.dids.alice as DidString,
+              createdAt: createdAt as DatetimeString,
+            })
+            .execute()
+        }
 
-    it.each([false, true])(
+        try {
+          await refreshStats({ startDate: firstDate, endDate: secondDate })
+          await refreshStats({
+            startDate: firstDate,
+            endDate: secondDate,
+            queueIds: [spamQueueId],
+          })
+          for (const filters of [
+            {},
+            { queueId: spamQueueId },
+            { reportTypes: REPORT_TYPE_GROUPS.Legacy },
+          ]) {
+            const { stats } = await getHistoricalStats({
+              ...filters,
+              startDate: `${firstDate}T00:00:00.000Z`,
+              endDate: `${secondDate}T23:59:59.999Z`,
+            })
+            expect(stats).toHaveLength(2)
+            expect(
+              stats.find((row) => row.date === firstDate)?.pendingCount,
+            ).toBe(fixture.expected[0])
+            expect(
+              stats.find((row) => row.date === secondDate)?.pendingCount,
+            ).toBe(fixture.expected[1])
+          }
+        } finally {
+          await db
+            .deleteFrom('report_activity')
+            .where('reportId', '=', report.id)
+            .execute()
+          await db.deleteFrom('report').where('id', '=', report.id).execute()
+        }
+      },
+    )
+
+    it.for([false, true])(
       'rejects future dates before writing any snapshots (queue filter: %s)',
-      async (queueOnly) => {
+      async (
+        queueOnly,
+        { network, reportStats: { refreshStats }, queues: { spamQueueId } },
+      ) => {
         const db = network.ozone.ctx.db.db
         const today = currentDatetimeString().slice(0, 10)
         const tomorrow = toDatetimeString(Date.now() + 86400000).slice(0, 10)
@@ -1085,7 +1193,12 @@ describe('report-stats', () => {
       },
     )
 
-    it('refreshes a queue backlog without changing other queues', async () => {
+    it('refreshes a queue backlog without changing other queues', async ({
+      network,
+      reportStats: { getLiveStats, refreshStats },
+      queues: { spamQueueId, threatQueueId },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
       const db = network.ozone.ctx.db.db
       const today = currentDatetimeString().slice(0, 10) as DateString
@@ -1115,9 +1228,16 @@ describe('report-stats', () => {
       expect(await otherQueue()).toEqual(before)
     })
 
-    it.each([false, true])(
+    it.for([false, true])(
       'backfills an empty day (queue filter: %s)',
-      async (queueOnly) => {
+      async (
+        queueOnly,
+        {
+          network,
+          reportStats: { getHistoricalStats, refreshStats },
+          queues: { spamQueueId },
+        },
+      ) => {
         const db = network.ozone.ctx.db.db
         const date = '1999-01-01'
         await db.deleteFrom('report_stat').where('date', '=', date).execute()
@@ -1149,9 +1269,13 @@ describe('report-stats', () => {
   })
 
   describe('daily finalization', () => {
-    it.each([false, true])(
+    it.for([false, true])(
       'finalizes every group after a queue-only refresh (missing aggregate: %s)',
-      async (missingAggregate) => {
+      async (
+        missingAggregate,
+        { network, reportStats: { refreshStats }, queues: { spamQueueId } },
+      ) => {
+        const modClient = network.ozone.getModClient()
         await modClient.computeStats()
         const db = network.ozone.ctx.db.db
         const yesterday = toDatetimeString(Date.now() - 86400000).slice(
@@ -1196,9 +1320,9 @@ describe('report-stats', () => {
       },
     )
 
-    it.each([false, true])(
+    it.for([false, true])(
       'keeps a refresh that crosses midnight eligible for finalization (queue filter: %s)',
-      async (queueOnly) => {
+      async (queueOnly, { network, queues: { spamQueueId } }) => {
         const db = network.ozone.ctx.db
         const service = new ReportStatsService(db)
         const midnight = new Date(
@@ -1266,7 +1390,11 @@ describe('report-stats', () => {
   })
 
   describe('historical stats', () => {
-    it('returns historical aggregate stats with date field', async () => {
+    it('returns historical aggregate stats with date field', async ({
+      network,
+      reportStats: { getHistoricalStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const result = await getHistoricalStats()
@@ -1278,7 +1406,12 @@ describe('report-stats', () => {
       expect(first.inboundCount).toBeGreaterThanOrEqual(0)
     })
 
-    it('returns historical per-queue stats', async () => {
+    it('returns historical per-queue stats', async ({
+      network,
+      reportStats: { getHistoricalStats },
+      queues: { spamQueueId },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const result = await getHistoricalStats({ queueId: spamQueueId })
@@ -1287,7 +1420,11 @@ describe('report-stats', () => {
       expect(result.stats[0].inboundCount).toBeGreaterThanOrEqual(0)
     })
 
-    it('supports pagination with limit and cursor', async () => {
+    it('supports pagination with limit and cursor', async ({
+      network,
+      reportStats: { getHistoricalStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const page1 = await getHistoricalStats({ limit: 1 })
@@ -1302,7 +1439,11 @@ describe('report-stats', () => {
       }
     })
 
-    it('supports date range filtering', async () => {
+    it('supports date range filtering', async ({
+      network,
+      reportStats: { getHistoricalStats },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
 
       const now = new Date()

@@ -1,7 +1,7 @@
-import { jest } from '@jest/globals'
+import { type MockInstance, describe, expect, test, vi } from 'vitest'
 import { CLOCK_SKEW_SEC, SPACE_CREDENTIAL_MAX_AGE_SEC } from '@atproto/space'
 import type { SpaceRefString } from '@atproto/syntax'
-import { type AccountDb, getDb, getMigrator } from '../db/index.js'
+import { accountDbFixture } from '../db/_fixtures.test.js'
 import {
   addRevokedSpaceCredentials,
   deleteExpiredRevokedSpaceCredentials,
@@ -14,23 +14,16 @@ const SPACE = 'at:space/did:plc:authority/com.example.group/a' as SpaceRefString
 // lifetime plus the skew at both ends.
 const RETENTION_MS = (SPACE_CREDENTIAL_MAX_AGE_SEC + 2 * CLOCK_SKEW_SEC) * 1000
 
+const it = test.extend('db', accountDbFixture)
+
 describe('revoked space credentials', () => {
-  let db: AccountDb
-
-  beforeEach(async () => {
-    db = getDb(':memory:')
-    await getMigrator(db).migrateToLatestOrThrow()
-  })
-
-  afterEach(async () => {
-    await db.close()
-  })
-
-  const at = (clock: jest.SpiedFunction<typeof Date.now>, ms: number) =>
+  const at = (clock: MockInstance<typeof Date.now>, ms: number) =>
     clock.mockReturnValue(ms)
 
-  it('retains a revocation for the longest a credential can be used', async () => {
-    using clock = jest.spyOn(Date, 'now')
+  it('retains a revocation for the longest a credential can be used', async ({
+    db,
+  }) => {
+    using clock = vi.spyOn(Date, 'now')
     const t0 = Date.UTC(2026, 0, 1)
 
     at(clock, t0)
@@ -42,8 +35,8 @@ describe('revoked space credentials', () => {
     expect(await isSpaceCredentialRevoked(db, SPACE, 'jti')).toBe(false)
   })
 
-  it('renews the retention of a repeated revocation', async () => {
-    using clock = jest.spyOn(Date, 'now')
+  it('renews the retention of a repeated revocation', async ({ db }) => {
+    using clock = vi.spyOn(Date, 'now')
     const t0 = Date.UTC(2026, 0, 1)
 
     at(clock, t0)
@@ -55,8 +48,8 @@ describe('revoked space credentials', () => {
     expect(await isSpaceCredentialRevoked(db, SPACE, 'jti')).toBe(true)
   })
 
-  it('prunes only expired revocations', async () => {
-    using clock = jest.spyOn(Date, 'now')
+  it('prunes only expired revocations', async ({ db }) => {
+    using clock = vi.spyOn(Date, 'now')
     const t0 = Date.UTC(2026, 0, 1)
 
     at(clock, t0)

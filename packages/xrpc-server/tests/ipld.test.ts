@@ -1,11 +1,10 @@
 import assert from 'node:assert'
-import type * as http from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { CID } from 'multiformats/cid'
+import { describe, expect, test } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import { closeServer, createServer } from './_util.js'
+import { serveFixture } from './_fixtures.js'
 
 const LEXICONS: LexiconDoc[] = [
   {
@@ -47,35 +46,37 @@ const LEXICONS: LexiconDoc[] = [
   },
 ]
 
+const it = test
+  .extend(
+    'url',
+    { scope: 'file' },
+    serveFixture(() => {
+      const server = xrpcServer.createServer(LEXICONS)
+      server.method('io.example.ipld', (ctx) => {
+        assert(ctx.input?.body, 'expected input body')
+        assert(typeof ctx.input.body === 'object', 'expected input body')
+
+        const asCid = CID.asCID(ctx.input.body['cid'])
+        if (!(asCid instanceof CID)) {
+          throw new Error('expected cid')
+        }
+        const bytes = ctx.input.body['bytes']
+        if (!(bytes instanceof Uint8Array)) {
+          throw new Error('expected bytes')
+        }
+        return { encoding: 'application/json', body: ctx.input.body }
+      })
+      return server
+    }),
+  )
+  .extend(
+    'client',
+    { scope: 'file' },
+    ({ url }) => new XrpcClient(url, LEXICONS),
+  )
+
 describe('Ipld vals', () => {
-  let s: http.Server
-  const server = xrpcServer.createServer(LEXICONS)
-  server.method('io.example.ipld', (ctx) => {
-    assert(ctx.input?.body, 'expected input body')
-    assert(typeof ctx.input.body === 'object', 'expected input body')
-
-    const asCid = CID.asCID(ctx.input.body['cid'])
-    if (!(asCid instanceof CID)) {
-      throw new Error('expected cid')
-    }
-    const bytes = ctx.input.body['bytes']
-    if (!(bytes instanceof Uint8Array)) {
-      throw new Error('expected bytes')
-    }
-    return { encoding: 'application/json', body: ctx.input.body }
-  })
-
-  let client: XrpcClient
-  beforeAll(async () => {
-    s = await createServer(server)
-    const { port } = s.address() as AddressInfo
-    client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
-  })
-
-  it('can send and receive ipld vals', async () => {
+  it('can send and receive ipld vals', async ({ client }) => {
     const cid = CID.parse(
       'bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a',
     )

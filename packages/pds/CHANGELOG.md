@@ -1,5 +1,31 @@
 # @atproto/pds
 
+## 0.6.4
+
+### Patch Changes
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+
+## 0.6.3
+
+### Patch Changes
+
+- Updated dependencies [[`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d), [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d)]:
+  - @atproto/oauth-provider@0.29.0
+  - @atproto/xrpc-server@0.13.21
+  - @atproto/oauth-types@0.9.0
+  - @atproto-labs/xrpc-utils@0.1.42
+
+## 0.6.2
+
+### Patch Changes
+
+- [#6060](https://github.com/bluesky-social/atproto/pull/6060) [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Resolve the hostnames of user-provided URLs and of proxied services named in DID documents with a `dns.Resolver` rather than `dns.lookup`. A service whose nameservers don't answer no longer holds a libuv threadpool thread, which the PDS shares with file, crypto and compression work, until the system resolver gives up. These lookups no longer read `/etc/hosts` or apply search domains. Set `PDS_USE_SYSTEM_DNS_LOOKUP=true` to resolve them with `dns.lookup` again, one lookup at a time across the PDS. While the system resolver waits on a host whose nameservers don't answer, lookups of other hosts queue behind it and fail after 5 seconds, but the rest of the process keeps running. Requests to the configured AppView, and every request when `PDS_DISABLE_SSRF_PROTECTION` is set, still use `dns.lookup`.
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto-labs/fetch-node@0.6.0
+  - @atproto/identity@0.5.29
+  - @atproto/oauth-provider@0.28.2
+
 ## 0.6.1
 
 ### Patch Changes

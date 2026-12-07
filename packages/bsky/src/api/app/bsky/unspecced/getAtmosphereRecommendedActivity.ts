@@ -10,6 +10,7 @@ import { app, site, social } from '../../../../lexicons/index.js'
 import { getAtprotoPassthroughHeaders } from '../../../../util/headers.js'
 import { recordUriOf } from '../../../../util/uris.js'
 import { resHeaders } from '../../../util.js'
+import { isAtmosphereContentVisible } from './atmosphere-visibility.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.unspecced.getAtmosphereRecommendedActivity, {
@@ -34,62 +35,30 @@ export default function (server: Server, ctx: AppContext) {
         labelers: ctx.reqLabelers(req),
         xrpcEndpoint: app.bsky.unspecced.getAtmosphereRecommendedActivity.$lxm,
       })
-      const irisParams = { viewer: viewer ?? undefined, limit: params.limit }
-      const options = {
-        headers: noUndefinedVals({
-          'accept-language': params.langs?.length
-            ? params.langs.join(',')
-            : req.headers['accept-language'],
-          ...getAtprotoPassthroughHeaders(req),
-        }),
-        signal,
-        validateResponse: true,
-      }
-      let recommendations: {
-        items: { uri: AtUriString; feedContext?: string }[]
-        recIdStr: string
-      }
-      if (params.kind === 'article') {
-        const result = await ctx.irisClient.call(
-          app.bsky.unspecced.getAtmosphereExploreArticleRecommendations,
-          irisParams,
-          options,
-        )
-        recommendations = {
-          items: result.articles,
-          recIdStr: result.recIdStr,
-        }
-      } else if (params.kind === 'gallery') {
-        const result = await ctx.irisClient.call(
-          app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations,
-          irisParams,
-          options,
-        )
-        recommendations = {
-          items: result.galleries,
-          recIdStr: result.recIdStr,
-        }
-      } else {
-        recommendations = await ctx.irisClient.call(
-          app.bsky.unspecced.getAtmosphereActivityRecommendations,
-          irisParams,
-          options,
-        )
-      }
+      const recommendations = await ctx.irisClient.call(
+        app.bsky.unspecced.getAtmosphereActivityRecommendations,
+        { viewer: viewer ?? undefined, limit: params.limit },
+        {
+          headers: noUndefinedVals({
+            'accept-language': params.langs?.length
+              ? params.langs.join(',')
+              : req.headers['accept-language'],
+            ...getAtprotoPassthroughHeaders(req),
+          }),
+          signal,
+          validateResponse: true,
+        },
+      )
+      // @NOTE Mixed Activity only includes the kinds listed here, independent
+      // of what Iris or getAtmosphereRecommendations support.
       const feedContexts = new Map<AtUriString, string | undefined>()
       for (const { uri, feedContext } of recommendations.items.slice(
         0,
         params.limit,
       )) {
-        const article =
-          params.kind !== 'gallery'
-            ? recordUriOf(uri, site.standard.document.$type)
-            : undefined
         const recordUri =
-          article ??
-          (params.kind !== 'article'
-            ? recordUriOf(uri, social.grain.gallery.$type)
-            : undefined)
+          recordUriOf(uri, site.standard.document.$type) ??
+          recordUriOf(uri, social.grain.gallery.$type)
         if (recordUri && !feedContexts.has(recordUri)) {
           feedContexts.set(recordUri, feedContext)
         }
@@ -101,23 +70,27 @@ export default function (server: Server, ctx: AppContext) {
         { hydration: 'basic', knownInteractors: true },
       )
       const items = mapDefined(uris, (uri) => {
+        if (!isAtmosphereContentVisible(ctx.views, uri, state)) return
         const view = ctx.views.externalRecordView(uri, state)
         if (!view) return
         const feedContext = feedContexts.get(uri)
-        if (
-          params.kind !== 'article' &&
-          app.bsky.embed.external.viewGallery.$isTypeOf(view)
-        ) {
+        if (app.bsky.embed.external.viewGallery.$isTypeOf(view)) {
           return view.items.length ? { view, feedContext } : undefined
         }
-        return params.kind !== 'gallery' &&
-          app.bsky.embed.external.viewArticle.$isTypeOf(view)
+        return app.bsky.embed.external.viewArticle.$isTypeOf(view)
           ? { view, feedContext }
           : undefined
       })
       return {
         encoding: 'application/json',
-        body: { items, recIdStr: recommendations.recIdStr },
+        body: {
+          items,
+          recIdStr: recommendations.recIdStr,
+          // @NOTE Feedback-only feed for this source; hardcoded to production for now.
+          feedUri:
+            'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/atmosphere-activity',
+          feedDid: 'did:web:discover.bsky.app',
+        },
         headers: resHeaders({ labelers: hydrateCtx.labelers }),
       }
     },

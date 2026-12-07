@@ -1,4 +1,4 @@
-import './polyfill.js'
+import { MAX_PAYLOAD_NESTED_LEVELS } from '@atproto/lex-data'
 import type { LexParseOptions } from '@atproto/lex-json'
 import { jsonToLex } from '@atproto/lex-json'
 import type {
@@ -20,11 +20,29 @@ import {
   XrpcResponseError,
   XrpcResponseValidationError,
 } from './errors.js'
-import { isEncodingString } from './types.js'
 import type { EncodingString, XrpcUnknownResponsePayload } from './types.js'
+import { isEncodingString } from './types.js'
 
 const CONTENT_TYPE_BINARY = 'application/octet-stream'
 const CONTENT_TYPE_JSON = 'application/json'
+
+// @NOTE The record-level limits implied by the "strict" option would reject
+// valid responses: responses can wrap records (e.g. at "feed[i].post.record"
+// in app.bsky.feed.getTimeline), and their nesting can grow with request
+// parameters (e.g. "parentHeight" and "depth", up to 1000, in
+// app.bsky.feed.getPostThread, where each reply level adds two levels). Strict
+// response processing therefore only applies the value checks of "strict",
+// with the payload-level nesting limit, well above any valid response.
+const STRICT_RESPONSE_PARSE_OPTIONS: LexParseOptions = Object.freeze({
+  strict: true,
+  maxNestedLevels: MAX_PAYLOAD_NESTED_LEVELS,
+  maxContainerLength: Infinity,
+  maxObjectKeyLen: Infinity,
+})
+
+const NON_STRICT_RESPONSE_PARSE_OPTIONS: LexParseOptions = Object.freeze({
+  strict: false,
+})
 
 /**
  * A binary response payload that was not read yet.
@@ -218,17 +236,23 @@ export type XrpcResponseOptions = {
    *
    * Setting this option to `false` will allow the client to accept such
    * responses in a non-strict mode, where invalid Lex data will be returned
-   * as-is (e.g., floats will not be rejected, and invalid $bytes / $link
-   * objects will not be converted to Uint8Array / Cid). When in non-strict
-   * mode, the validation will also be relaxed when validating the response
-   * against the method's output schema, allowing values that do not strictly
-   * conform to the schema (e.g. datetime strings that are not valid RFC3339
-   * format, blobs that are not of the right size/mime-type, etc.) to be
+   * as-is (e.g., no nesting limit, floats will not be rejected, and invalid
+   * $bytes / $link objects will not be converted to Uint8Array / Cid). When in
+   * non-strict mode, the validation will also be relaxed when validating the
+   * response against the method's output schema, allowing values that do not
+   * strictly conform to the schema (e.g. datetime strings that are not valid
+   * RFC3339 format, blobs that are not of the right size/mime-type, etc.) to be
    * accepted as long as their basic structure is correct.
    *
    * When validation is enabled (the default), the values defined through the
    * method schema will be enforced, ensuring that the client can still process
    * the response even if the server returns invalid Lex data.
+   *
+   * @note Responses are not bound by the limits that apply to individual
+   * records (which they can wrap, or exceed with request parameters such as
+   * the `depth` of `app.bsky.feed.getPostThread`). In strict mode, their
+   * nesting is limited to `MAX_PAYLOAD_NESTED_LEVELS` (5,000) levels. In
+   * non-strict mode, it is not limited.
    *
    * @default true
    * @see {@link LexParseOptions.strict}
@@ -551,7 +575,9 @@ async function readXrpcPayload(
           // without an output encoding) are binary.
           parse:
             method.output.schema || method.output.encoding === CONTENT_TYPE_JSON
-              ? { strict: options?.strictResponseProcessing ?? true }
+              ? (options?.strictResponseProcessing ?? true)
+                ? STRICT_RESPONSE_PARSE_OPTIONS
+                : NON_STRICT_RESPONSE_PARSE_OPTIONS
               : false,
         })
 

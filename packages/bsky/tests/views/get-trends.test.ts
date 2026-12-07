@@ -4,60 +4,44 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import {
-  type AppBskyUnspeccedGetTrendsSkeleton,
-  type AtpAgent,
-  ids,
-} from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import { type Users, trendsSeed } from '../seed/get-trends.js'
+import { describe, expect } from 'vitest'
+import { type AppBskyUnspeccedGetTrendsSkeleton, ids } from '@atproto/api'
+import { networkTest } from '../_fixtures.js'
+import { trendsSeed } from '../seed/get-trends.js'
 
-describe('getTrends', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let users: Users
-  let mockTrendServer: MockTrendsServer
-
-  beforeAll(async () => {
-    mockTrendServer = new MockTrendsServer()
+const it = networkTest
+  .extend('mockTrendServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const mockTrendServer = stack.use(new MockTrendsServer())
     await mockTrendServer.listen()
-
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_tests_get_trends_test_b',
-      bsky: {
-        irisUrl: mockTrendServer.url,
-      },
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return mockTrendServer
+  })
+  .extend('networkOptions', { scope: 'file' }, ({ mockTrendServer }) => ({
+    bsky: {
+      irisUrl: mockTrendServer.url,
+    },
+  }))
+  .extend('users', { scope: 'file' }, async ({ network, mockTrendServer }) => {
+    const { users } = await trendsSeed(network.getSeedClient())
+    mockTrendServer.mockedTrendSkeletons.set('a', {
+      topic: 'a',
+      displayName: 'A',
+      link: '/test',
+      startedAt: new Date().toISOString(),
+      postCount: 3,
+      dids: [users.posterA.did, users.posterB.did, users.posterC.did],
     })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-
-    const result = await trendsSeed(sc)
-    users = result.users
+    return users
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => mockTrendServer?.stop())
+describe('getTrends', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   describe(`basic handling`, () => {
-    beforeAll(() => {
-      mockTrendServer.mockedTrendSkeletons.set('a', {
-        topic: 'a',
-        displayName: 'A',
-        link: '/test',
-        startedAt: new Date().toISOString(),
-        postCount: 3,
-        dids: [users.posterA.did, users.posterB.did, users.posterC.did],
-      })
-    })
-
-    afterAll(() => {
-      mockTrendServer.mockedTrendSkeletons.delete('a')
-    })
-
-    it(`returns all users for non-blocked user`, async () => {
+    it(`returns all users for non-blocked user`, async ({ network, users }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getTrends(undefined, {
         headers: await network.serviceHeaders(
           users.viewer.did,
@@ -75,7 +59,8 @@ describe('getTrends', () => {
       ])
     })
 
-    it(`does not return user blocked by viewer`, async () => {
+    it(`does not return user blocked by viewer`, async ({ network, users }) => {
+      const agent = network.bsky.getAgent()
       const { data } = await agent.app.bsky.unspecced.getTrends(undefined, {
         headers: await network.serviceHeaders(
           users.viewerBlocker.did,
@@ -94,7 +79,7 @@ describe('getTrends', () => {
   })
 })
 
-class MockTrendsServer {
+class MockTrendsServer implements AsyncDisposable {
   app: Application
   server: Server
   terminator: HttpTerminator

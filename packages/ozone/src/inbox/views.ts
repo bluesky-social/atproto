@@ -205,7 +205,7 @@ export const loadSubject = async (
       ])
       .executeTakeFirstOrThrow() as Promise<EventTotals>,
 
-    findAppealHistory(db, subject),
+    findAppealHistory(db, subject, startAt),
   ])
 
   let latestAppealableAt = totals.latestAppealableAt

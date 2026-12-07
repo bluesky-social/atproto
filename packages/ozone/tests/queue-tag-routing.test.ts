@@ -1,148 +1,183 @@
 import pg from 'pg'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
-import {
-  type AtpAgent,
-  type ToolsOzoneQueueCreateQueue,
-  ids,
-} from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import { type ToolsOzoneQueueCreateQueue, ids } from '@atproto/api'
+import type { ModeratorClient } from '@atproto/dev-env'
 import { toDatetimeString } from '@atproto/lex'
 import { jsonb } from '../src/db/types.js'
 import { com, tools } from '../src/lexicons/index.js'
 import { findMatchingQueue } from '../src/queue/service.js'
+import { postsTest } from './_fixtures.js'
 
 const spam = 'com.atproto.moderation.defs#reasonSpam'
 const reporterTag = 'priority-reporter'
 const accountTag = 'priority-account'
 const tagQueryPrefix = 'select "did", "tags" from "moderation_subject_status"'
 
+const it = postsTest
+  // Numbers the queues the tests create.
+  .extend('queueNames', { scope: 'file' }, () => ({ sequence: 0 }))
+  // The ordinary queue of a test, once ordinaryQueue() created it.
+  .extend('ordinary', () => ({ queueId: -1 }))
+  // Each test ends removing the tags it added and the queues it created.
+  .extend(
+    'tagRouting',
+    async ({ network, sc, queueNames, ordinary }, { onCleanup }) => {
+      const agent = network.ozone.getAgent()
+      const modClient = network.ozone.getModClient()
+      const createdQueues: number[] = []
+      const taggedSubjects: Parameters<
+        ModeratorClient['emitEvent']
+      >[0]['subject'][] = []
+
+      const headers = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
+
+      async function createQueue(
+        input: Partial<ToolsOzoneQueueCreateQueue.InputSchema>,
+      ) {
+        const { data } = await agent.tools.ozone.queue.createQueue(
+          {
+            name: `Tag Routing ${++queueNames.sequence}`,
+            subjectTypes: ['account', 'record'],
+            reportTypes: [spam],
+            ...input,
+          },
+          { headers: await headers(ids.ToolsOzoneQueueCreateQueue) },
+        )
+        createdQueues.push(data.queue.id)
+        return data.queue
+      }
+
+      async function tag(
+        subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
+        tags: string[],
+        durationInHours?: number,
+      ) {
+        await modClient.emitEvent({
+          subject,
+          event: {
+            $type: 'tools.ozone.moderation.defs#modEventTag',
+            add: tags,
+            remove: [],
+            durationInHours,
+          },
+        })
+        taggedSubjects.push(subject)
+      }
+
+      async function tagAccount(
+        did: string,
+        tags: string[],
+        durationInHours?: number,
+      ) {
+        await tag(
+          { $type: 'com.atproto.admin.defs#repoRef', did },
+          tags,
+          durationInHours,
+        )
+      }
+
+      async function ordinaryQueue() {
+        if (ordinary.queueId === -1) {
+          ordinary.queueId = (await createQueue({ reportTypes: [spam] })).id
+        }
+        return ordinary.queueId
+      }
+
+      async function disableOrdinaryQueue() {
+        await agent.tools.ozone.queue.updateQueue(
+          { queueId: ordinary.queueId, enabled: false },
+          { headers: await headers(tools.ozone.queue.updateQueue.$lxm) },
+        )
+      }
+
+      async function report(subjectType: 'account' | 'record' = 'account') {
+        await ordinaryQueue()
+        const subject =
+          subjectType === 'account'
+            ? {
+                $type: 'com.atproto.admin.defs#repoRef' as const,
+                did: sc.dids.bob,
+              }
+            : {
+                $type: 'com.atproto.repo.strongRef' as const,
+                uri: sc.posts[sc.dids.bob][0].ref.uriStr,
+                cid: sc.posts[sc.dids.bob][0].ref.cidStr,
+              }
+        return sc.createReport({
+          subject,
+          reasonType: spam,
+          reportedBy: sc.dids.alice,
+        })
+      }
+
+      async function getReport(eventId: number, status = 'queued') {
+        const { reports } = await modClient.queryReports({ status, limit: 100 })
+        const found = reports.find((entry) => entry.eventId === eventId)
+        expect(found).toBeDefined()
+        return found!
+      }
+
+      async function routeExisting(id: number) {
+        const { data } = await agent.tools.ozone.queue.routeReports(
+          { startReportId: id, endReportId: id },
+          { headers: await headers(ids.ToolsOzoneQueueRouteReports) },
+        )
+        return data
+      }
+
+      async function activities(reportId: number) {
+        const { data } = await agent.tools.ozone.report.listActivities(
+          { reportId },
+          { headers: await headers(tools.ozone.report.listActivities.$lxm) },
+        )
+        return data.activities
+      }
+
+      async function unassign(reportId: number, comment?: string) {
+        await agent.tools.ozone.report.reassignQueue(
+          { reportId, queueId: -1, comment },
+          { headers: await headers(tools.ozone.report.reassignQueue.$lxm) },
+        )
+      }
+
+      onCleanup(async () => {
+        for (const subject of taggedSubjects.splice(0)) {
+          await modClient.emitEvent({
+            subject,
+            event: {
+              $type: 'tools.ozone.moderation.defs#modEventTag',
+              add: [],
+              remove: [reporterTag, accountTag],
+            },
+          })
+        }
+        for (const queueId of createdQueues.splice(0)) {
+          await agent.tools.ozone.queue
+            .deleteQueue(
+              { queueId },
+              { headers: await headers(ids.ToolsOzoneQueueDeleteQueue) },
+            )
+            .catch(() => {})
+        }
+      })
+
+      return {
+        headers,
+        createQueue,
+        tag,
+        tagAccount,
+        ordinaryQueue,
+        disableOrdinaryQueue,
+        report,
+        getReport,
+        routeExisting,
+        activities,
+        unassign,
+      }
+    },
+  )
+
 describe('tag-based queue routing', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let ordinaryQueueId: number
-  let queueSequence = 0
-  const createdQueues: number[] = []
-  const taggedSubjects: Parameters<
-    ModeratorClient['emitEvent']
-  >[0]['subject'][] = []
-
-  const headers = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
-
-  async function createQueue(
-    input: Partial<ToolsOzoneQueueCreateQueue.InputSchema>,
-  ) {
-    const { data } = await agent.tools.ozone.queue.createQueue(
-      {
-        name: `Tag Routing ${++queueSequence}`,
-        subjectTypes: ['account', 'record'],
-        reportTypes: [spam],
-        ...input,
-      },
-      { headers: await headers(ids.ToolsOzoneQueueCreateQueue) },
-    )
-    createdQueues.push(data.queue.id)
-    return data.queue
-  }
-
-  async function tag(
-    subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
-    tags: string[],
-    durationInHours?: number,
-  ) {
-    await modClient.emitEvent({
-      subject,
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventTag',
-        add: tags,
-        remove: [],
-        durationInHours,
-      },
-    })
-    taggedSubjects.push(subject)
-  }
-
-  async function tagAccount(
-    did: string,
-    tags: string[],
-    durationInHours?: number,
-  ) {
-    await tag(
-      { $type: 'com.atproto.admin.defs#repoRef', did },
-      tags,
-      durationInHours,
-    )
-  }
-
-  async function ordinaryQueue() {
-    if (ordinaryQueueId === -1) {
-      ordinaryQueueId = (await createQueue({ reportTypes: [spam] })).id
-    }
-    return ordinaryQueueId
-  }
-
-  async function disableOrdinaryQueue() {
-    await agent.tools.ozone.queue.updateQueue(
-      { queueId: ordinaryQueueId, enabled: false },
-      { headers: await headers(tools.ozone.queue.updateQueue.$lxm) },
-    )
-  }
-
-  async function report(subjectType: 'account' | 'record' = 'account') {
-    await ordinaryQueue()
-    const subject =
-      subjectType === 'account'
-        ? { $type: 'com.atproto.admin.defs#repoRef' as const, did: sc.dids.bob }
-        : {
-            $type: 'com.atproto.repo.strongRef' as const,
-            uri: sc.posts[sc.dids.bob][0].ref.uriStr,
-            cid: sc.posts[sc.dids.bob][0].ref.cidStr,
-          }
-    return sc.createReport({
-      subject,
-      reasonType: spam,
-      reportedBy: sc.dids.alice,
-    })
-  }
-
-  async function getReport(eventId: number, status = 'queued') {
-    const { reports } = await modClient.queryReports({ status, limit: 100 })
-    const found = reports.find((entry) => entry.eventId === eventId)
-    expect(found).toBeDefined()
-    return found!
-  }
-
-  async function routeExisting(id: number) {
-    const { data } = await agent.tools.ozone.queue.routeReports(
-      { startReportId: id, endReportId: id },
-      { headers: await headers(ids.ToolsOzoneQueueRouteReports) },
-    )
-    return data
-  }
-
-  async function activities(reportId: number) {
-    const { data } = await agent.tools.ozone.report.listActivities(
-      { reportId },
-      { headers: await headers(tools.ozone.report.listActivities.$lxm) },
-    )
-    return data.activities
-  }
-
   function failRoutingNoteInsert() {
     const originalQuery = pg.Client.prototype.query
     return vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
@@ -159,54 +194,16 @@ describe('tag-based queue routing', () => {
     })
   }
 
-  async function unassign(reportId: number, comment?: string) {
-    await agent.tools.ozone.report.reassignQueue(
-      { reportId, queueId: -1, comment },
-      { headers: await headers(tools.ozone.report.reassignQueue.$lxm) },
-    )
-  }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queue_tag_routing',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  beforeEach(() => {
-    ordinaryQueueId = -1
-  })
-
-  afterEach(async () => {
-    for (const subject of taggedSubjects.splice(0)) {
-      await modClient.emitEvent({
-        subject,
-        event: {
-          $type: 'tools.ozone.moderation.defs#modEventTag',
-          add: [],
-          remove: [reporterTag, accountTag],
-        },
-      })
-    }
-    for (const queueId of createdQueues.splice(0)) {
-      await agent.tools.ozone.queue
-        .deleteQueue(
-          { queueId },
-          { headers: await headers(ids.ToolsOzoneQueueDeleteQueue) },
-        )
-        .catch(() => {})
-    }
-  })
-
-  afterAll(async () => network?.close())
-
-  it.each(['account', 'record'] as const)(
+  it.for(['account', 'record'] as const)(
     'routes %s reports using the reporter account tags',
-    async (subjectType) => {
+    async (
+      subjectType,
+      {
+        network,
+        sc,
+        tagRouting: { createQueue, tagAccount, report, getReport, activities },
+      },
+    ) => {
       const queue = await createQueue({ reporterTags: [reporterTag] })
       await tagAccount(sc.dids.alice, [reporterTag])
       const event = await report(subjectType)
@@ -227,9 +224,16 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it.each(['account', 'record'] as const)(
+  it.for(['account', 'record'] as const)(
     'routes %s reports using the reported account tags',
-    async (subjectType) => {
+    async (
+      subjectType,
+      {
+        network,
+        sc,
+        tagRouting: { createQueue, tagAccount, report, getReport, activities },
+      },
+    ) => {
       const queue = await createQueue({ accountTags: [accountTag] })
       await tagAccount(sc.dids.bob, [accountTag])
       const event = await report(subjectType)
@@ -244,9 +248,16 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it.each([false, true])(
+  it.for([false, true])(
     'uses queue ID rather than tag role (reporter queue created first: %s)',
-    async (reporterFirst) => {
+    async (
+      reporterFirst,
+      {
+        network,
+        sc,
+        tagRouting: { createQueue, tagAccount, report, getReport },
+      },
+    ) => {
       const first = await createQueue(
         reporterFirst
           ? { reporterTags: [reporterTag] }
@@ -268,9 +279,25 @@ describe('tag-based queue routing', () => {
   describe.each(['reporterTags', 'accountTags'] as const)(
     '%s precedence',
     (tagField) => {
-      it.each([false, true])(
+      it.for([false, true])(
         'prioritizes tag matches over ordinary queues (ordinary first: %s)',
-        async (ordinaryFirst) => {
+        async (
+          ordinaryFirst,
+          {
+            network,
+            sc,
+            tagRouting: {
+              createQueue,
+              tagAccount,
+              ordinaryQueue,
+              report,
+              getReport,
+              routeExisting,
+              activities,
+              unassign,
+            },
+          },
+        ) => {
           if (ordinaryFirst) await ordinaryQueue()
           const tag = tagField === 'reporterTags' ? reporterTag : accountTag
           const did = tagField === 'reporterTags' ? sc.dids.alice : sc.dids.bob
@@ -295,9 +322,17 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it.each([false, true])(
+  it.for([false, true])(
     'preserves an explicit tool destination ahead of matching tags (invalid: %s)',
-    async (invalid) => {
+    async (
+      invalid,
+      {
+        network,
+        sc,
+        tagRouting: { createQueue, tagAccount, getReport, activities },
+      },
+    ) => {
+      const modClient = network.ozone.getModClient()
       const explicit = await createQueue({
         subjectTypes: [],
         accountTags: [accountTag],
@@ -323,7 +358,12 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it('requires both populated tag lists and accepts any tag in each list', async () => {
+  it('requires both populated tag lists and accepts any tag in each list', async ({
+    network,
+    sc,
+    ordinary,
+    tagRouting: { createQueue, tagAccount, report, getReport, activities },
+  }) => {
     const queue = await createQueue({
       reporterTags: ['unmatched-reporter-tag', reporterTag],
       accountTags: ['unmatched-account-tag', accountTag],
@@ -331,7 +371,7 @@ describe('tag-based queue routing', () => {
     await tagAccount(sc.dids.alice, [reporterTag])
     const first = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
-    expect((await getReport(first.id)).queue?.id).toBe(ordinaryQueueId)
+    expect((await getReport(first.id)).queue?.id).toBe(ordinary.queueId)
     await tagAccount(sc.dids.bob, [accountTag])
     const second = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -344,7 +384,12 @@ describe('tag-based queue routing', () => {
     )
   })
 
-  it('ignores tags on records and conversations when matching account tags', async () => {
+  it('ignores tags on records and conversations when matching account tags', async ({
+    network,
+    sc,
+    ordinary,
+    tagRouting: { createQueue, tag, report, getReport },
+  }) => {
     await createQueue({
       accountTags: [accountTag],
       reporterTags: [reporterTag],
@@ -367,22 +412,38 @@ describe('tag-based queue routing', () => {
     )
     const event = await report('record')
     await network.ozone.daemon.ctx.queueRouter.routeReports()
-    expect((await getReport(event.id)).queue?.id).toBe(ordinaryQueueId)
+    expect((await getReport(event.id)).queue?.id).toBe(ordinary.queueId)
   })
 
-  it.each([
+  it.for([
     { subjectTypes: [] },
     { subjectTypes: ['conversation'] },
     { collection: 'app.bsky.actor.profile' },
-  ])('keeps tag-queue filters effective: %j', async (criteria) => {
-    await createQueue({ accountTags: [accountTag], ...criteria })
-    await tagAccount(sc.dids.bob, [accountTag])
-    const event = await report('record')
-    await network.ozone.daemon.ctx.queueRouter.routeReports()
-    expect((await getReport(event.id)).queue?.id).toBe(ordinaryQueueId)
-  })
+  ])(
+    'keeps tag-queue filters effective: %j',
+    async (
+      criteria,
+      {
+        network,
+        sc,
+        ordinary,
+        tagRouting: { createQueue, tagAccount, report, getReport },
+      },
+    ) => {
+      await createQueue({ accountTags: [accountTag], ...criteria })
+      await tagAccount(sc.dids.bob, [accountTag])
+      const event = await report('record')
+      await network.ozone.daemon.ctx.queueRouter.routeReports()
+      expect((await getReport(event.id)).queue?.id).toBe(ordinary.queueId)
+    },
+  )
 
-  it('routes explicitly selected reasons through an untagged queue', async () => {
+  it('routes explicitly selected reasons through an untagged queue', async ({
+    network,
+    sc,
+    tagRouting: { createQueue, getReport, routeExisting, activities, unassign },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const reportTypes = [
       spam,
       'custom-report-reason',
@@ -411,9 +472,13 @@ describe('tag-based queue routing', () => {
     }
   })
 
-  it.each([undefined, []])(
+  it.for([undefined, []])(
     'leaves reports open with no selected report types: %j',
-    async (reportTypes) => {
+    async (
+      reportTypes,
+      { network, sc, tagRouting: { createQueue, getReport, routeExisting } },
+    ) => {
+      const modClient = network.ozone.getModClient()
       await createQueue({ reportTypes })
       const event = await modClient.emitEvent({
         subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.bob },
@@ -432,7 +497,7 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it.each([
+  it.for([
     { reporterTags: [reporterTag], reportTypes: undefined },
     { accountTags: [accountTag], reportTypes: undefined },
     { reporterTags: [reporterTag], reportTypes: [] },
@@ -457,7 +522,23 @@ describe('tag-based queue routing', () => {
     },
   ])(
     'combines tag filters with omitted, empty, or explicit reportTypes: %j',
-    async (criteria) => {
+    async (
+      criteria,
+      {
+        network,
+        sc,
+        ordinary,
+        tagRouting: {
+          createQueue,
+          tagAccount,
+          ordinaryQueue,
+          getReport,
+          routeExisting,
+          unassign,
+        },
+      },
+    ) => {
+      const modClient = network.ozone.getModClient()
       const queue = await createQueue(criteria)
       await ordinaryQueue()
       const reporterDid = network.ozone.moderatorAccnt.did
@@ -471,7 +552,7 @@ describe('tag-based queue routing', () => {
         const expectedQueueId = criteria.reportTypes?.includes(reportType)
           ? queue.id
           : reportType === spam
-            ? ordinaryQueueId
+            ? ordinary.queueId
             : undefined
         const event = await modClient.emitEvent({
           subject: {
@@ -500,24 +581,38 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it.each([
+  it.for([
     { reportTypes: [] },
     { reportTypes: ['*'] },
     { reportTypes: ['*', 'custom-reason'] },
     { reportTypes: ['com.atproto.moderation.defs#reasonOther'] },
   ])(
     'requires a listed reason when there are no tag criteria: %j',
-    async ({ reportTypes }) => {
+    async (
+      { reportTypes },
+      {
+        network,
+        sc,
+        ordinary,
+        tagRouting: { createQueue, tagAccount, report, getReport },
+      },
+    ) => {
       await createQueue({ reportTypes })
       await tagAccount(sc.dids.alice, [reporterTag])
       await tagAccount(sc.dids.bob, [accountTag])
       const event = await report()
       await network.ozone.daemon.ctx.queueRouter.routeReports()
-      expect((await getReport(event.id)).queue?.id).toBe(ordinaryQueueId)
+      expect((await getReport(event.id)).queue?.id).toBe(ordinary.queueId)
     },
   )
 
-  it('skips disabled and deleted tag destinations', async () => {
+  it('skips disabled and deleted tag destinations', async ({
+    network,
+    sc,
+    ordinary,
+    tagRouting: { headers, createQueue, tagAccount, report, getReport },
+  }) => {
+    const agent = network.ozone.getAgent()
     const disabled = await createQueue({ accountTags: [accountTag] })
     const deleted = await createQueue({
       reporterTags: [reporterTag],
@@ -534,16 +629,31 @@ describe('tag-based queue routing', () => {
     )
     const event = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
-    expect((await getReport(event.id)).queue?.id).toBe(ordinaryQueueId)
+    expect((await getReport(event.id)).queue?.id).toBe(ordinary.queueId)
   })
 
-  it.each([
+  it.for([
     { reporterTags: null, accountTags: null },
     { reporterTags: [reporterTag], accountTags: null },
     { reporterTags: null, accountTags: [accountTag] },
   ])(
     'treats nullable queue tag criteria as empty lists: %j',
-    async (criteria) => {
+    async (
+      criteria,
+      {
+        network,
+        sc,
+        tagRouting: {
+          createQueue,
+          tagAccount,
+          ordinaryQueue,
+          report,
+          getReport,
+          routeExisting,
+          unassign,
+        },
+      },
+    ) => {
       const hasTags = !!(criteria.reporterTags || criteria.accountTags)
       const queueId = hasTags
         ? (
@@ -584,7 +694,12 @@ describe('tag-based queue routing', () => {
     },
   )
 
-  it('treats missing account statuses as having no tags', async () => {
+  it('treats missing account statuses as having no tags', async ({
+    network,
+    sc,
+    ordinary,
+    tagRouting: { createQueue, report, getReport },
+  }) => {
     await createQueue({
       reporterTags: [reporterTag],
       accountTags: [accountTag],
@@ -597,10 +712,22 @@ describe('tag-based queue routing', () => {
       .execute()
     const event = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
-    expect((await getReport(event.id)).queue?.id).toBe(ordinaryQueueId)
+    expect((await getReport(event.id)).queue?.id).toBe(ordinary.queueId)
   })
 
-  it('routes legacy unassigned reports using the source reporter when reporterDid is null', async () => {
+  it('routes legacy unassigned reports using the source reporter when reporterDid is null', async ({
+    network,
+    sc,
+    tagRouting: {
+      createQueue,
+      tagAccount,
+      disableOrdinaryQueue,
+      report,
+      getReport,
+      routeExisting,
+      activities,
+    },
+  }) => {
     const event = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
     const original = await getReport(event.id)
@@ -632,7 +759,19 @@ describe('tag-based queue routing', () => {
     })
   })
 
-  it('keeps existing assignments when tags change or ingestion is replayed', async () => {
+  it('keeps existing assignments when tags change or ingestion is replayed', async ({
+    network,
+    sc,
+    ordinary,
+    tagRouting: {
+      createQueue,
+      tagAccount,
+      report,
+      getReport,
+      routeExisting,
+      activities,
+    },
+  }) => {
     const event = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
     const original = await getReport(event.id)
@@ -647,11 +786,25 @@ describe('tag-based queue routing', () => {
         .queueService(txn)
         .insertReportsFromEvents({ cursor: event.id - 1, limit: 1 })
     })
-    expect((await getReport(event.id)).queue?.id).toBe(ordinaryQueueId)
+    expect((await getReport(event.id)).queue?.id).toBe(ordinary.queueId)
     expect(await activities(original.id)).toHaveLength(0)
   })
 
-  it('preserves the routing note after tag removal, queue rename, replay, and legacy-owner repair', async () => {
+  it('preserves the routing note after tag removal, queue rename, replay, and legacy-owner repair', async ({
+    network,
+    sc,
+    tagRouting: {
+      headers,
+      createQueue,
+      tagAccount,
+      report,
+      getReport,
+      routeExisting,
+      activities,
+    },
+  }) => {
+    const agent = network.ozone.getAgent()
+    const modClient = network.ozone.getModClient()
     const queue = await createQueue({ reporterTags: [reporterTag] })
     await tagAccount(sc.dids.alice, [reporterTag])
     const event = await report()
@@ -699,7 +852,12 @@ describe('tag-based queue routing', () => {
     expect(await activities(original.id)).toEqual(history)
   })
 
-  it('preserves assignment after the expiry worker removes a matching tag', async () => {
+  it('preserves assignment after the expiry worker removes a matching tag', async ({
+    network,
+    sc,
+    tagRouting: { createQueue, tagAccount, report, getReport, activities },
+  }) => {
+    const modClient = network.ozone.getModClient()
     await createQueue({ accountTags: [accountTag] })
     await tagAccount(sc.dids.bob, [accountTag], 1)
     const event = await report()
@@ -724,7 +882,21 @@ describe('tag-based queue routing', () => {
     expect((await getReport(event.id)).queue?.id).toBe(routed.queue?.id)
   })
 
-  it('preserves manual queue activities when routing an unassigned report', async () => {
+  it('preserves manual queue activities when routing an unassigned report', async ({
+    network,
+    sc,
+    ordinary,
+    tagRouting: {
+      createQueue,
+      tagAccount,
+      disableOrdinaryQueue,
+      report,
+      getReport,
+      routeExisting,
+      activities,
+      unassign,
+    },
+  }) => {
     const event = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
     const original = await getReport(event.id)
@@ -737,7 +909,7 @@ describe('tag-based queue routing', () => {
         previousStatus: 'queued',
       },
       isAutomated: false,
-      meta: { fromQueueId: ordinaryQueueId, toQueueId: -1 },
+      meta: { fromQueueId: ordinary.queueId, toQueueId: -1 },
     })
     expect(history[0].internalNote).toBe('Existing review context.')
     expect(history[0].publicNote).toBeUndefined()
@@ -762,7 +934,11 @@ describe('tag-based queue routing', () => {
     expect(await activities(original.id)).toEqual(updated)
   })
 
-  it('records one note when concurrent routers process the same pending report', async () => {
+  it('records one note when concurrent routers process the same pending report', async ({
+    network,
+    sc,
+    tagRouting: { createQueue, tagAccount, report, getReport, activities },
+  }) => {
     await createQueue({ reporterTags: [reporterTag] })
     await tagAccount(sc.dids.alice, [reporterTag])
     const event = await report()
@@ -778,7 +954,12 @@ describe('tag-based queue routing', () => {
     expect(await activities((await getReport(event.id)).id)).toHaveLength(1)
   })
 
-  it('preserves the pending report and rolls back routing and the cursor when its note cannot be written', async () => {
+  it('preserves the pending report and rolls back routing and the cursor when its note cannot be written', async ({
+    network,
+    sc,
+    tagRouting: { createQueue, tagAccount, report, getReport, activities },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const queue = await createQueue({ reporterTags: [reporterTag] })
     await tagAccount(sc.dids.alice, [reporterTag])
     const event = await report()
@@ -806,7 +987,20 @@ describe('tag-based queue routing', () => {
     expect(await activities(routed.id)).toHaveLength(1)
   })
 
-  it('rolls back rerouting when its internal note cannot be written', async () => {
+  it('rolls back rerouting when its internal note cannot be written', async ({
+    network,
+    sc,
+    tagRouting: {
+      createQueue,
+      tagAccount,
+      disableOrdinaryQueue,
+      report,
+      getReport,
+      routeExisting,
+      activities,
+      unassign,
+    },
+  }) => {
     const event = await report()
     await network.ozone.daemon.ctx.queueRouter.routeReports()
     const original = await getReport(event.id)
@@ -827,7 +1021,10 @@ describe('tag-based queue routing', () => {
     expect(await activities(original.id)).toHaveLength(history.length + 1)
   })
 
-  it('uses queue ID across tag roles ahead of an older ordinary queue regardless of input order', async () => {
+  it('uses queue ID across tag roles ahead of an older ordinary queue regardless of input order', async ({
+    network,
+    tagRouting: { createQueue, ordinaryQueue },
+  }) => {
     const ordinaryId = await ordinaryQueue()
     const first = await createQueue({ reporterTags: [reporterTag] })
     const second = await createQueue({ accountTags: [accountTag] })
@@ -853,7 +1050,11 @@ describe('tag-based queue routing', () => {
     }
   })
 
-  it('fetches deduplicated account tags once for a report batch', async () => {
+  it('fetches deduplicated account tags once for a report batch', async ({
+    network,
+    sc,
+    tagRouting: { createQueue, tagAccount, report },
+  }) => {
     await createQueue({ reporterTags: [reporterTag] })
     await tagAccount(sc.dids.alice, [reporterTag])
     for (let count = 0; count < 5; count++) await report()
@@ -880,7 +1081,10 @@ describe('tag-based queue routing', () => {
     ).toHaveLength(1)
   })
 
-  it('skips the tag lookup when enabled automatic queues do not use tags', async () => {
+  it('skips the tag lookup when enabled automatic queues do not use tags', async ({
+    network,
+    tagRouting: { report },
+  }) => {
     await report()
     using queries = vi.spyOn(pg.Client.prototype, 'query')
     await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -891,7 +1095,12 @@ describe('tag-based queue routing', () => {
     ).toHaveLength(0)
   })
 
-  it('rolls back the cursor and report insertion when the tag lookup fails', async () => {
+  it('rolls back the cursor and report insertion when the tag lookup fails', async ({
+    network,
+    sc,
+    tagRouting: { createQueue, tagAccount, report, getReport, activities },
+  }) => {
+    const modClient = network.ozone.getModClient()
     await createQueue({ reporterTags: [reporterTag] })
     await tagAccount(sc.dids.alice, [reporterTag])
     const event = await report()

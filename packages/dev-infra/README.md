@@ -4,45 +4,72 @@ Helpers for working with postgres and redis locally. Previously known as `pg`.
 
 ## Usage
 
-### `with-test-db.sh`
+`@atproto/dev-infra` provides an ephemeral postgres and redis: the `db_test` and `redis_test` services of [`docker-compose.yaml`](#docker-composeyaml), started unless they are already running, and removed on exit by the invocation that started them. Nested and concurrent invocations therefore share the containers of the one that started them.
 
-This script allows you to run any command with a fresh, ephemeral/single-use postgres database available. When the script starts, a Dockerized postgres container starts up unless one is already running, and when the script completes that container is removed if this invocation started it. Nested invocations (e.g. a package's `test` script under the root one) therefore share the outermost one's container.
+Whatever runs with it gets `DB_POSTGRES_URL` and `REDIS_HOST`, plus the [`PG*` environment variables](https://www.postgresql.org/docs/current/libpq-envars.html) recognized by libpq (e.g. by `psql`). `DEV_INFRA=off` starts nothing and leaves the environment as it is.
 
-The environment variable `DB_POSTGRES_URL` will be set with a connection string that can be used to connect to the database. The [`PG*` environment variables](https://www.postgresql.org/docs/current/libpq-envars.html) that are recognized by libpq (i.e. used by the `psql` client) are also set.
+It runs on Node 24+, from its TypeScript sources.
 
-**Example**
+### Vitest global setup
 
-```
-$ ./with-test-db.sh psql -c 'select 1;'
-[+] Running 1/1
- ⠿ Container pg-db_test-1  Healthy                                                           1.8s
+A vitest project whose tests need postgres or redis lists the global setup in its config:
 
- ?column?
-----------
-        1
-(1 row)
-
-
-[+] Running 1/1
- ⠿ Container pg-db_test-1  Stopped                                                           0.1s
-Going to remove pg-db_test-1
-[+] Running 1/0
- ⠿ Container pg-db_test-1  Removed
+```ts
+globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
 ```
 
-### `with-test-redis-and-db.sh`
+Vitest only runs the global setup when that project has test files to run. Every project of a run that lists it shares one dev-infra, which the last of them tears down.
 
-This script is similar to `with-test-db.sh`, but in addition to an ephemeral/single-use postgres database it also provides a single-use redis instance. Containers are started and removed the same way: only by the invocation that found them not running.
+Test files get a postgres database of their own from the [fixtures](#test-fixtures): Kysely's migration lock is database-wide, and its migrator introspects every schema of the database, so files sharing one database would wait for each other's migrations.
 
-The environment variables `DB_POSTGRES_URL` and `REDIS_HOST` will be set with a connection strings that can be used to connect to postgres and redis respectively.
+### Test fixtures
 
-### Without Docker
+`@atproto/dev-infra/fixtures` exports postgres databases as [vitest fixture](https://vitest.dev/guide/test-context.html) functions, for projects that list the global setup. They load no other package: a test suite composes them with its own fixtures (the service packages compose them with `@atproto/dev-env/fixtures`'s networks, in their `tests/_fixtures.ts`).
 
-If `docker ps` fails, both scripts use the postgres at `DB_TEST_POSTGRES_URL` (required) and, for `with-test-redis-and-db.sh`, the redis at `REDIS_TEST_HOST` (optional). The command gets them as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. When the command exits or is interrupted, every schema in that database is dropped and redis is flushed, so point these at throwaway instances. A nested invocation leaves setup and cleanup to the outermost one.
+| Function                       | Fixture                                                                         | Scope  |
+| ------------------------------ | ------------------------------------------------------------------------------- | ------ |
+| `dbTemplateFixture(key, init)` | a template database, created once per worker and `key`, set up by `init(dbUrl)` | worker |
+| `dbFromTemplateFixture`        | a copy of `dbTemplate` (`CREATE DATABASE … TEMPLATE`), dropped with the file    | file   |
+| `dbCopiesFixture`              | a function making more copies of `dbTemplate`, for files that need several      | file   |
+| `emptyDbFixture`               | an empty database, for services that migrate what they need themselves          | file   |
+
+```ts
+const networkTest = test
+  .extend(
+    'dbTemplate',
+    { scope: 'worker' },
+    dbTemplateFixture('network', migrateNetwork),
+  )
+  .extend('dbUrl', { scope: 'file' }, dbFromTemplateFixture)
+  .extend('network', { scope: 'file' }, networkFixture)
+```
+
+Each copy takes tens of milliseconds, where migrating every file's database took hundreds. `init` must close its connections, and nothing may connect to a template: a database with connections can't be copied. Every database's name starts with the owner's prefix, so the owner drops any that a cleanup missed.
+
+- A fixture is created when a hook or test of the file first uses it (and counts against that hook's or test's timeout), and dropped when its scope ends. Tests and hooks get their fixtures by destructuring their first argument: vitest reads that destructuring from their source, up to the first `)`.
+- Use the hooks of the extended test (`it.beforeEach`): vitest's own have no access to fixtures.
+- To change a file's fixtures, extend them at its top level. Never `override()` a file fixture: the files of a worker share the imported test object (`isolate: false`), and a top-level override changes it for the worker's later files too.
+- A fixture's `onCleanup` doesn't run if its setup throws: a fixture opening several things puts them on an `AsyncDisposableStack`, and moves it into `onCleanup` once set up.
+
+### `with-dev-infra`
+
+Runs a command with dev-infra, and exits with its exit code:
+
+```
+$ pnpm exec with-dev-infra psql -c 'select 1;'
+```
+
+### Keeping it up
+
+`pnpm infra:up` (from the repo root) starts the `db_test` and `redis_test` containers, which test runs and `with-dev-infra` then reuse and leave running. `pnpm infra:down` removes them.
+
+### Native postgres
+
+With `DEV_INFRA=native`, or if `docker ps` fails, dev-infra uses the postgres at `DB_TEST_POSTGRES_URL` (required) and the redis at `REDIS_TEST_HOST` (optional), which it hands over as `DB_POSTGRES_URL` and `REDIS_HOST`; the `PG*` variables are not set. On exit, every schema in that database and the databases the test fixtures created are dropped (with `psql`) and redis is flushed (with `redis-cli`), so point these at throwaway instances. A postgres on the host avoids the latency of Docker's port forwarding (notably in a VM, as on macOS); for tests, run it with `fsync=off`, `synchronous_commit=off` and `full_page_writes=off`.
 
 ### `docker-compose.yaml`
 
-The Docker compose file can be used to run containerized versions of postgres either for single use (as is used by `with-test-db.sh`), or for longer-term use. These are setup as separate services named `db_test` and `db` respectively. In both cases the database is available on the host machine's `localhost` and credentials are:
+The Docker compose file can be used to run containerized versions of postgres either for single use (as dev-infra does), or for longer-term use. These are setup as separate services named `db_test` and `db` respectively. In both cases the database is available on the host machine's `localhost` and credentials are:
 
 - Username: pg
 - Password: password
@@ -51,7 +78,7 @@ However, each service uses a different port, documented below, to avoid conflict
 
 #### `db_test` service for single use
 
-The single-use `db_test` service does not have any persistent storage. When the container is removed, data in the database disappears with it.
+The single-use `db_test` service does not have any persistent storage: its data directory is in memory (`tmpfs`), and it runs with `fsync`, `synchronous_commit` and `full_page_writes` off. When the container is removed, data in the database disappears with it.
 
 This service runs on port `5433`.
 

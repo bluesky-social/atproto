@@ -66,7 +66,7 @@ export const addAccountInfoToRepoViewDetail = (
     | tools.ozone.moderation.defs.RepoView
     | tools.ozone.moderation.defs.RepoViewDetail,
   accountInfo: com.atproto.admin.defs.AccountView | null,
-  includeEmail = false,
+  includePrivateAccountInfo = false,
 ): tools.ozone.moderation.defs.RepoViewDetail => {
   if (!accountInfo) {
     return un$type({
@@ -84,43 +84,40 @@ export const addAccountInfoToRepoViewDetail = (
     invites,
     invitesDisabled,
     threatSignatures,
-    // pick some duplicate/unwanted details out
-    $type: _accountType,
-    did: _did,
-    handle: _handle,
-    indexedAt: _indexedAt,
-    relatedRecords: _relatedRecords,
-    ...otherAccountInfo
   } = accountInfo
+  // @NOTE Upstream admin views can contain fields not intended for every Ozone role.
   return {
-    ...otherAccountInfo,
     ...un$type(repoView),
     moderation: un$type(repoView.moderation),
-    email: includeEmail ? email : undefined,
-    invitedBy,
-    invitesDisabled,
-    inviteNote,
-    invites,
+    email: includePrivateAccountInfo ? email : undefined,
+    invitedBy: includePrivateAccountInfo ? invitedBy : undefined,
+    invitesDisabled: includePrivateAccountInfo ? invitesDisabled : undefined,
+    inviteNote: includePrivateAccountInfo ? inviteNote : undefined,
+    invites: includePrivateAccountInfo ? invites : undefined,
     emailConfirmedAt,
     deactivatedAt,
-    threatSignatures,
+    threatSignatures: includePrivateAccountInfo ? threatSignatures : undefined,
   }
 }
 
 export const addAccountInfoToRepoView = (
   repoView: tools.ozone.moderation.defs.RepoView,
   accountInfo: com.atproto.admin.defs.AccountView | null,
-  includeEmail = false,
+  includePrivateAccountInfo = false,
 ): tools.ozone.moderation.defs.RepoView => {
   if (!accountInfo) return repoView
   return {
     ...repoView,
-    email: includeEmail ? accountInfo.email : undefined,
-    invitedBy: accountInfo.invitedBy,
-    invitesDisabled: accountInfo.invitesDisabled,
-    inviteNote: accountInfo.inviteNote,
+    email: includePrivateAccountInfo ? accountInfo.email : undefined,
+    invitedBy: includePrivateAccountInfo ? accountInfo.invitedBy : undefined,
+    invitesDisabled: includePrivateAccountInfo
+      ? accountInfo.invitesDisabled
+      : undefined,
+    inviteNote: includePrivateAccountInfo ? accountInfo.inviteNote : undefined,
     deactivatedAt: accountInfo.deactivatedAt,
-    threatSignatures: accountInfo.threatSignatures,
+    threatSignatures: includePrivateAccountInfo
+      ? accountInfo.threatSignatures
+      : undefined,
   }
 }
 

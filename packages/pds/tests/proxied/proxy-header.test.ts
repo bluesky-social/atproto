@@ -1,94 +1,36 @@
-import assert from 'node:assert'
 import { once } from 'node:events'
 import type http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
+import { assert, describe, expect } from 'vitest'
 import type { Keypair } from '@atproto/crypto'
-import {
-  type SeedClient,
-  TestNetworkNoAppView,
-  usersSeed,
-} from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { usersSeed } from '@atproto/dev-env'
 import { verifyJwt } from '@atproto/xrpc-server'
-import { parseProxyHeader } from '../../src/pipethrough.js'
+import { noAppViewTestWithSeed } from '../_fixtures.js'
 
-describe('proxy header', () => {
-  let network: TestNetworkNoAppView
-  let sc: SeedClient
-
-  let alice: DidString
-
-  let proxyServer: ProxyServer
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'proxy_header',
-    })
-    sc = network.getSeedClient()
-    await usersSeed(sc)
-
-    proxyServer = await ProxyServer.create(
+const it = noAppViewTestWithSeed(usersSeed).extend(
+  'proxyServer',
+  { scope: 'file' },
+  async ({ network }, { onCleanup }) => {
+    const proxyServer = await ProxyServer.create(
       network.pds.ctx.plcClient,
       network.pds.ctx.plcRotationKey,
       'atproto_test',
     )
+    onCleanup(() => proxyServer.close())
+    return proxyServer
+  },
+)
 
-    alice = sc.dids.alice
-    await network.processAll()
-  }, 20_000) // @NOTE seeding can take a while
-
-  afterAll(async () => {
-    await proxyServer?.close()
-    await network?.close()
-  })
-
-  it('parses proxy header', async () => {
-    expect(parseProxyHeader(network.pds.ctx, `#atproto_test`)).rejects.toThrow(
-      'no did specified in proxy header',
-    )
-
-    expect(
-      parseProxyHeader(network.pds.ctx, `${proxyServer.did}#atproto_test#foo`),
-    ).rejects.toThrow('invalid proxy header format')
-
-    expect(
-      parseProxyHeader(network.pds.ctx, `${proxyServer.did}#atproto_test `),
-    ).rejects.toThrow('proxy header cannot contain spaces')
-
-    expect(
-      parseProxyHeader(network.pds.ctx, ` ${proxyServer.did}#atproto_test`),
-    ).rejects.toThrow('proxy header cannot contain spaces')
-
-    expect(parseProxyHeader(network.pds.ctx, `did:foo#bar`)).rejects.toThrow(
-      'Poorly formatted DID: did:foo',
-    )
-
-    expect(
-      parseProxyHeader(network.pds.ctx, `did:foo:bar#baz`),
-    ).rejects.toThrow('Unsupported DID method: did:foo:bar')
-
-    expect(
-      parseProxyHeader(network.pds.ctx, `did:toString:foo#bar`),
-    ).rejects.toThrow('Unsupported DID method: did:toString:foo')
-
-    expect(parseProxyHeader(network.pds.ctx, `foo#bar`)).rejects.toThrow(
-      'Poorly formatted DID: foo',
-    )
-
-    expect(
-      parseProxyHeader(network.pds.ctx, `${proxyServer.did}#atproto_test`),
-    ).resolves.toEqual({
-      did: proxyServer.did,
-      url: proxyServer.url,
-      serviceId: 'atproto_test',
-      isConfiguredAppView: false,
-    })
-  })
-
-  it('proxies requests based on header', async () => {
+describe('proxy header', () => {
+  it('proxies requests based on header', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -110,7 +52,8 @@ describe('proxy header', () => {
     expect(verified.iss).toBe(alice)
   })
 
-  it('fails on a non-existant did', async () => {
+  it('fails on a non-existant did', async ({ network, sc, proxyServer }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     const response = await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -126,7 +69,12 @@ describe('proxy header', () => {
     expect(proxyServer.requests.length).toBe(1)
   })
 
-  it('fails when a service is not specified', async () => {
+  it('fails when a service is not specified', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     const response = await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -142,7 +90,12 @@ describe('proxy header', () => {
     expect(proxyServer.requests.length).toBe(1)
   })
 
-  it('fails on a non-existant service', async () => {
+  it('fails on a non-existant service', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     const path = `/xrpc/app.bsky.actor.getProfile?actor=${alice}`
     const response = await fetch(`${network.pds.url}${path}`, {
       headers: {
@@ -158,7 +111,12 @@ describe('proxy header', () => {
     expect(proxyServer.requests.length).toBe(1)
   })
 
-  it('handles failing manual pipethroughs', async () => {
+  it('handles failing manual pipethroughs', async ({
+    network,
+    sc,
+    proxyServer,
+  }) => {
+    const { alice } = sc.dids
     // This is a PDS endpoint which uses a manual pipethrough() in its handler
     const path = '/xrpc/app.bsky.actor.getPreferences'
     const res = await fetch(`${network.pds.url}${path}`, {
@@ -210,7 +168,8 @@ class ProxyServer {
       res.sendStatus(200)
     })
 
-    const server = app.listen(0)
+    await using stack = new AsyncDisposableStack()
+    const server = stack.use(app.listen(0))
     await once(server, 'listening')
 
     const { port } = server.address() as AddressInfo
@@ -234,10 +193,17 @@ class ProxyServer {
     )
     const did = await plc.didForCreateOp(plcOp)
     await plcClient.sendOperation(did, plcOp)
-    return new ProxyServer(server, url, did, requests)
+    const proxyServer = new ProxyServer(server, url, did, requests)
+    // The instance closes the server from here on.
+    stack.move()
+    return proxyServer
   }
 
   async close(): Promise<void> {
     await this.terminator.terminate()
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 }

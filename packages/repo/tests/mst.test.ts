@@ -1,4 +1,5 @@
 import assert from 'node:assert'
+import { describe, expect, test } from 'vitest'
 import { type Cid, parseCid } from '@atproto/lex-data'
 import {
   type DataAdd,
@@ -11,34 +12,55 @@ import { InvalidMstKeyError, countPrefixLen } from '../src/mst/util.js'
 import { MemoryBlockstore } from '../src/storage/index.js'
 import * as util from './_util.js'
 
-describe('Merkle Search Tree', () => {
-  let blockstore: MemoryBlockstore
-  let mst: MST
-  let mapping: Record<string, Cid>
-  let shuffled: [string, Cid][]
+const cid1 = parseCid(
+  'bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454',
+)
 
-  beforeAll(async () => {
-    blockstore = new MemoryBlockstore()
-    mst = await MST.create(blockstore)
-    mapping = await util.generateBulkDataKeys(1000, blockstore)
-    shuffled = util.shuffle(Object.entries(mapping))
+const it = test
+  // 'adds records' fills `mst`: the tests after it read the filled tree.
+  .extend('tree', { scope: 'file' }, async () => {
+    const blockstore = new MemoryBlockstore()
+    const mst = await MST.create(blockstore)
+    const mapping = await util.generateBulkDataKeys(1000, blockstore)
+    const shuffled = util.shuffle(Object.entries(mapping))
+    return { blockstore, mst, mapping, shuffled }
   })
+  // MST Interop Allowable Keys: every key is tried against the same tree.
+  .extend('keysMst', { scope: 'file' }, () =>
+    MST.create(new MemoryBlockstore()),
+  )
+  .extend('expectReject', { scope: 'file' }, ({ keysMst }) => {
+    return async (key: string) => {
+      const promise = keysMst.add(key, cid1)
+      await expect(promise).rejects.toThrow(InvalidMstKeyError)
+    }
+  })
+  .extend('expectAllow', { scope: 'file' }, ({ keysMst }) => {
+    return async (key: string) => {
+      await keysMst.add(key, cid1)
+    }
+  })
+  // MST Interop Known Maps and Edge Cases: each test starts from an empty
+  // tree. `MST.add` never writes to the blockstore, so each test gets its own.
+  .extend('emptyMst', () => MST.create(new MemoryBlockstore()))
 
-  it('adds records', async () => {
+describe('Merkle Search Tree', () => {
+  it('adds records', async ({ tree }) => {
+    const { shuffled } = tree
     for (const entry of shuffled) {
-      mst = await mst.add(entry[0], entry[1])
+      tree.mst = await tree.mst.add(entry[0], entry[1])
     }
     for (const entry of shuffled) {
-      const got = await mst.get(entry[0])
+      const got = await tree.mst.get(entry[0])
       assert(got !== null)
       expect(entry[1].equals(got)).toBe(true)
     }
 
-    const totalSize = await mst.leafCount()
+    const totalSize = await tree.mst.leafCount()
     expect(totalSize).toBe(1000)
   })
 
-  it('edits records', async () => {
+  it('edits records', async ({ tree: { mst, shuffled } }) => {
     let editedMst = mst
     const toEdit = shuffled.slice(0, 100)
 
@@ -59,7 +81,7 @@ describe('Merkle Search Tree', () => {
     expect(totalSize).toBe(1000)
   })
 
-  it('deletes records', async () => {
+  it('deletes records', async ({ tree: { mst, shuffled } }) => {
     let deletedMst = mst
     const toDelete = shuffled.slice(0, 100)
     const theRest = shuffled.slice(100)
@@ -81,7 +103,7 @@ describe('Merkle Search Tree', () => {
     }
   })
 
-  it('is order independent', async () => {
+  it('is order independent', async ({ tree: { blockstore, mst, mapping } }) => {
     const allNodes = await mst.allNodes()
 
     let recreated = await MST.create(blockstore)
@@ -97,7 +119,9 @@ describe('Merkle Search Tree', () => {
     }
   })
 
-  it('saves and loads from blockstore', async () => {
+  it('saves and loads from blockstore', async ({
+    tree: { blockstore, mst },
+  }) => {
     const root = await util.saveMst(blockstore, mst)
     const loaded = await MST.load(blockstore, root)
     const origNodes = await mst.allNodes()
@@ -108,7 +132,7 @@ describe('Merkle Search Tree', () => {
     }
   })
 
-  it('diffs', async () => {
+  it('diffs', async ({ tree: { blockstore, mst, shuffled } }) => {
     let toDiff = mst
 
     const toAdd = Object.entries(
@@ -179,51 +203,30 @@ describe('Merkle Search Tree', () => {
   })
 
   describe('MST Interop Allowable Keys', () => {
-    let blockstore: MemoryBlockstore
-    let mst: MST
-    let cid1: Cid
-
-    beforeAll(async () => {
-      blockstore = new MemoryBlockstore()
-      mst = await MST.create(blockstore)
-      cid1 = parseCid(
-        'bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454',
-      )
-    })
-
-    const expectReject = async (key: string) => {
-      const promise = mst.add(key, cid1)
-      await expect(promise).rejects.toThrow(InvalidMstKeyError)
-    }
-
-    const expectAllow = async (key: string) => {
-      await mst.add(key, cid1)
-    }
-
-    it('rejects the empty key', async () => {
+    it('rejects the empty key', async ({ expectReject }) => {
       await expectReject('')
     })
 
-    it('rejects a key with no collection', async () => {
+    it('rejects a key with no collection', async ({ expectReject }) => {
       await expectReject('asdf')
     })
 
-    it('rejects a key with a nested collection', async () => {
+    it('rejects a key with a nested collection', async ({ expectReject }) => {
       await expectReject('nested/collection/asdf')
     })
 
-    it('rejects on empty coll or rkey', async () => {
+    it('rejects on empty coll or rkey', async ({ expectReject }) => {
       await expectReject('coll/')
       await expectReject('/rkey')
     })
 
-    it('rejects non-ascii chars', async () => {
+    it('rejects non-ascii chars', async ({ expectReject }) => {
       await expectReject('coll/jalapeñoA')
       await expectReject('coll/coöperative')
       await expectReject('coll/abc💩')
     })
 
-    it('rejects ascii that we dont support', async () => {
+    it('rejects ascii that we dont support', async ({ expectReject }) => {
       await expectReject('coll/key$')
       await expectReject('coll/key%')
       await expectReject('coll/key(')
@@ -240,13 +243,13 @@ describe('Merkle Search Tree', () => {
       await expectReject('coll/"quote"')
     })
 
-    it('rejects keys over 1024 chars', async () => {
+    it('rejects keys over 1024 chars', async ({ expectReject }) => {
       await expectReject(
         'coll/asdofiupoiwqeurfpaosidfuapsodirupasoirupasoeiruaspeoriuaspeoriu2p3o4iu1pqw3oiuaspdfoiuaspdfoiuasdfpoiasdufpwoieruapsdofiuaspdfoiuasdpfoiausdfpoasidfupasodifuaspdofiuasdpfoiasudfpoasidfuapsodfiuasdpfoiausdfpoasidufpasodifuapsdofiuasdpofiuasdfpoaisdufpaoasdofiupoiwqeurfpaosidfuapsodirupasoirupasoeiruaspeoriuaspeoriu2p3o4iu1pqw3oiuaspdfoiuaspdfoiuasdfpoiasdufpwoieruapsdofiuaspdfoiuasdpfoiausdfpoasidfupasodifuaspdofiuasdpfoiasudfpoasidfuapsodfiuasdpfoiausdfpoasidufpasodifuapsdofiuasdpofiuasdfpoaisdufpaoasdofiupoiwqeurfpaosidfuapsodirupasoirupasoeiruaspeoriuaspeoriu2p3o4iu1pqw3oiuaspdfoiuaspdfoiuasdfpoiasdufpwoieruapsdofiuaspdfoiuasdpfoiausdfpoasidfupasodifuaspdofiuasdpfoiasudfpoasidfuapsodfiuasdpfoiausdfpoasidufpasodifuapsdofiuasdpofiuasdfpoaisdufpaoasdofiupoiwqeurfpaosidfuapsodirupasoirupasoeiruaspeoriuaspeoriu2p3o4iu1pqw3oiuaspdfoiuaspdfoiuasdfpoiasdufpwoieruapsdofiuaspdfoiuasdpfoiausdfpoasidfupasodifuaspdofiuasdpfoiasudfpoasidfuapsodfiuasdpfoiausdfpoasidufpasodifuapsdofiuasdpofiuasdfpoaisdufpaoasdofiupoiwqeurfpaosidfuapsodirupasoirupasoeiruaspeoriuaspeoriu2p3o4iu1pqw3oiuaspdfoiuaspdfoiuasdfpoiasdufpwoieruapsdofiuaspdfoiuasdpfoiausdfpoasidfupasodifuaspdofiuasdpfoiasudfpoasidfuapsodfiuasdpfoiausdfpoasidufpasodifuapsdofiuasdpofiuasdfpoaisdufpao',
       )
     })
 
-    it('allows valid keys', async () => {
+    it('allows valid keys', async ({ expectAllow }) => {
       await expectAllow('coll/3jui7kd54zh2y')
       await expectAllow('coll/self')
       await expectAllow('coll/example.com')
@@ -259,29 +262,15 @@ describe('Merkle Search Tree', () => {
   })
 
   describe('MST Interop Known Maps', () => {
-    let blockstore: MemoryBlockstore
-    let mst: MST
-    let cid1: Cid
-
-    beforeAll(async () => {
-      blockstore = new MemoryBlockstore()
-      cid1 = parseCid(
-        'bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454',
-      )
-    })
-
-    beforeEach(async () => {
-      mst = await MST.create(blockstore)
-    })
-
-    it('computes "empty" tree root CID', async () => {
+    it('computes "empty" tree root CID', async ({ emptyMst: mst }) => {
       expect(await mst.leafCount()).toBe(0)
       expect((await mst.getPointer()).toString()).toBe(
         'bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm',
       )
     })
 
-    it('computes "trivial" tree root CID', async () => {
+    it('computes "trivial" tree root CID', async ({ emptyMst }) => {
+      let mst = emptyMst
       mst = await mst.add('com.example.record/3jqfcqzm3fo2j', cid1)
       expect(await mst.leafCount()).toBe(1)
       expect((await mst.getPointer()).toString()).toBe(
@@ -289,7 +278,8 @@ describe('Merkle Search Tree', () => {
       )
     })
 
-    it('computes "singlelayer2" tree root CID', async () => {
+    it('computes "singlelayer2" tree root CID', async ({ emptyMst }) => {
+      let mst = emptyMst
       mst = await mst.add('com.example.record/3jqfcqzm3fx2j', cid1)
       expect(await mst.leafCount()).toBe(1)
       expect(await mst.layer).toBe(2)
@@ -298,7 +288,8 @@ describe('Merkle Search Tree', () => {
       )
     })
 
-    it('computes "simple" tree root CID', async () => {
+    it('computes "simple" tree root CID', async ({ emptyMst }) => {
+      let mst = emptyMst
       mst = await mst.add('com.example.record/3jqfcqzm3fp2j', cid1) // level 0
       mst = await mst.add('com.example.record/3jqfcqzm3fr2j', cid1) // level 0
       mst = await mst.add('com.example.record/3jqfcqzm3fs2j', cid1) // level 1
@@ -312,22 +303,8 @@ describe('Merkle Search Tree', () => {
   })
 
   describe('MST Interop Edge Cases', () => {
-    let blockstore: MemoryBlockstore
-    let mst: MST
-    let cid1: Cid
-
-    beforeAll(async () => {
-      blockstore = new MemoryBlockstore()
-      cid1 = parseCid(
-        'bafyreie5cvv4h45feadgeuwhbcutmh6t2ceseocckahdoe6uat64zmz454',
-      )
-    })
-
-    beforeEach(async () => {
-      mst = await MST.create(blockstore)
-    })
-
-    it('trims top of tree on delete', async () => {
+    it('trims top of tree on delete', async ({ emptyMst }) => {
+      let mst = emptyMst
       const l1root =
         'bafyreifnqrwbk6ffmyaz5qtujqrzf5qmxf7cbxvgzktl4e3gabuxbtatv4'
       const l0root =
@@ -364,7 +341,10 @@ describe('Merkle Search Tree', () => {
      *                                        a  b  c  e  g   h j  k  l
      *
      */
-    it('handles insertion that splits two layers down', async () => {
+    it('handles insertion that splits two layers down', async ({
+      emptyMst,
+    }) => {
+      let mst = emptyMst
       const l1root =
         'bafyreiettyludka6fpgp33stwxfuwhkzlur6chs4d2v4nkmq2j3ogpdjem'
       const l2root =
@@ -412,7 +392,10 @@ describe('Merkle Search Tree', () => {
      *                              a     c
      *
      */
-    it('handles new layers that are two higher than existing', async () => {
+    it('handles new layers that are two higher than existing', async ({
+      emptyMst,
+    }) => {
+      let mst = emptyMst
       const l0root =
         'bafyreidfcktqnfmykz2ps3dbul35pepleq7kvv526g47xahuz3rqtptmky'
       const l2root =

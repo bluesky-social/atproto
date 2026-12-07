@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { scheduler } from 'node:timers/promises'
-import { assert, describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { decodeAll } from '@atproto/lex-cbor'
 import { buildAgent, xrpc } from '@atproto/lex-client'
@@ -1926,6 +1926,45 @@ describe('Body Handling', () => {
       const data = await response.json()
       expect(data.message).toContain('foo')
     })
+
+    test.each([
+      {
+        note: 'malformed JSON',
+        body: '{"foo": "hello"',
+        message: expect.stringContaining('JSON'),
+      },
+      {
+        note: 'JSON rejected by lex-json',
+        body: '{"__proto__": {}}',
+        message: 'Forbidden "__proto__" key',
+      },
+    ])(
+      'rejects a body that cannot be parsed: $note',
+      async ({ body, message }) => {
+        const onHandlerError = vi.fn<HandlerErrorHook>()
+        const router = new LexRouter({ onHandlerError }).add(
+          io.example.validationTest,
+          handler,
+        )
+
+        const request = new Request(
+          'https://example.com/xrpc/io.example.validationTest',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body,
+          },
+        )
+        const response = await router.fetch(request)
+
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({
+          error: 'InvalidRequest',
+          message,
+        })
+        expect(onHandlerError).not.toHaveBeenCalled()
+      },
+    )
 
     it('rejects wrong content-type', async () => {
       const request = new Request(

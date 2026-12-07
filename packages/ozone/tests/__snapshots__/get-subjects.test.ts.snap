@@ -19,8 +19,8 @@ exports[`admin get multiple subjects with all relevant details > gets multiple s
       "description": "its me!",
       "did": "user(0)",
       "displayName": "ali",
-      "followersCount": 2,
-      "followsCount": 3,
+      "followersCount": 0,
+      "followsCount": 0,
       "handle": "alice.test",
       "indexedAt": "1970-01-01T00:00:00.000Z",
       "labels": [
@@ -39,7 +39,7 @@ exports[`admin get multiple subjects with all relevant details > gets multiple s
           "val": "self-label-b",
         },
       ],
-      "postsCount": 4,
+      "postsCount": 3,
       "viewer": {
         "blockedBy": false,
         "muted": false,
@@ -168,8 +168,8 @@ exports[`admin get multiple subjects with all relevant details > gets multiple s
       "description": "its me!",
       "did": "user(0)",
       "displayName": "ali",
-      "followersCount": 2,
-      "followsCount": 3,
+      "followersCount": 0,
+      "followsCount": 0,
       "handle": "alice.test",
       "indexedAt": "1970-01-01T00:00:00.000Z",
       "labels": [
@@ -188,7 +188,7 @@ exports[`admin get multiple subjects with all relevant details > gets multiple s
           "val": "self-label-b",
         },
       ],
-      "postsCount": 4,
+      "postsCount": 3,
       "viewer": {
         "blockedBy": false,
         "muted": false,

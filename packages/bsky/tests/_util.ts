@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHttpTerminator } from 'http-terminator'
@@ -265,27 +266,15 @@ export const stripViewerFromLabeler = (
   return stripViewer(labeler)
 }
 
-export async function startServer(listener: RequestListener) {
-  return new Promise<AsyncDisposable & { port: number }>((resolve, reject) => {
-    const onListen = () => {
-      const port = (server.address() as AddressInfo).port
-      resolve({ port, [Symbol.asyncDispose]: () => terminator.terminate() })
-      cleanup()
-    }
-    const onError = (err: Error) => {
-      reject(err)
-      cleanup()
-    }
-    const cleanup = () => {
-      server.removeListener('listening', onListen)
-      server.removeListener('error', onError)
-    }
-
-    const server = createServer(listener)
-      .listen(0)
-      .once('listening', onListen)
-      .once('error', onError)
-
-    const terminator = createHttpTerminator({ server })
-  })
+export async function startServer(
+  listener: RequestListener,
+): Promise<AsyncDisposable & { port: number }> {
+  await using stack = new AsyncDisposableStack()
+  const server = createServer(listener)
+  const terminator = createHttpTerminator({ server })
+  stack.defer(() => terminator.terminate())
+  await once(server.listen(0), 'listening')
+  const { port } = server.address() as AddressInfo
+  const resources = stack.move()
+  return { port, [Symbol.asyncDispose]: () => resources.disposeAsync() }
 }
