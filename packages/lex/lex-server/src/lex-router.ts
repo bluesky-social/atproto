@@ -6,7 +6,7 @@ import {
   isPlainObject,
   ui8Concat,
 } from '@atproto/lex-data'
-import { lexParse, lexToJson } from '@atproto/lex-json'
+import { lexParseJsonBytes, lexToJson } from '@atproto/lex-json'
 import { isCausedBySignal } from '@atproto/lex-rpc'
 import {
   type DidString,
@@ -1135,10 +1135,11 @@ async function getProcedureInput<M extends Procedure>(
 
   if (this.input.encoding === 'application/json') {
     // @TODO limit size?
-    const text = await request.text()
+    // @NOTE Body#bytes() is only available from Node 22.3 (undici 6.17)
+    const bytes = new Uint8Array(await request.arrayBuffer())
     let data: LexValue
     try {
-      data = lexParse(text)
+      data = lexParseJsonBytes(bytes)
     } catch (cause) {
       throw new LexServerError(
         400,

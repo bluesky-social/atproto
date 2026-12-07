@@ -38,6 +38,8 @@ import {
   handlerSuccess,
 } from './types.js'
 
+export type Overwrite<T, U> = Omit<T, keyof U> & U
+
 export type ParamsVerifierInternal<P extends Params = Params> = (
   req: IncomingMessage | ExpressRequest,
 ) => P
@@ -309,6 +311,17 @@ export function createSchemaInputVerifier<M extends l.Procedure | l.Query>(
 ): InputVerifierInternal<LexMethodInput<M>> {
   const schema = l.getMain(ns)
   const { blobLimit } = options
+  const jsonToLexOptions = Object.freeze({
+    ...options.inputProcessingOptions,
+    strict: options.inputProcessingOptions?.strict ?? false,
+  })
+  // @NOTE Unlike JSON decoding, schema validation stays strict unless the route
+  // explicitly opts out (lex-schema's own default), so that malformed values
+  // (datetimes, blob MIME types and sizes, …) are rejected on input.
+  const parseOptions = Object.freeze({
+    ...options.inputProcessingOptions,
+    strict: options.inputProcessingOptions?.strict ?? true,
+  })
 
   const input: l.Payload | undefined =
     'input' in schema ? schema.input : undefined
@@ -344,8 +357,10 @@ export function createSchemaInputVerifier<M extends l.Procedure | l.Query>(
 
     if (input.schema) {
       try {
-        const lexBody = req.body ? jsonToLex(req.body) : req.body
-        req.body = input.schema.parse(lexBody)
+        const lexBody = req.body
+          ? jsonToLex(req.body, jsonToLexOptions)
+          : req.body
+        req.body = input.schema.parse(lexBody, parseOptions)
       } catch (cause) {
         throw new InvalidRequestError(
           cause instanceof Error ? cause.message : String(cause),

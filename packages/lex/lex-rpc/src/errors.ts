@@ -8,7 +8,6 @@ import {
   type ResultFailure,
   lexErrorDataSchema,
 } from '@atproto/lex-schema'
-import './polyfill.js'
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import type { Agent } from './agent.js'
 import { walkErrorCauses } from './lib/error.js'

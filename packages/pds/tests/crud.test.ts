@@ -4,10 +4,12 @@ import {
   AppBskyEmbedImages,
   AppBskyFeedPost,
   type AppBskyFeedPostRecord,
+  type AtpAgent,
   BlobRef,
 } from '@atproto/api'
 import { TID, cidForCbor, ui8ToArrayBuffer } from '@atproto/common'
 import { assetPath } from '@atproto/dev-env'
+import { MAX_CBOR_NESTED_LEVELS } from '@atproto/lex-data'
 import { BlobNotFoundError } from '@atproto/repo'
 import { AtUri } from '@atproto/syntax'
 import { noAppViewTest } from './_fixtures.js'
@@ -539,9 +541,9 @@ describe('crud operations', () => {
       })
       await expect(put).rejects.toMatchObject({
         error: 'InvalidRequest',
-        message: expect.stringContaining('description'),
-        // Invalid app.bsky.actor.profile record: Record/description must be a string
-        // Expected one of null, boolean, integer, string, cid, bytes, array or object value type at $.record.description (got float)
+        // Floats are rejected while parsing the input (in strict mode), before
+        // the record is validated against its schema.
+        message: 'Invalid number (got 3.141)',
       })
       const { data: profile } = await repo.getRecord({
         ...profilePath,
@@ -1281,6 +1283,85 @@ describe('crud operations', () => {
       await expect(attemptApplyWrite).rejects.toMatchObject({
         error: 'InvalidSwap',
       })
+    })
+
+    describe('record nesting limit', () => {
+      // A post whose deepest container sits `levels` levels below its root
+      const nestedPost = (levels: number) => ({
+        $type: 'app.bsky.feed.post',
+        text: 'x',
+        createdAt: new Date().toISOString(),
+        deepObject: createDeepObject(levels - 1),
+      })
+
+      // The JSON is encoded upfront, so that the client can't reject it first
+      const writes = {
+        createRecord: (repo: string, record: unknown) => ({
+          nsid: 'com.atproto.repo.createRecord',
+          body: { repo, collection: 'app.bsky.feed.post', record },
+        }),
+        putRecord: (repo: string, record: unknown) => ({
+          nsid: 'com.atproto.repo.putRecord',
+          body: {
+            repo,
+            collection: 'app.bsky.feed.post',
+            rkey: TID.nextStr(),
+            record,
+          },
+        }),
+        applyWrites: (repo: string, record: unknown) => ({
+          nsid: 'com.atproto.repo.applyWrites',
+          body: {
+            repo,
+            writes: [
+              {
+                $type: 'com.atproto.repo.applyWrites#create',
+                collection: 'app.bsky.feed.post',
+                value: record,
+              },
+            ],
+          },
+        }),
+      }
+
+      const send = (
+        agent: AtpAgent,
+        { nsid, body }: { nsid: string; body: unknown },
+      ) =>
+        agent.call(
+          nsid,
+          {},
+          ui8ToArrayBuffer(new TextEncoder().encode(JSON.stringify(body))),
+          { encoding: 'application/json' },
+        )
+
+      it.for(Object.keys(writes) as (keyof typeof writes)[])(
+        '%s accepts a record nested MAX_CBOR_NESTED_LEVELS levels deep',
+        async (method, { aliceAgent }) => {
+          const write = writes[method](
+            aliceAgent.assertDid,
+            nestedPost(MAX_CBOR_NESTED_LEVELS),
+          )
+          await expect(send(aliceAgent, write)).resolves.toMatchObject({
+            success: true,
+          })
+        },
+      )
+
+      it.for(Object.keys(writes) as (keyof typeof writes)[])(
+        '%s rejects a record nested deeper than MAX_CBOR_NESTED_LEVELS',
+        async (method, { aliceAgent }) => {
+          const write = writes[method](
+            aliceAgent.assertDid,
+            nestedPost(MAX_CBOR_NESTED_LEVELS + 1),
+          )
+          await expect(send(aliceAgent, write)).rejects.toMatchObject({
+            status: 400,
+            error: 'InvalidRequest',
+            message: 'Input is too deeply nested',
+          })
+        },
+      )
     })
 
     it("writes fail on values that can't reliably transform between cbor to lex", async ({
