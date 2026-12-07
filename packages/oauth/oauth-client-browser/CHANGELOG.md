@@ -1,5 +1,12 @@
 # @atproto/oauth-client-browser
 
+## 0.5.22
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-client@0.10.2
+
 ## 0.5.21
 
 ### Patch Changes

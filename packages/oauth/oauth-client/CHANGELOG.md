@@ -1,5 +1,12 @@
 # @atproto/oauth-client
 
+## 0.10.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/xrpc@0.8.23
+
 ## 0.10.1
 
 ### Patch Changes
