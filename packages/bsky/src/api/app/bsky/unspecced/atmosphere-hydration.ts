@@ -204,6 +204,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     if (!view) return
     const bskyPostRef = getAtmospherePostRef(
       state.externalRecords?.get(viewUri)?.record,
+      state,
     )
     return app.bsky.unspecced.getAtmosphereTimeline.activityItem.$build({
       ...activity.item,
@@ -223,11 +224,11 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const view = this.externalView(viewUri, state)
     if (!view || app.bsky.embed.external.viewLivestream.$isTypeOf(view)) return
     const record = state.externalRecords?.get(viewUri)?.record
-    const document = matchDocument(record)
+    const document = matchDocument(record, state)
     const publication = document
       ? recordUriOf(document.site, site.standard.publication.$type)
       : undefined
-    const bskyPostRef = getAtmospherePostRef(record)
+    const bskyPostRef = getAtmospherePostRef(record, state)
     return app.bsky.unspecced.getAtmosphereTimeline.activitySubject.$build({
       uri: viewUri,
       view,
@@ -323,8 +324,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         if (!target) return
         viewUri = target
       }
-      const document = matchDocument(record)
-      const livestream = matchLivestream(record)
+      const document = matchDocument(record, state)
+      const livestream = matchLivestream(record, state)
       if (document) {
         const publication = recordUriOf(
           document.site,
@@ -391,7 +392,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
 function getAtmospherePostUris(state: HydrationState): AtUriString[] {
   const uris = new Set<AtUriString>()
   for (const info of state.externalRecords?.values() ?? []) {
-    const ref = getAtmospherePostRef(info?.record)
+    const ref = getAtmospherePostRef(info?.record, state)
     const uri = ref && recordUriOf(ref.uri, app.bsky.feed.post.$type)
     if (uri) uris.add(uri)
   }
@@ -415,6 +416,10 @@ function getAtmospherePostView(
 /** Read the author-declared reference independently of post availability. */
 function getAtmospherePostRef(
   record: unknown,
+  state: HydrationState,
 ): com.atproto.repo.strongRef.Main | undefined {
-  return matchDocument(record)?.bskyPostRef ?? matchLivestream(record)?.post
+  return (
+    matchDocument(record, state)?.bskyPostRef ??
+    matchLivestream(record, state)?.post
+  )
 }

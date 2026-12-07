@@ -88,6 +88,10 @@ const presentation = (
     url: params.url,
     state: hydration,
     safeDomains: ctx.cfg.externalRecordsSafeDomains,
+    allowRecordCompatibility: params.hydrateCtx.features.checkGate(
+      params.hydrateCtx.features.Gate.AtmosphereRecordCompatibilityEnable,
+      { did: params.hydrateCtx.viewer },
+    ),
   })
 
   if (!verified) {

@@ -1,5 +1,5 @@
 import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import {
   type AtUriString,
   type TypedLexMap,
@@ -7,6 +7,7 @@ import {
   lexStringify,
   parseCid,
 } from '@atproto/lex'
+import { Gate } from '../../../../feature-gates/gates.js'
 import { FeatureGatesClient } from '../../../../feature-gates/index.js'
 import { HydrateCtx, Hydrator } from '../../../../hydration/hydrator.js'
 import { HydrationMap } from '../../../../hydration/util.js'
@@ -562,55 +563,73 @@ describe('AtmosphereTimelineHydrator', () => {
     )
   })
 
-  it('keeps records with oversized images and their associated posts', async () => {
-    const oversized = {
-      $type: 'blob' as const,
-      ref: parseCid(
-        'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku',
-      ),
-      mimeType: 'image/jpeg',
-      size: 1_000_001,
-    }
-    const ref = { uri: postUri, cid }
-    const expected = {
-      view: { image: expect.stringContaining(oversized.ref.toString()) },
-      bskyPostRef: ref,
-    }
-    const setupOversized = () => {
-      const f = setup()
-      Object.assign(f.records.get(documentUri)!, {
-        coverImage: oversized,
+  test.each([false, true])(
+    'gates records with oversized images and their associated posts (compatibility=%s)',
+    async (enabled) => {
+      const oversized = {
+        $type: 'blob' as const,
+        ref: parseCid(
+          'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku',
+        ),
+        mimeType: 'image/jpeg',
+        size: 1_000_001,
+      }
+      const ref = { uri: postUri, cid }
+      const expected = {
+        view: { image: expect.stringContaining(oversized.ref.toString()) },
         bskyPostRef: ref,
-      })
-      Object.assign(f.records.get(streamUri)!, { thumb: oversized, post: ref })
-      return f
-    }
-    const roots = [documentUri, streamUri]
+      }
+      const setupOversized = () => {
+        const f = setup()
+        f.ctx.features.checkGate = (gate, context) =>
+          enabled &&
+          gate === Gate.AtmosphereRecordCompatibilityEnable &&
+          context?.did === viewer
+        Object.assign(f.records.get(documentUri)!, {
+          coverImage: oversized,
+          bskyPostRef: ref,
+        })
+        Object.assign(f.records.get(streamUri)!, {
+          thumb: oversized,
+          post: ref,
+        })
+        return f
+      }
+      const roots = [documentUri, streamUri]
 
-    const f = setupOversized()
-    await f.timeline.hydrate(roots)
-    for (const uri of roots) {
-      expect(f.timeline.item(f.timeline.activity(uri, now)!)).toMatchObject({
-        ...expected,
-        viewBskyPost: { uri: postUri },
-      })
-    }
+      const f = setupOversized()
+      await f.timeline.hydrate(roots)
+      for (const uri of roots) {
+        if (!enabled) {
+          expect(f.timeline.activity(uri, now)).toBeUndefined()
+          continue
+        }
+        expect(f.timeline.item(f.timeline.activity(uri, now)!)).toMatchObject({
+          ...expected,
+          viewBskyPost: { uri: postUri },
+        })
+      }
 
-    const v2 = setupOversized()
-    const timeline = new AtmosphereTimelineHydratorV2(
-      { hydrator: v2.hydrator, views: v2.views },
-      v2.ctx,
-      now,
-      new AbortController().signal,
-    )
-    await timeline.hydrate(roots)
-    for (const uri of roots) {
-      expect(timeline.subject(timeline.activity(uri, now)!)).toMatchObject({
-        ...expected,
-        bskyPostView: { uri: postUri },
-      })
-    }
-  })
+      const v2 = setupOversized()
+      const timeline = new AtmosphereTimelineHydratorV2(
+        { hydrator: v2.hydrator, views: v2.views },
+        v2.ctx,
+        now,
+        new AbortController().signal,
+      )
+      await timeline.hydrate(roots)
+      for (const uri of roots) {
+        if (!enabled) {
+          expect(timeline.activity(uri, now)).toBeUndefined()
+          continue
+        }
+        expect(timeline.subject(timeline.activity(uri, now)!)).toMatchObject({
+          ...expected,
+          bskyPostView: { uri: postUri },
+        })
+      }
+    },
+  )
 
   it.each(['missing', 'takedown', 'unavailable', 'blocked', 'review'])(
     'keeps articles visible without their %s associated post',

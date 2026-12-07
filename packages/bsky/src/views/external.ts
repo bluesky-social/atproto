@@ -105,7 +105,7 @@ function externalRecordViewOrRefs(
   if (!isRecordAvailable(info, uri, state, views)) return
   const { record } = info
 
-  const document = matchDocument(record)
+  const document = matchDocument(record, state)
   if (document) {
     let publisher:
       $Typed<app.bsky.embed.external.ViewArticlePublication> | undefined
@@ -114,7 +114,7 @@ function externalRecordViewOrRefs(
     if (isAtUriString(document.site)) {
       const siteInfo = state.externalRecords?.get(document.site)
       if (!isRecordAvailable(siteInfo, document.site, state, views)) return
-      const publication = publicationRecord(siteInfo)
+      const publication = publicationRecord(siteInfo, state)
       if (!publication) return
       base = publication.url
       if (!refsOnly) {
@@ -153,7 +153,7 @@ function externalRecordViewOrRefs(
     })
   }
 
-  const publication = publicationRecord(info)
+  const publication = publicationRecord(info, state)
   if (publication) {
     if (refsOnly) return [uri]
     return publicationView(views, uri, state, publication)
@@ -233,7 +233,7 @@ function externalRecordViewOrRefs(
     })
   }
 
-  const livestream = matchLivestream(record)
+  const livestream = matchLivestream(record, state)
   if (livestream) {
     if (refsOnly) return [uri]
     return app.bsky.embed.external.viewLivestream.$build({
@@ -258,17 +258,17 @@ function externalRecordViewOrRefs(
   }
 }
 
-// Use these, not strict `$matches`, for records with an optional image blob.
-export const matchDocument = (record: unknown) =>
-  matchIgnoringImageSize(site.standard.document, record, 'coverImage')
-export const matchPublication = (record: unknown) =>
-  matchIgnoringImageSize(site.standard.publication, record, 'icon')
-export const matchLivestream = (record: unknown) =>
-  matchIgnoringImageSize(place.stream.livestream, record, 'thumb')
+// Use these for request-gated compatibility with optional image blobs.
+export const matchDocument = (record: unknown, state: HydrationState) =>
+  matchIgnoringImageSize(site.standard.document, record, 'coverImage', state)
+export const matchPublication = (record: unknown, state: HydrationState) =>
+  matchIgnoringImageSize(site.standard.publication, record, 'icon', state)
+export const matchLivestream = (record: unknown, state: HydrationState) =>
+  matchIgnoringImageSize(place.stream.livestream, record, 'thumb', state)
 
 /**
- * Strict `$ifMatches`, except for the record's optional `image` blob. An image
- * over the Lexicon's `maxSize` is kept: the image proxy resizes it anyway, and
+ * With record compatibility enabled, an optional image over the Lexicon's
+ * `maxSize` is kept: the image proxy resizes it anyway, and
  * publishers do write oversized images. An image that is invalid in any other
  * way (wrong MIME type, malformed ref) is omitted rather than dropping the
  * whole view. Every other field is still validated strictly.
@@ -277,10 +277,19 @@ function matchIgnoringImageSize<T>(
   schema: { $ifMatches(input: unknown): T | undefined },
   record: unknown,
   image: string,
+  state: HydrationState,
 ): T | undefined {
   const match = schema.$ifMatches(record)
   if (match || !isPlainObject(record) || record[image] === undefined) {
     return match
+  }
+  if (
+    !state.ctx?.features.checkGate(
+      state.ctx.features.Gate.AtmosphereRecordCompatibilityEnable,
+      { did: state.ctx.viewer },
+    )
+  ) {
+    return
   }
   const withoutImage = { ...record }
   delete withoutImage[image]
@@ -361,8 +370,8 @@ function publicationView(
   })
 }
 
-function publicationRecord(info: ExternalRecord) {
-  const record = matchPublication(info.record)
+function publicationRecord(info: ExternalRecord, state: HydrationState) {
+  const record = matchPublication(info.record, state)
   if (!record) return
   const url = httpUri(record.url)
   if (!url || !record.name) return

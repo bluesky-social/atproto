@@ -18,6 +18,7 @@ import {
 import { createServer } from '@atproto/xrpc-server'
 import register from '../src/api/app/bsky/embed/getEmbedExternalView.js'
 import type { AppContext } from '../src/context.js'
+import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
 import { Hydrator } from '../src/hydration/hydrator.js'
 import { ImageUriBuilder } from '../src/image/uri.js'
@@ -259,9 +260,10 @@ async function setup(domains: string[] = safeDomains) {
       })
     }),
   )
+  const featureGatesClient = new FeatureGatesClient({})
   const hydrator = new Hydrator(dataplane, [labeler], {
     debugFieldAllowedDids: new Set(),
-    featureGatesClient: new FeatureGatesClient({}),
+    featureGatesClient,
   })
   const views = new Views({
     imgUriBuilder: new ImageUriBuilder('https://images.example.com'),
@@ -307,6 +309,7 @@ async function setup(domains: string[] = safeDomains) {
   const resources = stack.move()
   return {
     dataplane,
+    featureGatesClient,
     records,
     backlinks,
     viewerSubscriptions,
@@ -370,6 +373,59 @@ const formats = (uri: AtUriString, url: string): [string, Query][] => [
 ]
 
 describe('app.bsky.embed.getEmbedExternalView', () => {
+  describe.each([false, true])('record compatibility=%s', (enabled) => {
+    test.each([
+      { note: 'article', uri: docUri, url: docUrl, field: 'coverImage' },
+      {
+        note: 'publication',
+        uri: pubUri,
+        url: 'https://example.com/blog',
+        field: 'icon',
+      },
+      {
+        note: 'livestream',
+        uri: liveUri,
+        url: 'https://good.com/author',
+        field: 'thumb',
+      },
+    ])(
+      'gates oversized $note images in both response formats',
+      async ({ uri, url, field }) => {
+        await using fixture = await setup()
+        fixture.records.get(uri)![field] = { ...blob, size: 1_000_001 }
+        const features = fixture.featureGatesClient.scope({})
+        using scope = vi
+          .spyOn(fixture.featureGatesClient, 'scope')
+          .mockReturnValue({
+            ...features,
+            checkGate: (gate, context) =>
+              enabled &&
+              gate === Gate.AtmosphereRecordCompatibilityEnable &&
+              context?.did === viewer,
+          })
+
+        const { status, body } = await fixture.query(
+          { url, canonicalUri: uri },
+          true,
+        )
+        expect(status).toBe(200)
+        expect(scope).toHaveBeenCalledOnce()
+        if (enabled) {
+          expect(body.data).toBeDefined()
+          if (uri !== liveUri) expect(body.view).toBeDefined()
+        } else {
+          expect(body.data).toBeUndefined()
+          expect(body.view).toBeUndefined()
+        }
+
+        const anonymous = await fixture.query({ url, canonicalUri: uri })
+        expect(anonymous.status).toBe(200)
+        expect(anonymous.body.data).toBeUndefined()
+        expect(anonymous.body.view).toBeUndefined()
+      },
+    )
+  })
+
   test.each([
     {
       name: 'publication',

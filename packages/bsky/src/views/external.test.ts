@@ -12,6 +12,7 @@ import {
   lexStringify,
   parseCid,
 } from '@atproto/lex'
+import { Gate } from '../feature-gates/gates.js'
 import type { ScopedFeatureGatesClient } from '../feature-gates/index.js'
 import { ActorHydrator } from '../hydration/actor.js'
 import type {
@@ -551,61 +552,103 @@ describe('record modality views', () => {
     },
   )
 
-  describe('images that fail their Lexicon constraints', () => {
-    const oversized = { ...blob, size: 1_000_001 }
-    const notAnImage = { ...blob, mimeType: 'application/pdf' }
+  describe.each([undefined, false, true])(
+    'images that fail their Lexicon constraints (compatibility=%s)',
+    (enabled) => {
+      const oversized = { ...blob, size: 1_000_001 }
+      const notAnImage = { ...blob, mimeType: 'application/pdf' }
+      const imageState = () => ({
+        ...createState(),
+        ctx:
+          enabled === undefined
+            ? undefined
+            : new HydrateCtx({
+                viewer: did,
+                labelers: { dids: [], redact: new Set() },
+                features: {
+                  Gate,
+                  checkGate: (gate, context) =>
+                    enabled &&
+                    gate === Gate.AtmosphereRecordCompatibilityEnable &&
+                    context?.did === did,
+                  checkGates: () => new Map(),
+                },
+              }),
+      })
 
-    it('keeps an oversized article cover image and publication icon', () => {
-      const state = createState()
-      addPublication(state)
-      addArticle(state)
-      state.externalRecords.get(pubUri)!.record.icon = oversized
-      state.externalRecords.get(docUri)!.record.coverImage = oversized
-      const view = views.externalRecordView(docUri, state)
-      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
-      assertValid(view)
-      expect(view.image).toContain(blob.ref.toString())
-      expect(view.publisher?.logo).toContain(blob.ref.toString())
-    })
+      it('gates oversized article cover images and publication icons', () => {
+        const state = imageState()
+        addPublication(state)
+        addArticle(state)
+        state.externalRecords.get(pubUri)!.record.icon = oversized
+        state.externalRecords.get(docUri)!.record.coverImage = oversized
+        const view = views.externalRecordView(docUri, state)
+        const publication = views.externalRecordView(pubUri, state)
+        if (!enabled) {
+          expect(view).toBeUndefined()
+          expect(publication).toBeUndefined()
+          return
+        }
+        assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+        assertValid(view)
+        expect(view.image).toContain(blob.ref.toString())
+        expect(view.publisher?.logo).toContain(blob.ref.toString())
+        assert(
+          publication &&
+            app.bsky.embed.external.viewArticlePublication.$isTypeOf(
+              publication,
+            ),
+        )
+        expect(publication.logo).toContain(blob.ref.toString())
+      })
 
-    it('omits a cover image and icon with a non-image MIME type', () => {
-      const state = createState()
-      addPublication(state)
-      addArticle(state)
-      state.externalRecords.get(pubUri)!.record.icon = notAnImage
-      state.externalRecords.get(docUri)!.record.coverImage = notAnImage
-      const view = views.externalRecordView(docUri, state)
-      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
-      assertValid(view)
-      expect(view.image).toBeUndefined()
-      expect(view.publisher?.title).toBe('A publication')
-      expect(view.publisher?.logo).toBeUndefined()
-    })
+      it('gates omitting a cover image and icon with a non-image MIME type', () => {
+        const state = imageState()
+        addPublication(state)
+        addArticle(state)
+        state.externalRecords.get(pubUri)!.record.icon = notAnImage
+        state.externalRecords.get(docUri)!.record.coverImage = notAnImage
+        const view = views.externalRecordView(docUri, state)
+        if (!enabled) {
+          expect(view).toBeUndefined()
+          return
+        }
+        assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+        assertValid(view)
+        expect(view.image).toBeUndefined()
+        expect(view.publisher?.title).toBe('A publication')
+        expect(view.publisher?.logo).toBeUndefined()
+      })
 
-    it('keeps an oversized livestream thumbnail', () => {
-      const state = createState()
-      addRecord(
-        state,
-        streamUri,
-        place.stream.livestream.$build({
-          title: 'A stream',
-          createdAt,
-          thumb: oversized,
-        }),
-      )
-      const view = views.externalRecordView(streamUri, state)
-      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
-      expect(view.image).toContain(blob.ref.toString())
-    })
+      it('gates oversized livestream thumbnails', () => {
+        const state = imageState()
+        addRecord(
+          state,
+          streamUri,
+          place.stream.livestream.$build({
+            title: 'A stream',
+            createdAt,
+            thumb: oversized,
+          }),
+        )
+        const view = views.externalRecordView(streamUri, state)
+        if (!enabled) {
+          expect(view).toBeUndefined()
+          return
+        }
+        assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+        expect(view.image).toContain(blob.ref.toString())
+      })
 
-    it('still rejects a record that is invalid apart from its image', () => {
-      const state = createState()
-      addArticle(state, 'https://example.com/blog')
-      state.externalRecords.get(docUri)!.record.coverImage = oversized
-      state.externalRecords.get(docUri)!.record.title = 1
-      expect(views.externalRecordView(docUri, state)).toBeUndefined()
-    })
-  })
+      it('still rejects a record that is invalid apart from its image', () => {
+        const state = imageState()
+        addArticle(state, 'https://example.com/blog')
+        state.externalRecords.get(docUri)!.record.coverImage = oversized
+        state.externalRecords.get(docUri)!.record.title = 1
+        expect(views.externalRecordView(docUri, state)).toBeUndefined()
+      })
+    },
+  )
 
   it('builds a gallery in position order, defaulting missing positions without mutating records', () => {
     const state = createState()

@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from 'vitest'
+import { assert, describe, expect, it, test } from 'vitest'
 import {
   type AtUriString,
   type DatetimeString,
@@ -19,9 +19,10 @@ import {
   post,
 } from '../api/app/bsky/notification/grouping/_fixtures.test.js'
 import type { NotificationGroup } from '../api/app/bsky/notification/grouping/grouping.js'
+import { FeatureGatesClient } from '../feature-gates/index.js'
 import type { Actor, ProfileLinks } from '../hydration/actor.js'
 import { type ExternalRecord, genericRecordKey } from '../hydration/external.js'
-import type { HydrationState } from '../hydration/hydrator.js'
+import { HydrateCtx, type HydrationState } from '../hydration/hydrator.js'
 import { type Label, Labels } from '../hydration/label.js'
 import { HydrationMap } from '../hydration/util.js'
 import { ImageUriBuilder } from '../image/uri.js'
@@ -329,6 +330,39 @@ describe('Views.externalEmbed Standard.site roots', () => {
     },
   )
 
+  test.each([false, true])(
+    'gates image compatibility for saved embeds (enabled=%s)',
+    (enabled) => {
+      const state = stateOf()
+      const client = new FeatureGatesClient({})
+      const features = client.scope({ did })
+      features.checkGate = (gate, context) =>
+        enabled &&
+        gate === client.Gate.AtmosphereRecordCompatibilityEnable &&
+        context?.did === did
+      state.ctx = new HydrateCtx({
+        viewer: did,
+        labelers: { dids: [], redact: new Set() },
+        features,
+      })
+      const key = genericRecordKey(docRef)
+      const info = state.externalRecordsByRef!.get(key)!
+      state.externalRecordsByRef!.set(key, {
+        ...info,
+        record: { ...info.record, coverImage: { ...icon, size: 1_000_001 } },
+      })
+      const embed = embedOf(docRef)
+      embed.external.thumb = icon
+
+      const view = views.externalEmbed(author, embed, state)
+      expect(view.external.title).toBe(enabled ? 'Document' : 'Scraped')
+      expect(view.data !== undefined).toBe(enabled)
+      expect(view.external.thumb).toBe(
+        `https://cdn.example.com/img/feed_thumbnail/plain/${author}/${icon.ref}`,
+      )
+    },
+  )
+
   it('does not substitute a latest root when the authored CID is unavailable', () => {
     const state = stateOf()
     state.externalRecordsByRef!.delete(genericRecordKey(docRef))
@@ -402,7 +436,12 @@ describe('Views.externalEmbed Standard.site roots', () => {
     // Included takedowns bypass only the label gate.
     const included = stateOf()
     takedown(included, docUri, false)
-    included.ctx = { includeTakedowns: true } as HydrationState['ctx']
+    included.ctx = new HydrateCtx({
+      includeTakedowns: true,
+      viewer: null,
+      labelers: { dids: [], redact: new Set() },
+      features: new FeatureGatesClient({}).scope({}),
+    })
     expect(
       views.externalEmbed(author, embedOf(docRef, pubRef), included).external
         .title,

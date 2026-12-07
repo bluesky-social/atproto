@@ -32,11 +32,13 @@ export function validateExternalEmbedRecord({
   url,
   state,
   safeDomains = [],
+  allowRecordCompatibility = false,
 }: {
   ref: ItemRef
   url: string
   state: Pick<HydrationState, 'externalRecords' | 'externalRecordsByRef'>
   safeDomains?: readonly string[]
+  allowRecordCompatibility?: boolean
 }): boolean {
   const parsed = parseAtUriString(ref.uri)
   if (!parsed.success) return false
@@ -78,8 +80,12 @@ export function validateExternalEmbedRecord({
     }
     case place.stream.livestream.$type:
       if (!isExternalRecordUrlSafe(url, safeDomains)) return false
-      // Non-strict: an invalid thumb blob must not fail the URL check.
-      if (!place.stream.livestream.$matches(root.record, { strict: false }))
+      // @NOTE Image compatibility must use the same gate as view construction.
+      if (
+        !place.stream.livestream.$matches(root.record, {
+          strict: !allowRecordCompatibility,
+        })
+      )
         return false
       return validateLivestreamForUrl(root.record, url)
     default:

@@ -52,7 +52,11 @@ import {
   uriToDid,
   uriToDid as creatorFromUri,
 } from '../util/uris.js'
-import { externalRecordView as externalRecordViewBase } from './external.js'
+import {
+  externalRecordView as externalRecordViewBase,
+  matchDocument,
+  matchPublication,
+} from './external.js'
 import {
   MAX_PROFILE_LINKS,
   isAllowedProfileLinkUrl,
@@ -2409,6 +2413,10 @@ export class Views {
         url: embed.external.uri,
         state,
         safeDomains: this.opts.externalRecordsSafeDomains,
+        allowRecordCompatibility: state.ctx?.features.checkGate(
+          state.ctx.features.Gate.AtmosphereRecordCompatibilityEnable,
+          { did: state.ctx.viewer },
+        ),
       })
     const ssView = verified
       ? this.externalEmbedFromStandardSite({
@@ -2508,6 +2516,16 @@ export class Views {
     assumedUrl: string
   }): ExternalEmbedView['external'] | undefined {
     if (!document && !publication) return undefined
+    if (document) {
+      const record = matchDocument(document.info.record, state)
+      if (!record) return undefined
+      document = { ...document, info: { ...document.info, record } }
+    }
+    if (publication) {
+      const record = matchPublication(publication.info.record, state)
+      if (!record) return undefined
+      publication = { ...publication, info: { ...publication.info, record } }
+    }
 
     // viewExternal requires `title` and `description`. If neither side of
     // the pair supplies usable values for both, there's no enrichment to
@@ -2539,7 +2557,7 @@ export class Views {
     }
 
     const docCover = document?.info.record.coverImage
-    if (docCover) {
+    if (document && docCover) {
       overlay.thumb = this.imgUriBuilder.getPresetUri(
         'feed_thumbnail',
         creatorFromUri(document.ref.uri),

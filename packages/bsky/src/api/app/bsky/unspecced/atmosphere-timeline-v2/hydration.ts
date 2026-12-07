@@ -154,7 +154,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const info = this.state.externalRecords?.get(uri)
     const view = this.externalView(uri)
     if (!info || !view) return
-    const bskyPostRef = getAtmospherePostRef(info.record)
+    const bskyPostRef = getAtmospherePostRef(info.record, this.state)
     return app.bsky.unspecced.getAtmosphereTimelineV2.activitySubject.$build({
       ref: { uri, cid: info.cid },
       view,
@@ -189,8 +189,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const { record } = info
     let target: AtUriString | undefined
     let groupable = true
-    const document = matchDocument(record)
-    const livestream = matchLivestream(record)
+    const document = matchDocument(record, this.state)
+    const livestream = matchLivestream(record, this.state)
 
     if (site.standard.graph.recommend.$matches(record)) {
       target = recordUriOf(record.document, site.standard.document.$type)
@@ -246,7 +246,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
 function getAtmospherePostUris(state: HydrationState): AtUriString[] {
   const uris = new Set<AtUriString>()
   for (const info of state.externalRecords?.values() ?? []) {
-    const ref = getAtmospherePostRef(info?.record)
+    const ref = getAtmospherePostRef(info?.record, state)
     const uri = ref && recordUriOf(ref.uri, app.bsky.feed.post.$type)
     if (uri) uris.add(uri)
   }
@@ -270,6 +270,10 @@ function getAtmospherePostView(
 /** Read the author-declared reference independently of post availability. */
 function getAtmospherePostRef(
   record: unknown,
+  state: HydrationState,
 ): com.atproto.repo.strongRef.Main | undefined {
-  return matchDocument(record)?.bskyPostRef ?? matchLivestream(record)?.post
+  return (
+    matchDocument(record, state)?.bskyPostRef ??
+    matchLivestream(record, state)?.post
+  )
 }
