@@ -19,6 +19,15 @@ connections and interrupted runs can't leave a database half-migrated. A
 migration therefore must not use statements SQLite refuses inside a
 transaction, such as `PRAGMA journal_mode` or `VACUUM`.
 
+## Record writes parse their input strictly
+
+A procedure that takes records in its JSON body (`createRecord`, `putRecord`,
+`applyWrites` in `com.atproto.repo` and `com.atproto.space`) must set
+`inputProcessingOptions: recordWriteInputOptions(depth)`
+(`src/api/record-input.ts`), with `depth` the nesting level of the records in
+the body. Without it, the input is parsed with lenient limits, and the route
+accepts records the others reject.
+
 ## Spaces migration path is temporary
 
 Migrating accounts to spaces readiness (publisher, sweep, progress table use,

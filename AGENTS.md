@@ -39,6 +39,8 @@ pnpm exec eslint --fix <path>
 pnpm exec prettier --write <path>
 ```
 
+Don't hand-fix mechanical lint violations (e.g. `import type` / `verbatimModuleSyntax`, import ordering) — run `pnpm lint:fix` and let it apply them.
+
 Per-package work — **always run from inside the package directory**, not from the root:
 
 ```bash
@@ -94,7 +96,7 @@ For working with the generated SDK, invoke the focused skills under [.agents/ski
 
 - Published packages declare Node ≥22 in `engines`, except `@atproto/dev-env` (≥24). Working in the repo needs Node ≥24 (root `engines`), as the tests and dev-env rely on its `AsyncDisposableStack`; local nvm users default to `.nvmrc`. CI changeset/build/verify jobs read `devEngines.runtime.version` from `package.json`, and the test jobs run its floor (`^24.22.1` in `.github/workflows/repo.yaml`), so CI exercises no package on Node 22: code that ships in a package declaring ≥22 must not use Node 24 globals such as `AsyncDisposableStack` (`await using` compiles to helpers that run on 22). Use `node --enable-source-maps` for production-style runs.
 - TypeScript compilation uses the native TS7 `tsc` (the standard `typescript` package). There is no per-package `typescript` devDependency — it is hoisted at the root. Note TS7 has no stable programmatic API yet; tools needing one must pin TS6.
-- **Every package touched by a change needs a changeset entry.** Add a file under [.changeset/](.changeset/) listing each modified package with an appropriate bump level (pre-v1 breaking changes are `minor` and everything else `patch`, post-v1 `major` for breaking changes, `minor` for new public API, `patch` otherwise). Dependency-only bumps are generated automatically — don't list them by hand. Create that file with `pnpm changeset`.
+- **Every package touched by a change needs a changeset entry.** Add a file under [.changeset/](.changeset/) listing each modified package with an appropriate bump level (pre-v1 breaking changes are `minor` and everything else `patch`, post-v1 `major` for breaking changes, `minor` for new public API, `patch` otherwise). Dependency-only bumps are generated automatically — don't list them by hand. Create that file with `pnpm changeset`. To confirm every package with shipping changes has an entry, run `pnpm changeset status --since <base-branch>` rather than eyeballing the diff by hand.
 - Service images are built from the root [Dockerfile](./Dockerfile) with `pnpm deploy`, which copies each workspace dependency according to its `package.json` `files` field. Every service, and every package it depends on, must declare `files` covering everything it loads at runtime (a service's entrypoints included); `verify:package-files` only catches a missing field, not an incomplete one.
 - Each service image only builds from the workspace projects that service depends on, devDependencies included. A package that reads another package's files at build time (e.g. `@atproto/bsky`'s codegen reading `@atproto/bsync`'s protos) must declare it as a dependency and read it through `node_modules`.
 - The image build compiles each service with `tsc --build` of its tsconfig, which only builds the projects its references reach, while the root build references every project and masks a missing one. A project's build tsconfig must therefore reference each of its workspace dependencies, and only those; `verify:tsconfig-references` enforces it.

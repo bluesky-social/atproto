@@ -14,6 +14,7 @@ import {
   prepareCreate,
   prepareDelete,
 } from '../../../../repo/index.js'
+import { recordWriteInputOptions } from '../../../record-input.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.repo.createRecord, {
@@ -45,6 +46,7 @@ export default function (server: Server, ctx: AppContext) {
     ],
     opts: {
       jsonLimit: 1_000_000,
+      inputProcessingOptions: recordWriteInputOptions(1),
     },
     handler: async ({ input, auth }) => {
       const { repo, collection, rkey, record, swapCommit, validate } =

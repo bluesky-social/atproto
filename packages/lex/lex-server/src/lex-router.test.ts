@@ -1936,7 +1936,7 @@ describe('Body Handling', () => {
       {
         note: 'JSON rejected by lex-json',
         body: '{"__proto__": {}}',
-        message: 'Invalid key: __proto__',
+        message: 'Forbidden "__proto__" key',
       },
     ])(
       'rejects a body that cannot be parsed: $note',

@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
-import { getBlobCidString } from '@atproto/lex-data'
+import {
+  type LexMap,
+  MAX_CBOR_NESTED_LEVELS,
+  getBlobCidString,
+} from '@atproto/lex-data'
 import { LtHash } from '@atproto/space'
 import type { NsidString, SpaceRefString } from '@atproto/syntax'
 import { app, com } from '../../src/lexicons/index.js'
@@ -211,6 +215,76 @@ describe('space records', () => {
       const deleted = await sc.latestCommit(dan, space)
       await sc.del(dan, space, { rkey: 'once' })
       expect(await sc.latestCommit(dan, space)).toEqual(deleted)
+    })
+    describe('record nesting limit', () => {
+      // A record whose deepest container sits `levels` levels below its root
+      const nestedRecord = (levels: number) => {
+        let deep: LexMap = {}
+        for (let i = 1; i < levels; i++) deep = { x: deep }
+        return { ...record(TEST_COLLECTION), deep }
+      }
+
+      const writes = {
+        createRecord: (actor: Actor, space: SpaceRefString, value: LexMap) =>
+          actor.client.call(
+            com.atproto.space.createRecord,
+            {
+              space,
+              repo: actor.did,
+              collection: TEST_COLLECTION,
+              rkey: TID.nextStr(),
+              record: value,
+            },
+            { headers: actor.headers },
+          ),
+        putRecord: (actor: Actor, space: SpaceRefString, value: LexMap) =>
+          actor.client.call(
+            com.atproto.space.putRecord,
+            {
+              space,
+              repo: actor.did,
+              collection: TEST_COLLECTION,
+              rkey: TID.nextStr(),
+              record: value,
+            },
+            { headers: actor.headers },
+          ),
+        applyWrites: (actor: Actor, space: SpaceRefString, value: LexMap) =>
+          applyWrites(actor, space, [
+            create.$build({
+              collection: TEST_COLLECTION,
+              rkey: TID.nextStr(),
+              value,
+            }),
+          ]),
+      }
+
+      it.for(Object.keys(writes) as (keyof typeof writes)[])(
+        '%s accepts a record nested MAX_CBOR_NESTED_LEVELS levels deep',
+        async (method, { sc, actors: { alice, dan } }) => {
+          const space = await sc.createSpace(alice, { members: [dan] })
+          await expect(
+            writes[method](dan, space, nestedRecord(MAX_CBOR_NESTED_LEVELS)),
+          ).resolves.toBeDefined()
+        },
+      )
+
+      it.for(Object.keys(writes) as (keyof typeof writes)[])(
+        '%s rejects a record nested deeper than MAX_CBOR_NESTED_LEVELS',
+        async (method, { sc, actors: { alice, dan } }) => {
+          const space = await sc.createSpace(alice, { members: [dan] })
+          await expect(
+            writes[method](
+              dan,
+              space,
+              nestedRecord(MAX_CBOR_NESTED_LEVELS + 1),
+            ),
+          ).rejects.toMatchObject({
+            error: 'InvalidRequest',
+            message: 'Input is too deeply nested',
+          })
+        },
+      )
     })
   })
 

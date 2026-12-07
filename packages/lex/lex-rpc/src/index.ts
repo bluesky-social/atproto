@@ -1,3 +1,6 @@
+// Must be first
+import './polyfill.js'
+
 // @NOTE './subscription.js' is the '@atproto/lex-rpc/subscription' entrypoint,
 // kept out of this one so that only code that subscribes loads
 // '@atproto/ws-client'.

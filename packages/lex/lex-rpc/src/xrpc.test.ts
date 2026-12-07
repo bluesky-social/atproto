@@ -1,5 +1,9 @@
 import { assert, describe, expect, expectTypeOf, test, vi } from 'vitest'
-import { parseCid } from '@atproto/lex-data'
+import {
+  MAX_CBOR_NESTED_LEVELS,
+  MAX_PAYLOAD_NESTED_LEVELS,
+  parseCid,
+} from '@atproto/lex-data'
 import { lexToJson } from '@atproto/lex-json'
 import { l } from '@atproto/lex-schema'
 import { startServer } from './_server.test.ts'
@@ -1015,6 +1019,44 @@ describe(xrpc, () => {
       )
     }
 
+    // Returns a valid testQuery output with an extra array nested `depth` levels
+    const nestedResponseHandler =
+      (depth: number): FetchHandler =>
+      async () =>
+        new Response(
+          `{"value":"hello","extra":${'['.repeat(depth)}${']'.repeat(depth)}}`,
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+
+    it('does not apply record-level limits to responses by default', async () => {
+      // Responses can wrap records (e.g. com.atproto.repo.listRecords), which
+      // puts them past the record-level nesting limit.
+      const response = await xrpc(
+        nestedResponseHandler(MAX_CBOR_NESTED_LEVELS + 10),
+        testQuery,
+      )
+      expect(response.success).toBe(true)
+    })
+
+    it('rejects responses nested deeper than the payload limit by default', async () => {
+      await expect(
+        xrpc(nestedResponseHandler(MAX_PAYLOAD_NESTED_LEVELS + 10), testQuery),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof XrpcInvalidResponseError)
+        expect(err.cause).toBeInstanceOf(TypeError)
+        return true
+      })
+    })
+
+    it('does not limit the nesting of responses when strict processing is disabled', async () => {
+      const response = await xrpc(
+        nestedResponseHandler(MAX_PAYLOAD_NESTED_LEVELS + 10),
+        testQuery,
+        { strictResponseProcessing: false },
+      )
+      expect(response.success).toBe(true)
+    })
+
     it('rejects response with invalid lex data by default (strict parsing)', async () => {
       await expect(
         xrpc(validWithFloatHandler, testQuery, { params: { limit: 10 } }),
@@ -1726,7 +1768,7 @@ describe(xrpcSafe, () => {
       expect(result).toBeInstanceOf(XrpcInvalidResponseError)
       expect(result.message).toMatch('Unable to parse response payload')
       assert(result.cause instanceof TypeError)
-      expect(result.cause.message).toBe('Invalid non-integer number: 1.5')
+      expect(result.cause.message).toBe('Invalid number (got 1.5)')
     })
 
     it('accepts response with invalid lex data when strict processing is disabled', async () => {
@@ -1753,7 +1795,7 @@ describe(xrpcSafe, () => {
       expect(result).toBeInstanceOf(XrpcInvalidResponseError)
       expect(result.message).toMatch('Unable to parse response payload')
       assert(result.cause instanceof TypeError)
-      expect(result.cause.message).toBe('Invalid non-integer number: 1.5')
+      expect(result.cause.message).toBe('Invalid number (got 1.5)')
     })
 
     it('returns error for error response with invalid lex data by default', async () => {
@@ -1826,7 +1868,7 @@ describe(xrpcSafe, () => {
       expect(result).toBeInstanceOf(XrpcInvalidResponseError)
       expect(result.message).toMatch('Unable to parse response payload')
       assert(result.cause instanceof TypeError)
-      expect(result.cause.message).toBe('Invalid non-integer number: 1.5')
+      expect(result.cause.message).toBe('Invalid number (got 1.5)')
     })
 
     // 64-bit integers are valid per the data model, and emitted in practice
