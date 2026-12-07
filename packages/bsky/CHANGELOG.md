@@ -1,5 +1,13 @@
 # @atproto/bsky
 
+## 0.5.34
+
+### Patch Changes
+
+- [#6139](https://github.com/bluesky-social/atproto/pull/6139) [`3d435e7`](https://github.com/bluesky-social/atproto/commit/3d435e7676749d86a487299756a8a8805adb2203) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Revert the Standard.site article image fallback to saved external embed thumbnails; handle the fallback in the frontend instead.
+
+- [#6140](https://github.com/bluesky-social/atproto/pull/6140) [`2d32cd6`](https://github.com/bluesky-social/atproto/commit/2d32cd65dd8154c1b051c3f3f9fb4ca0752e7a82) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Allow Standard.site document subpaths on custom domains in composer previews and saved external embeds behind the Atmosphere record compatibility feature gate.
+
 ## 0.5.33
 
 ### Patch Changes
