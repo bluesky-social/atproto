@@ -8,7 +8,7 @@ msgstr ""
 "Language: ja\n"
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"PO-Revision-Date: 2026-12-02 19:35+0900\n"
+"PO-Revision-Date: 2026-12-09 00:45+0900\n"
 "Last-Translator: dolciss\n"
 "Language-Team: Japanese\n"
 "Plural-Forms: \n"
@@ -444,7 +444,7 @@ msgstr "クリップボードにコピー"
 
 #: src/components/utils/scope-description.tsx
 msgid "Could permanently break or steal your account"
-msgstr ""
+msgstr "アカウントが永久に壊れたり、乗っ取られたりするおそれがあります"
 
 #: src/components/utils/scope-description.tsx
 msgid "Create"
@@ -638,7 +638,7 @@ msgstr "アカウントに接続しているすべてのアプリと、作成し
 
 #: src/components/utils/scope-description.tsx
 msgid "Every space and all of your personal data"
-msgstr ""
+msgstr "すべてのスペースとあなたの個人データ"
 
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
@@ -811,7 +811,7 @@ msgstr "{links}に同意します"
 
 #: src/components/consent-form.tsx
 msgid "I trust this app with sensitive access to my account"
-msgstr ""
+msgstr "このアプリを信頼し、アカウントへの重要なアクセスを許可します"
 
 #: src/components/utils/scope-description.tsx
 msgid "Identity"
@@ -1212,7 +1212,7 @@ msgstr "確認コードを送信"
 
 #: src/components/utils/scope-description.tsx
 msgid "Share email"
-msgstr ""
+msgstr "メールアドレスを共有"
 
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
@@ -1270,11 +1270,11 @@ msgstr "スペース"
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
-msgstr ""
+msgstr "スペース（グループチャット、フォーラム、共有アルバムなど）には、そのメンバーにのみ表示されるデータが含まれています。アプリケーションは次のアクセスを要求しています："
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces can hold personal data"
-msgstr ""
+msgstr "スペースには個人データが含まれる場合があります"
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces on <0/>"
