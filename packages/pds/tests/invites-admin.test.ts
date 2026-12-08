@@ -88,6 +88,16 @@ describe('pds admin invite views', () => {
     await useCode(aliceCodes.data.codes[1].code)
   })
 
+  it('includes invite history in batch account views when invites are required', async () => {
+    const { data } = await agent.com.atproto.admin.getAccountInfos(
+      { dids: [alice] },
+      { headers: network.pds.adminAuthHeaders() },
+    )
+    expect(data.infos).toHaveLength(1)
+    expect(data.infos[0].invites?.length).toBeGreaterThan(0)
+    expect(data.infos[0].invitedBy?.available).toBe(10)
+  })
+
   it('gets a list of invite codes by recency', async () => {
     const result = await agent.api.com.atproto.admin.getInviteCodes(
       {},

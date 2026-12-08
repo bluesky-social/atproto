@@ -25,7 +25,6 @@ export const getAuthDid = (
 export const getPdsAccountInfos = async (
   ctx: AppContext,
   identifiers: AtIdentifierString[],
-  includeInviteHistory?: boolean,
 ): Promise<Map<string, com.atproto.admin.defs.AccountView | null>> => {
   const results = new Map<string, com.atproto.admin.defs.AccountView | null>()
 
@@ -42,7 +41,7 @@ export const getPdsAccountInfos = async (
   try {
     const body = await client.call(
       com.atproto.admin.getAccountInfos,
-      { dids: Array.from(uniqueDids), includeInviteHistory },
+      { dids: Array.from(uniqueDids) },
       auth,
     )
     body.infos.forEach((info) => {

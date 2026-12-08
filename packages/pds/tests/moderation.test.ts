@@ -1,4 +1,5 @@
 import assert from 'node:assert'
+import { jest } from '@jest/globals'
 import {
   type $Typed,
   type AtpAgent,
@@ -48,6 +49,30 @@ describe('moderation', () => {
       did: sc.dids.carol,
       cid: blobRef.image.ref.toString(),
     }
+  })
+
+  it('skips invite history on open-registration account lookups', async () => {
+    const manager = network.pds.ctx.accountManager
+    using single = jest.spyOn(manager, 'getAccountInvitesCodes')
+    using bulk = jest.spyOn(manager, 'getAccountsInvitesCodes')
+    using inviter = jest.spyOn(manager, 'getInvitedByForAccounts')
+    const did = sc.dids.alice
+    const headers = network.pds.adminAuthHeaders()
+    const account = await agent.com.atproto.admin.getAccountInfo(
+      { did },
+      { headers },
+    )
+    const batch = await agent.com.atproto.admin.getAccountInfos(
+      { dids: [did] },
+      { headers },
+    )
+    expect(batch.data.infos).toEqual([account.data])
+    expect(account.data.did).toBe(did)
+    expect(account.data).not.toHaveProperty('invites')
+    expect(account.data).not.toHaveProperty('invitedBy')
+    expect(single).not.toHaveBeenCalled()
+    expect(bulk).not.toHaveBeenCalled()
+    expect(inviter).not.toHaveBeenCalled()
   })
 
   afterAll(async () => {
