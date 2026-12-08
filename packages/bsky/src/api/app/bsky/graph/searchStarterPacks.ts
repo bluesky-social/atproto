@@ -1,5 +1,4 @@
 import { mapDefined } from '@atproto/common'
-import type { Client } from '@atproto/lex-client'
 import type { AtUriString } from '@atproto/lex-schema'
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
@@ -19,7 +18,7 @@ import {
 } from '../../../../pipeline.js'
 import { uriToDid as creatorFromUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
-import { fillPage, resHeaders, resolveSearchV2Override } from '../../../util.js'
+import { fillPage, resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
   const searchStarterPacks = createPipeline(
@@ -58,7 +57,6 @@ export default function (server: Server, ctx: AppContext) {
               limit,
               hydrateCtx,
               signal,
-              isV2Override: resolveSearchV2Override(req, ctx.cfg),
             },
             ctx,
           ),
@@ -73,71 +71,31 @@ export default function (server: Server, ctx: AppContext) {
   })
 }
 
-const skeletonV1 = async (
+const skeleton = async (
   inputs: SkeletonFnInput<Context, Params>,
 ): Promise<Skeleton> => {
   const { ctx, params } = inputs
   const { q } = params
 
-  if (ctx.searchClient) {
-    // @NOTE cursors won't change on appview swap
-    const res = await ctx.searchClient.call(
-      app.bsky.unspecced.searchStarterPacksSkeleton,
+  // @NOTE cursors won't change on appview swap
+  // Surface InvalidArgument errors as a 400 rather than a 500.
+  const res = await ctx.searchClient
+    .searchStarterPacksV2(
       {
-        q,
-        cursor: params.cursor,
-        limit: params.limit,
-        viewer: params.hydrateCtx.viewer ?? undefined,
+        params: {
+          query: q,
+          viewer: params.hydrateCtx.viewer ?? undefined,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
       },
       { signal: params.signal },
     )
-    return {
-      uris: res.starterPacks.map(({ uri }) => uri),
-      cursor: parseString(res.cursor),
-    }
-  }
-
-  const res = await ctx.dataplane.searchStarterPacks({
-    term: q,
-    limit: params.limit,
-    cursor: params.cursor,
-  })
-  return {
-    uris: res.uris as AtUriString[],
-    cursor: parseString(res.cursor),
-  }
-}
-
-const skeletonV2 = async (
-  inputs: SkeletonFnInput<Context, Params>,
-): Promise<Skeleton> => {
-  const { ctx, params } = inputs
-  const { q } = params
-
-  // Surface dataplane InvalidArgument errors as a 400 rather than a 500.
-  const res = await ctx.dataplane
-    .searchStarterPacksV2({
-      params: {
-        query: q,
-        viewer: params.hydrateCtx.viewer ?? undefined,
-        limit: params.limit,
-        cursor: params.cursor,
-      },
-    })
     .catch(asInvalidRequest())
   return {
     uris: res.starterPacks.map(({ uri }) => uri as AtUriString),
     cursor: parseString(res.pageInfo?.cursor),
   }
-}
-
-const skeleton = async (input: SkeletonFnInput<Context, Params>) => {
-  const useV2 =
-    input.params.hydrateCtx.features.checkGate(
-      input.params.hydrateCtx.features.Gate.SearchV2Enable,
-    ) || input.params.isV2Override
-  const skeletonFn = useV2 ? skeletonV2 : skeletonV1
-  return skeletonFn(input)
 }
 
 const hydration = async (
@@ -170,16 +128,14 @@ const presentation = (
 }
 
 type Context = {
-  dataplane: DataPlaneClient
+  searchClient: DataPlaneClient
   hydrator: Hydrator
   views: Views
-  searchClient?: Client
 }
 
 type Params = app.bsky.graph.searchStarterPacks.$Params & {
   hydrateCtx: HydrateCtx
   signal: AbortSignal
-  isV2Override: boolean
 }
 
 type Skeleton = {

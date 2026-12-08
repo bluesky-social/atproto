@@ -114,19 +114,6 @@ export class BskyAppView {
         `${config.publicUrl}/vid/%s/%s/thumbnail.jpg`,
     })
 
-    const searchClient = config.searchUrl
-      ? new Client(
-          {
-            service: config.searchUrl,
-          },
-          {
-            // Trust internal services to send us well-formed responses
-            strictResponseProcessing: false,
-            validateResponse: config.debugMode,
-          },
-        )
-      : undefined
-
     const suggestionsClient = config.suggestionsUrl
       ? new Client(
           {
@@ -189,6 +176,12 @@ export class BskyAppView {
       httpVersion: config.dataplaneHttpVersion,
       rejectUnauthorized: !config.dataplaneIgnoreBadTls,
     })
+    const searchClient = config.searchUrl
+      ? createDataPlaneClient(new BasicHostList([config.searchUrl]), {
+          httpVersion: config.dataplaneHttpVersion,
+          rejectUnauthorized: !config.dataplaneIgnoreBadTls,
+        })
+      : dataplane
     const typeaheadClient = config.typeaheadUrls.length
       ? createDataPlaneClient(new BasicHostList(config.typeaheadUrls), {
           httpVersion: config.dataplaneHttpVersion,
@@ -290,9 +283,9 @@ export class BskyAppView {
       etcd,
       dataplane,
       dataplaneHostList,
+      searchClient,
       typeaheadClient,
       typeaheadProhibitedTerms,
-      searchClient,
       suggestionsClient,
       irisClient,
       hydrator,

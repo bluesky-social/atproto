@@ -131,7 +131,6 @@ export interface ServerConfigValues {
   kws?: KwsConfig
   debugFieldAllowedDids: Set<string>
   draftsLimit: number
-  searchV2OverrideHeader?: string
 }
 
 export class ServerConfig {
@@ -203,12 +202,9 @@ export class ServerConfig {
     const videoThumbnailUrlPattern =
       process.env.BSKY_VIDEO_THUMBNAIL_URL_PATTERN
     const blobCacheLocation = process.env.BSKY_BLOB_CACHE_LOC
-    const searchUrl =
-      process.env.BSKY_SEARCH_URL ||
-      process.env.BSKY_SEARCH_ENDPOINT ||
-      undefined
+    const searchUrl = process.env.BSKY_SEARCH_URL || undefined
     // bsky.Service hosts that serve SearchActorsTypeahead in place of the
-    // dataplane, for requests with the TypeaheadServiceEnable gate on
+    // Search service, for requests with the TypeaheadServiceEnable gate on
     const typeaheadUrls = envList(process.env.BSKY_TYPEAHEAD_URL)
     // Prohibited search terms CSV, applied only on the typeahead service path
     const typeaheadProhibitedTermsFile =
@@ -452,9 +448,6 @@ export class ServerConfig {
       ? parseInt(process.env.BSKY_DRAFTS_LIMIT || '', 10)
       : 500
 
-    const searchV2OverrideHeader =
-      process.env.BSKY_SEARCH_V2_OVERRIDE_HEADER || undefined
-
     return new ServerConfig({
       version,
       debugMode,
@@ -542,7 +535,6 @@ export class ServerConfig {
       kws,
       debugFieldAllowedDids,
       draftsLimit,
-      searchV2OverrideHeader,
       ...noUndefinedVals(overrides ?? {}),
     })
   }
@@ -890,10 +882,6 @@ export class ServerConfig {
 
   get draftsLimit() {
     return this.cfg.draftsLimit
-  }
-
-  get searchV2OverrideHeader() {
-    return this.cfg.searchV2OverrideHeader
   }
 
   get externalRecordsSafeDomains() {
