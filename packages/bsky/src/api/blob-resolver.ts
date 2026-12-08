@@ -1,4 +1,5 @@
-import { type Duplex, Transform, type Writable } from 'node:stream'
+import type { ServerResponse } from 'node:http'
+import { type Duplex, Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import createError, { isHttpError } from 'http-errors'
 import type { Dispatcher } from 'undici'
@@ -58,9 +59,10 @@ export function createMiddleware(ctx: AppContext): Middleware {
           req.headers['accept-encoding'],
           ctx.cfg.proxyPreferCompressed,
         ),
+        returnRedirect: ctx.cfg.blobRedirectDownstream,
       }
 
-      await streamBlob(ctx, streamOptions, (upstream, { cid, did, url }) => {
+      const factory: StreamBlobFactory = (upstream, { cid, did, url }) => {
         const encoding = upstream.headers['content-encoding']
         const verifier = createCidVerifier(cid, encoding, maxSize)
 
@@ -98,15 +100,7 @@ export function createMiddleware(ctx: AppContext): Middleware {
         const graceTimer = setTimeout(() => {
           verifier.off('error', onError)
 
-          // Make sure that the content served from the bsky api domain cannot
-          // be used to perform XSS attacks (by serving HTML pages)
-          res.setHeader(
-            'Content-Security-Policy',
-            `default-src 'none'; sandbox`,
-          )
-          res.setHeader('X-Content-Type-Options', 'nosniff')
-          res.setHeader('X-Frame-Options', 'DENY')
-          res.setHeader('X-XSS-Protection', '0')
+          setSecurityHeaders(res)
 
           // @TODO Add a cache-control header ?
           // @TODO Add content-disposition header (to force download) ?
@@ -137,7 +131,20 @@ export function createMiddleware(ctx: AppContext): Middleware {
 
         // Write the upstream response into the verifier.
         return verifier
-      })
+      }
+
+      const redirect = await streamBlob(ctx, streamOptions, factory)
+      if (redirect) {
+        // Passing the redirect on is safe: the PDS checked the account and the
+        // blob before redirecting, and streamBlob() the appview's takedown.
+        setSecurityHeaders(res)
+        // A presigned URL expires, so neither a cache nor the client may keep
+        // the redirect: no-store, and 307 rather than a permanent status.
+        res.setHeader('Cache-Control', 'no-store')
+        res.setHeader('Location', redirect.href)
+        res.statusCode = 307
+        res.end()
+      }
     } catch (err) {
       if (res.headersSent || res.destroyed) {
         res.destroy()
@@ -159,6 +166,12 @@ export type StreamBlobOptions = {
   did: string
   acceptEncoding?: string
   signal?: AbortSignal
+  /**
+   * Resolve to the URL the PDS redirects to, without following it or calling
+   * the factory. Such a URL must be https with no userinfo, or the request
+   * fails with a 502.
+   */
+  returnRedirect?: boolean
 }
 
 export type StreamBlobFactory = (
@@ -174,7 +187,7 @@ export async function streamBlob(
   ctx: AppContext,
   options: StreamBlobOptions,
   factory: StreamBlobFactory,
-) {
+): Promise<URL | undefined> {
   const source = await resolveBlobSource(ctx, options.did, options.cid)
   const { did, cid } = source
   const url = new URL(`/xrpc/com.atproto.sync.getBlob`, source.origin)
@@ -194,6 +207,7 @@ export async function streamBlob(
   )
 
   let headersReceived = false
+  let redirect: URL | undefined
 
   return ctx.blobDispatcher
     .stream(
@@ -203,9 +217,35 @@ export async function streamBlob(
         path: url.pathname + url.search,
         headers,
         signal: options.signal,
+        // 0 skips the dispatcher's redirect interceptor, so that a redirect
+        // reaches the callback below (undici's types omit this option).
+        ...(options.returnRedirect && { maxRedirections: 0 }),
       },
       (upstream) => {
         headersReceived = true
+
+        if (
+          options.returnRedirect &&
+          REDIRECT_STATUS_CODES.has(upstream.statusCode)
+        ) {
+          redirect = parseRedirectLocation(upstream.headers.location, url)
+          // Discard the body, so that the connection can be reused.
+          if (redirect) return new Writable({ write: (_, __, cb) => cb() })
+
+          // Never log the location (not even as the error's cause): a
+          // presigned URL grants access on its own.
+          log.warn(
+            {
+              did,
+              cid: cid.toString(),
+              pds: url.origin,
+              status: upstream.statusCode,
+            },
+            'blob resolution got an invalid redirect upstream',
+          )
+
+          throw createError(502, 'Upstream Error')
+        }
 
         if (upstream.statusCode !== 200) {
           log.warn(
@@ -226,6 +266,7 @@ export async function streamBlob(
         return factory(upstream, { url, did, cid })
       },
     )
+    .then(() => redirect)
     .catch((err) => {
       // Is this a connection error, or a stream error ?
       if (!headersReceived) {
@@ -240,6 +281,33 @@ export async function streamBlob(
 
       throw err
     })
+}
+
+// @NOTE The statuses undici's redirect interceptor follows.
+const REDIRECT_STATUS_CODES = new Set([300, 301, 302, 303, 307, 308])
+
+/**
+ * Where a PDS redirect points, if a client may be sent there: https only (as
+ * the blob dispatcher requires to follow it) and without userinfo.
+ */
+function parseRedirectLocation(location: unknown, base: URL) {
+  if (typeof location !== 'string') return undefined
+  const url = URL.parse(location, base.href)
+  if (url?.protocol !== 'https:' || url.username || url.password) {
+    return undefined
+  }
+  return url
+}
+
+/**
+ * Make sure that the content served from the bsky api domain cannot be used to
+ * perform XSS attacks (by serving HTML pages).
+ */
+function setSecurityHeaders(res: ServerResponse) {
+  res.setHeader('Content-Security-Policy', `default-src 'none'; sandbox`)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('X-XSS-Protection', '0')
 }
 
 function parseBlobParams(params: { cid: string; did: string }) {
