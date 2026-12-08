@@ -3,6 +3,7 @@ import tseslint from '@typescript-eslint/eslint-plugin'
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript'
 import { importX } from 'eslint-plugin-import-x'
 import n from 'eslint-plugin-n'
+import nodeSecurity from 'eslint-plugin-node-security'
 import prettierRecommended from 'eslint-plugin-prettier/recommended'
 import globals from 'globals'
 
@@ -63,6 +64,31 @@ export default [
       'n/global-require': 'error',
       'n/no-extraneous-import': 'error',
       'n/prefer-node-protocol': 'error',
+    },
+  },
+  {
+    // A short, explicit set of eslint-plugin-node-security rules, each clean on
+    // the current code. Not the plugin's `recommended` preset.
+    plugins: { 'node-security': nodeSecurity },
+    rules: {
+      'node-security/detect-eval-with-expression': 'error',
+      'node-security/no-shell-injection': 'error',
+      'node-security/no-ssrf': 'error',
+      'node-security/no-weak-hash-algorithm': 'error',
+      'node-security/no-weak-cipher-algorithm': 'error',
+      'node-security/no-ecb-mode': 'error',
+      'node-security/no-self-signed-certs': 'error',
+      'node-security/no-zip-slip': 'error',
+      'node-security/no-unbounded-decompression': 'error',
+      'node-security/no-unsafe-buffer-alloc': 'error',
+    },
+  },
+  {
+    // Scoped to the package where #6042 fixed a non-constant-time secret
+    // comparison.
+    files: ['packages/pds/**/*.ts'],
+    rules: {
+      'node-security/no-timing-unsafe-compare': 'error',
     },
   },
   importX.flatConfigs.recommended,
