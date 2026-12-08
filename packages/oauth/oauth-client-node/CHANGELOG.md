@@ -1,5 +1,12 @@
 # @atproto/oauth-client-node
 
+## 0.5.25
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-client@0.10.2
+
 ## 0.5.24
 
 ### Patch Changes

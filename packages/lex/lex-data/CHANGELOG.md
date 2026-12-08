@@ -1,5 +1,13 @@
 # @atproto/lex-data
 
+## 0.1.12
+
+### Patch Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Decode UTF-8 with `TextDecoder` in `utf8FromBytes` in every environment, keeping a leading byte order mark in all of them (browsers used to skip it).
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the recommended data-limit constants (`MAX_CBOR_NESTED_LEVELS`, `MAX_CBOR_CONTAINER_LEN`, `MAX_CBOR_OBJECT_KEY_LEN`, `MAX_PAYLOAD_NESTED_LEVELS`, …).
+
 ## 0.1.11
 
 ### Patch Changes

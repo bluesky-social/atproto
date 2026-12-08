@@ -1,4 +1,4 @@
-import { assert, describe, expect, it, test } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 import {
   type AtUriString,
   type DatetimeString,
@@ -19,9 +19,10 @@ import {
   post,
 } from '../api/app/bsky/notification/grouping/_fixtures.test.js'
 import type { NotificationGroup } from '../api/app/bsky/notification/grouping/grouping.js'
+import { FeatureGatesClient } from '../feature-gates/index.js'
 import type { Actor, ProfileLinks } from '../hydration/actor.js'
 import { type ExternalRecord, genericRecordKey } from '../hydration/external.js'
-import type { HydrationState } from '../hydration/hydrator.js'
+import { HydrateCtx, type HydrationState } from '../hydration/hydrator.js'
 import { type Label, Labels } from '../hydration/label.js'
 import { HydrationMap } from '../hydration/util.js'
 import { ImageUriBuilder } from '../image/uri.js'
@@ -329,64 +330,6 @@ describe('Views.externalEmbed Standard.site roots', () => {
     },
   )
 
-  test.each([
-    { note: 'cover and saved thumbnail', hasCover: true, hasThumb: true },
-    { note: 'cover only', hasCover: true, hasThumb: false },
-    { note: 'saved thumbnail only', hasCover: false, hasThumb: true },
-    { note: 'neither image', hasCover: false, hasThumb: false },
-  ])(
-    'selects article and legacy images with $note',
-    ({ hasCover, hasThumb }) => {
-      const postAuthor = asStringFormat('did:plc:poster', 'did')
-      const state = stateOf()
-      state.externalRecordsByRef!.set(
-        genericRecordKey(docRef),
-        info(
-          { ...docRecord, coverImage: hasCover ? icon : undefined },
-          docRef.cid,
-        ),
-      )
-      const embed = embedOf(docRef)
-      embed.external.thumb = hasThumb ? icon : undefined
-      const cover = hasCover
-        ? `https://cdn.example.com/img/feed_thumbnail/plain/${author}/${icon.ref}`
-        : undefined
-      const thumb = hasThumb
-        ? `https://cdn.example.com/img/feed_thumbnail/plain/${postAuthor}/${icon.ref}`
-        : undefined
-
-      const view = views.externalEmbed(postAuthor, embed, state)
-      assert(
-        view.data && app.bsky.embed.external.viewArticle.$isTypeOf(view.data),
-      )
-      expect(view.data.image).toBe(cover ?? thumb)
-      expect(view.external.thumb).toBe(thumb ?? cover)
-
-      const standalone = views.externalRecordView(
-        docUri,
-        state,
-        undefined,
-        docRef.cid,
-      )
-      assert(
-        standalone && app.bsky.embed.external.viewArticle.$isTypeOf(standalone),
-      )
-      expect(standalone.image).toBe(cover)
-    },
-  )
-
-  it('does not use a saved thumbnail to create article data for an unverified URL', () => {
-    const embed = embedOf(docRef)
-    embed.external.uri = asStringFormat('https://other.example/article', 'uri')
-    embed.external.thumb = icon
-
-    const view = views.externalEmbed(author, embed, stateOf())
-    expect(view.data).toBeUndefined()
-    expect(view.external.thumb).toBe(
-      `https://cdn.example.com/img/feed_thumbnail/plain/${author}/${icon.ref}`,
-    )
-  })
-
   it('does not substitute a latest root when the authored CID is unavailable', () => {
     const state = stateOf()
     state.externalRecordsByRef!.delete(genericRecordKey(docRef))
@@ -460,7 +403,12 @@ describe('Views.externalEmbed Standard.site roots', () => {
     // Included takedowns bypass only the label gate.
     const included = stateOf()
     takedown(included, docUri, false)
-    included.ctx = { includeTakedowns: true } as HydrationState['ctx']
+    included.ctx = new HydrateCtx({
+      viewer: null,
+      labelers: { dids: [], redact: new Set() },
+      includeTakedowns: true,
+      features: new FeatureGatesClient({}).scope({}),
+    })
     expect(
       views.externalEmbed(author, embedOf(docRef, pubRef), included).external
         .title,

@@ -1,11 +1,7 @@
 import { Timestamp } from '@bufbuild/protobuf'
 import { mapDefined } from '@atproto/common'
 import type { AtUriString } from '@atproto/lex-schema'
-import {
-  ForbiddenError,
-  InvalidRequestError,
-  type Server,
-} from '@atproto/xrpc-server'
+import { ForbiddenError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import {
   type DataPlaneClient,
@@ -31,7 +27,7 @@ import {
 } from '../../../../proto/bsky_pb.js'
 import { uriToDid as creatorFromUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
-import { fillPage, resHeaders, resolveSearchV2Override } from '../../../util.js'
+import { fillPage, resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
   const searchPostsV2 = createPipeline(
@@ -42,7 +38,7 @@ export default function (server: Server, ctx: AppContext) {
   )
   server.add(app.bsky.feed.searchPostsV2, {
     auth: ctx.authVerifier.standardReadOptional(),
-    handler: async ({ auth, params, req }) => {
+    handler: async ({ auth, params, req, signal }) => {
       const { viewer, isModService, skipViewerBlocks } =
         ctx.authVerifier.parseCreds(auth)
 
@@ -59,14 +55,6 @@ export default function (server: Server, ctx: AppContext) {
           }),
         ),
       })
-      const isV2Enabled =
-        hydrateCtx.features.checkGate(
-          hydrateCtx.features.Gate.SearchV2Enable,
-        ) || resolveSearchV2Override(req, ctx.cfg)
-      if (!isV2Enabled) {
-        throw new InvalidRequestError('Search v2 is not enabled')
-      }
-
       /*
        * Matches v1 handling: allow one page of results for unauthenticated
        * users, but block further pages. This is a temporary measure until
@@ -90,6 +78,7 @@ export default function (server: Server, ctx: AppContext) {
               // unspecified sort order.
               sort: params.sort ?? 'top',
               hydrateCtx,
+              signal,
               isModService,
             },
             ctx,
@@ -114,46 +103,49 @@ const skeleton = async (
     author: params.authors?.[0],
   })
 
-  // Surface dataplane InvalidArgument errors as a 400 rather than a 500.
-  const res = await ctx.dataplane
-    .searchPostsV2({
-      params: {
-        query,
-        viewer: params.hydrateCtx.viewer ?? undefined,
-        limit: params.limit,
-        cursor: params.cursor,
+  // Surface InvalidArgument errors as a 400 rather than a 500.
+  const res = await ctx.searchClient
+    .searchPostsV2(
+      {
+        params: {
+          query,
+          viewer: params.hydrateCtx.viewer ?? undefined,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+        sort: postSortToV2(params.sort),
+        filters: {
+          authors: params.authors ?? [],
+          mentions: params.mentions ?? [],
+          domains: params.domains ?? [],
+          urls: params.urls ?? [],
+          embeddedAtUris: params.embeddedAtUris ?? [],
+          hashtags: params.hashtags ?? [],
+          languages: params.languages ?? [],
+        },
+        exclude: {
+          authors: params.excludeAuthors ?? [],
+          mentions: params.excludeMentions ?? [],
+          domains: params.excludeDomains ?? [],
+          urls: params.excludeUrls ?? [],
+          embeddedAtUris: params.excludeEmbeddedAtUris ?? [],
+          hashtags: params.excludeHashtags ?? [],
+          languages: params.excludeLanguages ?? [],
+        },
+        since: parseTimestamp(params.since),
+        until: parseTimestamp(params.until),
+        allTime: params.allTime,
+        hasMedia: params.hasMedia,
+        hasVideo: params.hasVideo,
+        replyParentUri: params.replyParentUri,
+        threadRootUri: params.threadRootUri,
+        excludeReplies: params.excludeReplies,
+        repliesOnly: params.repliesOnly,
+        following: params.following,
+        queryLanguage: queryLanguageToV2(params.queryLanguage),
       },
-      sort: postSortToV2(params.sort),
-      filters: {
-        authors: params.authors ?? [],
-        mentions: params.mentions ?? [],
-        domains: params.domains ?? [],
-        urls: params.urls ?? [],
-        embeddedAtUris: params.embeddedAtUris ?? [],
-        hashtags: params.hashtags ?? [],
-        languages: params.languages ?? [],
-      },
-      exclude: {
-        authors: params.excludeAuthors ?? [],
-        mentions: params.excludeMentions ?? [],
-        domains: params.excludeDomains ?? [],
-        urls: params.excludeUrls ?? [],
-        embeddedAtUris: params.excludeEmbeddedAtUris ?? [],
-        hashtags: params.excludeHashtags ?? [],
-        languages: params.excludeLanguages ?? [],
-      },
-      since: parseTimestamp(params.since),
-      until: parseTimestamp(params.until),
-      allTime: params.allTime,
-      hasMedia: params.hasMedia,
-      hasVideo: params.hasVideo,
-      replyParentUri: params.replyParentUri,
-      threadRootUri: params.threadRootUri,
-      excludeReplies: params.excludeReplies,
-      repliesOnly: params.repliesOnly,
-      following: params.following,
-      queryLanguage: queryLanguageToV2(params.queryLanguage),
-    })
+      { signal: params.signal },
+    )
     .catch(asInvalidRequest())
   return {
     posts: res.posts.map(({ uri }) => uri as AtUriString),
@@ -237,13 +229,14 @@ const presentation = (
 
 type Context = {
   cfg: AppContext['cfg']
-  dataplane: DataPlaneClient
+  searchClient: DataPlaneClient
   hydrator: Hydrator
   views: Views
 }
 
 type Params = app.bsky.feed.searchPostsV2.$Params & {
   hydrateCtx: HydrateCtx
+  signal: AbortSignal
   isModService: boolean
 }
 

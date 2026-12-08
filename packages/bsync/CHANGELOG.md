@@ -1,5 +1,12 @@
 # @atproto/bsync
 
+## 0.1.18
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common@0.8.16
+
 ## 0.1.17
 
 ### Patch Changes

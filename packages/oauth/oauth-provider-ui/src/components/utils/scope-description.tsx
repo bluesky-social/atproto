@@ -11,13 +11,7 @@ import {
   UserIcon,
   UsersIcon,
 } from 'lucide-react'
-import {
-  type ComponentProps,
-  Fragment,
-  type HTMLAttributes,
-  type ReactNode,
-  useMemo,
-} from 'react'
+import { Fragment, type HTMLAttributes, type ReactNode, useMemo } from 'react'
 import {
   type AudParam,
   BlobPermission,
@@ -29,7 +23,6 @@ import {
   ScopePermissionsTransition,
   listSpacePermissions,
 } from '@atproto/oauth-scopes'
-import { Notice } from '#/components/feedback/notice.tsx'
 import { Badge } from '#/components/ui/badge.tsx'
 import type {
   PermissionSet,
@@ -39,12 +32,14 @@ import type {
   Spaces,
 } from '#/hydration-data.d.ts'
 import {
+  type PermissionLevel,
+  permissionLevels,
+} from '#/lib/permission-level.ts'
+import {
   SPACE_ACCESS_LEVELS,
   type SpaceAccessContext,
-  type SpaceAccessLevel,
   type SpaceAccessRow,
   buildSpaceAccessRows,
-  highestSpaceAccessLevel,
 } from '#/lib/space-access.ts'
 import type { Override } from '#/lib/util'
 import { DescriptionCard } from './description-card.tsx'
@@ -63,12 +58,6 @@ export type ScopeDescriptionProps = Override<
     /** The DID of the account the scope is (or would be) granted for. */
     userDid?: string
 
-    /**
-     * Rendered on the consent screen, where space access is warned about and
-     * access to every space must be acknowledged before authorizing.
-     */
-    consent?: boolean
-
     allowEmail?: boolean
     onAllowEmail?: (allowed: boolean) => void
   }
@@ -82,7 +71,6 @@ export function ScopeDescription({
   userDid,
   clientTrusted = false,
   clientFirstParty = false,
-  consent = false,
   allowEmail,
   onAllowEmail,
 
@@ -116,6 +104,14 @@ export function ScopeDescription({
       spaceContext,
     )
   }, [permissions, spaceContext])
+  // The same levels `hasDangerousPermissions` reads, so a row is never raised
+  // to `danger` without the consent form asking for acknowledgment.
+  const levels = useMemo(() => {
+    return permissionLevels(permissions, spaceRows, {
+      clientTrusted,
+      clientFirstParty,
+    })
+  }, [permissions, spaceRows, clientTrusted, clientFirstParty])
 
   if (permissions.scopes.size === 0) return null
   if (permissions.scopes.size === 1 && permissions.scopes.has('atproto')) {
@@ -123,13 +119,13 @@ export function ScopeDescription({
   }
 
   return (
-    <div className={`flex flex-col gap-2 ${className}`} {...attrs} role="list">
+    <div className={`flex flex-col gap-3 ${className}`} {...attrs} role="list">
       <EmailPermissions
         permissions={permissions}
         allowEmail={allowEmail}
         onAllowEmail={onAllowEmail}
       />
-      <IdentityPermissions permissions={permissions} />
+      <IdentityPermissions permissions={permissions} level={levels.identity} />
       <AccountPermissions permissions={permissions} />
 
       {/* Bluesky business logic specific scopes */}
@@ -144,11 +140,7 @@ export function ScopeDescription({
 
       <FineGrainedPermissions permissions={permissions} />
 
-      <SpacePermissions rows={spaceRows} consent={consent} />
-
-      {(!clientFirstParty || !clientTrusted) && (
-        <IdentityWarning permissions={permissions} />
-      )}
+      <SpacePermissions rows={spaceRows} level={levels.spaces} />
     </div>
   )
 }
@@ -201,13 +193,13 @@ function IncludeScopePermissions({
       role="listitem"
       image={
         isBskyAppNsid(nsid) ? (
-          <ButterflyIcon className="size-6" />
+          <ButterflyIcon />
         ) : isBskyChatNsid(nsid) ? (
-          <MessageCircleMoreIcon className="size-6" />
+          <MessageCircleMoreIcon />
         ) : nsid.startsWith('com.atproto.moderation.') ? (
-          <HandIcon className="size-6" />
+          <HandIcon />
         ) : (
-          <AtomIcon className="size-6" />
+          <AtomIcon />
         )
       }
       title={
@@ -241,30 +233,10 @@ function IncludeScopePermissions({
   )
 }
 
-function IdentityWarning({
-  permissions,
-}: {
-  permissions: ScopePermissionsTransition
-}) {
-  const hasFullIdentityAccess = useMemo(() => {
-    return permissions.allowsIdentity({ attr: '*' })
-  }, [permissions])
-
-  if (hasFullIdentityAccess) {
-    return (
-      <Notice role="status">
-        <Trans>
-          The application is asking for full control over your network identity,
-          meaning that it could <b>permanently break</b>, or even <b>steal</b>,
-          your account. Only grant this permission to applications you really
-          trust.
-        </Trans>
-      </Notice>
-    )
-  }
-
-  return null
-}
+// @NOTE A native checkbox drawn as a switch: the one control for an optional
+// grant, so a checkbox on this screen only ever agrees to something.
+const switchClassName =
+  'bg-input checked:bg-primary relative m-2 h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow before:transition-transform checked:before:translate-x-4'
 
 function EmailPermissions({
   permissions,
@@ -288,7 +260,7 @@ function EmailPermissions({
       <label className={onAllowEmail ? 'cursor-pointer' : undefined}>
         <DescriptionCard
           role="listitem"
-          image={<MailIcon className="size-6" />}
+          image={<MailIcon />}
           title={t`Email`}
           description={
             allowedAction === 'manage' ? (
@@ -301,7 +273,9 @@ function EmailPermissions({
             onAllowEmail && (
               <input
                 type="checkbox"
-                className="border-input accent-primary m-2 size-4 shrink-0 rounded-[4px] border"
+                role="switch"
+                aria-label={t`Share email`}
+                className={switchClassName}
                 checked={allowEmail}
                 onChange={(e) => onAllowEmail(e.target.checked)}
               />
@@ -329,7 +303,7 @@ function AccountPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<UserIcon className="size-6" />}
+        image={<UserIcon />}
         title={t`Account`}
         description={t`Temporarily activate or deactivate your account`}
       />
@@ -445,7 +419,7 @@ function BlueskyAppviewPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<ButterflyIcon className="size-6" />}
+        image={<ButterflyIcon />}
         title={'Bluesky'}
         description={
           hasBroadBskyAppRepo && hasBskyAppRpc ? (
@@ -506,7 +480,7 @@ function BlueskyChatPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<MessageCircleMoreIcon className="size-6" />}
+        image={<MessageCircleMoreIcon />}
         title={t`Chat`}
         description={t`Read and send messages`}
       />
@@ -518,8 +492,10 @@ function BlueskyChatPermissions({
 
 function IdentityPermissions({
   permissions,
+  level,
 }: {
   permissions: ScopePermissionsTransition
+  level: PermissionLevel
 }) {
   const { t } = useLingui()
 
@@ -539,7 +515,7 @@ function IdentityPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<IdCardIcon className="size-6" />}
+        image={<IdCardIcon />}
         title={t`Identity`}
         description={
           attr === '*' ? (
@@ -552,7 +528,18 @@ function IdentityPermissions({
             </Trans>
           )
         }
-      />
+        level={level}
+        warning={<Trans>Could permanently break or steal your account</Trans>}
+      >
+        {attr === '*' ? (
+          <Trans>
+            The application is asking for full control over your network
+            identity, meaning that it could <b>permanently break</b>, or even{' '}
+            <b>steal</b>, your account. Only grant this permission to
+            applications you really trust.
+          </Trans>
+        ) : null}
+      </DescriptionCard>
     )
   }
 
@@ -570,7 +557,7 @@ function RpcMethodsDetails({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BadgeCheckIcon className="size-6" />}
+        image={<BadgeCheckIcon />}
         title={t({ context: 'OAuthScope', message: 'Authenticate' })}
         description={
           <Trans>
@@ -586,7 +573,7 @@ function RpcMethodsDetails({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BadgeCheckIcon className="size-6" />}
+        image={<BadgeCheckIcon />}
         title={t({ context: 'OAuthScope', message: 'Authenticate' })}
         description={t`Perform actions on your behalf`}
         extra={<RpcMethodsTable className="mt-2" permissions={permissions} />}
@@ -694,7 +681,7 @@ function RepoPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BookOpenIcon className="size-6" />}
+        image={<BookOpenIcon />}
         title={t`Repository`}
         description={
           <Trans>
@@ -709,7 +696,7 @@ function RepoPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BookOpenIcon className="size-6" />}
+        image={<BookOpenIcon />}
         title={t`Repository`}
         description={t`Publish changes`}
         extra={<RepoTable className="mt-2" permissions={permissions} />}
@@ -837,16 +824,16 @@ function RepoTable({ permissions, className, ...attrs }: RepoTableProps) {
 }
 
 /**
- * Renders space access by how alarming it is (see `SpaceAccessLevel`): spaces
- * of one named authority are informational, broad access cautions (yellow),
- * and access to every space warns (red) and must be acknowledged.
+ * Spaces of each named authority get a row of their own; every other space
+ * shares one row, raised to `level`. A named authority never raises the level,
+ * so that is the level of the most alarming grant in the shared row.
  */
 function SpacePermissions({
   rows,
-  consent,
+  level,
 }: {
   rows: readonly SpaceAccessRow[]
-  consent: boolean
+  level: PermissionLevel
 }) {
   const groups = useMemo(() => {
     const authorities = new Map<string, SpaceAccessRow[]>()
@@ -872,8 +859,6 @@ function SpacePermissions({
     return { authorities: Array.from(authorities), broad }
   }, [rows])
 
-  const level = useMemo(() => highestSpaceAccessLevel(rows), [rows])
-
   return (
     <>
       {groups.authorities.map(([authority, authorityRows]) => (
@@ -883,10 +868,9 @@ function SpacePermissions({
           rows={authorityRows}
         />
       ))}
-      {groups.broad.length > 0 && <BroadSpaces rows={groups.broad} />}
-
-      {consent && level === 'broad' && <BroadSpacesWarning />}
-      {consent && level === 'universal' && <UniversalSpacesWarning />}
+      {groups.broad.length > 0 && (
+        <BroadSpaces rows={groups.broad} level={level} />
+      )}
     </>
   )
 }
@@ -904,7 +888,7 @@ function AuthoritySpaces({
   return (
     <DescriptionCard
       role="listitem"
-      image={<UsersIcon className="size-6" />}
+      image={<UsersIcon />}
       title={
         <Trans>
           Spaces on{' '}
@@ -920,9 +904,9 @@ function AuthoritySpaces({
       }
     >
       <Trans>
-        Permissioned spaces (such as group chats, forums, or shared albums) hold
-        data that's only visible to their members. The application requests the
-        following access:
+        Spaces (such as group chats, forums, or shared albums) hold data that's
+        only visible to their members. The application requests the following
+        access:
       </Trans>
     </DescriptionCard>
   )
@@ -932,73 +916,37 @@ function AuthoritySpaces({
  * Spaces not tied to any one authority: a space type anywhere, the spaces the
  * user owns, or every space on the network.
  */
-function BroadSpaces({ rows }: { rows: readonly SpaceAccessRow[] }) {
+function BroadSpaces({
+  rows,
+  level,
+}: {
+  rows: readonly SpaceAccessRow[]
+  level: PermissionLevel
+}) {
   const { t } = useLingui()
 
   return (
     <DescriptionCard
       role="listitem"
-      image={<UsersIcon className="size-6" />}
+      image={<UsersIcon />}
       title={t`Spaces`}
       description={<SpaceSummary rows={rows} />}
+      level={level}
+      warning={
+        level === 'danger' ? (
+          <Trans>Every space and all of your personal data</Trans>
+        ) : (
+          <Trans>Spaces can hold personal data</Trans>
+        )
+      }
       extra={<SpaceDetails className="mt-2" rows={rows} />}
     >
       <Trans>
-        Permissioned spaces (such as group chats, forums, or shared albums) hold
-        data that's only visible to their members. The application requests the
-        following access:
+        Spaces (such as group chats, forums, or shared albums) hold data that's
+        only visible to their members. The application requests the following
+        access:
       </Trans>
     </DescriptionCard>
-  )
-}
-
-/**
- * @NOTE The title is brought down to the body's size, so the warning reads no
- * louder than the permissions it accompanies.
- */
-function BroadSpacesWarning() {
-  return (
-    <Notice
-      role="note"
-      variant="warning"
-      className="[&_h3]:text-sm"
-      title={<Trans>Spaces can hold private data</Trans>}
-    >
-      <Trans>Use caution when granting apps access.</Trans>
-    </Notice>
-  )
-}
-
-/**
- * @NOTE The checkbox is `required`, so the browser refuses to submit the
- * consent form until it is ticked.
- */
-function UniversalSpacesWarning() {
-  return (
-    <Notice
-      role="note"
-      variant="error"
-      title={<Trans>This app wants every private space you're in</Trans>}
-      append={
-        <label className="text-foreground mt-3 flex cursor-pointer items-start gap-2 font-medium">
-          <input
-            type="checkbox"
-            required
-            className="accent-destructive mt-0.5 size-4 shrink-0"
-          />
-          <span>
-            <Trans>
-              I understand this app can access all of my private space data
-            </Trans>
-          </span>
-        </label>
-      }
-    >
-      <Trans>
-        Very few apps need this. If you don't know why this one does, deny
-        access.
-      </Trans>
-    </Notice>
   )
 }
 
@@ -1044,36 +992,25 @@ function SpaceSummary({
   )
 }
 
-// @NOTE The registry Badge has no warning variant, so broad access tints an
-// outline badge with the branded warning token, text left at foreground for
-// contrast (as Notice does).
-const SPACE_ACCESS_BADGE_PROPS = {
-  authority: { variant: 'secondary' },
-  broad: { variant: 'outline', className: 'border-warning/50 bg-warning/15' },
-  universal: { variant: 'destructive' },
-} as const satisfies Record<SpaceAccessLevel, ComponentProps<typeof Badge>>
-
 function SpaceAccessBadges({ row }: { row: SpaceAccessRow }) {
-  const badgeProps = SPACE_ACCESS_BADGE_PROPS[row.level]
-
   return (
     <span className="inline-flex flex-wrap gap-1">
       {row.read ? (
-        <Badge {...badgeProps}>
+        <Badge variant="secondary">
           <Trans context="SpaceAccess">Read</Trans>
         </Badge>
       ) : row.readSelf ? (
-        <Badge {...badgeProps}>
+        <Badge variant="secondary">
           <Trans context="SpaceAccess">Read own data</Trans>
         </Badge>
       ) : null}
       {row.writes.size > 0 && (
-        <Badge {...badgeProps}>
+        <Badge variant="secondary">
           <Trans context="SpaceAccess">Write</Trans>
         </Badge>
       )}
       {row.manage.size > 0 && (
-        <Badge {...badgeProps}>
+        <Badge variant="secondary">
           <Trans context="SpaceAccess">Manage</Trans>
         </Badge>
       )}

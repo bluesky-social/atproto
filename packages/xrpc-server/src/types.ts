@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import type { NextFunction, Request, Response } from 'express'
+import type { JsonToLexOptions } from '@atproto/lex-json'
 import { l } from '@atproto/lex-schema'
 import type { ErrorResult, XRPCError } from './errors.js'
 import type {
@@ -9,6 +10,7 @@ import type {
   RateLimiterErrorHandler,
   RateLimiterI,
 } from './rate-limiter.js'
+import type { Overwrite } from './util.js'
 
 export type Awaitable<T> = T | Promise<T>
 
@@ -201,6 +203,23 @@ export type RouteOptions = {
   jsonLimit?: number
   textLimit?: number
   paramsParseLoose?: boolean
+  /**
+   * Options used to decode (`jsonToLex`) and validate (`schema.parse`) JSON
+   * request payloads. Only supported by routes registered with `server.add()`.
+   */
+  inputProcessingOptions?: Overwrite<
+    JsonToLexOptions & l.ParseOptions,
+    {
+      // @NOTE JsonToLexOptions and l.ParseOptions both have a "strict"
+      // property, with different defaults. Both are kept when unset.
+      /**
+       * Applies to both decoding and validation when set. When unset, JSON
+       * decoding uses lenient limits (`false`) while schema validation stays
+       * strict (`true`).
+       */
+      strict?: boolean
+    }
+  >
 }
 
 export type MethodAuth<

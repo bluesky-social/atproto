@@ -17,7 +17,7 @@ import {
   type LexXrpcSubscription,
   type LexiconDoc,
   Lexicons,
-  lexToJson,
+  stringifyLex,
 } from '@atproto/lexicon'
 import {
   InternalServerError,
@@ -304,6 +304,13 @@ export class Server {
         `paramsParseLoose is not supported with method(), use add() instead`,
       )
     }
+    // @NOTE A server-wide payload.inputProcessingOptions is not rejected: it
+    // only applies to the routes registered with add().
+    if (config.opts && 'inputProcessingOptions' in config.opts) {
+      throw new Error(
+        `inputProcessingOptions is not supported with method(), use add() instead`,
+      )
+    }
     const def = this.lex.getDef(nsid)
     if (def?.type === 'query' || def?.type === 'procedure') {
       this.addRoute(nsid, def, config)
@@ -528,8 +535,11 @@ export class Server {
             // a stream, which would be a bug.
             await pipeToResponse(output.body, res)
           } else if (encoding === 'application/json') {
-            const json = lexToJson(output.body)
-            res.json(json)
+            // @NOTE using "stringifyLex" instead of
+            // "JSON.stringify(lexToJson(...))" because stringifyLex handles
+            // deeply nested LexValues better.
+            res.header('Content-Type', `${encoding}; charset=utf-8`)
+            res.send(stringifyLex(output.body))
           } else {
             res.send(
               Buffer.isBuffer(output.body)
@@ -683,6 +693,9 @@ export class Server {
       blobLimit: opts?.blobLimit ?? this.options.payload?.blobLimit,
       jsonLimit: opts?.jsonLimit ?? this.options.payload?.jsonLimit,
       textLimit: opts?.textLimit ?? this.options.payload?.textLimit,
+      inputProcessingOptions:
+        opts?.inputProcessingOptions ??
+        this.options.payload?.inputProcessingOptions,
     })
   }
 

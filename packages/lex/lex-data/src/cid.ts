@@ -410,6 +410,7 @@ export function parseCid<TOptions extends CheckCidOptions>(
 ): InferCheckedCid<TOptions>
 export function parseCid(input: string, options?: CheckCidOptions): Cid
 export function parseCid(input: string, options?: CheckCidOptions): Cid {
+  // Arbitrary limit to prevent DoS via extremely long CIDs
   if (input.length > MAX_CID_STRING_LENGTH) {
     throw new Error(
       `CID string too long (${input.length} > ${MAX_CID_STRING_LENGTH})`,

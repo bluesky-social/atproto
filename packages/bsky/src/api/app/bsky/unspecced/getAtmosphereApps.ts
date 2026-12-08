@@ -13,10 +13,11 @@ import { app } from '../../../../lexicons/index.js'
 
 const MAX_CONFIG_BYTES = 512 * 1024
 const MAX_INPUT_ENTRIES = 100
+const MAX_FEATURED_APPS = 10
 const configSchema = l.object({ apps: l.optional(l.unknown()) })
 const appDidSchema = l.optional(l.nullable(l.string({ format: 'did' })))
 type AppCard = app.bsky.unspecced.getAtmosphereApps.AppCard
-type AppEntry = { card: AppCard; did?: DidString }
+type AppEntry = { card: AppCard; did?: DidString; featured: boolean }
 
 export default function (server: Server, ctx: AppContext) {
   const fetchApps = createFetchApps()
@@ -50,10 +51,14 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.unspecced.getAtmosphereApps.$lxm,
       })
       const allApps = await fetchApps(workerUrl, signal)
-      const apps =
-        params.category === undefined
-          ? allApps
-          : allApps.filter(({ card }) => card.category === params.category)
+      let apps = allApps
+      if (params.category === 'featured') {
+        apps = allApps
+          .filter(({ featured }) => featured)
+          .slice(0, MAX_FEATURED_APPS)
+      } else if (params.category !== undefined) {
+        apps = allApps.filter(({ card }) => card.category === params.category)
+      }
       const dids = [...new Set(mapDefined(apps, ({ did }) => did))]
       const state = dids.length
         ? await ctx.hydrator.hydrateProfilesDetailed(dids, hydrateCtx, {
@@ -144,5 +149,9 @@ function parseApp(entry: unknown): AppEntry | undefined {
     }),
   )
   if (!card.success) return
-  return { card: card.value, did: did.value ?? undefined }
+  return {
+    card: card.value,
+    did: did.value ?? undefined,
+    featured: raw.featured === true,
+  }
 }

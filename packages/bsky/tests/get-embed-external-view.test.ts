@@ -18,6 +18,7 @@ import {
 import { createServer } from '@atproto/xrpc-server'
 import register from '../src/api/app/bsky/embed/getEmbedExternalView.js'
 import type { AppContext } from '../src/context.js'
+import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
 import { Hydrator } from '../src/hydration/hydrator.js'
 import { ImageUriBuilder } from '../src/image/uri.js'
@@ -87,7 +88,19 @@ type Query = {
   uris?: string[]
 }
 
-async function setup(domains: string[] = safeDomains) {
+async function setup(domains: string[] = safeDomains, compatibility?: boolean) {
+  await using stack = new AsyncDisposableStack()
+  const featureGatesClient = new FeatureGatesClient({})
+  if (compatibility !== undefined) {
+    stack.use(vi.spyOn(featureGatesClient, 'scope')).mockReturnValue({
+      Gate,
+      checkGate: (gate, context) =>
+        compatibility &&
+        gate === Gate.AtmosphereRecordCompatibilityEnable &&
+        context?.did === viewer,
+      checkGates: () => new Map(),
+    })
+  }
   const document = (documentSite: string, title = 'Article') =>
     site.standard.document.$build({
       title,
@@ -261,7 +274,7 @@ async function setup(domains: string[] = safeDomains) {
   )
   const hydrator = new Hydrator(dataplane, [labeler], {
     debugFieldAllowedDids: new Set(),
-    featureGatesClient: new FeatureGatesClient({}),
+    featureGatesClient,
   })
   const views = new Views({
     imgUriBuilder: new ImageUriBuilder('https://images.example.com'),
@@ -291,7 +304,6 @@ async function setup(domains: string[] = safeDomains) {
   } as unknown as AppContext
   const xrpc = createServer([], { validateResponse: true })
   register(xrpc, ctx)
-  await using stack = new AsyncDisposableStack()
   const server = stack.use(createHttpServer(xrpc.router))
   await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
@@ -681,6 +693,58 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       },
     )
 
+    describe.each([undefined, false, true])(
+      'document compatibility enabled: %s',
+      (enabled) => {
+        test.each([
+          { canonicalUri: docUri, url: docUrl, refs: [docUri, pubUri] },
+          { canonicalUri: webDocUri, url: webDocUrl, refs: [webDocUri] },
+        ])(
+          'gates both preview formats for a custom-domain document subpath: $canonicalUri',
+          async ({ canonicalUri, url: articleUrl, refs }) => {
+            await using fixture = await setup(safeDomains, enabled)
+            const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
+            const { status, body } = await fixture.query(
+              { canonicalUri, url },
+              true,
+            )
+            expect(status).toBe(200)
+            if (!enabled) {
+              expect(uriList(body.unverifiedAssociatedRefs)).toEqual(refs)
+              expect(body.associatedRefs).toBeUndefined()
+              expect(body.view).toBeUndefined()
+              expect(body.data).toBeUndefined()
+              expect(fixture.spies.data).not.toHaveBeenCalled()
+              expect(fixture.spies.legacy).not.toHaveBeenCalled()
+              return
+            }
+            expect(body.view?.external).toMatchObject({
+              uri: url,
+              associatedRefs: body.associatedRefs,
+            })
+            expect(
+              app.bsky.embed.external.viewArticle.$matches(body.data),
+            ).toBe(true)
+            expect(uriList(body.associatedRefs)).toEqual(refs)
+            expect(body.unverifiedAssociatedRefs).toBeUndefined()
+          },
+        )
+      },
+    )
+
+    it('does not grant an internal viewer target to anonymous Cardy requests', async () => {
+      await using fixture = await setup(safeDomains, true)
+      const { status, body } = await fixture.query({
+        url: `${docUrl}/l-quote/123`,
+        uris: [docUri],
+      })
+      expect(status).toBe(200)
+      expect(uriList(body.unverifiedAssociatedRefs)).toEqual([docUri, pubUri])
+      expect(body.associatedRefs).toBeUndefined()
+      expect(body.view).toBeUndefined()
+      expect(body.data).toBeUndefined()
+    })
+
     test.each(formats(pubUri, 'https://example.com/blog'))(
       'a publication returns a legacy view and publication data (%s)',
       async (_, query) => {
@@ -701,11 +765,21 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       ['a URL mismatch', docUri, 'https://example.com/blog/other'],
       ['a different host', docUri, 'https://evil.com/blog/story'],
       ['a publication URL mismatch', pubUri, 'https://example.com/other'],
+      ['a publication subpath', pubUri, docUrl],
+      ['a partial article slug', docUri, `${docUrl}-other/extra`],
+      [
+        'a lookalike origin',
+        docUri,
+        'https://example.com.evil.test/blog/story/extra',
+      ],
     ] as [string, AtUriString, string][])(
       'returns unverified output without building views for %s, even on an allowlisted host',
       async (_, uri, url) => {
-        await using fixture = await setup(['example.com', 'evil.com'])
-        const { status, body } = await fixture.query({ url, canonicalUri: uri })
+        await using fixture = await setup(['example.com', 'evil.com'], true)
+        const { status, body } = await fixture.query(
+          { url, canonicalUri: uri },
+          true,
+        )
         expect(status).toBe(200)
         expect(body.unverifiedAssociatedRefs?.[0].uri).toBe(uri)
         expect(body.unverifiedAssociatedRecords?.length).toBe(

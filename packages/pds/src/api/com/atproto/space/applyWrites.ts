@@ -14,6 +14,7 @@ import {
   prepareUpdate,
 } from '../../../../repo/index.js'
 import { assertNotPolicyRecord } from '../../../../space-policy/publish.js'
+import { recordWriteInputOptions } from '../../../record-input.js'
 import { fireNotifyRepoUpdate, toSpaceRef } from './util.js'
 
 // Matches com.atproto.repo.applyWrites.
@@ -61,6 +62,8 @@ export default function (server: Server, ctx: AppContext) {
     ],
     opts: {
       jsonLimit: 1_000_000,
+      // Records are at body.writes[i].value
+      inputProcessingOptions: recordWriteInputOptions(3),
     },
     handler: async ({ input: { body }, auth }) => {
       const did = auth.credentials.did

@@ -62,16 +62,10 @@ const it = usersTest
   .extend('spies', { scope: 'file' }, ({ network }) => {
     function spyDataplane() {
       const { dataplane } = network.bsky.ctx
-      const spies = {
-        searchActorsTypeahead: vi.spyOn(dataplane, 'searchActorsTypeahead'),
-        searchActors: vi.spyOn(dataplane, 'searchActors'),
-      }
+      const searchActorsTypeahead = vi.spyOn(dataplane, 'searchActorsTypeahead')
       return {
-        ...spies,
-        [Symbol.dispose]: () => {
-          spies.searchActorsTypeahead.mockRestore()
-          spies.searchActors.mockRestore()
-        },
+        searchActorsTypeahead,
+        [Symbol.dispose]: () => searchActorsTypeahead.mockRestore(),
       }
     }
 
@@ -102,39 +96,34 @@ describe('actor typeahead from a typeahead service', () => {
     typeahead.respond = () => [sc.dids.bob, UNKNOWN_DID, sc.dids.alice]
   })
 
-  it.for([
-    { name: 'disabled', gates: [] },
-    { name: 'enabled', gates: [Gate.SearchV2Enable] },
-  ])(
-    'serves the skeleton from the typeahead service with SearchV2Enable $name',
-    async (
-      { gates },
-      { network, sc, typeahead, spies: { mockGates, spyDataplane } },
-    ) => {
-      const agent = network.bsky.getAgent()
-      using _gates = mockGates(Gate.TypeaheadServiceEnable, ...gates)
-      using dataplane = spyDataplane()
+  it('serves the skeleton from the typeahead service when enabled', async ({
+    network,
+    sc,
+    typeahead,
+    spies: { mockGates, spyDataplane },
+  }) => {
+    const agent = network.bsky.getAgent()
+    using _gates = mockGates(Gate.TypeaheadServiceEnable)
+    using dataplane = spyDataplane()
 
-      const { data } = await agent.app.bsky.actor.searchActorsTypeahead(
-        { q: 'b', limit: 5 },
-        { headers: await viewerHeaders(network, sc) },
-      )
+    const { data } = await agent.app.bsky.actor.searchActorsTypeahead(
+      { q: 'b', limit: 5 },
+      { headers: await viewerHeaders(network, sc) },
+    )
 
-      expect(data.actors.map((a) => [a.did, a.handle])).toEqual([
-        [sc.dids.bob, 'bob.test'],
-        [sc.dids.alice, 'alice.test'],
-      ])
-      expect(typeahead.requests).toEqual([
-        expect.objectContaining({
-          query: 'b',
-          viewer: sc.dids.carol,
-          limit: 5,
-        }),
-      ])
-      expect(dataplane.searchActorsTypeahead).not.toHaveBeenCalled()
-      expect(dataplane.searchActors).not.toHaveBeenCalled()
-    },
-  )
+    expect(data.actors.map((a) => [a.did, a.handle])).toEqual([
+      [sc.dids.bob, 'bob.test'],
+      [sc.dids.alice, 'alice.test'],
+    ])
+    expect(typeahead.requests).toEqual([
+      expect.objectContaining({
+        query: 'b',
+        viewer: sc.dids.carol,
+        limit: 5,
+      }),
+    ])
+    expect(dataplane.searchActorsTypeahead).not.toHaveBeenCalled()
+  })
 
   it('returns no actors for a prohibited query without calling the typeahead service', async ({
     network,
@@ -152,7 +141,6 @@ describe('actor typeahead from a typeahead service', () => {
     expect(data.actors).toEqual([])
     expect(typeahead.requests).toEqual([])
     expect(dataplane.searchActorsTypeahead).not.toHaveBeenCalled()
-    expect(dataplane.searchActors).not.toHaveBeenCalled()
   })
 
   it('returns a 400 when the typeahead service rejects the query', async ({
@@ -177,7 +165,7 @@ describe('actor typeahead from a typeahead service', () => {
     spies: { mockGates, spyDataplane },
   }) => {
     const agent = network.bsky.getAgent()
-    using _gates = mockGates(Gate.TypeaheadServiceEnable, Gate.SearchV2Enable)
+    using _gates = mockGates(Gate.TypeaheadServiceEnable)
     using dataplane = spyDataplane()
     typeahead.respond = () => {
       throw new ConnectError('overloaded', Code.Unavailable)
@@ -188,24 +176,20 @@ describe('actor typeahead from a typeahead service', () => {
     ).rejects.toMatchObject({ status: 500 })
     expect(typeahead.requests.length).toBeGreaterThan(0)
     expect(dataplane.searchActorsTypeahead).not.toHaveBeenCalled()
-    expect(dataplane.searchActors).not.toHaveBeenCalled()
   })
 
   it.for([
-    { service: 'configured, gate off', configured: true, v2: true },
-    { service: 'configured, gate off', configured: true, v2: false },
-    { service: 'not configured, gate on', configured: false, v2: true },
-    { service: 'not configured, gate on', configured: false, v2: false },
+    { service: 'configured with the gate off', configured: true },
+    { service: 'not configured with the gate on', configured: false },
   ])(
-    'uses the dataplane with the typeahead service $service and SearchV2Enable $v2',
+    'uses the dataplane when the typeahead service is $service',
     async (
-      { configured, v2 },
+      { configured },
       { network, typeahead, spies: { mockGates, spyDataplane } },
     ) => {
       const agent = network.bsky.getAgent()
       using _gates = mockGates(
         ...(configured ? [] : [Gate.TypeaheadServiceEnable]),
-        ...(v2 ? [Gate.SearchV2Enable] : []),
       )
       using _client = configured
         ? undefined
@@ -214,12 +198,10 @@ describe('actor typeahead from a typeahead service', () => {
             .mockReturnValue(undefined)
       using dataplane = spyDataplane()
 
-      // The dataplane applies prohibited terms itself, so they aren't checked here.
+      // The Search service applies prohibited terms itself, so they aren't checked here.
       await agent.app.bsky.actor.searchActorsTypeahead({ q: 'blockedterm' })
 
-      expect(
-        v2 ? dataplane.searchActorsTypeahead : dataplane.searchActors,
-      ).toHaveBeenCalledOnce()
+      expect(dataplane.searchActorsTypeahead).toHaveBeenCalledOnce()
       expect(typeahead.requests).toEqual([])
     },
   )
@@ -235,7 +217,7 @@ describe('actor typeahead from a typeahead service', () => {
     // No GrowthBook in tests: every gate is off, as during an outage.
     await agent.app.bsky.actor.searchActorsTypeahead({ q: 'b' })
 
-    expect(dataplane.searchActors).toHaveBeenCalledOnce()
+    expect(dataplane.searchActorsTypeahead).toHaveBeenCalledOnce()
     expect(typeahead.requests).toEqual([])
   })
 })

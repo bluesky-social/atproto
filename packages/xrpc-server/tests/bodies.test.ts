@@ -30,6 +30,7 @@ const LEXICONS = [
             properties: {
               foo: { type: 'string' },
               bar: { type: 'integer' },
+              date: { type: 'string', format: 'datetime' },
             },
           },
         },
@@ -41,6 +42,7 @@ const LEXICONS = [
             properties: {
               foo: { type: 'string' },
               bar: { type: 'integer' },
+              date: { type: 'string', format: 'datetime' },
             },
           },
         },
@@ -127,12 +129,87 @@ const handlers = {
   'io.example.noInput': () => undefined,
 }
 
+const NESTED_LEXICONS = [
+  {
+    lexicon: 1,
+    id: 'io.example.deeplyNestedStructure',
+    defs: {
+      main: {
+        type: 'procedure',
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              value: { type: 'unknown' },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              value: { type: 'unknown' },
+            },
+          },
+        },
+      },
+    },
+  },
+] as const satisfies LexiconDoc[]
+
+const nestedHandlers = {
+  'io.example.deeplyNestedStructure': async (
+    ctx: xrpcServer.HandlerContext,
+  ) => {
+    return {
+      encoding: 'application/json',
+      body: {
+        value:
+          (ctx.input?.body as any)?.value ??
+          (() => {
+            let nested: [] | unknown = []
+            for (let i = 0; i < 4000; i++) nested = [nested]
+            return { nested }
+          })(),
+      },
+    }
+  },
+}
+
 function createNoInputVerifier() {
   const lexicons = new Lexicons(structuredClone(LEXICONS))
   const def = lexicons.getDef('io.example.noInput')
   assert(def?.type === 'procedure')
   return createLexiconInputVerifier('io.example.noInput', def, {}, lexicons)
 }
+
+describe('inputProcessingOptions on lexicon-based methods', () => {
+  const handler = () => ({
+    encoding: 'application/json',
+    body: { foo: 'hello' },
+  })
+
+  test('are rejected when set on the route', () => {
+    const server = xrpcServer.createServer(structuredClone(LEXICONS))
+    expect(() =>
+      server.method('io.example.validationTest', {
+        opts: { inputProcessingOptions: { strict: true } },
+        handler,
+      }),
+    ).toThrow('inputProcessingOptions is not supported with method()')
+  })
+
+  test('are ignored when set server-wide', () => {
+    const server = xrpcServer.createServer(structuredClone(LEXICONS), {
+      payload: { inputProcessingOptions: { strict: true } },
+    })
+    expect(() =>
+      server.method('io.example.validationTest', { handler }),
+    ).not.toThrow()
+  })
+})
 
 describe('no-input verifier body draining', () => {
   test('drains a non-empty chunked body before rejecting it', async () => {
@@ -189,6 +266,15 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       { scope: 'file' },
       ({ url }) => new XrpcClient(url, LEXICONS),
     )
+    .extend(
+      'nestedUrl',
+      { scope: 'file' },
+      serveFixture(() =>
+        buildServer(NESTED_LEXICONS, nestedHandlers, {
+          validateResponse: false,
+        }),
+      ),
+    )
 
   describe(buildServer, () => {
     it('io.example.validationTest', async ({ client }) => {
@@ -244,6 +330,25 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         message: expect.stringContaining('foo'),
       })
     })
+    // @NOTE lexicon-based methods validate datetimes leniently (see
+    // @atproto/lexicon's "datetime" format validator)
+    it.runIf(buildServer === buildAddLexicons)(
+      'validates input formats strictly by default',
+      async ({ url }) => {
+        // A datetime without a timezone only passes lenient (non-strict)
+        // validation. The client is bypassed so that it can't reject it first.
+        const res = await fetch(`${url}/xrpc/io.example.validationTest`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ foo: 'hello', date: '1985-04-12T23:20:50' }),
+        })
+        expect(res.status).toBe(400)
+        await expect(res.json()).resolves.toMatchObject({
+          error: 'InvalidRequest',
+          message: expect.stringContaining('date'),
+        })
+      },
+    )
     it('validates input property types', async ({ client }) => {
       await expect(
         client.call('io.example.validationTest', {}, { foo: 123 }),
@@ -666,6 +771,30 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
         error: 'InvalidRequest',
         message: 'Request encoding (Content-Type) required but not provided',
       })
+    })
+
+    it('handles deeply nested output', async ({ nestedUrl }) => {
+      // @NOTE not using a client to avoid any potential issues with JSON
+      // processing in the client.
+      const res = await fetch(
+        `${nestedUrl}/xrpc/io.example.deeplyNestedStructure`,
+        {
+          method: 'post',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        },
+      )
+
+      const json = await res.json()
+      if (!res.ok) {
+        console.error('Response not OK:', res.status, json)
+      }
+      expect(res.ok).toBe(true)
+      let { nested } = json.value
+      for (let i = 0; i < 4000; i++) {
+        assert(Array.isArray(nested))
+        nested = nested[0]
+      }
     })
   })
 }

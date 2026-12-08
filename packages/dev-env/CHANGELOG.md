@@ -1,5 +1,39 @@
 # @atproto/dev-env
 
+## 0.8.6
+
+### Patch Changes
+
+- Updated dependencies [[`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb), [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb)]:
+  - @atproto/api@0.33.3
+  - @atproto/bsky@0.5.35
+
+## 0.8.5
+
+### Patch Changes
+
+- Updated dependencies [[`3d435e7`](https://github.com/bluesky-social/atproto/commit/3d435e7676749d86a487299756a8a8805adb2203), [`2d32cd6`](https://github.com/bluesky-social/atproto/commit/2d32cd65dd8154c1b051c3f3f9fb4ca0752e7a82)]:
+  - @atproto/bsky@0.5.34
+  - @atproto/pds@0.6.6
+
+## 0.8.4
+
+### Patch Changes
+
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`fde33b6`](https://github.com/bluesky-social/atproto/commit/fde33b678779a8baa234ae8c4da7f304dbb8a2f9), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`fe62df1`](https://github.com/bluesky-social/atproto/commit/fe62df1a3303946e2f7a619bb324ed5ee2d90293), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/bsky@0.5.33
+  - @atproto/pds@0.6.5
+  - @atproto/common-web@0.5.22
+  - @atproto/lexicon@0.7.24
+  - @atproto/xrpc-server@0.13.22
+  - @atproto/lex-client@0.7.3
+  - @atproto/lex-schema@0.4.1
+  - @atproto/ozone@0.16.14
+  - @atproto/sync@0.4.37
+  - @atproto/api@0.33.2
+  - @atproto/identity@0.5.30
+  - @atproto/bsync@0.1.18
+
 ## 0.8.3
 
 ### Patch Changes

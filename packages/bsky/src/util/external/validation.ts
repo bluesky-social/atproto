@@ -32,11 +32,14 @@ export function validateExternalEmbedRecord({
   url,
   state,
   safeDomains = [],
+  allowDocumentSubpaths = false,
 }: {
   ref: ItemRef
   url: string
   state: Pick<HydrationState, 'externalRecords' | 'externalRecordsByRef'>
   safeDomains?: readonly string[]
+  /** Allow document path extensions; not independent website confirmation. */
+  allowDocumentSubpaths?: boolean
 }): boolean {
   const parsed = parseAtUriString(ref.uri)
   if (!parsed.success) return false
@@ -58,7 +61,9 @@ export function validateExternalEmbedRecord({
               state.externalRecordsByRef,
               state.externalRecords,
             )
-      return validateStandardSiteRecordsForUrl(document, publication, url)
+      return validateStandardSiteRecordsForUrl(document, publication, url, {
+        allowDocumentSubpaths,
+      })
     }
     case social.grain.gallery.$type: {
       if (!isExternalRecordUrlSafe(url, safeDomains)) return false

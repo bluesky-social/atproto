@@ -921,6 +921,45 @@ describe('Atmosphere Explore', () => {
       expect(new Request(...fixture.fetchMock.mock.calls[0]).url).toBe(service)
     })
 
+    test.each([false, true])(
+      'returns the first 10 featured apps in worker order (authenticated: %s)',
+      async (authenticated) => {
+        await using fixture = await setup({
+          apps: [
+            { id: 'category-only', category: 'featured', featured: false },
+            { id: 'missing-flag', featured: undefined },
+            { id: 'string-flag', featured: 'true' },
+            { id: 'invalid', featured: true, did: 'invalid' },
+            ...apps.map((app) => ({ ...app, featured: true })),
+          ],
+        })
+        using profiles = vi.spyOn(fixture.hydrator, 'hydrateProfilesDetailed')
+        using external = vi.spyOn(
+          fixture.hydrator,
+          'hydrateEmbedExternalViewFromUris',
+        )
+        const { status, body } = await fixture.queryApps(authenticated, {
+          category: 'featured',
+        })
+        expect(status).toBe(200)
+        expect(body.apps.map(({ id }) => id)).toEqual(
+          apps.slice(0, 10).map(({ id }) => id),
+        )
+        expect(body.apps.every(({ category }) => category === 'Social')).toBe(
+          true,
+        )
+        expect(body.apps.every((card) => !('featured' in card))).toBe(true)
+        expect(profiles).toHaveBeenCalledOnce()
+        expect(profiles.mock.calls[0][0]).toEqual(
+          apps.slice(0, 10).map(({ did }) => did),
+        )
+        expect(profiles.mock.calls[0][2]).toEqual({
+          knownFollowersDids: apps.slice(0, 10).map(({ did }) => did),
+        })
+        expect(external).not.toHaveBeenCalled()
+      },
+    )
+
     it('returns cards without requiring profiles', async () => {
       const cards = [{ id: 'one' }, { id: 'two' }]
       await using fixture = await setup({
@@ -937,6 +976,7 @@ describe('Atmosphere Explore', () => {
       { category: 'Writing', expected: ['10', '11'] },
       { category: 'writing', expected: [] },
       { category: 'unknown', expected: [] },
+      { category: 'Featured', expected: [] },
     ])(
       'filters category "$category" before hydration',
       async ({ category, expected }) => {

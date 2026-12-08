@@ -1,5 +1,22 @@
 # @atproto/api
 
+## 0.33.3
+
+### Patch Changes
+
+- [#6141](https://github.com/bluesky-social/atproto/pull/6141) [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Support category: featured in getAtmosphereApps, returning up to 10 worker-featured apps in curated order with hydrated profiles.
+
+- [#6141](https://github.com/bluesky-social/atproto/pull/6141) [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Remove the unused app.bsky.unspecced.getAtmosphereTimeline endpoint and its client schema. The V2 timeline remains available.
+
+## 0.33.2
+
+### Patch Changes
+
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/common-web@0.5.22
+  - @atproto/lexicon@0.7.24
+  - @atproto/xrpc@0.8.23
+
 ## 0.33.1
 
 ### Patch Changes

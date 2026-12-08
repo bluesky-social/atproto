@@ -449,6 +449,10 @@ msgid "Copy to clipboard"
 msgstr "Copiere în clipboard"
 
 #: src/components/utils/scope-description.tsx
+msgid "Could permanently break or steal your account"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "Create"
 msgstr "Creează"
 
@@ -638,6 +642,10 @@ msgstr "Introduceți-vă parola"
 msgid "Every app currently connected to your account, as well as any \"app passwords\" you've created, will be revoked. You'll need to sign back in when you reactivate."
 msgstr "Fiecare aplicație conectată în prezent la contul dvs., precum și orice „parolă de aplicație” pe care ați creat-o, vor fi revocate. Va trebui să vă conectați înapoi când reactivați."
 
+#: src/components/utils/scope-description.tsx
+msgid "Every space and all of your personal data"
+msgstr ""
+
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
 msgstr "exemplu-ro-xxxxx-xxxxx"
@@ -807,8 +815,8 @@ msgstr "HTTP"
 msgid "I agree to the {links}"
 msgstr ""
 
-#: src/components/utils/scope-description.tsx
-msgid "I understand this app can access all of my private space data"
+#: src/components/consent-form.tsx
+msgid "I trust this app with sensitive access to my account"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1042,10 +1050,6 @@ msgstr "Efectuează acțiuni în numele dvs."
 msgid "Perform authenticated actions towards <0>any service</0> on your behalf"
 msgstr "Efectuează acțiuni autentificate către <0>orice serviciu</0> în numele dvs."
 
-#: src/components/utils/scope-description.tsx
-msgid "Permissioned spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
-msgstr ""
-
 #: src/components/authenticate-welcome-view.tsx
 msgid "Please authenticate to continue"
 msgstr "Vă rugăm să vă autentificați pentru a continua"
@@ -1212,6 +1216,10 @@ msgstr ""
 msgid "Send verification code"
 msgstr "Trimitere cod de verificare"
 
+#: src/components/utils/scope-description.tsx
+msgid "Share email"
+msgstr ""
+
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
 msgid "Sign in"
@@ -1267,7 +1275,11 @@ msgid "Spaces"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces can hold private data"
+msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces can hold personal data"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1388,10 +1400,6 @@ msgstr "Această aplicație vă poate identifica în mod unic prin intermediul c
 #: src/components/oauth-session-details-dialog.tsx
 msgid "This app has access to your account with the following permissions:"
 msgstr "Această aplicație are acces la contul dvs. cu următoarele permisiuni:"
-
-#: src/components/utils/scope-description.tsx
-msgid "This app wants every private space you're in"
-msgstr ""
 
 #: src/components/consent-form.tsx
 msgid "This application identifies itself as:"
@@ -1529,10 +1537,6 @@ msgstr "Utilizați un nume de utilizator implicit"
 msgid "Use a domain name I own"
 msgstr "Utilizați un nume de domeniu propriu"
 
-#: src/components/utils/scope-description.tsx
-msgid "Use caution when granting apps access."
-msgstr ""
-
 #: src/components/forms/fields/handle-field.tsx
 #: src/routes/account/u/$accountId/manage.tsx
 msgid "Username"
@@ -1597,10 +1601,6 @@ msgstr "Verificați că sunteți om"
 #: src/components/verify-email-dialog.tsx
 msgid "Verify your email"
 msgstr "Verificați-vă e-mailul"
-
-#: src/components/utils/scope-description.tsx
-msgid "Very few apps need this. If you don't know why this one does, deny access."
-msgstr ""
 
 #. placeholder {0}: error.issuer
 #: src/components/reset-password-request-form.tsx

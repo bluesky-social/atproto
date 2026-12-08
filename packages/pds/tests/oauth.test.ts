@@ -163,8 +163,11 @@ describe('oauth', () => {
     await page.clickOnText('Inscription')
 
     await page.ensureTextVisibility(
-      `L'application demande un contrôle total sur votre identité, ce qui signifie qu'elle pourrait casser de façon permanente, ou même usurper, votre compte. N'autorisez l'accès qu'aux applications auxquelles vous faites vraiment confiance.`,
+      'Pourrait casser de façon permanente, ou même usurper, votre compte',
     )
+
+    // Full control over the identity must be acknowledged before authorizing.
+    await page.clickOn('input[name="acknowledge"]')
 
     // Make sure the new account is propagated to the PLC directory, allowing
     // the client to resolve the account's did
@@ -342,6 +345,8 @@ describe('oauth', () => {
 
     await page.assertTitle('Autoriser')
 
+    await page.clickOn('input[name="acknowledge"]')
+
     await page.navigationClick('Autoriser')
 
     await page.assertTitle('OAuth Client Example')
@@ -367,6 +372,8 @@ describe('oauth', () => {
     await page.navigationAction(async () => input.press('Enter'))
 
     await page.assertTitle('Autoriser')
+
+    await page.clickOn('input[name="acknowledge"]')
 
     await page.navigationClick('Autoriser')
 
@@ -400,6 +407,8 @@ describe('oauth', () => {
     })
 
     await page.assertTitle('Autoriser')
+
+    await page.clickOn('input[name="acknowledge"]')
 
     await page.navigationClick('Autoriser')
 
@@ -462,6 +471,8 @@ describe('oauth', () => {
     // Deactivation also cleared the authorized clients, so consent is
     // required again.
     await page.assertTitle('Autoriser')
+
+    await page.clickOn('input[name="acknowledge"]')
 
     await page.navigationClick('Autoriser')
 
@@ -531,6 +542,8 @@ describe('oauth', () => {
       await page.clickOnText('Confirmer')
 
       await page.assertTitle('Autoriser')
+
+      await page.clickOn('input[name="acknowledge"]')
 
       await page.navigationClick('Autoriser')
 
@@ -818,15 +831,65 @@ describe('oauth', () => {
       await page.assertTitle('Autoriser')
 
       await page.ensureTextVisibility(
-        'Cette application veut accéder à tous vos espaces privés',
-        'h3',
+        'Tous vos espaces et toutes vos données personnelles',
       )
 
-      // The acknowledgement checkbox is required, so the browser refuses to
-      // submit the consent form and focuses the checkbox instead.
-      await page.clickOnText('Autoriser')
+      // Authorizing stays disabled until the access is acknowledged.
+      await page.waitForVisible('button[type="submit"]:disabled')
 
-      await page.clickOn('input[type="checkbox"]:focus')
+      await page.clickOn('input[name="acknowledge"]')
+
+      await page.navigationClick('Autoriser')
+
+      await page.assertTitle('OAuth Client Example')
+
+      await page.ensureTextVisibility('Token info', 'h2')
+
+      await page.clickOnAriaLabel('User menu')
+
+      await page.clickOnText('Sign out')
+
+      await page.waitForNetworkIdle()
+    })
+  })
+
+  describe("access to the user's own spaces", () => {
+    it('warns without asking for acknowledgment', async ({
+      context,
+      appUrl,
+    }) => {
+      // @NOTE `self` rather than a space type: a space type without
+      // collections must resolve to its declaration, which this network can't.
+      const url = new URL(appUrl)
+      url.searchParams.set('scope', 'space:*?authority=self')
+      const spaceAppUrl = url.href
+
+      await using page = await PageHelper.from(context, { languages })
+
+      await page.goto(spaceAppUrl)
+
+      await page.assertTitle('OAuth Client Example')
+
+      const input = await page.typeInInput('identifier', 'carol.test')
+
+      await page.navigationAction(async () => input.press('Enter'))
+
+      await page.assertTitle('Connexion')
+
+      await page.typeInInput('password', 'carol-pass')
+
+      await page.clickOnText('Se connecter')
+
+      await page.assertTitle('Autoriser')
+
+      await page.ensureTextVisibility(
+        'Les espaces peuvent contenir des données personnelles',
+      )
+
+      // A caution is shown, not acknowledged: the box only comes with a danger.
+      await page.waitForHidden('input[name="acknowledge"]')
+
+      await page.waitForVisible('button[type="submit"]:enabled')
 
       await page.navigationClick('Autoriser')
 

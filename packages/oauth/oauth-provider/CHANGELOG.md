@@ -1,5 +1,21 @@
 # @atproto/oauth-provider
 
+## 0.29.2
+
+### Patch Changes
+
+- Updated dependencies [[`08fef4a`](https://github.com/bluesky-social/atproto/commit/08fef4a933d779ccc9529c9958b8648cd86ff1ff)]:
+  - @atproto/oauth-provider-ui@0.11.6
+
+## 0.29.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common@0.8.16
+  - @atproto/lex-document@0.2.1
+  - @atproto/lex-resolver@0.4.14
+
 ## 0.29.0
 
 ### Minor Changes

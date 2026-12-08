@@ -48,7 +48,6 @@ const it = networkTestWithSeed(async (sc) => {
       bsky: {
         searchTagsHide: new Set([TAG_HIDE]),
         searchTagsHideAll: new Set([TAG_ALWAYS_HIDE]),
-        searchV2OverrideHeader: 'test',
       },
     },
   )
@@ -160,24 +159,21 @@ describe('appview search', () => {
       expect(over.posts).toHaveLength(2)
       expect(over.pageInfo?.cursor).not.toBe('')
 
-      const override = { 'x-bsky-search-v2-override': 'test' }
-      const unauthenticated = await agent.app.bsky.feed.searchPostsV2(
-        { query: 'doggo', sort: 'top', limit: 2 },
-        { headers: override },
-      )
+      const unauthenticated = await agent.app.bsky.feed.searchPostsV2({
+        query: 'doggo',
+        sort: 'top',
+        limit: 2,
+      })
       expect(unauthenticated.data.posts).toHaveLength(1)
       expect(unauthenticated.data.cursor).toBeDefined()
 
       await expect(
-        agent.app.bsky.feed.searchPostsV2(
-          {
-            query: 'doggo',
-            sort: 'top',
-            limit: 2,
-            cursor: unauthenticated.data.cursor,
-          },
-          { headers: override },
-        ),
+        agent.app.bsky.feed.searchPostsV2({
+          query: 'doggo',
+          sort: 'top',
+          limit: 2,
+          cursor: unauthenticated.data.cursor,
+        }),
       ).rejects.toThrow('Request forbidden by administrative rules.')
 
       // The tagged post sits between the two visible ones, so the first page
@@ -190,7 +186,6 @@ describe('appview search', () => {
               carol,
               ids.AppBskyFeedSearchPostsV2,
             )),
-            ...override,
           },
         },
       )
@@ -212,7 +207,6 @@ describe('appview search', () => {
               carol,
               ids.AppBskyFeedSearchPostsV2,
             )),
-            ...override,
           },
         },
       )
@@ -229,7 +223,6 @@ describe('appview search', () => {
               alice,
               ids.AppBskyFeedSearchPostsV2,
             )),
-            ...override,
           },
         },
       )
