@@ -1,5 +1,4 @@
 ---
-"@atproto/oauth-provider-frontend": minor
 "@atproto-labs/handle-resolver": minor
 "@atproto-labs/did-resolver": minor
 "@atproto/oauth-provider": minor
