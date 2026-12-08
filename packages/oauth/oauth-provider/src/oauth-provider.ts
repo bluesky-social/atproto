@@ -409,7 +409,7 @@ export class OAuthProvider extends OAuthVerifier {
 
     this.accessTokenMode = accessTokenMode
     this.authenticationMaxAge = authenticationMaxAge
-    this.metadata = buildMetadata(this.issuer, this.keyset, metadata)
+    this.metadata = buildMetadata(this.issuer, metadata)
     this.customization = customizationSchema.parse(rest)
 
     this.deviceManager = new DeviceManager(deviceStore, {
@@ -465,7 +465,6 @@ export class OAuthProvider extends OAuthVerifier {
     )
     this.clientManager = new ClientManager(
       this.metadata,
-      this.keyset,
       this.hooks,
       clientStore || null,
       loopbackMetadata || null,
@@ -477,7 +476,6 @@ export class OAuthProvider extends OAuthVerifier {
     this.requestManager = new RequestManager(
       requestStore,
       this.lexiconManager,
-      this.signer,
       this.metadata,
       this.hooks,
     )
