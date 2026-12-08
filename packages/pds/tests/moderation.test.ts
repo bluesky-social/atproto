@@ -34,7 +34,10 @@ const it = noAppViewTestWithSeed(basicSeed).extend(
 )
 
 describe('moderation', () => {
-  it('skips invite history on open-registration account lookups', async ({ network, sc }) => {
+  it('skips invite history on open-registration account lookups', async ({
+    network,
+    sc,
+  }) => {
     const agent = network.pds.getAgent()
     const manager = network.pds.ctx.accountManager
     using single = vi.spyOn(manager, 'getAccountInvitesCodes')

@@ -72,7 +72,10 @@ const it = noAppViewTestWithSeed(async (sc) => {
 )
 
 describe('pds admin invite views', () => {
-  it('includes invite history in batch account views when invites are required', async ({ network, sc }) => {
+  it('includes invite history in batch account views when invites are required', async ({
+    network,
+    sc,
+  }) => {
     const agent = network.pds.getAgent()
     const { data } = await agent.com.atproto.admin.getAccountInfos(
       { dids: [sc.dids.alice] },
