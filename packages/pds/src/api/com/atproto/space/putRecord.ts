@@ -4,6 +4,7 @@ import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 import { prepareCreate, prepareUpdate } from '../../../../repo/index.js'
 import { assertNotPolicyRecord } from '../../../../space-policy/publish.js'
+import { recordWriteInputOptions } from '../../../record-input.js'
 import { fireNotifyRepoUpdate, toSpaceRef } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -30,6 +31,7 @@ export default function (server: Server, ctx: AppContext) {
     ],
     opts: {
       jsonLimit: 1_000_000,
+      inputProcessingOptions: recordWriteInputOptions(1),
     },
     handler: async ({ input: { body }, auth }) => {
       const did = auth.credentials.did

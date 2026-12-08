@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AddressInfo } from 'ws'
+import { MAX_CBOR_NESTED_LEVELS } from '@atproto/lex-data'
 import { TapChannel, type TapHandler } from '../src/channel.js'
 import type { TapEvent } from '../src/types.js'
 import { createWebSocketServer } from './_util.js'
@@ -69,6 +70,50 @@ describe('TapChannel', () => {
         expect(receivedEvents[0].collection).toBe('com.example.post')
         expect(receivedEvents[0].action).toBe('create')
       }
+    })
+
+    it('receives record events whose record is nested MAX_CBOR_NESTED_LEVELS deep', async () => {
+      await using server = await createWebSocketServer()
+
+      const { port } = server.address() as AddressInfo
+
+      // A record whose deepest container sits MAX_CBOR_NESTED_LEVELS levels
+      // below its root, which the event wraps two levels deeper.
+      let deep: object = {}
+      for (let i = 1; i < MAX_CBOR_NESTED_LEVELS; i++) deep = { x: deep }
+      const event = createRecordEvent(1)
+      event.record.record = {
+        text: 'hello',
+        deep,
+      } as typeof event.record.record
+
+      const receivedEvents: TapEvent[] = []
+
+      server.on('connection', (socket) => {
+        socket.send(JSON.stringify(event))
+        socket.on('message', (data) => {
+          const msg = JSON.parse(data.toString())
+          if (msg.type === 'ack') {
+            socket.close()
+          }
+        })
+      })
+
+      const handler: TapHandler = {
+        onEvent: async (evt, opts) => {
+          receivedEvents.push(evt)
+          await opts.ack()
+        },
+        onError: (err) => {
+          throw err
+        },
+      }
+
+      await using channel = new TapChannel(`ws://localhost:${port}`, handler)
+      await channel.start()
+
+      expect(receivedEvents).toHaveLength(1)
+      expect(receivedEvents[0].type).toBe('record')
     })
 
     it('receives and parses identity events', async () => {

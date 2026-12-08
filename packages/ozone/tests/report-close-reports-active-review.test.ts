@@ -1,32 +1,37 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { com, tools } from '../src/lexicons/index.js'
 import {
   CHAT_CONVO_COLLECTION,
   CHAT_MESSAGE_COLLECTION,
 } from '../src/mod-service/subject.js'
-import { setupCloseReports } from './_close-reports.js'
+import { closeReportsTest } from './_close-reports.js'
+
+const it = closeReportsTest()
 
 describe('report-close-reports active review', () => {
-  const t = setupCloseReports('ozone_report_close_reports_active_review')
-  const {
-    closeReports,
-    listActivities,
-    fixture,
-    reports,
-    detail,
-    setStatus,
-    snapshotReports,
-    expectUnchanged,
-    modHeaders,
-  } = t
-
   describe.each(['account', 'record', 'message', 'conversation'] as const)(
     '%s active review',
     (kind) => {
-      it.each([false, true])(
+      it.for([false, true])(
         'preserves active review during batch closure when isAutomated is %s',
-        async (isAutomated) => {
+        async (
+          isAutomated,
+          {
+            closing: {
+              agent,
+              modHeaders,
+              closeReports,
+              listActivities,
+              fixture,
+              reports,
+              detail,
+              setStatus,
+              snapshotReports,
+              expectUnchanged,
+            },
+          },
+        ) => {
           const f = await fixture()
           const [
             open,
@@ -55,12 +60,12 @@ describe('report-close-reports active review', () => {
           await setStatus(permanent.id, 'assigned')
           await setStatus(permanent.id, 'queued')
           await setStatus(escalated.id, 'escalated')
-          await t.agent.tools.ozone.report.assignModerator(
+          await agent.tools.ozone.report.assignModerator(
             { reportId: temporary.id },
             { headers: await modHeaders(ids.ToolsOzoneReportAssignModerator) },
           )
           await setStatus(ended.id, 'assigned')
-          await t.agent.tools.ozone.report.unassignModerator(
+          await agent.tools.ozone.report.unassignModerator(
             { reportId: ended.id },
             {
               headers: await modHeaders(ids.ToolsOzoneReportUnassignModerator),
@@ -107,7 +112,7 @@ describe('report-close-reports active review', () => {
           await expectUnchanged(before)
 
           for (const r of [assigned, permanent, escalated]) {
-            await t.agent.tools.ozone.report.createActivity(
+            await agent.tools.ozone.report.createActivity(
               {
                 reportId: r.id,
                 activity: tools.ozone.report.defs.closeActivity.$build({}),

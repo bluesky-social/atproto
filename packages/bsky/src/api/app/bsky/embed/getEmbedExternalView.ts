@@ -17,11 +17,8 @@ import {
   noRules,
 } from '../../../../pipeline.js'
 import { collectAssociations } from '../../../../util/external/associations.js'
-import { isExternalRecordUrlSafe } from '../../../../util/external/index.js'
-import {
-  getStandardSiteRecordsForUri,
-  validateStandardSiteRecordsForUrl,
-} from '../../../../util/external/standard-site.js'
+import { getStandardSiteRecordsForUri } from '../../../../util/external/standard-site.js'
+import { validateExternalEmbedRecord } from '../../../../util/external/validation.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
 
@@ -81,22 +78,22 @@ const presentation = (
 
   const { associatedRefs, associatedRecords } = collectAssociations(
     canonicalUri,
-    hydration.externalRecords,
+    hydration,
+    ctx.views,
   )
 
-  // Validate before building any view: trust must not depend on whether the
-  // records happen to be renderable.
-  const standardSite = isStandardSiteUri(canonicalUri)
-  const standardSiteRecords = standardSite
-    ? getStandardSiteRecordsForUri(canonicalUri, hydration.externalRecords)
-    : undefined
-  const verified = standardSiteRecords
-    ? validateStandardSiteRecordsForUrl(
-        standardSiteRecords.document,
-        standardSiteRecords.publication,
-        params.url,
-      )
-    : isExternalRecordUrlSafe(params.url, ctx.cfg.externalRecordsSafeDomains)
+  // @NOTE URL consistency is not website confirmation and must remain
+  // independent of renderability.
+  const verified = validateExternalEmbedRecord({
+    ref: { uri: canonicalUri },
+    url: params.url,
+    state: hydration,
+    safeDomains: ctx.cfg.externalRecordsSafeDomains,
+    allowDocumentSubpaths: params.hydrateCtx.features.checkGate(
+      params.hydrateCtx.features.Gate.AtmosphereRecordCompatibilityEnable,
+      { did: params.hydrateCtx.viewer },
+    ),
+  })
 
   if (!verified) {
     return {
@@ -108,7 +105,11 @@ const presentation = (
   const data = ctx.views.externalRecordView(canonicalUri, hydration)
 
   let view: Output['view']
-  if (standardSiteRecords) {
+  if (isStandardSiteUri(canonicalUri)) {
+    const standardSiteRecords = getStandardSiteRecordsForUri(
+      canonicalUri,
+      hydration.externalRecords,
+    )
     const standardSiteView = ctx.views.externalEmbedFromStandardSiteRecords({
       document: standardSiteRecords.document,
       publication: standardSiteRecords.publication,

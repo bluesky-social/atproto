@@ -443,6 +443,10 @@ msgid "Copy to clipboard"
 msgstr "クリップボードにコピー"
 
 #: src/components/utils/scope-description.tsx
+msgid "Could permanently break or steal your account"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "Create"
 msgstr "作成"
 
@@ -632,6 +636,10 @@ msgstr "パスワードを入力"
 msgid "Every app currently connected to your account, as well as any \"app passwords\" you've created, will be revoked. You'll need to sign back in when you reactivate."
 msgstr "アカウントに接続しているすべてのアプリと、作成したすべての「アプリパスワード」が取り消されます。再有効化する際には、再度サインインする必要があります。"
 
+#: src/components/utils/scope-description.tsx
+msgid "Every space and all of your personal data"
+msgstr ""
+
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
 msgstr "example-com-xxxxx-xxxxx"
@@ -801,8 +809,8 @@ msgstr "HTTP"
 msgid "I agree to the {links}"
 msgstr ""
 
-#: src/components/utils/scope-description.tsx
-msgid "I understand this app can access all of my private space data"
+#: src/components/consent-form.tsx
+msgid "I trust this app with sensitive access to my account"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1036,10 +1044,6 @@ msgstr "あなたに代わってアクションを実行する"
 msgid "Perform authenticated actions towards <0>any service</0> on your behalf"
 msgstr "あなたに代わって認証されたアクションを <0>任意のサービス</0> が実行する"
 
-#: src/components/utils/scope-description.tsx
-msgid "Permissioned spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
-msgstr ""
-
 #: src/components/authenticate-welcome-view.tsx
 msgid "Please authenticate to continue"
 msgstr "続けるには認証してください"
@@ -1206,6 +1210,10 @@ msgstr ""
 msgid "Send verification code"
 msgstr "確認コードを送信"
 
+#: src/components/utils/scope-description.tsx
+msgid "Share email"
+msgstr ""
+
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
 msgid "Sign in"
@@ -1261,7 +1269,11 @@ msgid "Spaces"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces can hold private data"
+msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces can hold personal data"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1382,10 +1394,6 @@ msgstr "このアプリは、あなたのアカウントを通じてあなたを
 #: src/components/oauth-session-details-dialog.tsx
 msgid "This app has access to your account with the following permissions:"
 msgstr "このアプリは、あなたのアカウントに次の権限でアクセスできます："
-
-#: src/components/utils/scope-description.tsx
-msgid "This app wants every private space you're in"
-msgstr ""
 
 #: src/components/consent-form.tsx
 msgid "This application identifies itself as:"
@@ -1523,10 +1531,6 @@ msgstr "デフォルトのユーザー名を使用"
 msgid "Use a domain name I own"
 msgstr "自分が所有するドメイン名を使用"
 
-#: src/components/utils/scope-description.tsx
-msgid "Use caution when granting apps access."
-msgstr ""
-
 #: src/components/forms/fields/handle-field.tsx
 #: src/routes/account/u/$accountId/manage.tsx
 msgid "Username"
@@ -1591,10 +1595,6 @@ msgstr "あなたが人間であることを確認"
 #: src/components/verify-email-dialog.tsx
 msgid "Verify your email"
 msgstr "メールアドレスを確認"
-
-#: src/components/utils/scope-description.tsx
-msgid "Very few apps need this. If you don't know why this one does, deny access."
-msgstr ""
 
 #. placeholder {0}: error.issuer
 #: src/components/reset-password-request-form.tsx

@@ -1,10 +1,12 @@
-import { once } from 'node:events'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { parseCid } from '@atproto/lex-data'
+import { assert, describe, expect, expectTypeOf, test, vi } from 'vitest'
+import {
+  MAX_CBOR_NESTED_LEVELS,
+  MAX_PAYLOAD_NESTED_LEVELS,
+  parseCid,
+} from '@atproto/lex-data'
 import { lexToJson } from '@atproto/lex-json'
 import { l } from '@atproto/lex-schema'
+import { startServer } from './_server.test.ts'
 import type { FetchHandler } from './agent.js'
 import {
   XrpcAuthenticationError,
@@ -14,10 +16,29 @@ import {
   XrpcResponseError,
   XrpcResponseValidationError,
 } from './errors.js'
-import { XrpcResponse, XrpcStreamResponse } from './response.js'
 import type { XrpcBinaryStream } from './response.js'
-import { xrpc, xrpcSafe, xrpcStream, xrpcStreamSafe } from './xrpc.js'
+import { XrpcResponse, XrpcStreamResponse } from './response.js'
 import type { XrpcResult, XrpcStreamResult } from './xrpc.js'
+import { xrpc, xrpcSafe, xrpcStream, xrpcStreamSafe } from './xrpc.js'
+
+const it = test.extend(
+  'redirectingService',
+  { scope: 'file' },
+  async ({}, { onCleanup }) => {
+    // Redirects /xrpc/* to /target/*, which answers with a JSON payload
+    const server = await startServer((req, res) => {
+      if (req.url?.startsWith('/xrpc/')) {
+        res.writeHead(302, { location: `/target/${req.url.slice(6)}` })
+        res.end()
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ value: 'redirected' }))
+      }
+    })
+    onCleanup(() => server[Symbol.asyncDispose]())
+    return new URL(server.service)
+  },
+)
 
 // Fixtures
 
@@ -905,51 +926,27 @@ describe(xrpc, () => {
     })
 
     describe('with the global fetch', () => {
-      // Redirects /xrpc/* to /target/*, which answers with a JSON payload
-      async function startServer() {
-        const server = createServer((req, res) => {
-          if (req.url?.startsWith('/xrpc/')) {
-            res.writeHead(302, { location: `/target/${req.url.slice(6)}` })
-            res.end()
-          } else {
-            res.writeHead(200, { 'content-type': 'application/json' })
-            res.end(JSON.stringify({ value: 'redirected' }))
-          }
-        })
-        await once(server.listen(0), 'listening')
-        const { port } = server.address() as AddressInfo
-        return {
-          service: `http://localhost:${port}`,
-          async [Symbol.asyncDispose]() {
-            server.closeAllConnections()
-            await new Promise((resolve) => server.close(resolve))
-          },
-        }
-      }
-
-      it('follows redirects with "follow"', async () => {
-        await using server = await startServer()
-
-        const response = await xrpc(server.service, testQuery, {
+      it('follows redirects with "follow"', async ({ redirectingService }) => {
+        const response = await xrpc(redirectingService, testQuery, {
           redirect: 'follow',
         })
 
         expect(response.body).toEqual({ value: 'redirected' })
       })
 
-      it('fails with XrpcFetchError with "error"', async () => {
-        await using server = await startServer()
-
+      it('fails with XrpcFetchError with "error"', async ({
+        redirectingService,
+      }) => {
         await expect(
-          xrpc(server.service, testQuery, { redirect: 'error' }),
+          xrpc(redirectingService, testQuery, { redirect: 'error' }),
         ).rejects.toBeInstanceOf(XrpcFetchError)
       })
 
-      it('fails with XrpcInvalidResponseError with "manual"', async () => {
-        await using server = await startServer()
-
+      it('fails with XrpcInvalidResponseError with "manual"', async ({
+        redirectingService,
+      }) => {
         await expect(
-          xrpc(server.service, testQuery, { redirect: 'manual' }),
+          xrpc(redirectingService, testQuery, { redirect: 'manual' }),
         ).rejects.toSatisfy((err) => {
           assert(err instanceof XrpcInvalidResponseError)
           expect(err.response.status).toBe(302)
@@ -1021,6 +1018,44 @@ describe(xrpc, () => {
         { status: 400 },
       )
     }
+
+    // Returns a valid testQuery output with an extra array nested `depth` levels
+    const nestedResponseHandler =
+      (depth: number): FetchHandler =>
+      async () =>
+        new Response(
+          `{"value":"hello","extra":${'['.repeat(depth)}${']'.repeat(depth)}}`,
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+
+    it('does not apply record-level limits to responses by default', async () => {
+      // Responses can wrap records (e.g. com.atproto.repo.listRecords), which
+      // puts them past the record-level nesting limit.
+      const response = await xrpc(
+        nestedResponseHandler(MAX_CBOR_NESTED_LEVELS + 10),
+        testQuery,
+      )
+      expect(response.success).toBe(true)
+    })
+
+    it('rejects responses nested deeper than the payload limit by default', async () => {
+      await expect(
+        xrpc(nestedResponseHandler(MAX_PAYLOAD_NESTED_LEVELS + 10), testQuery),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof XrpcInvalidResponseError)
+        expect(err.cause).toBeInstanceOf(TypeError)
+        return true
+      })
+    })
+
+    it('does not limit the nesting of responses when strict processing is disabled', async () => {
+      const response = await xrpc(
+        nestedResponseHandler(MAX_PAYLOAD_NESTED_LEVELS + 10),
+        testQuery,
+        { strictResponseProcessing: false },
+      )
+      expect(response.success).toBe(true)
+    })
 
     it('rejects response with invalid lex data by default (strict parsing)', async () => {
       await expect(
@@ -1733,7 +1768,7 @@ describe(xrpcSafe, () => {
       expect(result).toBeInstanceOf(XrpcInvalidResponseError)
       expect(result.message).toMatch('Unable to parse response payload')
       assert(result.cause instanceof TypeError)
-      expect(result.cause.message).toBe('Invalid non-integer number: 1.5')
+      expect(result.cause.message).toBe('Invalid number (got 1.5)')
     })
 
     it('accepts response with invalid lex data when strict processing is disabled', async () => {
@@ -1760,7 +1795,7 @@ describe(xrpcSafe, () => {
       expect(result).toBeInstanceOf(XrpcInvalidResponseError)
       expect(result.message).toMatch('Unable to parse response payload')
       assert(result.cause instanceof TypeError)
-      expect(result.cause.message).toBe('Invalid non-integer number: 1.5')
+      expect(result.cause.message).toBe('Invalid number (got 1.5)')
     })
 
     it('returns error for error response with invalid lex data by default', async () => {
@@ -1833,7 +1868,7 @@ describe(xrpcSafe, () => {
       expect(result).toBeInstanceOf(XrpcInvalidResponseError)
       expect(result.message).toMatch('Unable to parse response payload')
       assert(result.cause instanceof TypeError)
-      expect(result.cause.message).toBe('Invalid non-integer number: 1.5')
+      expect(result.cause.message).toBe('Invalid number (got 1.5)')
     })
 
     // 64-bit integers are valid per the data model, and emitted in practice

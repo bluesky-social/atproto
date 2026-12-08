@@ -1,6 +1,6 @@
 {
   "name": "@atproto/bsky",
-  "version": "0.5.27",
+  "version": "0.5.35",
   "license": "MIT",
   "description": "Reference implementation of app.bsky App View (Bluesky API)",
   "keywords": [
@@ -115,8 +115,8 @@
     "build": "tsc --build tsconfig.build.json",
     "verify:import": "node --input-type=module -e \"import '@atproto/bsky'\"",
     "start": "node --enable-source-maps dist/bin.js",
-    "test": "../dev-infra/with-test-redis-and-db.sh vitest run",
-    "test:updateSnapshot": "../dev-infra/with-test-redis-and-db.sh vitest run --update",
+    "test": "vitest run",
+    "test:updateSnapshot": "vitest run --update=all",
     "migration:create": "node ./bin/migration-create.ts",
     "buf:gen": ">&2 echo 'DEPRECATED: run `pnpm run codegen:buf` instead ' && pnpm run codegen:buf"
   }

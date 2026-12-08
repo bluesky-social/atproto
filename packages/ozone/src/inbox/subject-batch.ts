@@ -11,7 +11,10 @@ import { subjectFromStatusRow } from '../mod-service/subject.js'
 import {
   appealActivityOutcome,
   appealReportSelection,
+  appealResolutionAction,
   appealResolutionFilter,
+  appealedActionFilter,
+  appealedActionType,
 } from './appeal-outcome.js'
 import {
   PUBLIC_EVENT_ACTIONS,
@@ -149,6 +152,12 @@ export async function hydrateSubjectViews(
       .leftJoin('moderation_event as resolution', (join) =>
         join.on(appealResolutionFilter('report', 'closure')),
       )
+      .leftJoin('moderation_event as appealed', (join) => {
+        const matched = join.on(appealedActionFilter())
+        return cfg.startAt
+          ? matched.on('appealed.createdAt', '>=', cfg.startAt)
+          : matched
+      })
       .select([
         'report.id',
         'report.recordPath',
@@ -161,6 +170,8 @@ export async function hydrateSubjectViews(
         'closed.closedAt as lastClosedAt',
       ])
       .select(appealActivityOutcome('report', 'closure').as('outcome'))
+      .select(appealedActionType().as('appealedAction'))
+      .select(appealResolutionAction().as('resolutionAction'))
       .orderBy('report.recordPath')
       .execute(),
     loadPolicyList(db, serviceDid),

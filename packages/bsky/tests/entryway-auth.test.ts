@@ -3,11 +3,12 @@ import * as nodeCrypto from 'node:crypto'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import * as jose from 'jose'
 import * as ui8 from 'uint8arrays'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { AtUri, type AtpAgent } from '@atproto/api'
+import { describe, expect } from 'vitest'
+import { AtUri } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from './_fixtures.js'
 
 const derivePrivKey = async (
   keypair: crypto.ExportableKeypair,
@@ -26,39 +27,35 @@ const derivePrivKey = async (
   })
 }
 
-// @NOTE temporary measure, see note on entrywaySession in bsky/src/auth/verifier.ts
-describe('entryway auth', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let alice: string
-  let jwtPrivKey: nodeCrypto.KeyObject
-
-  beforeAll(async () => {
-    const keypair = await crypto.Secp256k1Keypair.create({ exportable: true })
-    jwtPrivKey = await derivePrivKey(keypair)
+const it = networkTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  await sc.follow(sc.dids.alice, sc.dids.bob)
+})
+  .extend('keypair', { scope: 'file' }, () =>
+    crypto.Secp256k1Keypair.create({ exportable: true }),
+  )
+  .extend('networkOptions', { scope: 'file' }, ({ keypair }) => {
     const entrywayJwtPublicKeyHex = ui8.toString(
       keypair.publicKeyBytes(),
       'hex',
     )
-
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_entryway_auth',
+    return {
       bsky: {
         entrywayJwtPublicKeyHex,
       },
-    })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-
-    alice = sc.dids.alice
+    }
   })
+  .extend('jwtPrivKey', { scope: 'file' }, ({ keypair }) =>
+    derivePrivKey(keypair),
+  )
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+// @NOTE temporary measure, see note on entrywaySession in bsky/src/auth/verifier.ts
+describe('entryway auth', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
-  it('works', async () => {
+  it('works', async ({ network, sc, jwtPrivKey }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
       .setSubject(alice)
       .setIssuedAt()
@@ -81,7 +78,9 @@ describe('entryway auth', () => {
     expect(parsed.hostname).toEqual(alice)
   })
 
-  it('does not work on bad scopes', async () => {
+  it('does not work on bad scopes', async ({ network, sc, jwtPrivKey }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const signer = new jose.SignJWT({ scope: 'com.atproto.refresh' })
       .setSubject(alice)
       .setIssuedAt()
@@ -99,7 +98,9 @@ describe('entryway auth', () => {
     await expect(attempt).rejects.toThrow('Bad token scope')
   })
 
-  it('does not work on expired tokens', async () => {
+  it('does not work on expired tokens', async ({ network, sc, jwtPrivKey }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const time = Math.floor((Date.now() - 5 * MINUTE) / 1000)
     const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
       .setSubject(alice)
@@ -118,7 +119,9 @@ describe('entryway auth', () => {
     await expect(attempt).rejects.toThrow('Token has expired')
   })
 
-  it('does not work on bad auds', async () => {
+  it('does not work on bad auds', async ({ network, sc, jwtPrivKey }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
       .setSubject(alice)
       .setIssuedAt()
@@ -136,7 +139,9 @@ describe('entryway auth', () => {
     await expect(attempt).rejects.toThrow('Bad token aud')
   })
 
-  it('does not work with bad signatures', async () => {
+  it('does not work with bad signatures', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const fakeKey = await crypto.Secp256k1Keypair.create({ exportable: true })
     const fakeJwtKey = await derivePrivKey(fakeKey)
     const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
@@ -156,7 +161,13 @@ describe('entryway auth', () => {
     await expect(attempt).rejects.toThrow('Token could not be verified')
   })
 
-  it('does not work on flexible aud routes', async () => {
+  it('does not work on flexible aud routes', async ({
+    network,
+    sc,
+    jwtPrivKey,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
       .setSubject(alice)
       .setIssuedAt()

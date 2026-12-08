@@ -1,6 +1,6 @@
 {
   "name": "@atproto/space",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "atproto permissioned data protocol",
   "keywords": [
@@ -31,7 +31,7 @@
     "structured-headers": "^1.0.1"
   },
   "devDependencies": {
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.1"
   },
   "files": [
     "./dist",

@@ -2,95 +2,121 @@ import { execFile } from 'node:child_process'
 import { X509Certificate, createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { type Server, createServer } from 'node:https'
+import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execPath } from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, expect, it, test } from 'vitest'
+import { expect, test } from 'vitest'
 import intermediates from './fixtures/emudhra-intermediates.json' with { type: 'json' }
 import fixture from './fixtures/emudhra-tls.json' with { type: 'json' }
 
 const run = promisify(execFile)
 const preload = new URL('../src/emudhra-preload.mjs', import.meta.url)
 const cwd = fileURLToPath(new URL('..', import.meta.url))
-const servers: Server[] = []
-let directory: string
-let testPreload: string
-let tracing: string
-let allowedUrl: string
-let blockedUrl: string
-let blockedRequests = 0
 
-beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'emudhra-preload-'))
-  testPreload = join(directory, 'preload.mjs')
-  tracing = join(directory, 'tracing.mjs')
-  const source = await readFile(preload, 'utf8')
-  const spki = new X509Certificate(
-    fixture.blocked.intermediate,
-  ).publicKey.export({
-    type: 'spki',
-    format: 'der',
-  })
-  // @NOTE Exercise real TLS rejection without publishing a configurable blocklist
-  // or needing any of the compromised CAs' private keys.
-  await writeFile(
-    testPreload,
-    source.replace(
-      intermediates[0].spki_sha256.toLowerCase(),
-      createHash('sha256').update(spki).digest('hex'),
-    ),
-  )
-  await writeFile(
-    tracing,
-    `import { connect } from 'node:tls'
-     globalThis.tracingLoaded = true
-     globalThis.tracingConnect = connect\n`,
-  )
-  await writeFile(join(directory, 'root.pem'), fixture.root)
-  allowedUrl = await listen(fixture.allowed.cert, false)
-  blockedUrl = await listen(fixture.blocked.cert, true)
-})
-
-afterAll(async () => {
-  await Promise.all(
-    servers.map(
-      (server) =>
-        new Promise<void>((resolve, reject) => {
-          if (!server.listening) return resolve()
-          server.closeAllConnections()
-          server.close((err) => (err ? reject(err) : resolve()))
-        }),
-    ),
-  )
-  if (directory) await rm(directory, { recursive: true, force: true })
-})
-
-async function listen(cert: string, blocked: boolean): Promise<string> {
-  const server = createServer({ cert, key: fixture.key }, async (req, res) => {
-    if (blocked) blockedRequests++
-    for await (const _chunk of req) {
-      // @NOTE Drain the body so the test covers application writes after TLS.
+const it = test
+  // The files the child processes load, in a temp dir
+  .extend('files', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const directory = await mkdtemp(join(tmpdir(), 'emudhra-preload-'))
+    stack.defer(() => rm(directory, { recursive: true, force: true }))
+    const files: TestFiles = {
+      testPreload: join(directory, 'preload.mjs'),
+      tracing: join(directory, 'tracing.mjs'),
+      rootPem: join(directory, 'root.pem'),
     }
-    res.end('ok')
+    const source = await readFile(preload, 'utf8')
+    const spki = new X509Certificate(
+      fixture.blocked.intermediate,
+    ).publicKey.export({
+      type: 'spki',
+      format: 'der',
+    })
+    // @NOTE Exercise real TLS rejection without publishing a configurable blocklist
+    // or needing any of the compromised CAs' private keys.
+    await writeFile(
+      files.testPreload,
+      source.replace(
+        intermediates[0].spki_sha256.toLowerCase(),
+        createHash('sha256').update(spki).digest('hex'),
+      ),
+    )
+    await writeFile(
+      files.tracing,
+      `import { connect } from 'node:tls'
+       globalThis.tracingLoaded = true
+       globalThis.tracingConnect = connect\n`,
+    )
+    await writeFile(files.rootPem, fixture.root)
+
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return files
   })
-  servers.push(server)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  return `https://127.0.0.1:${(server.address() as AddressInfo).port}`
+  .extend('allowedServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const server = await listen(fixture.allowed.cert)
+    onCleanup(() => server[Symbol.asyncDispose]())
+    return server
+  })
+  .extend('blockedServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const server = await listen(fixture.blocked.cert)
+    onCleanup(() => server[Symbol.asyncDispose]())
+    return server
+  })
+  // Requests `url` with `client`, from a child process that loads the files
+  .extend('request', { scope: 'file' }, ({ files }) => {
+    return (client: string, url: string, options?: RequestOptions) =>
+      childRequest(files, client, url, options)
+  })
+
+type TestFiles = {
+  testPreload: string
+  tracing: string
+  rootPem: string
 }
 
-async function request(
+type RequestOptions = {
+  mitigation?: boolean
+  trust?: boolean
+  preloadViaNodeOptions?: boolean
+}
+
+type TestServer = AsyncDisposable & {
+  url: string
+  /** The HTTP requests it received, which a rejected handshake never sends. */
+  requests: number
+}
+
+async function listen(cert: string): Promise<TestServer> {
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(
+    createServer({ cert, key: fixture.key }, async (req, res) => {
+      testServer.requests++
+      for await (const _chunk of req) {
+        // @NOTE Drain the body so the test covers application writes after TLS.
+      }
+      res.end('ok')
+    }),
+  )
+  stack.defer(() => server.closeAllConnections())
+  await once(server.listen(0, '127.0.0.1'), 'listening')
+  const resources = stack.move()
+  const testServer: TestServer = {
+    url: `https://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    requests: 0,
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  }
+  return testServer
+}
+
+async function childRequest(
+  { testPreload, tracing, rootPem }: TestFiles,
   client: string,
   url: string,
-  options: {
-    mitigation?: boolean
-    trust?: boolean
-    preloadViaNodeOptions?: boolean
-  } = {},
+  options: RequestOptions = {},
 ): Promise<{ body?: string; code?: string; tracing: boolean }> {
   const { stdout } = await run(
     execPath,
@@ -106,7 +132,7 @@ async function request(
         import { readFileSync } from 'node:fs'
         const client = ${JSON.stringify(client)}
         const url = ${JSON.stringify(url)}
-        const ca = readFileSync(${JSON.stringify(join(directory, 'root.pem'))})
+        const ca = readFileSync(${JSON.stringify(rootPem)})
         const tracing = globalThis.tracingLoaded === true
         try {
           let body
@@ -156,8 +182,7 @@ async function request(
         NODE_OPTIONS: options.preloadViaNodeOptions
           ? `--import=${testPreload}`
           : '',
-        NODE_EXTRA_CA_CERTS:
-          options.trust === false ? '' : join(directory, 'root.pem'),
+        NODE_EXTRA_CA_CERTS: options.trust === false ? '' : rootPem,
         NODE_TLS_REJECT_UNAUTHORIZED: '1',
       },
     },
@@ -165,7 +190,7 @@ async function request(
   return JSON.parse(stdout)
 }
 
-test.each([
+it.for([
   'https',
   'https-custom-ca',
   'https-custom-check',
@@ -175,51 +200,61 @@ test.each([
   'undici_v8',
 ])(
   '%s rejects the blocked key and allows its sibling under the same root',
-  async (client) => {
-    expect(await request(client, blockedUrl)).toEqual({
+  async (client, { request, allowedServer, blockedServer }) => {
+    expect(await request(client, blockedServer.url)).toEqual({
       code: 'CERT_REVOKED',
       tracing: true,
     })
-    expect(await request(client, allowedUrl)).toEqual({
+    expect(await request(client, allowedServer.url)).toEqual({
       body: 'ok',
       tracing: true,
     })
-    expect(blockedRequests).toBe(0)
+    expect(blockedServer.requests).toBe(0)
   },
 )
 
-test.each(['https-from-tracing', 'fetch', 'undici_v7'])(
+it.for(['https-from-tracing', 'fetch', 'undici_v7'])(
   '%s uses the preload from NODE_OPTIONS before tracing',
-  async (client) => {
+  async (client, { request, allowedServer, blockedServer }) => {
     const options = { preloadViaNodeOptions: true }
-    expect(await request(client, blockedUrl, options)).toEqual({
+    expect(await request(client, blockedServer.url, options)).toEqual({
       code: 'CERT_REVOKED',
       tracing: true,
     })
-    expect(await request(client, allowedUrl, options)).toEqual({
+    expect(await request(client, allowedServer.url, options)).toEqual({
       body: 'ok',
       tracing: true,
     })
-    expect(blockedRequests).toBe(0)
+    expect(blockedServer.requests).toBe(0)
   },
 )
 
-it('the blocked test chain works without the preload', async () => {
-  const before = blockedRequests
-  expect(await request('fetch', blockedUrl, { mitigation: false })).toEqual({
+it('the blocked test chain works without the preload', async ({
+  request,
+  blockedServer,
+}) => {
+  const before = blockedServer.requests
+  expect(
+    await request('fetch', blockedServer.url, { mitigation: false }),
+  ).toEqual({
     body: 'ok',
     tracing: true,
   })
-  expect(blockedRequests).toBe(before + 1)
+  expect(blockedServer.requests).toBe(before + 1)
   // @NOTE Other tests assert no rejected connection delivered an HTTP request.
-  blockedRequests = 0
+  blockedServer.requests = 0
 })
 
-it('preserves normal hostname and trust checks', async () => {
-  expect(await request('https', allowedUrl, { trust: false })).toMatchObject({
+it('preserves normal hostname and trust checks', async ({
+  request,
+  allowedServer,
+}) => {
+  expect(
+    await request('https', allowedServer.url, { trust: false }),
+  ).toMatchObject({
     code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
   })
-  expect(await request('https-bad-hostname', allowedUrl)).toMatchObject({
+  expect(await request('https-bad-hostname', allowedServer.url)).toMatchObject({
     code: 'ERR_TLS_CERT_ALTNAME_INVALID',
   })
 })
@@ -271,7 +306,10 @@ it('matches all 16 published certificate variants using exactly eight SPKI hashe
   expect(stdout.trim()).toBe('ok')
 })
 
-it('preserves tls.connect overloads and synchronizes named ESM imports', async () => {
+it('preserves tls.connect overloads and synchronizes named ESM imports', async ({
+  files: { testPreload, rootPem },
+  allowedServer,
+}) => {
   const { stdout } = await run(
     execPath,
     [
@@ -282,7 +320,7 @@ it('preserves tls.connect overloads and synchronizes named ESM imports', async (
         import assert from 'node:assert/strict'
         import { once } from 'node:events'
         import tls, { connect } from 'node:tls'
-        const port = ${JSON.stringify(new URL(allowedUrl).port)}
+        const port = ${JSON.stringify(new URL(allowedServer.url).port)}
         assert.equal(connect, tls.connect)
         for (const args of [
           [{ port, host: '127.0.0.1' }],
@@ -306,7 +344,7 @@ it('preserves tls.connect overloads and synchronizes named ESM imports', async (
       env: {
         ...process.env,
         NODE_OPTIONS: '',
-        NODE_EXTRA_CA_CERTS: join(directory, 'root.pem'),
+        NODE_EXTRA_CA_CERTS: rootPem,
         NODE_TLS_REJECT_UNAUTHORIZED: '1',
       },
     },
@@ -314,7 +352,10 @@ it('preserves tls.connect overloads and synchronizes named ESM imports', async (
   expect(stdout.trim()).toBe('ok')
 })
 
-it('preserves custom validation errors and permits checked sessions to resume', async () => {
+it('preserves custom validation errors and permits checked sessions to resume', async ({
+  files: { testPreload, rootPem },
+  allowedServer,
+}) => {
   const { stdout } = await run(
     execPath,
     [
@@ -326,7 +367,7 @@ it('preserves custom validation errors and permits checked sessions to resume', 
         import { once } from 'node:events'
         import { connect } from 'node:tls'
         const options = {
-          port: ${JSON.stringify(new URL(allowedUrl).port)},
+          port: ${JSON.stringify(new URL(allowedServer.url).port)},
           host: '127.0.0.1',
           maxVersion: 'TLSv1.2',
         }
@@ -359,7 +400,7 @@ it('preserves custom validation errors and permits checked sessions to resume', 
       env: {
         ...process.env,
         NODE_OPTIONS: '',
-        NODE_EXTRA_CA_CERTS: join(directory, 'root.pem'),
+        NODE_EXTRA_CA_CERTS: rootPem,
         NODE_TLS_REJECT_UNAUTHORIZED: '1',
       },
     },

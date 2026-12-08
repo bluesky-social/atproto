@@ -1,10 +1,6 @@
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
-import {
-  type ExternalRecords,
-  genericRecordKey,
-} from '../../../../hydration/external.js'
-import { HydrationMap } from '../../../../hydration/util.js'
+import { genericRecordKey } from '../../../../hydration/external.js'
 import { app } from '../../../../lexicons/index.js'
 import { collectAssociations } from '../../../../util/external/associations.js'
 import { isCompleteRecordUri } from '../../../../util/uris.js'
@@ -54,17 +50,9 @@ export default function (server: Server, ctx: AppContext) {
           : state.externalRecordsByRef?.get(genericRecordKey({ uri, cid }))
       let body: app.bsky.unspecced.getAtmosphereRecordView.$OutputBody = {}
       if (isRecordAvailable(root, uri, state, ctx.views)) {
-        const dependencies: ExternalRecords = new HydrationMap()
-        for (const [recordUri, info] of state.externalRecords ?? []) {
-          if (recordUri === uri) continue
-          dependencies.set(
-            recordUri,
-            isRecordAvailable(info, recordUri, state, ctx.views) ? info : null,
-          )
-        }
         body = {
           view: ctx.views.externalRecordView(uri, state, undefined, cid),
-          ...collectAssociations(uri, dependencies, root),
+          ...collectAssociations(uri, state, ctx.views, root),
         }
       }
       return {

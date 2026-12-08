@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 import type { ClientAuth } from '../client/client-auth.js'
 import type { Client } from '../client/client.js'
 import type { DeviceId } from '../device/device-id.js'
@@ -15,6 +15,7 @@ import {
   type RateLimitDeviceContext,
   type RateLimitsOptions,
   authenticatedClientKey,
+  clientIpKey,
   ipKey,
 } from './rate-limit-policies.js'
 import type { RateLimiterFactory, RateLimiterOptions } from './rate-limiter.js'
@@ -150,6 +151,7 @@ describe(RateLimitManager, () => {
           'oauth-reset-password-confirm-captcha-0-900000',
           'oauth-reset-password-confirm-block-0-300000',
           'oauth-pushed-authorization-request-block-0-300000',
+          'oauth-authorization-request-block-0-300000',
         ]),
       )
       expect(limiters.get('oauth-sign-in-captcha-0-900000')?.options).toEqual({
@@ -414,6 +416,52 @@ describe(RateLimitManager, () => {
         `${id} ${deviceMetadata.ipAddress}`,
         1,
       )
+    })
+
+    it('keys authorization requests passed by value on the client and the IP address', async () => {
+      const { manager, limiter } = setup()
+      const { id } = client
+
+      await manager.consume('authorization-request', {
+        kind: 'authorization',
+        deviceId,
+        deviceMetadata,
+        client,
+      })
+
+      const rule = limiter('oauth-authorization-request-block-0-300000')
+      expect(rule.options.points).toBe(50)
+      expect(rule.consume).toHaveBeenCalledExactlyOnceWith(
+        `${id} ${deviceMetadata.ipAddress}`,
+        1,
+      )
+    })
+
+    it('rejects authorization requests passed by value past the limit', async () => {
+      const { manager } = setup({
+        policies: {
+          'authorization-request': {
+            block: [{ key: clientIpKey, points: 1, durationMs: 1000 }],
+          },
+        },
+      })
+      const ctx = (ipAddress: string) => ({
+        kind: 'authorization' as const,
+        deviceId,
+        deviceMetadata: { ...deviceMetadata, ipAddress },
+        client,
+      })
+
+      await manager.consume('authorization-request', ctx('203.0.113.9'))
+      await expect(
+        manager.consume('authorization-request', ctx('203.0.113.9')),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof RateLimitExceededError)
+        return true
+      })
+
+      // Another IP address claiming the same client has its own budget
+      await manager.consume('authorization-request', ctx('198.51.100.7'))
     })
 
     it('neither checks nor consumes captcha tier rules without hCaptcha', async () => {

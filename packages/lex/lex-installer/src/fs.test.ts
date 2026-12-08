@@ -1,15 +1,7 @@
-import {
-  lstat,
-  mkdtemp,
-  readFile,
-  readlink,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstat, readFile, readlink, symlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
+import { tempDirTest } from './_fixtures.test.js'
 import {
   readJsonFile,
   resolveFileUri,
@@ -18,18 +10,12 @@ import {
   writeJsonFile,
 } from './fs.js'
 
+const it = tempDirTest
+
 describe('writeJsonFile', () => {
-  let dir: string
-
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'lex-installer-fs-'))
-  })
-
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
-  it('writes prettier-formatted JSON with a trailing newline (issue #5232)', async () => {
+  it('writes prettier-formatted JSON with a trailing newline (issue #5232)', async ({
+    dir,
+  }) => {
     const path = join(dir, 'lexicons.json')
     await writeJsonFile(path, { version: 1, lexicons: ['com.example.foo'] })
 
@@ -41,13 +27,15 @@ describe('writeJsonFile', () => {
     expect(contents).toBe('{ "version": 1, "lexicons": ["com.example.foo"] }\n')
   })
 
-  it('creates missing parent directories', async () => {
+  it('creates missing parent directories', async ({ dir }) => {
     const path = join(dir, 'nested', 'deep', 'lexicons.json')
     await writeJsonFile(path, { ok: true })
     expect(await readJsonFile(path)).toEqual({ ok: true })
   })
 
-  it('round-trips through readJsonFile despite the trailing newline', async () => {
+  it('round-trips through readJsonFile despite the trailing newline', async ({
+    dir,
+  }) => {
     const path = join(dir, 'manifest.json')
     const data = {
       version: 1,
@@ -57,7 +45,9 @@ describe('writeJsonFile', () => {
     expect(await readJsonFile(path)).toEqual(data)
   })
 
-  it('replaces a symlink with a regular file, leaving the target untouched', async () => {
+  it('replaces a symlink with a regular file, leaving the target untouched', async ({
+    dir,
+  }) => {
     // A local install leaves a symlink into the source tree at a lexicon's
     // output path. Writing through it (flag 'w' follows symlinks) would clobber
     // the canonical source; writeJsonFile must unlink first.
@@ -115,17 +105,9 @@ describe('resolveFileUri', () => {
 })
 
 describe('symlinkLexicon', () => {
-  let dir: string
-
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'lex-installer-fs-'))
-  })
-
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
-  it('creates a relative symlink pointing at the source, making parents', async () => {
+  it('creates a relative symlink pointing at the source, making parents', async ({
+    dir,
+  }) => {
     const source = join(dir, 'post.json')
     await writeFile(source, '{"ok":true}')
     const dest = join(dir, 'out', 'app', 'bsky', 'feed', 'post.json')
@@ -140,7 +122,9 @@ describe('symlinkLexicon', () => {
     expect(await readFile(dest, 'utf8')).toBe('{"ok":true}')
   })
 
-  it('replaces an existing file at the destination (idempotent re-install)', async () => {
+  it('replaces an existing file at the destination (idempotent re-install)', async ({
+    dir,
+  }) => {
     const source = join(dir, 'source.json')
     await writeFile(source, '{"v":2}')
     const dest = join(dir, 'dest.json')
@@ -152,7 +136,9 @@ describe('symlinkLexicon', () => {
     expect(await readFile(dest, 'utf8')).toBe('{"v":2}')
   })
 
-  it('leaves the file in place when source and destination resolve equal', async () => {
+  it('leaves the file in place when source and destination resolve equal', async ({
+    dir,
+  }) => {
     const source = join(dir, 'same.json')
     await writeFile(source, '{"same":true}')
 

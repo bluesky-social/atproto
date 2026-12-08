@@ -1,90 +1,125 @@
-import assert from 'node:assert'
 import fs from 'node:fs/promises'
 import * as plc from '@did-plc/lib'
-import { jest } from '@jest/globals'
-import type { AtpAgent } from '@atproto/api'
+import { assert, describe, expect, vi } from 'vitest'
 import { check } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
-import {
-  type Account,
-  type SeedClient,
-  TestNetworkNoAppView,
-  basicSeed,
-} from '@atproto/dev-env'
-import type { AppContext } from '../src/index.js'
+import { basicSeed } from '@atproto/dev-env'
+import type { DidString } from '@atproto/syntax'
+import { noAppViewTestWithSeed } from './_fixtures.js'
 
-describe('plc operations', () => {
-  let network: TestNetworkNoAppView
-  let ctx: AppContext
-  let agent: AtpAgent
-  let sc: SeedClient
+const it = noAppViewTestWithSeed(basicSeed)
+  .extend('sampleKey', { scope: 'file' }, async () =>
+    (await Secp256k1Keypair.create()).did(),
+  )
+  // Catch-all: never actually send, but keep recording calls for assertions.
+  .extend('sendMailMock', { scope: 'file', auto: true }, ({ network }) =>
+    vi
+      .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
+      .mockImplementation(async () => {}),
+  )
+  // Signs PLC operations with the server's rotation key, and submits them.
+  .extend('plcOps', { scope: 'file' }, ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
 
-  let alice: Account
+    const signOp = async (did: string, op: Partial<plc.Operation>) => {
+      const lastOp = await ctx.plcClient.getLastOp(did)
+      if (check.is(lastOp, plc.def.tombstone)) {
+        throw new Error('Did is tombstoned')
+      }
+      return plc.createUpdateOp(lastOp, ctx.plcRotationKey, (lastOp) => ({
+        ...lastOp,
+        rotationKeys: op.rotationKeys ?? lastOp.rotationKeys,
+        alsoKnownAs: op.alsoKnownAs ?? lastOp.alsoKnownAs,
+        verificationMethods:
+          op.verificationMethods ?? lastOp.verificationMethods,
+        services: op.services ?? lastOp.services,
+      }))
+    }
 
-  let sampleKey: string
-  let sendMailMock: jest.SpiedFunction<
-    AppContext['mailer']['transporter']['sendMail']
-  >
+    const expectFailedOp = async (
+      did: string,
+      op: Partial<plc.Operation>,
+      expectedErr?: string,
+    ) => {
+      const operation = await signOp(did, op)
+      const attempt = agent.com.atproto.identity.submitPlcOperation(
+        { operation },
+        {
+          encoding: 'application/json',
+          headers: sc.getHeaders(sc.dids.alice),
+        },
+      )
+      await expect(attempt).rejects.toThrow(expectedErr)
+    }
 
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'plc_operations',
+    const setPublishedKem = async (did: string, kemKey: string | undefined) => {
+      await ctx.plcClient.updateData(did, ctx.plcRotationKey, (data) => {
+        const { atproto_kem: _, ...rest } = data.verificationMethods
+        return {
+          ...data,
+          verificationMethods: kemKey ? { ...rest, atproto_kem: kemKey } : rest,
+        }
+      })
+    }
+
+    const submitWithKem = async (
+      did: DidString,
+      kemKey: string | undefined,
+    ) => {
+      const data = await ctx.plcClient.getDocumentData(did)
+      const { atproto_kem: _, ...rest } = data.verificationMethods
+      const operation = await signOp(did, {
+        verificationMethods: kemKey ? { ...rest, atproto_kem: kemKey } : rest,
+      })
+      return agent.com.atproto.identity.submitPlcOperation(
+        { operation },
+        {
+          encoding: 'application/json',
+          headers: sc.getHeaders(did),
+        },
+      )
+    }
+
+    return { signOp, expectFailedOp, setPublishedKem, submitWithKem }
+  })
+  // What a test hands to the tests after it.
+  .extend('signing', { scope: 'file' }, () => ({
+    token: '',
+    operation: undefined as any,
+  }))
+  // The KEM key the PDS holds for bob.
+  .extend('ourKemKey', { scope: 'file' }, async ({ network, sc }) => {
+    const kem = await network.pds.ctx.actorStore.kemKeypair(sc.dids.bob)
+    assert(kem)
+    return kem.did()
+  })
+  // carol, as a pre-feature account: no kem_key file and nothing published in
+  // PLC.
+  .extend('carol', { scope: 'file' }, async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const carol = sc.accounts[sc.dids.carol]
+    const { kemKeyLocation } = await ctx.actorStore.getLocation(carol.did)
+    await fs.rm(kemKeyLocation, { force: true })
+    expect(await ctx.actorStore.kemKeypair(carol.did)).toBeUndefined()
+    await ctx.plcClient.updateData(carol.did, ctx.plcRotationKey, (data) => {
+      const { atproto_kem: _, ...rest } = data.verificationMethods
+      return { ...data, verificationMethods: rest }
     })
-    ctx = network.pds.ctx
-
-    sc = network.getSeedClient()
-    agent = network.pds.getAgent()
-
-    await basicSeed(sc)
-    alice = sc.accounts[sc.dids.alice]
-    await network.processAll()
-
-    sampleKey = (await Secp256k1Keypair.create()).did()
-    sendMailMock = jest
-      .spyOn(ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
+    return carol
   })
 
-  beforeEach(() => {
-    // Catch-all: never actually send, but keep recording calls for assertions.
+describe('plc operations', () => {
+  it.beforeEach(({ sendMailMock }) => {
     sendMailMock.mockClear()
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const signOp = async (did: string, op: Partial<plc.Operation>) => {
-    const lastOp = await ctx.plcClient.getLastOp(did)
-    if (check.is(lastOp, plc.def.tombstone)) {
-      throw new Error('Did is tombstoned')
-    }
-    return plc.createUpdateOp(lastOp, ctx.plcRotationKey, (lastOp) => ({
-      ...lastOp,
-      rotationKeys: op.rotationKeys ?? lastOp.rotationKeys,
-      alsoKnownAs: op.alsoKnownAs ?? lastOp.alsoKnownAs,
-      verificationMethods: op.verificationMethods ?? lastOp.verificationMethods,
-      services: op.services ?? lastOp.services,
-    }))
-  }
-
-  const expectFailedOp = async (
-    did: string,
-    op: Partial<plc.Operation>,
-    expectedErr?: string,
-  ) => {
-    const operation = await signOp(did, op)
-    const attempt = agent.com.atproto.identity.submitPlcOperation(
-      { operation },
-      {
-        encoding: 'application/json',
-        headers: sc.getHeaders(alice.did),
-      },
-    )
-    await expect(attempt).rejects.toThrow(expectedErr)
-  }
-
-  it("prevents submitting an operation that removes the server's rotation key", async () => {
+  it("prevents submitting an operation that removes the server's rotation key", async ({
+    sc,
+    sampleKey,
+    plcOps: { expectFailedOp },
+  }) => {
+    const alice = sc.accounts[sc.dids.alice]
     await expectFailedOp(
       alice.did,
       { rotationKeys: [sampleKey] },
@@ -92,7 +127,12 @@ describe('plc operations', () => {
     )
   })
 
-  it('prevents submitting an operation that incorrectly sets the signing key', async () => {
+  it('prevents submitting an operation that incorrectly sets the signing key', async ({
+    sc,
+    sampleKey,
+    plcOps: { expectFailedOp },
+  }) => {
+    const alice = sc.accounts[sc.dids.alice]
     await expectFailedOp(
       alice.did,
       {
@@ -104,7 +144,11 @@ describe('plc operations', () => {
     )
   })
 
-  it('prevents submitting an operation that incorrectly sets the handle', async () => {
+  it('prevents submitting an operation that incorrectly sets the handle', async ({
+    sc,
+    plcOps: { expectFailedOp },
+  }) => {
+    const alice = sc.accounts[sc.dids.alice]
     await expectFailedOp(
       alice.did,
       {
@@ -114,7 +158,11 @@ describe('plc operations', () => {
     )
   })
 
-  it('prevents submitting an operation that incorrectly sets the pds endpoint', async () => {
+  it('prevents submitting an operation that incorrectly sets the pds endpoint', async ({
+    sc,
+    plcOps: { expectFailedOp },
+  }) => {
+    const alice = sc.accounts[sc.dids.alice]
     await expectFailedOp(
       alice.did,
       {
@@ -129,7 +177,13 @@ describe('plc operations', () => {
     )
   })
 
-  it('prevents submitting an operation that incorrectly sets the pds service type', async () => {
+  it('prevents submitting an operation that incorrectly sets the pds service type', async ({
+    network,
+    sc,
+    plcOps: { expectFailedOp },
+  }) => {
+    const ctx = network.pds.ctx
+    const alice = sc.accounts[sc.dids.alice]
     await expectFailedOp(
       alice.did,
       {
@@ -144,7 +198,13 @@ describe('plc operations', () => {
     )
   })
 
-  it('does not allow signing plc operation without a token', async () => {
+  it('does not allow signing plc operation without a token', async ({
+    network,
+    sc,
+    sampleKey,
+  }) => {
+    const agent = network.pds.getAgent()
+    const alice = sc.accounts[sc.dids.alice]
     const attempt = agent.com.atproto.identity.signPlcOperation(
       {
         rotationKeys: [sampleKey],
@@ -156,10 +216,16 @@ describe('plc operations', () => {
     )
   })
 
-  let token: string
-
-  it('requests a plc signature', async () => {
-    using sendPlcOperationMock = jest.spyOn(ctx.mailer, 'sendPlcOperation')
+  it('requests a plc signature', async ({
+    network,
+    sc,
+    sendMailMock,
+    signing,
+  }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
+    const alice = sc.accounts[sc.dids.alice]
+    using sendPlcOperationMock = vi.spyOn(ctx.mailer, 'sendPlcOperation')
 
     await agent.api.com.atproto.identity.requestPlcOperationSignature(
       undefined,
@@ -176,13 +242,21 @@ describe('plc operations', () => {
 
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toEqual(alice.email)
-    expect(mail.subject).toBe('PLC Update Operation Requested')
+    expect(mail.subject).toBe(
+      `Your Development PDS PLC update code is ${params.token}`,
+    )
     expect(mail.html).toContain('PLC update requested')
 
-    token = params.token
+    signing.token = params.token
   })
 
-  it('does not sign a plc operation with a bad token', async () => {
+  it('does not sign a plc operation with a bad token', async ({
+    network,
+    sc,
+    sampleKey,
+  }) => {
+    const agent = network.pds.getAgent()
+    const alice = sc.accounts[sc.dids.alice]
     const attempt = agent.api.com.atproto.identity.signPlcOperation(
       {
         token: '123456',
@@ -193,12 +267,18 @@ describe('plc operations', () => {
     await expect(attempt).rejects.toThrow('Token is invalid')
   })
 
-  let operation: any
-
-  it('signs a plc operation with a valid token', async () => {
+  it('signs a plc operation with a valid token', async ({
+    network,
+    sc,
+    sampleKey,
+    signing,
+  }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
+    const alice = sc.accounts[sc.dids.alice]
     const res = await agent.api.com.atproto.identity.signPlcOperation(
       {
-        token,
+        token: signing.token,
         rotationKeys: [sampleKey, ctx.plcRotationKey.did()],
       },
       { encoding: 'application/json', headers: sc.getHeaders(alice.did) },
@@ -213,12 +293,20 @@ describe('plc operations', () => {
       sampleKey,
       ctx.plcRotationKey.did(),
     ])
-    operation = res.data.operation
+    signing.operation = res.data.operation
   })
 
-  it('submits a valid operation', async () => {
+  it('submits a valid operation', async ({
+    network,
+    sc,
+    sampleKey,
+    signing,
+  }) => {
+    const agent = network.pds.getAgent()
+    const ctx = network.pds.ctx
+    const alice = sc.accounts[sc.dids.alice]
     await agent.com.atproto.identity.submitPlcOperation(
-      { operation },
+      { operation: signing.operation },
       {
         encoding: 'application/json',
         headers: sc.getHeaders(alice.did),
@@ -228,7 +316,12 @@ describe('plc operations', () => {
     expect(didData.rotationKeys).toEqual([sampleKey, ctx.plcRotationKey.did()])
   })
 
-  it('emits an identity event after a valid operation', async () => {
+  it('emits an identity event after a valid operation', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const alice = sc.accounts[sc.dids.alice]
     const lastEvt = await ctx.sequencer.db.db
       .selectFrom('repo_seq')
       .selectAll()
@@ -241,91 +334,83 @@ describe('plc operations', () => {
   })
 
   describe('kem key', () => {
-    let bob: Account
-    let ourKemKey: string
-
-    beforeAll(async () => {
-      bob = sc.accounts[sc.dids.bob]
-      const kem = await ctx.actorStore.kemKeypair(bob.did)
-      assert(kem)
-      ourKemKey = kem.did()
-    })
-
-    const setPublishedKem = async (kemKey: string | undefined) => {
-      await ctx.plcClient.updateData(bob.did, ctx.plcRotationKey, (data) => {
-        const { atproto_kem: _, ...rest } = data.verificationMethods
-        return {
-          ...data,
-          verificationMethods: kemKey ? { ...rest, atproto_kem: kemKey } : rest,
-        }
-      })
-    }
-
-    const submitWithKem = async (kemKey: string | undefined) => {
-      const data = await ctx.plcClient.getDocumentData(bob.did)
-      const { atproto_kem: _, ...rest } = data.verificationMethods
-      const operation = await signOp(bob.did, {
-        verificationMethods: kemKey ? { ...rest, atproto_kem: kemKey } : rest,
-      })
-      return agent.com.atproto.identity.submitPlcOperation(
-        { operation },
-        {
-          encoding: 'application/json',
-          headers: sc.getHeaders(bob.did),
-        },
-      )
-    }
-
-    it('accepts an op without a kem key when none is published', async () => {
-      await setPublishedKem(undefined)
-      await submitWithKem(undefined)
+    it('accepts an op without a kem key when none is published', async ({
+      network,
+      sc,
+      plcOps: { setPublishedKem, submitWithKem },
+    }) => {
+      const ctx = network.pds.ctx
+      const bob = sc.accounts[sc.dids.bob]
+      await setPublishedKem(bob.did, undefined)
+      await submitWithKem(bob.did, undefined)
       const data = await ctx.plcClient.getDocumentData(bob.did)
       expect(data.verificationMethods.atproto_kem).toBeUndefined()
     })
 
-    it('rejects an op that removes the published kem key', async () => {
-      await setPublishedKem(ourKemKey)
-      await expect(submitWithKem(undefined)).rejects.toMatchObject({
+    it('rejects an op that removes the published kem key', async ({
+      sc,
+      ourKemKey,
+      plcOps: { setPublishedKem, submitWithKem },
+    }) => {
+      const bob = sc.accounts[sc.dids.bob]
+      await setPublishedKem(bob.did, ourKemKey)
+      await expect(submitWithKem(bob.did, undefined)).rejects.toMatchObject({
         error: 'IncorrectKemKey',
         message: 'Operation would remove the KEM key',
       })
     })
 
-    it('accepts an op naming our kem key', async () => {
-      await setPublishedKem(ourKemKey)
-      await submitWithKem(ourKemKey)
+    it('accepts an op naming our kem key', async ({
+      network,
+      sc,
+      ourKemKey,
+      plcOps: { setPublishedKem, submitWithKem },
+    }) => {
+      const ctx = network.pds.ctx
+      const bob = sc.accounts[sc.dids.bob]
+      await setPublishedKem(bob.did, ourKemKey)
+      await submitWithKem(bob.did, ourKemKey)
       const data = await ctx.plcClient.getDocumentData(bob.did)
       expect(data.verificationMethods.atproto_kem).toBe(ourKemKey)
     })
 
-    it('rejects an op naming another kem key', async () => {
-      await expect(submitWithKem(sampleKey)).rejects.toMatchObject({
+    it('rejects an op naming another kem key', async ({
+      sc,
+      sampleKey,
+      plcOps: { submitWithKem },
+    }) => {
+      const bob = sc.accounts[sc.dids.bob]
+      await expect(submitWithKem(bob.did, sampleKey)).rejects.toMatchObject({
         error: 'IncorrectKemKey',
         message: 'Incorrect KEM key',
       })
     })
 
     describe('once the migration is complete', () => {
-      const prevState = () => ctx.cfg.spacesMigration.state
-      let restore: typeof ctx.cfg.spacesMigration.state
-
-      beforeAll(() => {
-        restore = prevState()
+      it.beforeAll(({ network }) => {
+        const ctx = network.pds.ctx
+        const restore = ctx.cfg.spacesMigration.state
         ctx.cfg.spacesMigration.state = 'complete'
+        return () => {
+          ctx.cfg.spacesMigration.state = restore
+        }
       })
 
-      afterAll(() => {
-        ctx.cfg.spacesMigration.state = restore
-      })
-
-      it('requires our kem key without reading the published one', async () => {
+      it('requires our kem key without reading the published one', async ({
+        network,
+        sc,
+        plcOps: { signOp, setPublishedKem },
+      }) => {
+        const agent = network.pds.getAgent()
+        const ctx = network.pds.ctx
+        const bob = sc.accounts[sc.dids.bob]
         // Even with none published, omitting the key is refused
-        await setPublishedKem(undefined)
+        await setPublishedKem(bob.did, undefined)
         const data = await ctx.plcClient.getDocumentData(bob.did)
         const operation = await signOp(bob.did, {
           verificationMethods: data.verificationMethods,
         })
-        using getDocumentData = jest.spyOn(ctx.plcClient, 'getDocumentData')
+        using getDocumentData = vi.spyOn(ctx.plcClient, 'getDocumentData')
         await expect(
           agent.com.atproto.identity.submitPlcOperation(
             { operation },
@@ -338,8 +423,15 @@ describe('plc operations', () => {
         expect(getDocumentData).not.toHaveBeenCalled()
       })
 
-      it('accepts an op naming our kem key', async () => {
-        await submitWithKem(ourKemKey)
+      it('accepts an op naming our kem key', async ({
+        network,
+        sc,
+        ourKemKey,
+        plcOps: { submitWithKem },
+      }) => {
+        const ctx = network.pds.ctx
+        const bob = sc.accounts[sc.dids.bob]
+        await submitWithKem(bob.did, ourKemKey)
         const data = await ctx.plcClient.getDocumentData(bob.did)
         expect(data.verificationMethods.atproto_kem).toBe(ourKemKey)
       })
@@ -347,44 +439,24 @@ describe('plc operations', () => {
   })
 
   describe('account without a stored kem key', () => {
-    let carol: Account
-
-    beforeAll(async () => {
-      carol = sc.accounts[sc.dids.carol]
-      // Pre-feature account: no kem_key file and nothing published in PLC.
-      const { kemKeyLocation } = await ctx.actorStore.getLocation(carol.did)
-      await fs.rm(kemKeyLocation, { force: true })
-      expect(await ctx.actorStore.kemKeypair(carol.did)).toBeUndefined()
-      await ctx.plcClient.updateData(carol.did, ctx.plcRotationKey, (data) => {
-        const { atproto_kem: _, ...rest } = data.verificationMethods
-        return { ...data, verificationMethods: rest }
-      })
-    })
-
-    const submitWithKem = async (kemKey: string | undefined) => {
-      const data = await ctx.plcClient.getDocumentData(carol.did)
-      const { atproto_kem: _, ...rest } = data.verificationMethods
-      const operation = await signOp(carol.did, {
-        verificationMethods: kemKey ? { ...rest, atproto_kem: kemKey } : rest,
-      })
-      return agent.com.atproto.identity.submitPlcOperation(
-        { operation },
-        {
-          encoding: 'application/json',
-          headers: sc.getHeaders(carol.did),
-        },
-      )
-    }
-
-    it('rejects an op naming a kem key', async () => {
-      await expect(submitWithKem(sampleKey)).rejects.toMatchObject({
+    it('rejects an op naming a kem key', async ({
+      carol,
+      sampleKey,
+      plcOps: { submitWithKem },
+    }) => {
+      await expect(submitWithKem(carol.did, sampleKey)).rejects.toMatchObject({
         error: 'IncorrectKemKey',
         message: 'Incorrect KEM key',
       })
     })
 
-    it('accepts an op omitting the kem key', async () => {
-      await submitWithKem(undefined)
+    it('accepts an op omitting the kem key', async ({
+      network,
+      carol,
+      plcOps: { submitWithKem },
+    }) => {
+      const ctx = network.pds.ctx
+      await submitWithKem(carol.did, undefined)
       const data = await ctx.plcClient.getDocumentData(carol.did)
       expect(data.verificationMethods.atproto_kem).toBeUndefined()
     })

@@ -1,6 +1,6 @@
 {
   "name": "@atproto/lex-space",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Permissioned spaces client for AT Lexicons",
   "keywords": [
@@ -45,13 +45,13 @@
     "tslib": "^2.8.1"
   },
   "devDependencies": {
-    "@atproto/dev-env": "workspace:^",
     "@atproto/jwk": "workspace:^",
     "@atproto/jwk-jose": "workspace:^",
     "@atproto/oauth-client": "workspace:^",
     "@atproto/lex-builder": "workspace:^",
     "@atproto/lex-installer": "workspace:^",
-    "vitest": "^4.1.10"
+    "@atproto/lex-server": "workspace:^",
+    "vitest": "^5.1.1"
   },
   "scripts": {
     "lex:build": "lex-builder build --out ./src/lexicons --clear --lib @atproto/lex-schema --index-file --default-export",

@@ -1,3 +1,4 @@
+import { describe, expect, test } from 'vitest'
 import { TID } from '@atproto/common-web'
 import * as crypto from '@atproto/crypto'
 import type { Cid } from '@atproto/lex-data'
@@ -102,14 +103,14 @@ const commitFor = async (
   return blocks.add(commit)
 }
 
+const it = test.extend('keypair', { scope: 'file' }, () =>
+  crypto.Secp256k1Keypair.create(),
+)
+
 describe('MST DAG rejection', () => {
-  let keypair: crypto.Keypair
-
-  beforeAll(async () => {
-    keypair = await crypto.Secp256k1Keypair.create()
-  })
-
-  it('rejects a diamond DAG on first import (nullDiff)', async () => {
+  it('rejects a diamond DAG on first import (nullDiff)', async ({
+    keypair,
+  }) => {
     const blocks = new BlockMap()
     const root = await buildDiamond(blocks, 40)
     const commit = await commitFor(blocks, root, keypair)
@@ -120,7 +121,9 @@ describe('MST DAG rejection', () => {
     ).rejects.toThrow(VisitedCidError)
   })
 
-  it('rejects a diamond DAG diffed against an existing repo (mstDiff)', async () => {
+  it('rejects a diamond DAG diffed against an existing repo (mstDiff)', async ({
+    keypair,
+  }) => {
     const storage = new MemoryBlockstore()
     const repo = await Repo.create(storage, 'did:example:repo', keypair)
     const blocks = new BlockMap()
@@ -133,7 +136,9 @@ describe('MST DAG rejection', () => {
     ).rejects.toThrow(VisitedCidError)
   })
 
-  it('rejects leafless subtrees shared between entries', async () => {
+  it('rejects leafless subtrees shared between entries', async ({
+    keypair,
+  }) => {
     const blocks = new BlockMap()
     const root = await buildSharedChain(blocks, 50, 50)
     const commit = await commitFor(blocks, root, keypair)
@@ -172,7 +177,7 @@ describe('MST DAG rejection', () => {
     await expect(mst.getUnstoredBlocks()).rejects.toThrow(VisitedCidError)
   })
 
-  it('rejects a shared-subtree repo in verifyRecords', async () => {
+  it('rejects a shared-subtree repo in verifyRecords', async ({ keypair }) => {
     const blocks = new BlockMap()
     const root = await buildDiamond(blocks, 40)
     const commit = await commitFor(blocks, root, keypair)

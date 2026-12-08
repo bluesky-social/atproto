@@ -22,12 +22,14 @@ import {
 import { httpLogger } from '../../../../../logger.js'
 import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
-  externalRecordViewRefs,
   isLivestreamLive,
   isRecordAvailable,
+  matchDocument,
+  matchLivestream,
 } from '../../../../../views/external.js'
 import type { Views } from '../../../../../views/index.js'
 import type { ExternalRecordView } from '../../../../../views/types.js'
+import { isAtmosphereContentVisible } from '../atmosphere-visibility.js'
 import type { TimelineActivity, TimelineHydration } from './grouping.js'
 
 type ActivitySubject =
@@ -168,13 +170,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   private externalView(uri: AtUriString) {
     let view = this.externalViews.get(uri)
     if (!view) {
-      view = this.ctx.views.externalRecordView(
-        uri,
-        this.state,
-        this.now,
-        undefined,
-        { livestreamCreatedAtHeartbeat: true },
-      )
+      view = this.ctx.views.externalRecordView(uri, this.state, this.now)
       if (view) this.externalViews.set(uri, view)
     }
     return view
@@ -193,6 +189,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const { record } = info
     let target: AtUriString | undefined
     let groupable = true
+    const document = matchDocument(record)
+    const livestream = matchLivestream(record)
 
     if (site.standard.graph.recommend.$matches(record)) {
       target = recordUriOf(record.document, site.standard.document.$type)
@@ -203,9 +201,9 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     } else if (social.grain.favorite.$matches(record)) {
       target = recordUriOf(record.subject, social.grain.gallery.$type)
       if (!target) return
-    } else if (site.standard.document.$matches(record)) {
+    } else if (document) {
       const publication = recordUriOf(
-        record.site,
+        document.site,
         site.standard.publication.$type,
       )
       // @NOTE Articles from subscribed (or unknown) publications stand alone.
@@ -213,14 +211,15 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         ? this.state.externalPublicationSubscriptions?.get(publication) ===
           false
         : true
-    } else if (place.stream.livestream.$matches(record)) {
+    } else if (livestream) {
       // @NOTE Ended livestreams are omitted, and live ones stand alone.
-      if (!isLivestreamLive(record, this.now)) return
+      if (!isLivestreamLive(livestream, this.now)) return
       groupable = false
     } else if (!social.grain.gallery.$matches(record)) {
       return
     }
-    if (!this.visibleExternal(target ?? uri)) return
+    if (!isAtmosphereContentVisible(this.ctx.views, target ?? uri, this.state))
+      return
     return { info, collection, target, groupable }
   }
 
@@ -239,16 +238,6 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     return (
       !!this.state.actors?.get(did) &&
       !this.ctx.views.viewerMuteExists(did, this.state)
-    )
-  }
-
-  private visibleExternal(uri: AtUriString): boolean {
-    const refs = externalRecordViewRefs(this.ctx.views, uri, this.state)
-    return (
-      !!refs &&
-      refs.every((ref) => this.hasUnmutedAuthor(uriToDid(ref))) &&
-      (new AtUri(uri).collection !== social.grain.gallery.$type ||
-        refs.length > 1)
     )
   }
 }
@@ -282,6 +271,5 @@ function getAtmospherePostView(
 function getAtmospherePostRef(
   record: unknown,
 ): com.atproto.repo.strongRef.Main | undefined {
-  if (site.standard.document.$matches(record)) return record.bskyPostRef
-  if (place.stream.livestream.$matches(record)) return record.post
+  return matchDocument(record)?.bskyPostRef ?? matchLivestream(record)?.post
 }

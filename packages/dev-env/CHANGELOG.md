@@ -1,5 +1,92 @@
 # @atproto/dev-env
 
+## 0.8.6
+
+### Patch Changes
+
+- Updated dependencies [[`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb), [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb)]:
+  - @atproto/api@0.33.3
+  - @atproto/bsky@0.5.35
+
+## 0.8.5
+
+### Patch Changes
+
+- Updated dependencies [[`3d435e7`](https://github.com/bluesky-social/atproto/commit/3d435e7676749d86a487299756a8a8805adb2203), [`2d32cd6`](https://github.com/bluesky-social/atproto/commit/2d32cd65dd8154c1b051c3f3f9fb4ca0752e7a82)]:
+  - @atproto/bsky@0.5.34
+  - @atproto/pds@0.6.6
+
+## 0.8.4
+
+### Patch Changes
+
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`fde33b6`](https://github.com/bluesky-social/atproto/commit/fde33b678779a8baa234ae8c4da7f304dbb8a2f9), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`fe62df1`](https://github.com/bluesky-social/atproto/commit/fe62df1a3303946e2f7a619bb324ed5ee2d90293), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/bsky@0.5.33
+  - @atproto/pds@0.6.5
+  - @atproto/common-web@0.5.22
+  - @atproto/lexicon@0.7.24
+  - @atproto/xrpc-server@0.13.22
+  - @atproto/lex-client@0.7.3
+  - @atproto/lex-schema@0.4.1
+  - @atproto/ozone@0.16.14
+  - @atproto/sync@0.4.37
+  - @atproto/api@0.33.2
+  - @atproto/identity@0.5.30
+  - @atproto/bsync@0.1.18
+
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [[`0fee8d1`](https://github.com/bluesky-social/atproto/commit/0fee8d1d23a0138bd2759fcd1c2e2a10c94fffc9)]:
+  - @atproto/bsky@0.5.32
+
+## 0.8.2
+
+### Patch Changes
+
+- Updated dependencies [[`19d7b74`](https://github.com/bluesky-social/atproto/commit/19d7b74449312a13c3be5aeeeba7f99c025eca10), [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908)]:
+  - @atproto/bsky@0.5.31
+  - @atproto/api@0.33.1
+  - @atproto/ozone@0.16.13
+  - @atproto/pds@0.6.4
+
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [[`ec80247`](https://github.com/bluesky-social/atproto/commit/ec80247136edf0cd2c7fda8ebdcb25c4c635926a)]:
+  - @atproto/bsky@0.5.30
+
+## 0.8.0
+
+### Minor Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Require Node 24, whose `AsyncDisposableStack` replaces the `core-js` polyfill
+
+### Patch Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `@atproto/dev-env/fixtures`, vitest fixture functions for test networks and seeds, and `TestNetwork.migrate()` to set up the template database they copy. Also add `assetPath()`, `postsSeed` and `IntrospectServer[Symbol.asyncDispose]`. `SeedClient.uploadFile()` now uses the file name as the image alt text, and the `start` and `dev` scripts no longer start postgres and redis themselves.
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`b5dcee4`](https://github.com/bluesky-social/atproto/commit/b5dcee4525770752e54575e66d2f6ed4826d5594), [`f291807`](https://github.com/bluesky-social/atproto/commit/f29180750006caec2b62cbf6a024fe54442681e9), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`b7fb8f6`](https://github.com/bluesky-social/atproto/commit/b7fb8f626b3c67911a330842a772aafb42c2dce5), [`78bc698`](https://github.com/bluesky-social/atproto/commit/78bc698d7a7048e7989336ca977ecd8257332071)]:
+  - @atproto/bsky@0.5.29
+  - @atproto/bsync@0.1.17
+  - @atproto/ozone@0.16.12
+  - @atproto/xrpc-server@0.13.21
+  - @atproto/pds@0.6.3
+  - @atproto/sync@0.4.36
+
+## 0.7.30
+
+### Patch Changes
+
+- Updated dependencies [[`b8aa453`](https://github.com/bluesky-social/atproto/commit/b8aa453fe0ee7dfd93dbdc6ce62fa9224ed3983e), [`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`bc47cf3`](https://github.com/bluesky-social/atproto/commit/bc47cf352627508423ce25528ce5ad646d7ebb80), [`675396f`](https://github.com/bluesky-social/atproto/commit/675396f349891c9a153a0046d35c86ec7032bc82), [`024939f`](https://github.com/bluesky-social/atproto/commit/024939fb69eefab328686f61bdd275f31c8583aa), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`494f852`](https://github.com/bluesky-social/atproto/commit/494f8525ea3de891ee9274aa707a31a048e8fdc4), [`f80d3e3`](https://github.com/bluesky-social/atproto/commit/f80d3e37d6b1ece0e3229687d821dc114470fb1c), [`62331a5`](https://github.com/bluesky-social/atproto/commit/62331a5da19d7f89334540e7196e4a6f84c6ca83), [`bd67b90`](https://github.com/bluesky-social/atproto/commit/bd67b90374a5f5b3b07bd3e9d011214d1547bb99), [`3e80e2d`](https://github.com/bluesky-social/atproto/commit/3e80e2d7be98aab4239b5c54cd0f05b33975b9d0)]:
+  - @atproto/bsky@0.5.28
+  - @atproto/api@0.33.0
+  - @atproto/identity@0.5.29
+  - @atproto/ozone@0.16.11
+  - @atproto/pds@0.6.2
+  - @atproto/sync@0.4.35
+
 ## 0.7.29
 
 ### Patch Changes

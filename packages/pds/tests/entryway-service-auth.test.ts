@@ -1,4 +1,5 @@
 import * as plcLib from '@did-plc/lib'
+import { describe, expect, test } from 'vitest'
 import { type Keypair, Secp256k1Keypair, randomStr } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
 import type { DidString, HandleString } from '@atproto/syntax'
@@ -19,22 +20,28 @@ type JwtOverrides = {
 
 type Route = {
   lxm: string
-  call: (target: TestPds, headers: Headers) => Promise<unknown>
+  call: (
+    target: TestPds,
+    headers: Headers,
+    carol: DidString,
+  ) => Promise<unknown>
 }
 
-describe('entryway service auth', () => {
-  let plc: TestPlc
-  let pds: TestPds
-  let strictPds: TestPds
-  let plainPds: TestPds
-  let jwtSigningKey: Secp256k1Keypair
-  let plcRotationKey: Secp256k1Keypair
-  let modServiceKey: Secp256k1Keypair
-  let modServiceDid: string
-
-  // subject of the rejected requests
-  let carol: DidString
-
+// Signs as the entryway and the mod service, and creates accounts as the
+// entryway would.
+const createEntryway = ({
+  plc,
+  jwtSigningKey,
+  plcRotationKey,
+  modServiceKey,
+  modServiceDid,
+}: {
+  plc: TestPlc
+  jwtSigningKey: Keypair
+  plcRotationKey: Keypair
+  modServiceKey: Keypair
+  modServiceDid: string
+}) => {
   const signJwt = async (
     header: Record<string, unknown>,
     payload: Record<string, unknown>,
@@ -168,14 +175,6 @@ describe('entryway service auth', () => {
     return plcCreate.did as DidString
   }
 
-  const deleteAccount = (target: TestPds, did: string, headers: Headers) =>
-    target
-      .getAgent()
-      .com.atproto.admin.deleteAccount(
-        { did },
-        { headers, encoding: 'application/json' },
-      )
-
   const updateAccountHandle = async (
     target: TestPds,
     did: DidString,
@@ -191,6 +190,134 @@ describe('entryway service auth', () => {
         { headers, encoding: 'application/json' },
       )
   }
+
+  return {
+    entrywayHeaders,
+    entrywayAccessHeaders,
+    modServiceHeaders,
+    createAccount,
+    updateAccountHandle,
+  }
+}
+
+const it = test
+  .extend('jwtSigningKey', { scope: 'file' }, () =>
+    Secp256k1Keypair.create({ exportable: true }),
+  )
+  .extend('plcRotationKey', { scope: 'file' }, () =>
+    Secp256k1Keypair.create({ exportable: true }),
+  )
+  .extend('modServiceKey', { scope: 'file' }, () => Secp256k1Keypair.create())
+  .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const plc = await TestPlc.create({})
+    onCleanup(() => plc.close())
+    return plc
+  })
+  .extend(
+    'modServiceDid',
+    { scope: 'file' },
+    async ({ plc, modServiceKey }) => {
+      const modServiceOp = await plcLib.signOperation(
+        {
+          type: 'plc_operation',
+          alsoKnownAs: [],
+          verificationMethods: { atproto: modServiceKey.did() },
+          rotationKeys: [modServiceKey.did()],
+          services: {},
+          prev: null,
+        },
+        modServiceKey,
+      )
+      const modServiceDid = await plcLib.didForCreateOp(modServiceOp)
+      await plc.getClient().sendOperation(modServiceDid, modServiceOp)
+      return modServiceDid
+    },
+  )
+  .extend(
+    'entryway',
+    { scope: 'file' },
+    ({ plc, jwtSigningKey, plcRotationKey, modServiceKey, modServiceDid }) =>
+      createEntryway({
+        plc,
+        jwtSigningKey,
+        plcRotationKey,
+        modServiceKey,
+        modServiceDid,
+      }),
+  )
+  .extend(
+    'entrywayCfg',
+    { scope: 'file' },
+    ({ jwtSigningKey, plcRotationKey }) => ({
+      entrywayUrl: 'https://entryway.invalid',
+      entrywayDid: ENTRYWAY_DID,
+      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
+      entrywayPlcRotationKey: plcRotationKey.did(),
+    }),
+  )
+  .extend('commonCfg', { scope: 'file' }, ({ plc, modServiceDid }) => ({
+    bskyAppViewUrl: undefined,
+    bskyAppViewDid: undefined,
+    modServiceUrl: 'https://mod.invalid',
+    modServiceDid,
+    didPlcUrl: plc.url,
+    inviteRequired: false,
+  }))
+  .extend(
+    'pds',
+    { scope: 'file' },
+    async ({ commonCfg, entrywayCfg }, { onCleanup }) => {
+      const pds = await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: PDS_DID,
+      })
+      onCleanup(() => pds.close())
+      return pds
+    },
+  )
+  .extend(
+    'strictPds',
+    { scope: 'file' },
+    async ({ commonCfg, entrywayCfg }, { onCleanup }) => {
+      const strictPds = await TestPds.create({
+        ...commonCfg,
+        ...entrywayCfg,
+        serviceDid: STRICT_PDS_DID,
+        entrywayRequireServiceAuth: true,
+      })
+      onCleanup(() => strictPds.close())
+      return strictPds
+    },
+  )
+  .extend(
+    'plainPds',
+    { scope: 'file' },
+    async ({ commonCfg }, { onCleanup }) => {
+      const plainPds = await TestPds.create({
+        ...commonCfg,
+        serviceDid: 'did:example:plain-pds',
+      })
+      onCleanup(() => plainPds.close())
+      return plainPds
+    },
+  )
+  // subject of the rejected requests
+  .extend('carol', { scope: 'file' }, ({ pds, entryway }) =>
+    entryway.createAccount(pds, 'carol.test'),
+  )
+  .extend('dave', { scope: 'file' }, ({ strictPds, entryway }) =>
+    entryway.createAccount(strictPds, 'dave.test'),
+  )
+
+describe('entryway service auth', () => {
+  const deleteAccount = (target: TestPds, did: string, headers: Headers) =>
+    target
+      .getAgent()
+      .com.atproto.admin.deleteAccount(
+        { did },
+        { headers, encoding: 'application/json' },
+      )
 
   const updateTakedown = (
     target: TestPds,
@@ -242,7 +369,7 @@ describe('entryway service auth', () => {
     },
     {
       lxm: com.atproto.admin.updateAccountHandle.$lxm,
-      call: (target, headers) =>
+      call: (target, headers, carol) =>
         target
           .getAgent()
           .com.atproto.admin.updateAccountHandle(
@@ -252,11 +379,13 @@ describe('entryway service auth', () => {
     },
     {
       lxm: com.atproto.admin.updateSubjectStatus.$lxm,
-      call: (target, headers) => updateTakedown(target, carol, false, headers),
+      call: (target, headers, carol) =>
+        updateTakedown(target, carol, false, headers),
     },
     {
       lxm: com.atproto.admin.getSubjectStatus.$lxm,
-      call: (target, headers) => getSubjectStatus(target, carol, headers),
+      call: (target, headers, carol) =>
+        getSubjectStatus(target, carol, headers),
     },
     {
       lxm: com.atproto.server.reserveSigningKey.$lxm,
@@ -279,70 +408,11 @@ describe('entryway service auth', () => {
     },
   ]
 
-  beforeAll(async () => {
-    jwtSigningKey = await Secp256k1Keypair.create({ exportable: true })
-    plcRotationKey = await Secp256k1Keypair.create({ exportable: true })
-    modServiceKey = await Secp256k1Keypair.create()
-
-    plc = await TestPlc.create({})
-
-    const modServiceOp = await plcLib.signOperation(
-      {
-        type: 'plc_operation',
-        alsoKnownAs: [],
-        verificationMethods: { atproto: modServiceKey.did() },
-        rotationKeys: [modServiceKey.did()],
-        services: {},
-        prev: null,
-      },
-      modServiceKey,
-    )
-    modServiceDid = await plcLib.didForCreateOp(modServiceOp)
-    await plc.getClient().sendOperation(modServiceDid, modServiceOp)
-
-    const entrywayCfg = {
-      entrywayUrl: 'https://entryway.invalid',
-      entrywayDid: ENTRYWAY_DID,
-      entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
-      entrywayPlcRotationKey: plcRotationKey.did(),
-    }
-    const commonCfg = {
-      bskyAppViewUrl: undefined,
-      bskyAppViewDid: undefined,
-      modServiceUrl: 'https://mod.invalid',
-      modServiceDid,
-      didPlcUrl: plc.url,
-      inviteRequired: false,
-    }
-
-    pds = await TestPds.create({
-      ...commonCfg,
-      ...entrywayCfg,
-      serviceDid: PDS_DID,
-    })
-    strictPds = await TestPds.create({
-      ...commonCfg,
-      ...entrywayCfg,
-      serviceDid: STRICT_PDS_DID,
-      entrywayRequireServiceAuth: true,
-    })
-    plainPds = await TestPds.create({
-      ...commonCfg,
-      serviceDid: 'did:example:plain-pds',
-    })
-
-    carol = await createAccount(pds, 'carol.test')
-  })
-
-  afterAll(async () => {
-    await pds?.close()
-    await strictPds?.close()
-    await plainPds?.close()
-    await plc?.close()
-  })
-
   describe('with service auth optional', () => {
-    it('accepts an entryway service JWT on reserveSigningKey.', async () => {
+    it('accepts an entryway service JWT on reserveSigningKey.', async ({
+      pds,
+      entryway: { entrywayHeaders },
+    }) => {
       const res = await reserveSigningKey(
         pds,
         await entrywayHeaders(pds, com.atproto.server.reserveSigningKey.$lxm),
@@ -350,12 +420,15 @@ describe('entryway service auth', () => {
       expect(res.data.signingKey).toMatch(/^did:key:/)
     })
 
-    it('accepts an unauthenticated reserveSigningKey.', async () => {
+    it('accepts an unauthenticated reserveSigningKey.', async ({ pds }) => {
       const res = await reserveSigningKey(pds, {})
       expect(res.data.signingKey).toMatch(/^did:key:/)
     })
 
-    it('accepts a token at the maximum lifetime.', async () => {
+    it('accepts a token at the maximum lifetime.', async ({
+      pds,
+      entryway: { entrywayHeaders },
+    }) => {
       const iat = Math.floor(Date.now() / 1000)
       const res = await reserveSigningKey(
         pds,
@@ -366,19 +439,28 @@ describe('entryway service auth', () => {
       expect(res.data.signingKey).toMatch(/^did:key:/)
     })
 
-    it('accepts an entryway service JWT on createAccount.', async () => {
+    it('accepts an entryway service JWT on createAccount.', async ({
+      pds,
+      entryway: { createAccount },
+    }) => {
       const did = await createAccount(pds, 'create-jwt.test')
       const account = await pds.ctx.accountManager.getAccount(did)
       expect(account?.handle).toBe('create-jwt.test')
     })
 
-    it('accepts an unauthenticated createAccount.', async () => {
+    it('accepts an unauthenticated createAccount.', async ({
+      pds,
+      entryway: { createAccount },
+    }) => {
       const did = await createAccount(pds, 'create-unauthed.test', {})
       const account = await pds.ctx.accountManager.getAccount(did)
       expect(account?.handle).toBe('create-unauthed.test')
     })
 
-    it('refuses the admin password on createAccount.', async () => {
+    it('refuses the admin password on createAccount.', async ({
+      pds,
+      entryway: { createAccount },
+    }) => {
       await expect(
         createAccount(pds, 'create-basic.test', pds.adminAuthHeaders()),
       ).rejects.toMatchObject({
@@ -390,7 +472,10 @@ describe('entryway service auth', () => {
       ).resolves.toBeNull()
     })
 
-    it('accepts an entryway service JWT on deleteAccount.', async () => {
+    it('accepts an entryway service JWT on deleteAccount.', async ({
+      pds,
+      entryway: { entrywayHeaders, createAccount },
+    }) => {
       const did = await createAccount(pds, 'delete-jwt.test')
       await deleteAccount(
         pds,
@@ -400,13 +485,19 @@ describe('entryway service auth', () => {
       await expect(pds.ctx.accountManager.getAccount(did)).resolves.toBeNull()
     })
 
-    it('accepts the admin password on deleteAccount.', async () => {
+    it('accepts the admin password on deleteAccount.', async ({
+      pds,
+      entryway: { createAccount },
+    }) => {
       const did = await createAccount(pds, 'delete-basic.test')
       await deleteAccount(pds, did, pds.adminAuthHeaders())
       await expect(pds.ctx.accountManager.getAccount(did)).resolves.toBeNull()
     })
 
-    it('accepts an entryway service JWT on updateAccountHandle.', async () => {
+    it('accepts an entryway service JWT on updateAccountHandle.', async ({
+      pds,
+      entryway: { entrywayHeaders, createAccount, updateAccountHandle },
+    }) => {
       const did = await createAccount(pds, 'handle-jwt.test')
       await updateAccountHandle(
         pds,
@@ -418,7 +509,10 @@ describe('entryway service auth', () => {
       expect(account?.handle).toBe('handle-jwt2.test')
     })
 
-    it('accepts the admin password on updateAccountHandle.', async () => {
+    it('accepts the admin password on updateAccountHandle.', async ({
+      pds,
+      entryway: { createAccount, updateAccountHandle },
+    }) => {
       const did = await createAccount(pds, 'handle-basic.test')
       await updateAccountHandle(
         pds,
@@ -430,7 +524,10 @@ describe('entryway service auth', () => {
       expect(account?.handle).toBe('handle-basic2.test')
     })
 
-    it('accepts an entryway service JWT on updateSubjectStatus.', async () => {
+    it('accepts an entryway service JWT on updateSubjectStatus.', async ({
+      pds,
+      entryway: { entrywayHeaders, createAccount },
+    }) => {
       const did = await createAccount(pds, 'status-jwt.test')
       await updateTakedown(
         pds,
@@ -441,19 +538,29 @@ describe('entryway service auth', () => {
       await expect(takedownRef(pds, did)).resolves.toBe('test-takedown')
     })
 
-    it('accepts the admin password on updateSubjectStatus.', async () => {
+    it('accepts the admin password on updateSubjectStatus.', async ({
+      pds,
+      entryway: { createAccount },
+    }) => {
       const did = await createAccount(pds, 'status-basic.test')
       await updateTakedown(pds, did, true, pds.adminAuthHeaders())
       await expect(takedownRef(pds, did)).resolves.toBe('test-takedown')
     })
 
-    it('accepts the mod service on updateSubjectStatus.', async () => {
+    it('accepts the mod service on updateSubjectStatus.', async ({
+      pds,
+      entryway: { modServiceHeaders, createAccount },
+    }) => {
       const did = await createAccount(pds, 'status-mod.test')
       await updateTakedown(pds, did, true, await modServiceHeaders(pds))
       await expect(takedownRef(pds, did)).resolves.toBe('test-takedown')
     })
 
-    it('accepts an entryway service JWT on getSubjectStatus.', async () => {
+    it('accepts an entryway service JWT on getSubjectStatus.', async ({
+      pds,
+      entryway: { entrywayHeaders },
+      carol,
+    }) => {
       const res = await getSubjectStatus(
         pds,
         carol,
@@ -462,12 +569,19 @@ describe('entryway service auth', () => {
       expect(res.data.subject).toMatchObject({ did: carol })
     })
 
-    it('accepts the admin password on getSubjectStatus.', async () => {
+    it('accepts the admin password on getSubjectStatus.', async ({
+      pds,
+      carol,
+    }) => {
       const res = await getSubjectStatus(pds, carol, pds.adminAuthHeaders())
       expect(res.data.subject).toMatchObject({ did: carol })
     })
 
-    it('accepts the mod service on getSubjectStatus.', async () => {
+    it('accepts the mod service on getSubjectStatus.', async ({
+      pds,
+      entryway: { modServiceHeaders },
+      carol,
+    }) => {
       const res = await getSubjectStatus(
         pds,
         carol,
@@ -480,7 +594,7 @@ describe('entryway service auth', () => {
   describe('rejections', () => {
     const rejections: {
       name: string
-      overrides: (route: Route) => JwtOverrides
+      overrides: (route: Route, modServiceKey: Keypair) => JwtOverrides
       message: string
     }[] = [
       {
@@ -553,26 +667,40 @@ describe('entryway service auth', () => {
       },
       {
         name: 'a bad signature',
-        overrides: () => ({ keypair: modServiceKey }),
+        overrides: (route, modServiceKey) => ({ keypair: modServiceKey }),
         message: 'jwt signature does not match jwt issuer',
       },
     ]
 
     describe.each(routes)('on $lxm', (route) => {
-      it.each(rejections)('rejects $name.', async ({ overrides, message }) => {
-        const headers = await entrywayHeaders(pds, route.lxm, overrides(route))
-        await expect(route.call(pds, headers)).rejects.toThrow(message)
-      })
+      it.for(rejections)(
+        'rejects $name.',
+        async (
+          { overrides, message },
+          { pds, modServiceKey, entryway: { entrywayHeaders }, carol },
+        ) => {
+          const headers = await entrywayHeaders(
+            pds,
+            route.lxm,
+            overrides(route, modServiceKey),
+          )
+          await expect(route.call(pds, headers, carol)).rejects.toThrow(message)
+        },
+      )
 
-      it('rejects an entryway access token.', async () => {
+      it('rejects an entryway access token.', async ({
+        pds,
+        entryway: { entrywayAccessHeaders },
+        carol,
+      }) => {
         const headers = await entrywayAccessHeaders(pds, carol)
-        await expect(route.call(pds, headers)).rejects.toThrow(
+        await expect(route.call(pds, headers, carol)).rejects.toThrow(
           'Invalid jwt type "at+jwt"',
         )
       })
     })
 
-    it.each([
+    it.for([
       {
         name: 'a wrong aud',
         handle: 'create-wrong-aud.test' as HandleString,
@@ -585,7 +713,10 @@ describe('entryway service auth', () => {
       },
     ])(
       'refuses an otherwise valid createAccount with $name.',
-      async ({ handle, payload }) => {
+      async (
+        { handle, payload },
+        { pds, strictPds, entryway: { entrywayHeaders, createAccount } },
+      ) => {
         for (const target of [pds, strictPds]) {
           const headers = await entrywayHeaders(
             target,
@@ -604,7 +735,11 @@ describe('entryway service auth', () => {
   })
 
   describe('access tokens', () => {
-    it('accepts an entryway access token as an access token.', async () => {
+    it('accepts an entryway access token as an access token.', async ({
+      pds,
+      entryway: { entrywayAccessHeaders },
+      carol,
+    }) => {
       const res = await pds
         .getAgent()
         .com.atproto.server.checkAccountStatus(undefined, {
@@ -613,7 +748,11 @@ describe('entryway service auth', () => {
       expect(res.data.activated).toBe(true)
     })
 
-    it('refuses an entryway service JWT as an access token.', async () => {
+    it('refuses an entryway service JWT as an access token.', async ({
+      pds,
+      entryway: { entrywayHeaders },
+      carol,
+    }) => {
       const attempt = pds
         .getAgent()
         .com.atproto.server.checkAccountStatus(undefined, {
@@ -628,19 +767,18 @@ describe('entryway service auth', () => {
   })
 
   describe('with service auth required', () => {
-    let dave: DidString
-
-    beforeAll(async () => {
-      dave = await createAccount(strictPds, 'dave.test')
-    })
-
-    it('refuses an unauthenticated reserveSigningKey.', async () => {
+    it('refuses an unauthenticated reserveSigningKey.', async ({
+      strictPds,
+    }) => {
       await expect(reserveSigningKey(strictPds, {})).rejects.toThrow(
         'Entryway service auth required',
       )
     })
 
-    it('refuses an unauthenticated createAccount.', async () => {
+    it('refuses an unauthenticated createAccount.', async ({
+      strictPds,
+      entryway: { createAccount },
+    }) => {
       await expect(
         createAccount(strictPds, 'strict-unauthed.test', {}),
       ).rejects.toMatchObject({
@@ -653,7 +791,10 @@ describe('entryway service auth', () => {
       ).resolves.toBeNull()
     })
 
-    it('refuses the admin password on createAccount.', async () => {
+    it('refuses the admin password on createAccount.', async ({
+      strictPds,
+      entryway: { createAccount },
+    }) => {
       await expect(
         createAccount(
           strictPds,
@@ -670,13 +811,19 @@ describe('entryway service auth', () => {
       ).resolves.toBeNull()
     })
 
-    it('accepts an entryway service JWT on createAccount.', async () => {
+    it('accepts an entryway service JWT on createAccount.', async ({
+      strictPds,
+      entryway: { createAccount },
+    }) => {
       const did = await createAccount(strictPds, 'strict-create.test')
       const account = await strictPds.ctx.accountManager.getAccount(did)
       expect(account?.handle).toBe('strict-create.test')
     })
 
-    it('accepts an entryway service JWT on reserveSigningKey.', async () => {
+    it('accepts an entryway service JWT on reserveSigningKey.', async ({
+      strictPds,
+      entryway: { entrywayHeaders },
+    }) => {
       const res = await reserveSigningKey(
         strictPds,
         await entrywayHeaders(
@@ -687,7 +834,10 @@ describe('entryway service auth', () => {
       expect(res.data.signingKey).toMatch(/^did:key:/)
     })
 
-    it('refuses the admin password on deleteAccount.', async () => {
+    it('refuses the admin password on deleteAccount.', async ({
+      strictPds,
+      dave,
+    }) => {
       await expect(
         deleteAccount(strictPds, dave, strictPds.adminAuthHeaders()),
       ).rejects.toThrow('Entryway service auth required')
@@ -696,13 +846,19 @@ describe('entryway service auth', () => {
       ).resolves.not.toBeNull()
     })
 
-    it('refuses an unauthenticated deleteAccount.', async () => {
+    it('refuses an unauthenticated deleteAccount.', async ({
+      strictPds,
+      dave,
+    }) => {
       await expect(deleteAccount(strictPds, dave, {})).rejects.toThrow(
         'Entryway service auth required',
       )
     })
 
-    it('accepts an entryway service JWT on deleteAccount.', async () => {
+    it('accepts an entryway service JWT on deleteAccount.', async ({
+      strictPds,
+      entryway: { entrywayHeaders, createAccount },
+    }) => {
       const did = await createAccount(strictPds, 'strict-delete.test')
       await deleteAccount(
         strictPds,
@@ -714,7 +870,11 @@ describe('entryway service auth', () => {
       ).resolves.toBeNull()
     })
 
-    it('refuses the admin password on updateAccountHandle.', async () => {
+    it('refuses the admin password on updateAccountHandle.', async ({
+      strictPds,
+      entryway: { updateAccountHandle },
+      dave,
+    }) => {
       await expect(
         updateAccountHandle(
           strictPds,
@@ -727,7 +887,11 @@ describe('entryway service auth', () => {
       expect(account?.handle).toBe('dave.test')
     })
 
-    it('accepts an entryway service JWT on updateAccountHandle.', async () => {
+    it('accepts an entryway service JWT on updateAccountHandle.', async ({
+      strictPds,
+      entryway: { entrywayHeaders, updateAccountHandle },
+      dave,
+    }) => {
       await updateAccountHandle(
         strictPds,
         dave,
@@ -741,14 +905,21 @@ describe('entryway service auth', () => {
       expect(account?.handle).toBe('dave2.test')
     })
 
-    it('refuses the admin password on updateSubjectStatus.', async () => {
+    it('refuses the admin password on updateSubjectStatus.', async ({
+      strictPds,
+      dave,
+    }) => {
       await expect(
         updateTakedown(strictPds, dave, true, strictPds.adminAuthHeaders()),
       ).rejects.toThrow('Entryway service auth required')
       await expect(takedownRef(strictPds, dave)).resolves.toBeNull()
     })
 
-    it('accepts the mod service on updateSubjectStatus.', async () => {
+    it('accepts the mod service on updateSubjectStatus.', async ({
+      strictPds,
+      entryway: { modServiceHeaders },
+      dave,
+    }) => {
       await updateTakedown(
         strictPds,
         dave,
@@ -758,7 +929,11 @@ describe('entryway service auth', () => {
       await expect(takedownRef(strictPds, dave)).resolves.toBe('test-takedown')
     })
 
-    it('accepts an entryway service JWT on updateSubjectStatus.', async () => {
+    it('accepts an entryway service JWT on updateSubjectStatus.', async ({
+      strictPds,
+      entryway: { entrywayHeaders },
+      dave,
+    }) => {
       await updateTakedown(
         strictPds,
         dave,
@@ -771,13 +946,20 @@ describe('entryway service auth', () => {
       await expect(takedownRef(strictPds, dave)).resolves.toBeNull()
     })
 
-    it('refuses the admin password on getSubjectStatus.', async () => {
+    it('refuses the admin password on getSubjectStatus.', async ({
+      strictPds,
+      dave,
+    }) => {
       await expect(
         getSubjectStatus(strictPds, dave, strictPds.adminAuthHeaders()),
       ).rejects.toThrow('Entryway service auth required')
     })
 
-    it('accepts an entryway service JWT on getSubjectStatus.', async () => {
+    it('accepts an entryway service JWT on getSubjectStatus.', async ({
+      strictPds,
+      entryway: { entrywayHeaders },
+      dave,
+    }) => {
       const res = await getSubjectStatus(
         strictPds,
         dave,
@@ -791,7 +973,11 @@ describe('entryway service auth', () => {
   })
 
   describe('without entryway configuration', () => {
-    it('ignores authorization on reserveSigningKey.', async () => {
+    it('ignores authorization on reserveSigningKey.', async ({
+      modServiceKey,
+      plainPds,
+      entryway: { entrywayHeaders },
+    }) => {
       const res = await reserveSigningKey(
         plainPds,
         await entrywayHeaders(
@@ -803,7 +989,7 @@ describe('entryway service auth', () => {
       expect(res.data.signingKey).toMatch(/^did:key:/)
     })
 
-    it('creates an account without authentication.', async () => {
+    it('creates an account without authentication.', async ({ plainPds }) => {
       const res = await plainPds.getAgent().com.atproto.server.createAccount({
         handle: 'plain.test',
         email: 'plain@test.com',
@@ -812,7 +998,10 @@ describe('entryway service auth', () => {
       expect(res.data.handle).toBe('plain.test')
     })
 
-    it('creates an account for the DID of user service auth.', async () => {
+    it('creates an account for the DID of user service auth.', async ({
+      plc,
+      plainPds,
+    }) => {
       const key = await Secp256k1Keypair.create()
       const op = await plcLib.signOperation(
         {
@@ -845,7 +1034,10 @@ describe('entryway service auth', () => {
       expect(res.data.did).toBe(did)
     })
 
-    it('does not accept entryway service JWTs.', async () => {
+    it('does not accept entryway service JWTs.', async ({
+      plainPds,
+      entryway: { entrywayHeaders },
+    }) => {
       await expect(
         deleteAccount(
           plainPds,

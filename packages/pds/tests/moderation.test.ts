@@ -1,61 +1,45 @@
-import assert from 'node:assert'
-import { jest } from '@jest/globals'
+import { assert, describe, expect, vi } from 'vitest'
 import {
   type $Typed,
-  type AtpAgent,
   ComAtprotoAdminDefs,
   ComAtprotoRepoStrongRef,
 } from '@atproto/api'
-import {
-  type ImageRef,
-  type SeedClient,
-  TestNetworkNoAppView,
-} from '@atproto/dev-env'
+import { assetPath } from '@atproto/dev-env'
 import { BlobNotFoundError } from '@atproto/repo'
+import { noAppViewTestWithSeed } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
-describe('moderation', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let repoSubject: $Typed<ComAtprotoAdminDefs.RepoRef>
-  let recordSubject: $Typed<ComAtprotoRepoStrongRef.Main>
-  let blobSubject: $Typed<ComAtprotoAdminDefs.RepoBlobRef>
-  let blobRef: ImageRef
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'moderation',
-    })
-
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    repoSubject = {
+const it = noAppViewTestWithSeed(basicSeed).extend(
+  'subjects',
+  { scope: 'file' },
+  ({ sc }) => {
+    const repoSubject: $Typed<ComAtprotoAdminDefs.RepoRef> = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
     }
     const post = sc.posts[sc.dids.carol][0]
-    recordSubject = {
+    const recordSubject: $Typed<ComAtprotoRepoStrongRef.Main> = {
       $type: 'com.atproto.repo.strongRef',
       uri: post.ref.uriStr,
       cid: post.ref.cidStr,
     }
-    blobRef = post.images[1]
-    blobSubject = {
+    const blobRef = post.images[1]
+    const blobSubject: $Typed<ComAtprotoAdminDefs.RepoBlobRef> = {
       $type: 'com.atproto.admin.defs#repoBlobRef',
       did: sc.dids.carol,
       cid: blobRef.image.ref.toString(),
     }
-  })
+    return { repoSubject, recordSubject, blobSubject, blobRef }
+  },
+)
 
-  it('skips invite history on open-registration account lookups', async () => {
+describe('moderation', () => {
+  it('skips invite history on open-registration account lookups', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const manager = network.pds.ctx.accountManager
-    using single = jest.spyOn(manager, 'getAccountInvitesCodes')
-    using bulk = jest.spyOn(manager, 'getAccountsInvitesCodes')
-    using inviter = jest.spyOn(manager, 'getInvitedByForAccounts')
+    using single = vi.spyOn(manager, 'getAccountInvitesCodes')
+    using bulk = vi.spyOn(manager, 'getAccountsInvitesCodes')
+    using inviter = vi.spyOn(manager, 'getInvitedByForAccounts')
     const did = sc.dids.alice
     const headers = network.pds.adminAuthHeaders()
     const account = await agent.com.atproto.admin.getAccountInfo(
@@ -75,11 +59,12 @@ describe('moderation', () => {
     expect(inviter).not.toHaveBeenCalled()
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('takes down accounts', async () => {
+  it('takes down accounts', async ({
+    network,
+    sc,
+    subjects: { repoSubject },
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: repoSubject,
@@ -102,7 +87,12 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBe('test-repo')
   })
 
-  it('restores takendown accounts', async () => {
+  it('restores takendown accounts', async ({
+    network,
+    sc,
+    subjects: { repoSubject },
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: repoSubject,
@@ -125,7 +115,8 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBeUndefined()
   })
 
-  it('takes down records', async () => {
+  it('takes down records', async ({ network, subjects: { recordSubject } }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: recordSubject,
@@ -148,7 +139,11 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBe('test-record')
   })
 
-  it('restores takendown records', async () => {
+  it('restores takendown records', async ({
+    network,
+    subjects: { recordSubject },
+  }) => {
+    const agent = network.pds.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: recordSubject,
@@ -172,7 +167,8 @@ describe('moderation', () => {
   })
 
   describe('blob takedown', () => {
-    it('takes down blobs', async () => {
+    it('takes down blobs', async ({ network, subjects: { blobSubject } }) => {
+      const agent = network.pds.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: blobSubject,
@@ -198,22 +194,28 @@ describe('moderation', () => {
       expect(res.data.takedown?.ref).toBe('test-blob')
     })
 
-    it('removes blob from the store', async () => {
+    it('removes blob from the store', async ({
+      network,
+      subjects: { blobSubject, blobRef },
+    }) => {
       const tryGetBytes = network.pds.ctx
         .blobstore(blobSubject.did)
         .getBytes(blobRef.image.ref)
       await expect(tryGetBytes).rejects.toThrow(BlobNotFoundError)
     })
 
-    it('prevents blob from being referenced again.', async () => {
+    it('prevents blob from being referenced again.', async ({
+      sc,
+      subjects: { blobRef },
+    }) => {
       const referenceBlob = sc.post(sc.dids.carol, 'pic', [], [blobRef])
       await expect(referenceBlob).rejects.toThrow('Could not find blob:')
     })
 
-    it('prevents blob from being reuploaded', async () => {
+    it('prevents blob from being reuploaded', async ({ sc }) => {
       const attempt = sc.uploadFile(
         sc.dids.carol,
-        '../dev-env/assets/key-alt.jpg',
+        assetPath('key-alt.jpg'),
         'image/jpeg',
       )
       await expect(attempt).rejects.toThrow(
@@ -221,7 +223,12 @@ describe('moderation', () => {
       )
     })
 
-    it('prevents image blob from being served.', async () => {
+    it('prevents image blob from being served.', async ({
+      network,
+      sc,
+      subjects: { blobRef },
+    }) => {
+      const agent = network.pds.getAgent()
       const attempt = agent.api.com.atproto.sync.getBlob({
         did: sc.dids.carol,
         cid: blobRef.image.ref.toString(),
@@ -229,7 +236,12 @@ describe('moderation', () => {
       await expect(attempt).rejects.toThrow('Blob not found')
     })
 
-    it('restores blob when takedown is removed', async () => {
+    it('restores blob when takedown is removed', async ({
+      network,
+      sc,
+      subjects: { blobSubject, blobRef },
+    }) => {
+      const agent = network.pds.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: blobSubject,
@@ -254,7 +266,12 @@ describe('moderation', () => {
       expect(res.data.byteLength).toBeGreaterThan(9000)
     })
 
-    it('prevents blobs of takendown accounts from being served.', async () => {
+    it('prevents blobs of takendown accounts from being served.', async ({
+      network,
+      sc,
+      subjects: { blobRef },
+    }) => {
+      const agent = network.pds.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: {

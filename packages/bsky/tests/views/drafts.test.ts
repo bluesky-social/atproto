@@ -1,112 +1,93 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   type $Typed,
   AppBskyDraftCreateDraft,
   AppBskyDraftDefs,
   type AppBskyDraftGetDrafts,
-  type AtpAgent,
   ids,
 } from '@atproto/api'
 import { TID } from '@atproto/common'
-import { TestNetwork, basicSeed } from '@atproto/dev-env'
+import type { TestNetwork } from '@atproto/dev-env'
+import { usersTest } from '../_fixtures.js'
 import { paginateAll } from '../_util.js'
-
-type Database = TestNetwork['bsky']['db']
 
 const LIMIT = 10
 
-describe('appview drafts views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-
-  // account dids, for convenience
-  let alice: string
-  let bob: string
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_drafts',
-      bsky: {
-        draftsLimit: LIMIT,
-      },
-    })
-    agent = network.bsky.getAgent()
-    const sc = network.getSeedClient()
-    await basicSeed(sc)
-
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-  })
-
-  beforeEach(async () => network.processAll())
-  afterEach(async () => {
-    vi.resetAllMocks()
-    // Drain in-flight bsync operations before resetting state directly,
-    // otherwise a late-applied op can resurrect state after the reset.
+const it = usersTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      bsky: { draftsLimit: LIMIT },
+    },
+  )
+  // Each test starts once the network processed what came before it, and
+  // leaves no drafts behind.
+  .extend('drafts', async ({ network }, { onCleanup }) => {
     await network.processAll()
-    await clearDrafts(network.bsky.db)
+    onCleanup(async () => {
+      // Drain in-flight bsync operations before resetting state directly,
+      // otherwise a late-applied op can resurrect state after the reset.
+      await network.processAll()
+      await network.bsky.db.db.deleteFrom('draft').execute()
+    })
+    return draftsClient(network)
   })
-  afterAll(async () => network?.close())
 
+const draftsClient = (network: TestNetwork) => {
+  const agent = network.bsky.getAgent()
+  return {
+    get: async (actor: string, limit?: number, cursor?: string) =>
+      agent.app.bsky.draft.getDrafts(
+        { limit, cursor },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            ids.AppBskyDraftGetDrafts,
+          ),
+        },
+      ),
+    create: async (actor: string, draft: AppBskyDraftDefs.Draft) =>
+      agent.app.bsky.draft.createDraft(
+        { draft },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            ids.AppBskyDraftCreateDraft,
+          ),
+        },
+      ),
+    update: async (actor: string, draftWithId: AppBskyDraftDefs.DraftWithId) =>
+      agent.app.bsky.draft.updateDraft(
+        { draft: draftWithId },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            ids.AppBskyDraftUpdateDraft,
+          ),
+        },
+      ),
+    del: async (actor: string, id: string) =>
+      agent.app.bsky.draft.deleteDraft(
+        { id },
+        {
+          headers: await network.serviceHeaders(
+            actor,
+            ids.AppBskyDraftDeleteDraft,
+          ),
+        },
+      ),
+  }
+}
+
+describe('appview drafts views', () => {
   const makeDraft = (): AppBskyDraftDefs.Draft => ({
     posts: [{ text: 'Hello, world!' }],
   })
 
-  const get = async (actor: string, limit?: number, cursor?: string) =>
-    agent.app.bsky.draft.getDrafts(
-      { limit, cursor },
-      {
-        headers: await network.serviceHeaders(actor, ids.AppBskyDraftGetDrafts),
-      },
-    )
-
-  const create = async (actor: string, draft: AppBskyDraftDefs.Draft) =>
-    agent.app.bsky.draft.createDraft(
-      { draft },
-      {
-        headers: await network.serviceHeaders(
-          actor,
-          ids.AppBskyDraftCreateDraft,
-        ),
-      },
-    )
-
-  const update = async (
-    actor: string,
-    draftWithId: AppBskyDraftDefs.DraftWithId,
-  ) =>
-    agent.app.bsky.draft.updateDraft(
-      { draft: draftWithId },
-      {
-        headers: await network.serviceHeaders(
-          actor,
-          ids.AppBskyDraftUpdateDraft,
-        ),
-      },
-    )
-
-  const del = async (actor: string, id: string) =>
-    agent.app.bsky.draft.deleteDraft(
-      { id },
-      {
-        headers: await network.serviceHeaders(
-          actor,
-          ids.AppBskyDraftDeleteDraft,
-        ),
-      },
-    )
-
   describe('creation', () => {
-    it('creates drafts', async () => {
+    it('creates drafts', async ({ network, sc, drafts: { create, get } }) => {
+      const { alice, bob } = sc.dids
       const res1 = await create(alice, makeDraft())
       const res2 = await create(alice, makeDraft())
       const res3 = await create(alice, makeDraft())
@@ -127,7 +108,12 @@ describe('appview drafts views', () => {
       expect(dataBob.drafts).toHaveLength(2)
     })
 
-    it('creates drafts with multiple posts (threads)', async () => {
+    it('creates drafts with multiple posts (threads)', async ({
+      network,
+      sc,
+      drafts: { create, get },
+    }) => {
+      const { alice } = sc.dids
       const draft: AppBskyDraftDefs.Draft = {
         posts: [
           { text: 'First post in thread' },
@@ -145,7 +131,8 @@ describe('appview drafts views', () => {
       expect(data.drafts[0].draft.posts[2].text).toBe('Third post in thread')
     })
 
-    it('limits the drafts', async () => {
+    it('limits the drafts', async ({ network, sc, drafts: { create } }) => {
+      const { alice } = sc.dids
       // Consume the limit.
       for (let i = 0; i < LIMIT; i++) {
         await create(alice, makeDraft())
@@ -160,7 +147,12 @@ describe('appview drafts views', () => {
   })
 
   describe('update', () => {
-    it('updates an existing draft', async () => {
+    it('updates an existing draft', async ({
+      network,
+      sc,
+      drafts: { create, get, update },
+    }) => {
+      const { alice } = sc.dids
       const draft1: AppBskyDraftDefs.Draft = {
         posts: [{ text: 'First version' }],
       }
@@ -184,7 +176,12 @@ describe('appview drafts views', () => {
       expect(data1.drafts[0].draft.posts[0].text).toBe('Updated version')
     })
 
-    it('silently ignores updates to non-existing drafts', async () => {
+    it('silently ignores updates to non-existing drafts', async ({
+      network,
+      sc,
+      drafts: { get, update },
+    }) => {
+      const { alice } = sc.dids
       const nonExistingDraft: AppBskyDraftDefs.DraftWithId = {
         id: TID.nextStr(),
         draft: { posts: [{ text: 'This draft does not exist' }] },
@@ -198,7 +195,12 @@ describe('appview drafts views', () => {
   })
 
   describe('deletion', () => {
-    it('removes drafts', async () => {
+    it('removes drafts', async ({
+      network,
+      sc,
+      drafts: { create, get, del },
+    }) => {
+      const { alice } = sc.dids
       await create(alice, makeDraft())
       await create(alice, makeDraft())
       await create(alice, makeDraft())
@@ -220,7 +222,12 @@ describe('appview drafts views', () => {
       expect(dataAfter.drafts[0].id).toBe(draft2Id)
     })
 
-    it('is idempotent', async () => {
+    it('is idempotent', async ({
+      network,
+      sc,
+      drafts: { create, get, del },
+    }) => {
+      const { alice } = sc.dids
       await create(alice, makeDraft())
       await network.processAll()
 
@@ -241,12 +248,18 @@ describe('appview drafts views', () => {
   })
 
   describe('listing', () => {
-    it('gets empty drafts', async () => {
+    it('gets empty drafts', async ({ sc, drafts: { get } }) => {
+      const { alice } = sc.dids
       const { data } = await get(alice)
       expect(data.drafts).toHaveLength(0)
     })
 
-    it('drafts are private to each user', async () => {
+    it('drafts are private to each user', async ({
+      network,
+      sc,
+      drafts: { create, get },
+    }) => {
+      const { alice, bob } = sc.dids
       await create(alice, makeDraft())
       await create(alice, makeDraft())
       await create(bob, makeDraft())
@@ -259,7 +272,12 @@ describe('appview drafts views', () => {
       expect(dataBob.drafts).toHaveLength(1)
     })
 
-    it('includes timestamps', async () => {
+    it('includes timestamps', async ({
+      network,
+      sc,
+      drafts: { create, get },
+    }) => {
+      const { alice } = sc.dids
       const beforeCreate = new Date()
       await create(alice, makeDraft())
       await network.processAll()
@@ -277,7 +295,12 @@ describe('appview drafts views', () => {
       expect(updatedAt.getTime()).toBeLessThanOrEqual(afterCreate.getTime())
     })
 
-    it('paginates drafts in descending order', async () => {
+    it('paginates drafts in descending order', async ({
+      network,
+      sc,
+      drafts: { create, get },
+    }) => {
+      const { alice } = sc.dids
       for (let i = 0; i < 7; i++) {
         await create(alice, makeDraft())
       }
@@ -350,7 +373,12 @@ describe('appview drafts views', () => {
       ],
     })
 
-    it('round-trips a draft with embedGallery', async () => {
+    it('round-trips a draft with embedGallery', async ({
+      network,
+      sc,
+      drafts: { create, get },
+    }) => {
+      const { alice } = sc.dids
       await create(alice, galleryDraft(3))
       await network.processAll()
       const { data } = await get(alice)
@@ -367,7 +395,12 @@ describe('appview drafts views', () => {
       })
     })
 
-    it('updates a draft to add a gallery', async () => {
+    it('updates a draft to add a gallery', async ({
+      network,
+      sc,
+      drafts: { create, get, update },
+    }) => {
+      const { alice } = sc.dids
       await create(alice, { posts: [{ text: 'text only' }] })
       await network.processAll()
       const { data: before } = await get(alice)
@@ -387,7 +420,12 @@ describe('appview drafts views', () => {
       expect(after.drafts[0].draft.posts[0].embedGallery?.items).toHaveLength(2)
     })
 
-    it('updates a draft to change gallery items', async () => {
+    it('updates a draft to change gallery items', async ({
+      network,
+      sc,
+      drafts: { create, get, update },
+    }) => {
+      const { alice } = sc.dids
       await create(alice, galleryDraft(2))
       await network.processAll()
       const { data: before } = await get(alice)
@@ -413,11 +451,19 @@ describe('appview drafts views', () => {
       })
     })
 
-    it('rejects embedGallery.items exceeding maxLength=20', async () => {
+    it('rejects embedGallery.items exceeding maxLength=20', async ({
+      sc,
+      drafts: { create },
+    }) => {
+      const { alice } = sc.dids
       await expect(create(alice, galleryDraft(21))).rejects.toThrow()
     })
 
-    it('rejects gallery items without $type', async () => {
+    it('rejects gallery items without $type', async ({
+      sc,
+      drafts: { create },
+    }) => {
+      const { alice } = sc.dids
       const badDraft = {
         posts: [
           {
@@ -439,7 +485,3 @@ describe('appview drafts views', () => {
     })
   })
 })
-
-const clearDrafts = async (db: Database) => {
-  await db.db.deleteFrom('draft').execute()
-}

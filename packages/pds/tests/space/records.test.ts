@@ -1,17 +1,20 @@
 import { randomBytes } from 'node:crypto'
+import { describe, expect } from 'vitest'
 import { TID } from '@atproto/common'
-import type { TestNetworkNoAppView } from '@atproto/dev-env'
-import { getBlobCidString } from '@atproto/lex-data'
+import {
+  type LexMap,
+  MAX_CBOR_NESTED_LEVELS,
+  getBlobCidString,
+} from '@atproto/lex-data'
 import { LtHash } from '@atproto/space'
 import type { NsidString, SpaceRefString } from '@atproto/syntax'
 import { app, com } from '../../src/lexicons/index.js'
 import {
   type Actor,
-  type SpaceClient,
   TEST_COLLECTION,
   TEST_COLLECTION_ALT,
-  createSpaceNetwork,
   record,
+  spaceTest,
 } from '../_space.js'
 
 const { create, update, delete: del } = com.atproto.space.applyWrites
@@ -37,22 +40,9 @@ const withBlob = (
   text = 'with a blob',
 ) => ({ $type: TEST_COLLECTION, text, image: blob })
 
+const it = spaceTest
+
 describe('space records', () => {
-  let network: TestNetworkNoAppView
-  let sc: SpaceClient
-  let alice: Actor
-  let dan: Actor
-  let bob: Actor
-  let carol: Actor
-
-  beforeAll(async () => {
-    ;({ network, sc, alice, dan, bob, carol } = await createSpaceNetwork())
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
   const getRecord = (
     actor: Actor,
     space: SpaceRefString,
@@ -97,7 +87,10 @@ describe('space records', () => {
     )
 
   describe('writes', () => {
-    it("writes a record to the caller's own repo", async () => {
+    it("writes a record to the caller's own repo", async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       const { uri, cid } = await sc.write(dan, space, {
@@ -116,7 +109,10 @@ describe('space records', () => {
       })
     })
 
-    it("refuses a write to another account's repo", async () => {
+    it("refuses a write to another account's repo", async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const target = { space, repo: alice.did }
       const path = { ...target, collection: TEST_COLLECTION, rkey: 'self' }
@@ -151,7 +147,10 @@ describe('space records', () => {
       }
     })
 
-    it("writes to another authority's space without checking it exists", async () => {
+    it("writes to another authority's space without checking it exists", async ({
+      sc,
+      actors: { alice, bob },
+    }) => {
       const space = await sc.createSpace(alice, { ungoverned: true })
 
       const { cid } = await sc.write(bob, space, { rkey: 'first' })
@@ -160,7 +159,10 @@ describe('space records', () => {
       })
     })
 
-    it('refuses an authority write to its own space before it exists or once deleted', async () => {
+    it('refuses an authority write to its own space before it exists or once deleted', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const skey = TID.nextStr()
       const space = await sc.createSpace(alice, { skey, ungoverned: true })
       await expect(sc.write(alice, space)).rejects.toMatchObject({
@@ -180,7 +182,10 @@ describe('space records', () => {
       })
     })
 
-    it('deletes a record, logging the cid it replaced', async () => {
+    it('deletes a record, logging the cid it replaced', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const created = await sc.write(dan, space, { rkey: 'doomed' })
 
@@ -197,7 +202,10 @@ describe('space records', () => {
       await sc.expectCommitMatchesRecords(dan, space)
     })
 
-    it('treats deleting an absent record as a no-op', async () => {
+    it('treats deleting an absent record as a no-op', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.del(dan, space, { rkey: 'never' })
       expect(await sc.latestCommit(dan, space)).toBeNull()
@@ -208,10 +216,83 @@ describe('space records', () => {
       await sc.del(dan, space, { rkey: 'once' })
       expect(await sc.latestCommit(dan, space)).toEqual(deleted)
     })
+    describe('record nesting limit', () => {
+      // A record whose deepest container sits `levels` levels below its root
+      const nestedRecord = (levels: number) => {
+        let deep: LexMap = {}
+        for (let i = 1; i < levels; i++) deep = { x: deep }
+        return { ...record(TEST_COLLECTION), deep }
+      }
+
+      const writes = {
+        createRecord: (actor: Actor, space: SpaceRefString, value: LexMap) =>
+          actor.client.call(
+            com.atproto.space.createRecord,
+            {
+              space,
+              repo: actor.did,
+              collection: TEST_COLLECTION,
+              rkey: TID.nextStr(),
+              record: value,
+            },
+            { headers: actor.headers },
+          ),
+        putRecord: (actor: Actor, space: SpaceRefString, value: LexMap) =>
+          actor.client.call(
+            com.atproto.space.putRecord,
+            {
+              space,
+              repo: actor.did,
+              collection: TEST_COLLECTION,
+              rkey: TID.nextStr(),
+              record: value,
+            },
+            { headers: actor.headers },
+          ),
+        applyWrites: (actor: Actor, space: SpaceRefString, value: LexMap) =>
+          applyWrites(actor, space, [
+            create.$build({
+              collection: TEST_COLLECTION,
+              rkey: TID.nextStr(),
+              value,
+            }),
+          ]),
+      }
+
+      it.for(Object.keys(writes) as (keyof typeof writes)[])(
+        '%s accepts a record nested MAX_CBOR_NESTED_LEVELS levels deep',
+        async (method, { sc, actors: { alice, dan } }) => {
+          const space = await sc.createSpace(alice, { members: [dan] })
+          await expect(
+            writes[method](dan, space, nestedRecord(MAX_CBOR_NESTED_LEVELS)),
+          ).resolves.toBeDefined()
+        },
+      )
+
+      it.for(Object.keys(writes) as (keyof typeof writes)[])(
+        '%s rejects a record nested deeper than MAX_CBOR_NESTED_LEVELS',
+        async (method, { sc, actors: { alice, dan } }) => {
+          const space = await sc.createSpace(alice, { members: [dan] })
+          await expect(
+            writes[method](
+              dan,
+              space,
+              nestedRecord(MAX_CBOR_NESTED_LEVELS + 1),
+            ),
+          ).rejects.toMatchObject({
+            error: 'InvalidRequest',
+            message: 'Input is too deeply nested',
+          })
+        },
+      )
+    })
   })
 
   describe('putRecord', () => {
-    it('creates a record that does not yet exist', async () => {
+    it('creates a record that does not yet exist', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       const { uri } = await sc.put(dan, space, { rkey: 'new', text: 'first' })
@@ -221,7 +302,10 @@ describe('space records', () => {
       })
     })
 
-    it('replaces an existing record, logging the cid it replaced', async () => {
+    it('replaces an existing record, logging the cid it replaced', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const created = await sc.put(dan, space, { rkey: 'over', text: 'first' })
 
@@ -243,7 +327,7 @@ describe('space records', () => {
   })
 
   describe('applyWrites', () => {
-    it('applies a batch as one rev', async () => {
+    it('applies a batch as one rev', async ({ sc, actors: { alice, dan } }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       await applyWrites(
@@ -257,7 +341,10 @@ describe('space records', () => {
       expect(new Set(ops.map((op) => op.rev)).size).toBe(1)
     })
 
-    it('applies dependent writes within one batch', async () => {
+    it('applies dependent writes within one batch', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       await applyWrites(dan, space, [
@@ -276,7 +363,10 @@ describe('space records', () => {
       await sc.expectCommitMatchesRecords(dan, space)
     })
 
-    it('rejects a duplicate create within one batch, writing nothing', async () => {
+    it('rejects a duplicate create within one batch, writing nothing', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       await expect(
@@ -285,7 +375,10 @@ describe('space records', () => {
       expect(await sc.latestCommit(dan, space)).toBeNull()
     })
 
-    it('writes nothing for an empty batch', async () => {
+    it('writes nothing for an empty batch', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
 
       await expect(applyWrites(dan, space, [])).resolves.toEqual({
@@ -294,7 +387,10 @@ describe('space records', () => {
       expect(await sc.latestCommit(dan, space)).toBeNull()
     })
 
-    it('reports each result against the write it came from', async () => {
+    it('reports each result against the write it came from', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { rkey: 'doomed' })
 
@@ -314,7 +410,10 @@ describe('space records', () => {
       ])
     })
 
-    it('refuses a batch over the write limit', async () => {
+    it('refuses a batch over the write limit', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const writes = Array.from({ length: 201 }, (_, i) => createOp(`w${i}`))
 
@@ -326,7 +425,10 @@ describe('space records', () => {
   })
 
   describe('clearRecords', () => {
-    it('deletes every record and empties the oplog at a new rev', async () => {
+    it('deletes every record and empties the oplog at a new rev', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { rkey: 'one' })
       await sc.write(dan, space, {
@@ -344,7 +446,10 @@ describe('space records', () => {
       expect(after!.data).toEqual(new LtHash().digest())
     })
 
-    it('is a no-op on an empty or unwritten repo', async () => {
+    it('is a no-op on an empty or unwritten repo', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.clear(dan, space)
       expect(await sc.latestCommit(dan, space)).toBeNull()
@@ -356,7 +461,10 @@ describe('space records', () => {
       expect(await sc.latestCommit(dan, space)).toEqual(emptied)
     })
 
-    it('starts a fresh oplog on the next write', async () => {
+    it('starts a fresh oplog on the next write', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { rkey: 'before' })
       await sc.clear(dan, space)
@@ -371,7 +479,10 @@ describe('space records', () => {
       expect(latest!.rev > cleared!.rev).toBe(true)
     })
 
-    it("leaves the account's repos in other spaces alone", async () => {
+    it("leaves the account's repos in other spaces alone", async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       const other = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { rkey: 'cleared' })
@@ -385,7 +496,10 @@ describe('space records', () => {
   })
 
   describe('validation', () => {
-    it('refuses a record whose $type disagrees with its collection', async () => {
+    it('refuses a record whose $type disagrees with its collection', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       await expect(
         sc.write(alice, space, { record: record(TEST_COLLECTION_ALT) }),
@@ -395,14 +509,20 @@ describe('space records', () => {
       })
     })
 
-    it('reports unknown for a collection with no resolvable schema', async () => {
+    it('reports unknown for a collection with no resolvable schema', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       await expect(sc.write(alice, space)).resolves.toMatchObject({
         validationStatus: 'unknown',
       })
     })
 
-    it('refuses an unvalidatable record when validation is demanded', async () => {
+    it('refuses an unvalidatable record when validation is demanded', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       await expect(
         sc.write(alice, space, { validate: true }),
@@ -414,7 +534,10 @@ describe('space records', () => {
   })
 
   describe('listRecords', () => {
-    it('paginates across collections', async () => {
+    it('paginates across collections', async ({
+      sc,
+      actors: { alice, dan },
+    }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { collection: TEST_COLLECTION, rkey: 'a' })
       await sc.write(dan, space, { collection: TEST_COLLECTION_ALT, rkey: 'b' })
@@ -434,7 +557,7 @@ describe('space records', () => {
       expect(third.cursor).toBeUndefined()
     })
 
-    it('filters to one collection', async () => {
+    it('filters to one collection', async ({ sc, actors: { alice, dan } }) => {
       const space = await sc.createSpace(alice, { members: [dan] })
       await sc.write(dan, space, { collection: TEST_COLLECTION, rkey: 'a' })
       await sc.write(dan, space, { collection: TEST_COLLECTION_ALT, rkey: 'b' })
@@ -447,7 +570,7 @@ describe('space records', () => {
       ])
     })
 
-    it('scopes a listing to one space', async () => {
+    it('scopes a listing to one space', async ({ sc, actors: { alice } }) => {
       const space = await sc.createSpace(alice)
       const other = await sc.createSpace(alice)
       await sc.write(alice, space)
@@ -457,7 +580,10 @@ describe('space records', () => {
   })
 
   describe('getRecord', () => {
-    it('reports RecordNotFound for a record that never existed', async () => {
+    it('reports RecordNotFound for a record that never existed', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       await sc.write(alice, space, { rkey: 'present' })
 
@@ -473,7 +599,10 @@ describe('space records', () => {
         params: { did: actor.did, cid },
       })
 
-    it('serves and lists the blobs a space record references, to a syncer', async () => {
+    it('serves and lists the blobs a space record references, to a syncer', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const first = await upload(alice)
       const second = await upload(alice)
@@ -493,7 +622,10 @@ describe('space records', () => {
       ).resolves.toMatchObject({ body: first.bytes })
     })
 
-    it('does not serve a space-only blob through public sync', async () => {
+    it('does not serve a space-only blob through public sync', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const blob = await upload(alice)
       await sc.write(alice, space, { record: withBlob(blob) })
@@ -507,7 +639,10 @@ describe('space records', () => {
       })
     })
 
-    it('keeps a blob shared with a public record', async () => {
+    it('keeps a blob shared with a public record', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const blob = await upload(alice)
       const profile = {
@@ -540,7 +675,10 @@ describe('space records', () => {
       expect(await sc.blobExists(alice, blob.cid)).toBe(false)
     })
 
-    it('releases a blob a replacing record no longer references', async () => {
+    it('releases a blob a replacing record no longer references', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const replaced = await upload(alice)
       const current = await upload(alice)
@@ -552,7 +690,10 @@ describe('space records', () => {
       expect(await sc.blobExists(alice, current.cid)).toBe(true)
     })
 
-    it('keeps a blob a replacing record still references', async () => {
+    it('keeps a blob a replacing record still references', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const blob = await upload(alice)
       await sc.put(alice, space, { record: withBlob(blob, 'first') })
@@ -562,7 +703,10 @@ describe('space records', () => {
       expect(await sc.blobExists(alice, blob.cid)).toBe(true)
     })
 
-    it('drops the blobs of cleared records', async () => {
+    it('drops the blobs of cleared records', async ({
+      sc,
+      actors: { alice },
+    }) => {
       const space = await sc.createSpace(alice)
       const blob = await upload(alice)
       await sc.write(alice, space, { record: withBlob(blob) })
@@ -572,7 +716,10 @@ describe('space records', () => {
       expect(await sc.blobExists(alice, blob.cid)).toBe(false)
     })
 
-    it('scopes listBlobs to one space', async () => {
+    it('scopes listBlobs to one space', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const other = await sc.createSpace(alice, { members: [carol] })
       await sc.write(alice, space, { record: withBlob(await upload(alice)) })
@@ -585,7 +732,10 @@ describe('space records', () => {
       ).resolves.toEqual({ cids: [] })
     })
 
-    it('refuses a blob the authorized space does not reference', async () => {
+    it('refuses a blob the authorized space does not reference', async ({
+      sc,
+      actors: { alice, carol },
+    }) => {
       const space = await sc.createSpace(alice, { members: [carol] })
       const other = await sc.createSpace(alice, { members: [carol] })
       const blob = await upload(alice)

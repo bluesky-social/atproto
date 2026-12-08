@@ -114,19 +114,6 @@ export class BskyAppView {
         `${config.publicUrl}/vid/%s/%s/thumbnail.jpg`,
     })
 
-    const searchClient = config.searchUrl
-      ? new Client(
-          {
-            service: config.searchUrl,
-          },
-          {
-            // Trust internal services to send us well-formed responses
-            strictResponseProcessing: false,
-            validateResponse: config.debugMode,
-          },
-        )
-      : undefined
-
     const suggestionsClient = config.suggestionsUrl
       ? new Client(
           {
@@ -189,6 +176,12 @@ export class BskyAppView {
       httpVersion: config.dataplaneHttpVersion,
       rejectUnauthorized: !config.dataplaneIgnoreBadTls,
     })
+    const searchClient = config.searchUrl
+      ? createDataPlaneClient(new BasicHostList([config.searchUrl]), {
+          httpVersion: config.dataplaneHttpVersion,
+          rejectUnauthorized: !config.dataplaneIgnoreBadTls,
+        })
+      : dataplane
     const typeaheadClient = config.typeaheadUrls.length
       ? createDataPlaneClient(new BasicHostList(config.typeaheadUrls), {
           httpVersion: config.dataplaneHttpVersion,
@@ -213,6 +206,7 @@ export class BskyAppView {
       threadTagsHide: [...config.threadTagsHide],
       visibilityTagHide: config.visibilityTagHide,
       visibilityTagRankPrefix: config.visibilityTagRankPrefix,
+      externalRecordsSafeDomains: config.externalRecordsSafeDomains,
     })
 
     const bsyncClient = createBsyncClient({
@@ -289,9 +283,9 @@ export class BskyAppView {
       etcd,
       dataplane,
       dataplaneHostList,
+      searchClient,
       typeaheadClient,
       typeaheadProhibitedTerms,
-      searchClient,
       suggestionsClient,
       irisClient,
       hydrator,
@@ -350,7 +344,10 @@ export class BskyAppView {
     const server = this.app.listen(this.ctx.cfg.port)
     this.server = server
     server.keepAliveTimeout = 90000
-    this.terminator = createHttpTerminator({ server })
+    this.terminator = createHttpTerminator({
+      server,
+      gracefulTerminationTimeout: this.ctx.cfg.httpDrainTimeoutMs,
+    })
     await events.once(server, 'listening')
     const { port } = server.address() as AddressInfo
     this.ctx.cfg.assignPort(port)

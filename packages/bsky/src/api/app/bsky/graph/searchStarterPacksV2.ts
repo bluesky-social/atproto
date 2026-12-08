@@ -29,7 +29,7 @@ export default function (server: Server, ctx: AppContext) {
   )
   server.add(app.bsky.graph.searchStarterPacksV2, {
     auth: ctx.authVerifier.standardReadOptional(),
-    handler: async ({ auth, params, req }) => {
+    handler: async ({ auth, params, req, signal }) => {
       const { viewer, includeTakedowns, skipViewerBlocks } =
         ctx.authVerifier.parseCreds(auth)
       const labelers = ctx.reqLabelers(req)
@@ -51,7 +51,10 @@ export default function (server: Server, ctx: AppContext) {
         cursor: params.cursor,
         limit: params.limit,
         fetch: ({ cursor, limit }) =>
-          searchStarterPacksV2({ ...params, cursor, limit, hydrateCtx }, ctx),
+          searchStarterPacksV2(
+            { ...params, cursor, limit, hydrateCtx, signal },
+            ctx,
+          ),
         items: (r) => r.starterPacks,
       })
       return {
@@ -69,16 +72,19 @@ const skeleton = async (
   const { ctx, params } = inputs
   const { q } = params
 
-  // Surface dataplane InvalidArgument errors as a 400 rather than a 500.
-  const res = await ctx.dataplane
-    .searchStarterPacksV2({
-      params: {
-        query: q,
-        viewer: params.hydrateCtx.viewer ?? undefined,
-        limit: params.limit,
-        cursor: params.cursor,
+  // Surface InvalidArgument errors as a 400 rather than a 500.
+  const res = await ctx.searchClient
+    .searchStarterPacksV2(
+      {
+        params: {
+          query: q,
+          viewer: params.hydrateCtx.viewer ?? undefined,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
       },
-    })
+      { signal: params.signal },
+    )
     .catch(asInvalidRequest())
   return {
     uris: res.starterPacks.map(({ uri }) => uri as AtUriString),
@@ -121,13 +127,14 @@ const presentation = (
 }
 
 type Context = {
-  dataplane: DataPlaneClient
+  searchClient: DataPlaneClient
   hydrator: Hydrator
   views: Views
 }
 
 type Params = app.bsky.graph.searchStarterPacksV2.$Params & {
   hydrateCtx: HydrateCtx
+  signal: AbortSignal
 }
 
 type Skeleton = {

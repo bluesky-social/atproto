@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, test } from 'vitest'
 import type { AtUriString } from '@atproto/lex'
 import type { ExternalRecord } from '../../hydration/external.js'
 import { HydrationMap } from '../../hydration/util.js'
@@ -281,6 +281,71 @@ describe(validateStandardSiteForUrl, () => {
         )
       })
     }
+  })
+
+  describe.each([true, false])(
+    'compose document subpaths (with publication: %s)',
+    (withPublication) => {
+      const baseUrl = 'https://blog.cosmik.network'
+      const articleUrl = `${baseUrl}/sose-keynote-tim`
+      test.each([
+        { url: articleUrl, expected: true },
+        {
+          url: `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`,
+          expected: true,
+        },
+        { url: `${articleUrl}/extra/?query=1#selection`, expected: true },
+        {
+          url: 'https://BLOG.cosmik.network:443/sose-keynote-tim/extra',
+          expected: true,
+        },
+        { url: `${articleUrl}-other/extra`, expected: false },
+        { url: `${articleUrl}%2Fextra`, expected: false },
+        { url: `${baseUrl}/different/extra`, expected: false },
+        { url: baseUrl, expected: false },
+        {
+          url: 'https://blog.cosmik.network.evil.test/sose-keynote-tim/extra',
+          expected: false,
+        },
+        {
+          url: 'https://other.example/sose-keynote-tim/extra',
+          expected: false,
+        },
+        {
+          url: articleUrl.replace('https:', 'http:') + '/extra',
+          expected: false,
+        },
+        {
+          url: 'https://blog.cosmik.network:8443/sose-keynote-tim/extra',
+          expected: false,
+        },
+      ])('$url → $expected', ({ url, expected }) => {
+        const doc = makeDoc({
+          site: withPublication ? pubUri : baseUrl,
+          path: '/sose-keynote-tim/',
+        })
+        const pub = withPublication ? makePub({ url: baseUrl }) : undefined
+        expect(
+          validateStandardSiteForUrl(doc, pub, url, {
+            allowDocumentSubpaths: true,
+          }),
+        ).toBe(expected)
+      })
+    },
+  )
+
+  it('does not relax publication-only matching for compose', () => {
+    const pub = makePub({ url: 'https://example.com' })
+    expect(
+      validateStandardSiteForUrl(
+        undefined,
+        pub,
+        'https://example.com/article',
+        {
+          allowDocumentSubpaths: true,
+        },
+      ),
+    ).toBe(false)
   })
 
   describe('subpath-friendly hosts', () => {

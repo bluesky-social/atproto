@@ -1,52 +1,39 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DatetimeString } from '@atproto/lex'
+import { usersTest } from './_fixtures.js'
+
+const it = usersTest
+
+const emitExpiringLabel = async (
+  network: TestNetwork,
+  sc: SeedClient,
+  did: string,
+) => {
+  const modClient = network.ozone.getModClient()
+  return modClient.emitEvent(
+    {
+      subject: { $type: 'com.atproto.admin.defs#repoRef', did },
+      event: {
+        $type: 'tools.ozone.moderation.defs#modEventLabel',
+        comment: 'Testing expiring label',
+        createLabelVals: ['expiring'],
+        negateLabelVals: [],
+        durationInHours: 1,
+      },
+      createdBy: sc.dids.alice,
+    },
+    'moderator',
+  )
+}
 
 describe('expiring label', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let agent: AtpAgent
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_expiring_label_test',
-    })
-    sc = network.getSeedClient()
-    agent = network.ozone.getAgent()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  const emitExpiringLabel = async (did: string) =>
-    modClient.emitEvent(
-      {
-        subject: { $type: 'com.atproto.admin.defs#repoRef', did },
-        event: {
-          $type: 'tools.ozone.moderation.defs#modEventLabel',
-          comment: 'Testing expiring label',
-          createLabelVals: ['expiring'],
-          negateLabelVals: [],
-          durationInHours: 1,
-        },
-        createdBy: sc.dids.alice,
-      },
-      'moderator',
-    )
-
-  it('Returns expiring label only within expiration period', async () => {
+  it('Returns expiring label only within expiration period', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.ozone.getAgent()
     const getRepo = async (did: string) =>
       agent.tools.ozone.moderation.getRepo(
         { did },
@@ -58,7 +45,7 @@ describe('expiring label', () => {
       )
 
     const now = new Date().toISOString()
-    await emitExpiringLabel(sc.dids.carol)
+    await emitExpiringLabel(network, sc, sc.dids.carol)
     const { data: repoWithExpiringLabel } = await getRepo(sc.dids.carol)
     expect(repoWithExpiringLabel.labels?.[0].val).toEqual('expiring')
     // Manually expire the label in db

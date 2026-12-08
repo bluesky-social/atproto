@@ -1,28 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import type { ToolsOzoneSetDefs, ToolsOzoneSetQuerySets } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { ozoneTest } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
-describe('ozone-sets', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  const sampleSet1 = {
-    name: 'test-set-1',
-    description: 'Test set 1',
-  }
-
-  const sampleSet2 = {
-    name: 'test-set-2',
-  }
-
-  const sampleSet3 = {
-    name: 'another-set',
-    description: 'Another test set',
-  }
+const it = ozoneTest.extend('sets', { scope: 'file' }, ({ network }) => {
+  const agent = network.ozone.getAgent()
 
   const upsertSet = async (set: ToolsOzoneSetDefs.Set) => {
     const { data } = await agent.tools.ozone.set.upsertSet(set, {
@@ -85,55 +68,62 @@ describe('ozone-sets', () => {
     return data
   }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_sets',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
+  return { upsertSet, removeSet, addValues, getValues, querySets }
+})
 
-  afterAll(async () => {
-    await network?.close()
-  })
+describe('ozone-sets', () => {
+  const sampleSet1 = {
+    name: 'test-set-1',
+    description: 'Test set 1',
+  }
+
+  const sampleSet2 = {
+    name: 'test-set-2',
+  }
+
+  const sampleSet3 = {
+    name: 'another-set',
+    description: 'Another test set',
+  }
 
   describe('querySets', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ sets: { upsertSet, removeSet } }) => {
       await Promise.all([
         upsertSet(sampleSet1),
         upsertSet(sampleSet2),
         upsertSet(sampleSet3),
       ])
+      return () =>
+        Promise.all([
+          removeSet(sampleSet1.name),
+          removeSet(sampleSet2.name),
+          removeSet(sampleSet3.name),
+        ])
     })
-    afterAll(async () => {
-      await Promise.all([
-        removeSet(sampleSet1.name),
-        removeSet(sampleSet2.name),
-        removeSet(sampleSet3.name),
-      ])
-    })
-    it('returns all sets when no parameters are provided', async () => {
+    it('returns all sets when no parameters are provided', async ({
+      sets: { querySets },
+    }) => {
       const result = await querySets({})
       expect(result.sets.length).toBe(3)
       expect(forSnapshot(result.sets)).toMatchSnapshot()
     })
 
-    it('limits the number of returned sets', async () => {
+    it('limits the number of returned sets', async ({
+      sets: { querySets },
+    }) => {
       const result = await querySets({ limit: 2 })
       expect(result.sets.length).toBe(2)
       expect(result.cursor).toBeDefined()
     })
 
-    it('returns sets after the cursor', async () => {
+    it('returns sets after the cursor', async ({ sets: { querySets } }) => {
       const firstPage = await querySets({ limit: 2 })
       const secondPage = await querySets({ cursor: firstPage.cursor })
       expect(secondPage.sets.length).toBe(1)
       expect(secondPage.sets[0].name).toBe('test-set-2')
     })
 
-    it('filters sets by name prefix', async () => {
+    it('filters sets by name prefix', async ({ sets: { querySets } }) => {
       const result = await querySets({ namePrefix: 'test-' })
       expect(result.sets.length).toBe(2)
       expect(result.sets.map((s) => s.name)).toEqual([
@@ -142,7 +132,9 @@ describe('ozone-sets', () => {
       ])
     })
 
-    it('sorts sets by given column and direction', async () => {
+    it('sorts sets by given column and direction', async ({
+      sets: { querySets },
+    }) => {
       const sortedByName = await querySets({ sortBy: 'name' })
       expect(sortedByName.sets.map((s) => s.name)).toEqual([
         'another-set',
@@ -162,10 +154,10 @@ describe('ozone-sets', () => {
   })
 
   describe('upsertSet', () => {
-    afterAll(async () => {
+    it.afterAll(async ({ sets: { removeSet } }) => {
       await removeSet('new-test-set')
     })
-    it('creates a new set', async () => {
+    it('creates a new set', async ({ sets: { upsertSet } }) => {
       const result = await upsertSet({
         name: 'new-test-set',
         description: 'A new test set',
@@ -173,7 +165,7 @@ describe('ozone-sets', () => {
       expect(forSnapshot(result)).toMatchSnapshot()
     })
 
-    it('updates an existing set', async () => {
+    it('updates an existing set', async ({ sets: { upsertSet } }) => {
       const result = await upsertSet({
         name: 'new-test-set',
         description: 'Updated description',
@@ -181,7 +173,7 @@ describe('ozone-sets', () => {
       expect(forSnapshot(result)).toMatchSnapshot()
     })
 
-    it('allows setting empty description', async () => {
+    it('allows setting empty description', async ({ sets: { upsertSet } }) => {
       const result = await upsertSet({
         name: 'new-test-set',
         description: '',
@@ -191,15 +183,17 @@ describe('ozone-sets', () => {
   })
 
   describe('addValues', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ sets: { upsertSet, removeSet } }) => {
       await upsertSet(sampleSet1)
+      return () => removeSet(sampleSet1.name)
+    })
+    it.beforeAll(async ({ sets: { upsertSet, removeSet } }) => {
       await upsertSet(sampleSet2)
+      return () => removeSet(sampleSet2.name)
     })
-    afterAll(async () => {
-      await removeSet(sampleSet1.name)
-      await removeSet(sampleSet2.name)
-    })
-    it('adds new values to an existing set', async () => {
+    it('adds new values to an existing set', async ({
+      sets: { addValues, getValues },
+    }) => {
       const newValues = ['value1', 'value2', 'value3']
       await addValues(sampleSet1.name, newValues)
 
@@ -207,7 +201,9 @@ describe('ozone-sets', () => {
       expect(result.values).toEqual(expect.arrayContaining(newValues))
     })
 
-    it('does not duplicate existing values', async () => {
+    it('does not duplicate existing values', async ({
+      sets: { addValues, getValues },
+    }) => {
       const initialValues = ['initial1', 'initial2']
       await addValues(sampleSet2.name, initialValues)
 
@@ -223,13 +219,13 @@ describe('ozone-sets', () => {
   })
 
   describe('getValues', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ sets: { upsertSet, removeSet } }) => {
       await upsertSet(sampleSet1)
+      return () => removeSet(sampleSet1.name)
     })
-    afterAll(async () => {
-      await removeSet(sampleSet1.name)
-    })
-    it('paginates values from a set', async () => {
+    it('paginates values from a set', async ({
+      sets: { addValues, getValues },
+    }) => {
       const allValues = Array.from({ length: 9 }, (_, i) => `value${i}`)
       await addValues(sampleSet1.name, allValues)
 

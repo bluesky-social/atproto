@@ -1,5 +1,15 @@
 # @atproto/oauth-types
 
+## 0.9.0
+
+### Minor Changes
+
+- [#6120](https://github.com/bluesky-social/atproto/pull/6120) [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Allow the `in` operator to discriminate the variants of `OAuthAuthorizationRequestQuery`
+  
+  The variants of `oauthAuthorizationRequestQuerySchema` remain mutually exclusive on input: a query carrying a `request_uri` is parsed as a reference to a pushed authorization request (ignoring any other authorization request parameter), one carrying a `request` as a request object, and queries carrying both are rejected. The parsed variants however no longer declare each other's parameters (as `undefined`), and no longer carry them when the input explicitly set them to `undefined`.
+  
+  **Breaking change**: `request_uri` and `request` can no longer be read from an `OAuthAuthorizationRequestQuery` before narrowing it. Use `'request_uri' in query` (or `'request' in query`) instead of `query.request_uri != null`.
+
 ## 0.8.1
 
 ### Patch Changes

@@ -1,10 +1,10 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    testTimeout: 60000,
-    hookTimeout: 40000, // seeding can take a while
-    exclude: ['dist/**', 'node_modules/**'],
+    exclude: [...configDefaults.exclude, '**/dist/**', '**/_*.test.ts'],
+    // As in CI, a missing snapshot fails: `pnpm test:updateSnapshot` writes it.
+    update: 'none',
     server: {
       deps: {
         // @NOTE Workspace packages resolve to `packages/*/dist`, outside
@@ -23,8 +23,9 @@ export default defineConfig({
         test: {
           name: 'integration',
           include: ['tests/**/*.test.ts'],
-          // @NOTE Import the dev-env graph once per worker, not once per file.
-          // Module state outlives the file: restore anything a test patches.
+          globalSetup: ['@atproto/dev-infra/vitest-global-setup'],
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
           isolate: false,
         },
       },

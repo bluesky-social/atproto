@@ -1,6 +1,6 @@
 {
   "name": "@atproto/api",
-  "version": "0.32.11",
+  "version": "0.33.3",
   "license": "MIT",
   "description": "Client library for atproto and Bluesky",
   "keywords": [
@@ -43,10 +43,8 @@
   "devDependencies": {
     "@atproto/lex-cli": "workspace:^",
     "@atproto/lex-installer": "workspace:^",
-    "@jest/globals": "^28.1.3",
-    "http-terminator": "^3.2.0",
-    "jest": "^30.5.2",
-    "prettier": "^3.9.6"
+    "prettier": "^3.9.6",
+    "vitest": "^5.1.1"
   },
   "scripts": {
     "lex:gen": "lex gen-api --yes ./src/client ./lexicons/com/atproto/*/* ./lexicons/app/bsky/*/* ./lexicons/chat/bsky/*/* ./lexicons/tools/ozone/*/* ./lexicons/com/germnetwork/*",
@@ -58,6 +56,6 @@
     "codegen:code": "node ./scripts/generate-code.js",
     "prebuild": "pnpm run '/^(codegen:.+)$/'",
     "build": "tsc --build tsconfig.build.json",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
+    "test": "vitest run"
   }
 }

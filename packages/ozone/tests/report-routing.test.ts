@@ -1,164 +1,172 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type AtpAgent from '@atproto/api'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import type { AtUriString, DidString } from '@atproto/lex'
 import { isDidString } from '@atproto/lex'
+import { usersTest } from './_fixtures.js'
 
 const REASON_SPAM = 'com.atproto.moderation.defs#reasonSpam'
 const REASON_THREAT = 'tools.ozone.report.defs#reasonViolenceThreats'
 const REASON_MISLEADING = 'com.atproto.moderation.defs#reasonMisleading'
 
-describe('queue-router', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
+const it = usersTest
+  .extend('routing', { scope: 'file' }, async ({ network }) => {
+    const agent = network.ozone.getAgent()
+    const modClient = network.ozone.getModClient()
 
-  const modHeaders = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
+    const modHeaders = (nsid: string) => network.ozone.modHeaders(nsid, 'admin')
 
-  const createQueue = async (input: {
-    name: string
-    subjectTypes: string[]
-    reportTypes: string[]
-    collection?: string
-  }) => {
-    const { data } = await agent.tools.ozone.queue.createQueue(input, {
-      encoding: 'application/json',
-      headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
-    })
-    return data.queue
-  }
-
-  const deleteQueue = async (queueId: number) => {
-    await agent.tools.ozone.queue.deleteQueue(
-      { queueId },
-      {
+    const createQueue = async (input: {
+      name: string
+      subjectTypes: string[]
+      reportTypes: string[]
+      collection?: string
+    }) => {
+      const { data } = await agent.tools.ozone.queue.createQueue(input, {
         encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneQueueDeleteQueue),
-      },
-    )
-  }
-
-  // Creates a report event (account-level) directly via modClient for a given DID + reason
-  const reportAccount = async (did: string, reportType: string) => {
-    await modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventReport',
-        reportType,
-        comment: 'automated test report',
-      },
-      subject: { $type: 'com.atproto.admin.defs#repoRef', did },
-    })
-  }
-
-  // Returns the most recent report row for a subject directly from the DB.
-  // Pass a DID for account subjects or an at:// URI for record subjects.
-  const getLatestReportForSubject = async (
-    subjectOrUri: DidString | AtUriString,
-  ) => {
-    const db = network.ozone.daemon.ctx.db
-    let query = db.db
-      .selectFrom('report as r')
-      .innerJoin('moderation_event as me', 'me.id', 'r.eventId')
-      .select(['r.id', 'r.queueId', 'r.queuedAt', 'r.status'])
-      .orderBy('r.id', 'desc')
-      .limit(1)
-    if (isDidString(subjectOrUri)) {
-      query = query
-        .where('me.subjectDid', '=', subjectOrUri)
-        .where('me.subjectUri', 'is', null)
-    } else {
-      query = query.where('me.subjectUri', '=', subjectOrUri)
+        headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
+      })
+      return data.queue
     }
-    return query.executeTakeFirstOrThrow()
-  }
 
-  // Creates a conversation-level report event via modClient
-  const reportConvo = async (
-    did: string,
-    convoId: string,
-    reportType: string,
-  ) => {
-    await modClient.emitEvent({
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventReport',
-        reportType,
-        comment: 'automated test report',
-      },
-      subject: { $type: 'chat.bsky.convo.defs#convoRef', did, convoId },
-    })
-  }
+    const deleteQueue = async (queueId: number) => {
+      await agent.tools.ozone.queue.deleteQueue(
+        { queueId },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneQueueDeleteQueue),
+        },
+      )
+    }
 
-  // Returns the most recent report row for a conversation subject
-  const getLatestReportForConvo = async (convoId: string) => {
-    const db = network.ozone.daemon.ctx.db
-    return db.db
-      .selectFrom('report as r')
-      .innerJoin('moderation_event as me', 'me.id', 'r.eventId')
-      .select(['r.id', 'r.queueId', 'r.queuedAt', 'r.status'])
-      .where('me.subjectConvoId', '=', convoId)
-      .orderBy('r.id', 'desc')
-      .limit(1)
-      .executeTakeFirstOrThrow()
-  }
+    // Creates a report event (account-level) directly via modClient for a given DID + reason
+    const reportAccount = async (did: string, reportType: string) => {
+      await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReport',
+          reportType,
+          comment: 'automated test report',
+        },
+        subject: { $type: 'com.atproto.admin.defs#repoRef', did },
+      })
+    }
 
-  const getLatest = async () => {
-    const { data } = await agent.tools.ozone.report.getLatestReport(
-      {},
-      { headers: await modHeaders(ids.ToolsOzoneReportGetLatestReport) },
-    )
-    return data.report
-  }
+    // Returns the most recent report row for a subject directly from the DB.
+    // Pass a DID for account subjects or an at:// URI for record subjects.
+    const getLatestReportForSubject = async (
+      subjectOrUri: DidString | AtUriString,
+    ) => {
+      const db = network.ozone.daemon.ctx.db
+      let query = db.db
+        .selectFrom('report as r')
+        .innerJoin('moderation_event as me', 'me.id', 'r.eventId')
+        .select(['r.id', 'r.queueId', 'r.queuedAt', 'r.status'])
+        .orderBy('r.id', 'desc')
+        .limit(1)
+      if (isDidString(subjectOrUri)) {
+        query = query
+          .where('me.subjectDid', '=', subjectOrUri)
+          .where('me.subjectUri', 'is', null)
+      } else {
+        query = query.where('me.subjectUri', '=', subjectOrUri)
+      }
+      return query.executeTakeFirstOrThrow()
+    }
 
-  const routeReports = async (startReportId: number, endReportId: number) => {
-    const { data } = await agent.tools.ozone.queue.routeReports(
-      { startReportId, endReportId },
-      {
-        encoding: 'application/json',
-        headers: await modHeaders(ids.ToolsOzoneQueueRouteReports),
-      },
-    )
-    return data
-  }
+    // Creates a conversation-level report event via modClient
+    const reportConvo = async (
+      did: string,
+      convoId: string,
+      reportType: string,
+    ) => {
+      await modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventReport',
+          reportType,
+          comment: 'automated test report',
+        },
+        subject: { $type: 'chat.bsky.convo.defs#convoRef', did, convoId },
+      })
+    }
 
-  const clearQueues = async () => {
-    const db = network.ozone.ctx.db.db
-    await db.deleteFrom('report_queue').execute()
-  }
+    // Returns the most recent report row for a conversation subject
+    const getLatestReportForConvo = async (convoId: string) => {
+      const db = network.ozone.daemon.ctx.db
+      return db.db
+        .selectFrom('report as r')
+        .innerJoin('moderation_event as me', 'me.id', 'r.eventId')
+        .select(['r.id', 'r.queueId', 'r.queuedAt', 'r.status'])
+        .where('me.subjectConvoId', '=', convoId)
+        .orderBy('r.id', 'desc')
+        .limit(1)
+        .executeTakeFirstOrThrow()
+    }
 
-  let spamAccountQueueId: number
+    const getLatest = async () => {
+      const { data } = await agent.tools.ozone.report.getLatestReport(
+        {},
+        { headers: await modHeaders(ids.ToolsOzoneReportGetLatestReport) },
+      )
+      return data.report
+    }
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_routing',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-    await clearQueues()
-    const [spamAccountQueue] = await Promise.all([
-      createQueue({
-        name: 'QR: Spam Accounts',
-        subjectTypes: ['account'],
-        reportTypes: [REASON_SPAM],
-      }),
-    ])
-    spamAccountQueueId = spamAccountQueue.id
+    const routeReports = async (startReportId: number, endReportId: number) => {
+      const { data } = await agent.tools.ozone.queue.routeReports(
+        { startReportId, endReportId },
+        {
+          encoding: 'application/json',
+          headers: await modHeaders(ids.ToolsOzoneQueueRouteReports),
+        },
+      )
+      return data
+    }
+
+    const clearQueues = async () => {
+      const db = network.ozone.ctx.db.db
+      await db.deleteFrom('report_queue').execute()
+    }
+
+    return {
+      createQueue,
+      deleteQueue,
+      reportAccount,
+      getLatestReportForSubject,
+      reportConvo,
+      getLatestReportForConvo,
+      getLatest,
+      routeReports,
+      clearQueues,
+    }
   })
+  // @NOTE auto: account spam reports are routed to this queue, in the tests
+  // that don't read its id too.
+  .extend(
+    'spamAccountQueueId',
+    { scope: 'file', auto: true },
+    async ({ routing: { clearQueues, createQueue } }) => {
+      await clearQueues()
+      const [spamAccountQueue] = await Promise.all([
+        createQueue({
+          name: 'QR: Spam Accounts',
+          subjectTypes: ['account'],
+          reportTypes: [REASON_SPAM],
+        }),
+      ])
+      return spamAccountQueue.id
+    },
+  )
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('routes unassigned AND unmatched reports to a newly created queue', async () => {
+describe('queue-router', () => {
+  it('routes unassigned AND unmatched reports to a newly created queue', async ({
+    network,
+    sc,
+    routing: {
+      createQueue,
+      deleteQueue,
+      reportAccount,
+      getLatestReportForSubject,
+      routeReports,
+    },
+  }) => {
     // Create unmatchable report (queueId will be set to -1 by daemon)
     await reportAccount(sc.dids.bob, REASON_MISLEADING)
     await network.ozone.daemon.ctx.queueRouter.routeReports()
@@ -194,7 +202,17 @@ describe('queue-router', () => {
     await deleteQueue(misleadingQueue.id)
   })
 
-  it('re-routes a conversation report into a conversation queue, not an account queue', async () => {
+  it('re-routes a conversation report into a conversation queue, not an account queue', async ({
+    network,
+    sc,
+    routing: {
+      createQueue,
+      deleteQueue,
+      reportConvo,
+      getLatestReportForConvo,
+      routeReports,
+    },
+  }) => {
     // The convo report initially has no matching queue: only the spam account
     // queue exists and it must not match a conversation subject.
     const convoId = 'rr-convo-1'
@@ -223,7 +241,11 @@ describe('queue-router', () => {
     await deleteQueue(convoQueue.id)
   })
 
-  it('does not re-route a conversation report into an account queue', async () => {
+  it('does not re-route a conversation report into an account queue', async ({
+    network,
+    sc,
+    routing: { reportConvo, getLatestReportForConvo, routeReports },
+  }) => {
     // Spam account queue exists; a spam conversation report must stay
     // unmatched rather than being mis-typed as an account subject.
     const convoId = 'rr-convo-2'
@@ -240,7 +262,12 @@ describe('queue-router', () => {
     expect(after.queueId).toBe(-1)
   })
 
-  it('skips reports already assigned to a valid queue', async () => {
+  it('skips reports already assigned to a valid queue', async ({
+    network,
+    sc,
+    spamAccountQueueId,
+    routing: { reportAccount, getLatestReportForSubject, routeReports },
+  }) => {
     await reportAccount(sc.dids.bob, REASON_SPAM)
     await network.ozone.daemon.ctx.queueRouter.routeReports()
 
@@ -253,20 +280,28 @@ describe('queue-router', () => {
     expect(result.unmatched).toBe(0)
   })
 
-  it('rejects when startReportId > endReportId', async () => {
+  it('rejects when startReportId > endReportId', async ({
+    routing: { routeReports },
+  }) => {
     await expect(routeReports(100, 50)).rejects.toThrow(
       'startReportId must be less than or equal to endReportId',
     )
   })
 
-  it('rejects when more than 5000 reports', async () => {
+  it('rejects when more than 5000 reports', async ({
+    routing: { routeReports },
+  }) => {
     await expect(routeReports(100, 5101)).rejects.toThrow(
       'Cannot route more than 5000 reports at a time',
     )
   })
 
   describe('get latest report', () => {
-    it('returns latest report', async () => {
+    it('returns latest report', async ({
+      network,
+      sc,
+      routing: { reportAccount, getLatestReportForSubject, getLatest },
+    }) => {
       // Create a new report so we know what the latest should be
       await reportAccount(sc.dids.dan, REASON_SPAM)
       // @NOTE Flush queue assignment before querying routed reports.
@@ -281,7 +316,11 @@ describe('queue-router', () => {
       expect(latest.id).toBe(dbReport.id)
     })
 
-    it('returns a newer report after creating one', async () => {
+    it('returns a newer report after creating one', async ({
+      network,
+      sc,
+      routing: { reportAccount, getLatest },
+    }) => {
       const first = await getLatest()
 
       await reportAccount(sc.dids.alice, REASON_THREAT)

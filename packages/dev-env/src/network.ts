@@ -1,6 +1,9 @@
 import assert from 'node:assert'
 import * as uint8arrays from 'uint8arrays'
+import { Database as BskyDatabase } from '@atproto/bsky'
+import { Database as BsyncDatabase } from '@atproto/bsync'
 import { wait } from '@atproto/common-web'
+import { Database as OzoneDatabase } from '@atproto/ozone'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import { TestBsky } from './bsky.js'
 import { TestBsync } from './bsync.js'
@@ -19,6 +22,18 @@ import { mockNetworkUtilities } from './util.js'
 
 const ADMIN_USERNAME = 'admin'
 const ADMIN_PASSWORD = 'admin-pass'
+
+/**
+ * The postgres schemas of the services of a network created with this
+ * `dbPostgresSchema`.
+ */
+function serviceSchemas(dbPostgresSchema: string | undefined) {
+  return {
+    bsync: `bsync_${dbPostgresSchema}`,
+    bsky: `appview_${dbPostgresSchema}`,
+    ozone: `ozone_${dbPostgresSchema || 'db'}`,
+  }
+}
 
 export class TestNetwork
   extends TestNetworkNoAppView
@@ -45,7 +60,7 @@ export class TestNetwork
           stack.use(bsky)
           stack.use(pds)
           stack.use(ozone)
-          if (introspect) stack.defer(() => introspect.close())
+          if (introspect) stack.use(introspect)
         }),
     )
   }
@@ -59,6 +74,7 @@ export class TestNetwork
     assert(redisHost, 'Missing redis host for tests')
     const dbPostgresSchema =
       params.dbPostgresSchema || process.env.DB_POSTGRES_SCHEMA
+    const schemas = serviceSchemas(dbPostgresSchema)
 
     await using stack = new SetupStack()
 
@@ -96,7 +112,7 @@ export class TestNetwork
     const bsync = await TestBsync.create({
       apiKeys: [bsyncApiKey],
       dbUrl: dbPostgresUrl,
-      dbSchema: `bsync_${dbPostgresSchema}`,
+      dbSchema: schemas.bsync,
     })
     stack.use(bsync)
 
@@ -109,7 +125,7 @@ export class TestNetwork
       rolodexUrl: process.env.BSKY_ROLODEX_URL,
       rolodexIgnoreBadTls: true,
       repoProvider: `ws://localhost:${pdsPort}`,
-      dbPostgresSchema: `appview_${dbPostgresSchema}`,
+      dbPostgresSchema: schemas.bsky,
       dbPostgresUrl,
       redisHost,
       modServiceDid: ozoneServiceProfile.did,
@@ -142,7 +158,7 @@ export class TestNetwork
       plcUrl: plc.url,
       signingKey: ozoneServiceProfile.key,
       serverDid: ozoneServiceProfile.did,
-      dbPostgresSchema: `ozone_${dbPostgresSchema || 'db'}`,
+      dbPostgresSchema: schemas.ozone,
       dbPostgresUrl,
       appviewUrl: bsky.url,
       appviewDid: bsky.ctx.cfg.serverDid,
@@ -188,7 +204,7 @@ export class TestNetwork
         bsky,
         ozone,
       )
-      stack.defer(() => introspectServer.close())
+      stack.use(introspectServer)
       introspect = introspectServer
     }
 
@@ -201,6 +217,27 @@ export class TestNetwork
       introspect,
       stack.move(),
     )
+  }
+
+  /**
+   * Migrates the postgres schemas that {@link TestNetwork.create} uses with
+   * these params, so that a network created on that database, or on a copy of
+   * it (`CREATE DATABASE … TEMPLATE`), has no migration left to run.
+   */
+  static async migrate(
+    params: Pick<TestServerParams, 'dbPostgresUrl' | 'dbPostgresSchema'>,
+  ): Promise<void> {
+    const url = params.dbPostgresUrl
+    const schemas = serviceSchemas(params.dbPostgresSchema)
+    await using stack = new AsyncDisposableStack()
+    const dbs = [
+      new BsyncDatabase({ url, schema: schemas.bsync }),
+      new BskyDatabase({ url, schema: schemas.bsky }),
+      new OzoneDatabase({ url, schema: schemas.ozone }),
+    ]
+    for (const db of dbs) stack.defer(() => db.close())
+    // @NOTE One at a time: kysely's migration lock is database-wide.
+    for (const db of dbs) await db.migrateToLatestOrThrow()
   }
 
   async processFullSubscription(timeout = 5000) {

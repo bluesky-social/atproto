@@ -1,3 +1,6 @@
+// Must be first (this is the '@atproto/lex-rpc/subscription' entrypoint)
+import './polyfill.js'
+
 import { decodeAll } from '@atproto/lex-cbor'
 import type { LexValue } from '@atproto/lex-data'
 import { isPlainObject } from '@atproto/lex-data'

@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import {
   ProhibitedTerms,
   normalizeQuery,
@@ -57,6 +57,14 @@ function csv(...rows: Row[]): string {
 function terms(...rows: Row[]) {
   return parseProhibitedTerms(csv(...rows), NOW)
 }
+
+const it = test
+  // The path of a terms file in a temp dir of its own, not created yet
+  .extend('path', async ({}, { onCleanup }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'prohibited-terms-'))
+    onCleanup(() => rm(dir, { recursive: true, force: true }))
+    return join(dir, 'terms.csv')
+  })
 
 describe('parseProhibitedTerms', () => {
   it('keeps active Block rules for the All and Typeahead surfaces', () => {
@@ -170,19 +178,9 @@ describe('normalizeQuery', () => {
 })
 
 describe('ProhibitedTerms', () => {
-  let dir: string
-  let path: string
-
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'prohibited-terms-'))
-    path = join(dir, 'terms.csv')
-  })
-
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true })
-  })
-
-  it('blocks exact and substring matches of the normalized query', async () => {
+  it('blocks exact and substring matches of the normalized query', async ({
+    path,
+  }) => {
     await writeFile(
       path,
       csv(
@@ -205,13 +203,15 @@ describe('ProhibitedTerms', () => {
     expect(prohibited.isBlocked('')).toBe(false)
   })
 
-  it('fails to load a missing or malformed file', async () => {
+  it('fails to load a missing or malformed file', async ({ path }) => {
     expect(() => ProhibitedTerms.load(path)).toThrow()
     await writeFile(path, 'not,the,policy,header\n')
     expect(() => ProhibitedTerms.load(path)).toThrow()
   })
 
-  it('reloads the file and keeps the last good rules on failure', async () => {
+  it('reloads the file and keeps the last good rules on failure', async ({
+    path,
+  }) => {
     await writeFile(path, csv({ value: 'first' }))
     const prohibited = ProhibitedTerms.load(path)
     expect(prohibited.isBlocked('first')).toBe(true)

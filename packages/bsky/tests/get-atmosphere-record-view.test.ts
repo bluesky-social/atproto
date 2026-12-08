@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
 import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import {
   type AtUriString,
   type TypedLexMap,
@@ -260,21 +260,23 @@ async function setup() {
   const xrpc = createServer([], { validateResponse: true })
   register(xrpc, ctx)
   registerBatch(xrpc, ctx)
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('no address')
 
   const spies = {
-    uris: vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromUris'),
-    refs: vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromRefs'),
-    lookupUris: vi.spyOn(dataplane, 'getRecordsByURI'),
-    lookupRefs: vi.spyOn(dataplane, 'getRecordsByRef'),
+    uris: stack.use(vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromUris')),
+    refs: stack.use(vi.spyOn(hydrator, 'hydrateEmbedExternalViewFromRefs')),
+    lookupUris: stack.use(vi.spyOn(dataplane, 'getRecordsByURI')),
+    lookupRefs: stack.use(vi.spyOn(dataplane, 'getRecordsByRef')),
   }
+  const resources = stack.move()
   return {
     latest,
     versions,
+    backlinks,
     viewerActions,
     takenDown,
     blocked,
@@ -311,8 +313,7 @@ async function setup() {
       }
     },
     async [Symbol.asyncDispose]() {
-      for (const spy of Object.values(spies)) spy.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }
@@ -652,6 +653,77 @@ describe('app.bsky.unspecced.getAtmosphereRecordViews', () => {
     expect(unsubscribed.status).toBe(200)
     expect(unsubscribed.body.views).toMatchObject(expected({}))
   })
+
+  test.each([undefined, cidA])(
+    'excludes foreign gallery memberships from single and batch associations (cid: %s)',
+    async (cid) => {
+      await using fixture = await setup()
+      const foreignItem = atUri(
+        viewer,
+        social.grain.gallery.item.$type,
+        'foreign',
+      )
+      const foreignPhoto = atUri(viewer, social.grain.photo.$type, 'foreign')
+      fixture.latest.set(foreignItem, {
+        cid: cidB,
+        record: social.grain.gallery.item.$build({
+          gallery: galleryUri,
+          item: foreignPhoto,
+          createdAt: publishedAt,
+        }),
+      })
+      fixture.latest.set(foreignPhoto, {
+        cid: cidC,
+        record: social.grain.photo.$build({
+          photo: blob,
+          alt: 'Foreign photo',
+        }),
+      })
+      fixture.backlinks.set(
+        `${galleryUri}|${social.grain.gallery.item.$type}`,
+        [itemUri, foreignItem],
+      )
+      const ref = { uri: galleryUri, cid }
+      const single = await fixture.query(ref)
+      const batch = await fixture.fetchBatch({ records: [ref] })
+      expect(single.status).toBe(200)
+      expect(batch.status).toBe(200)
+      expect(batch.body.views[0]).toEqual(single.body)
+      expect(single.body.view).toMatchObject({ items: [{ alt: 'A photo' }] })
+      expect(single.body.associatedRefs).toMatchObject([
+        { uri: galleryUri, cid: cidA },
+        { uri: itemUri, cid: cidA },
+        { uri: photoUri, cid: cidA },
+      ])
+      expect(single.body.associatedRecords).toMatchObject([
+        { title: 'Gallery' },
+        { gallery: galleryUri, item: photoUri },
+        { alt: 'A photo' },
+      ])
+      expect(
+        fixture.spies.lookupUris.mock.calls.flatMap(([req]) => req.uris),
+      ).toContain(foreignPhoto)
+
+      // @NOTE Ownership applies to the membership, not to the referenced photo.
+      fixture.latest.set(itemUri, {
+        cid: cidB,
+        record: social.grain.gallery.item.$build({
+          gallery: galleryUri,
+          item: foreignPhoto,
+          createdAt: publishedAt,
+        }),
+      })
+      const allowed = await fixture.query(ref)
+      expect(uris(allowed.body.associatedRefs)).toEqual([
+        galleryUri,
+        itemUri,
+        foreignPhoto,
+      ])
+      expect(allowed.body.view).toMatchObject({
+        items: [{ alt: 'Foreign photo' }],
+      })
+    },
+  )
 
   it('keeps gallery associations separate from unrelated batch roots', async () => {
     await using fixture = await setup()

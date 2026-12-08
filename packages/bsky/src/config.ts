@@ -40,6 +40,7 @@ export interface ServerConfigValues {
   version?: string
   debugMode?: boolean
   port?: number
+  httpDrainTimeoutMs?: number
   publicUrl?: string
   serverDid: DidString
   alternateAudienceDids: DidString[]
@@ -75,13 +76,8 @@ export interface ServerConfigValues {
   suggestionsApiKey?: string
   atmosphereExploreTabService?: string
   irisUrl?: string
-  irisServiceDid?: DidString
-  seemoreServiceDid?: DidString
-  irisStagingServiceDid?: DidString
-  trendingFeedDid?: DidString
   bskyFeedgenDids: Set<string>
   irisApiKey?: string
-  irisFeedUris?: Set<string> // allowlist iris may serve instead of seeemore; whats-hot is gated by `iris:feed:enable`, other feeds by their per-rkey `iris:feed:<rkey>:enable` gate
   irisStagingUrl?: string
   irisStagingFeedUris?: Set<string> // serve via iris staging instead of the registered feed generator
   feedGenSkeletonTimeout: number
@@ -135,7 +131,6 @@ export interface ServerConfigValues {
   kws?: KwsConfig
   debugFieldAllowedDids: Set<string>
   draftsLimit: number
-  searchV2OverrideHeader?: string
 }
 
 export class ServerConfig {
@@ -152,6 +147,13 @@ export class ServerConfig {
     assert(isDidString(serverDid))
     const envPort = parseInt(process.env.BSKY_PORT || '', 10)
     const port = isNaN(envPort) ? 2584 : envPort
+    const httpDrainTimeoutMs = process.env.BSKY_HTTP_DRAIN_TIMEOUT_MS
+      ? Number(process.env.BSKY_HTTP_DRAIN_TIMEOUT_MS)
+      : SECOND
+    assert(
+      Number.isInteger(httpDrainTimeoutMs) && httpDrainTimeoutMs > 0,
+      'invalid BSKY_HTTP_DRAIN_TIMEOUT_MS',
+    )
     const didPlcUrl = process.env.BSKY_DID_PLC_URL || 'http://localhost:2582'
     const alternateAudienceDids = envList(process.env.BSKY_ALT_AUDIENCE_DIDS)
     assert(alternateAudienceDids.every(isDidString))
@@ -200,12 +202,9 @@ export class ServerConfig {
     const videoThumbnailUrlPattern =
       process.env.BSKY_VIDEO_THUMBNAIL_URL_PATTERN
     const blobCacheLocation = process.env.BSKY_BLOB_CACHE_LOC
-    const searchUrl =
-      process.env.BSKY_SEARCH_URL ||
-      process.env.BSKY_SEARCH_ENDPOINT ||
-      undefined
+    const searchUrl = process.env.BSKY_SEARCH_URL || undefined
     // bsky.Service hosts that serve SearchActorsTypeahead in place of the
-    // dataplane, for requests with the TypeaheadServiceEnable gate on
+    // Search service, for requests with the TypeaheadServiceEnable gate on
     const typeaheadUrls = envList(process.env.BSKY_TYPEAHEAD_URL)
     // Prohibited search terms CSV, applied only on the typeahead service path
     const typeaheadProhibitedTermsFile =
@@ -219,20 +218,10 @@ export class ServerConfig {
     const atmosphereExploreTabService =
       process.env.BSKY_ATMOSPHERE_EXPLORE_TAB_SERVICE || undefined
     const irisUrl = process.env.BSKY_IRIS_URL || undefined
-    const irisServiceDid = process.env.BSKY_IRIS_SERVICE_DID || undefined
-    assert(irisServiceDid == null || isDidString(irisServiceDid))
-    const seemoreServiceDid = process.env.BSKY_SEEMORE_SERVICE_DID || undefined
-    assert(seemoreServiceDid == null || isDidString(seemoreServiceDid))
-    const irisStagingServiceDid =
-      process.env.BSKY_IRIS_STAGING_SERVICE_DID || undefined
-    assert(irisStagingServiceDid == null || isDidString(irisStagingServiceDid))
-    const trendingFeedDid = process.env.BSKY_TRENDING_FEED_DID || undefined
-    assert(trendingFeedDid == null || isDidString(trendingFeedDid))
     const bskyFeedgenDids = new Set(
       envList(process.env.BSKY_FEEDGEN_DIDS).filter(isDidString),
     )
     const irisApiKey = process.env.BSKY_IRIS_API_KEY || undefined
-    const irisFeedUris = new Set(envList(process.env.BSKY_IRIS_FEED_URIS))
     const irisStagingUrl = process.env.BSKY_IRIS_STAGING_URL || undefined
     const irisStagingFeedUris = new Set(
       envList(process.env.BSKY_IRIS_STAGING_FEED_URIS),
@@ -459,13 +448,11 @@ export class ServerConfig {
       ? parseInt(process.env.BSKY_DRAFTS_LIMIT || '', 10)
       : 500
 
-    const searchV2OverrideHeader =
-      process.env.BSKY_SEARCH_V2_OVERRIDE_HEADER || undefined
-
     return new ServerConfig({
       version,
       debugMode,
       port,
+      httpDrainTimeoutMs,
       publicUrl,
       serverDid,
       alternateAudienceDids,
@@ -487,13 +474,8 @@ export class ServerConfig {
       suggestionsApiKey,
       atmosphereExploreTabService,
       irisUrl,
-      irisServiceDid,
-      seemoreServiceDid,
-      irisStagingServiceDid,
-      trendingFeedDid,
       bskyFeedgenDids,
       irisApiKey,
-      irisFeedUris,
       irisStagingUrl,
       irisStagingFeedUris,
       feedGenSkeletonTimeout,
@@ -553,7 +535,6 @@ export class ServerConfig {
       kws,
       debugFieldAllowedDids,
       draftsLimit,
-      searchV2OverrideHeader,
       ...noUndefinedVals(overrides ?? {}),
     })
   }
@@ -576,6 +557,10 @@ export class ServerConfig {
 
   get port() {
     return this.assignedPort || this.cfg.port
+  }
+
+  get httpDrainTimeoutMs() {
+    return this.cfg.httpDrainTimeoutMs ?? SECOND
   }
 
   get publicUrl() {
@@ -707,32 +692,12 @@ export class ServerConfig {
     return this.cfg.irisUrl
   }
 
-  get irisServiceDid() {
-    return this.cfg.irisServiceDid
-  }
-
-  get seemoreServiceDid() {
-    return this.cfg.seemoreServiceDid
-  }
-
-  get irisStagingServiceDid() {
-    return this.cfg.irisStagingServiceDid
-  }
-
-  get trendingFeedDid() {
-    return this.cfg.trendingFeedDid
-  }
-
   get bskyFeedgenDids() {
     return this.cfg.bskyFeedgenDids
   }
 
   get irisApiKey() {
     return this.cfg.irisApiKey
-  }
-
-  get irisFeedUris() {
-    return this.cfg.irisFeedUris
   }
 
   get irisStagingUrl() {
@@ -917,10 +882,6 @@ export class ServerConfig {
 
   get draftsLimit() {
     return this.cfg.draftsLimit
-  }
-
-  get searchV2OverrideHeader() {
-    return this.cfg.searchV2OverrideHeader
   }
 
   get externalRecordsSafeDomains() {

@@ -1,8 +1,7 @@
 import { Timestamp } from '@bufbuild/protobuf'
 import { mapDefined } from '@atproto/common'
-import type { Client } from '@atproto/lex-client'
 import type { AtUriString } from '@atproto/lex-schema'
-import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
+import type { Server } from '@atproto/xrpc-server'
 import type { ServerConfig } from '../../../../config.js'
 import type { AppContext } from '../../../../context.js'
 import {
@@ -26,7 +25,7 @@ import {
 import { SearchSortOrder } from '../../../../proto/bsky_pb.js'
 import { uriToDid as creatorFromUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
-import { fillPage, resHeaders, resolveSearchV2Override } from '../../../util.js'
+import { fillPage, resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
   const searchPosts = createPipeline(
@@ -66,7 +65,6 @@ export default function (server: Server, ctx: AppContext) {
               hydrateCtx,
               signal,
               isModService,
-              isV2Override: resolveSearchV2Override(req, ctx.cfg),
             },
             ctx,
           ),
@@ -81,83 +79,39 @@ export default function (server: Server, ctx: AppContext) {
   })
 }
 
-const skeletonV1 = async (
+const skeleton = async (
   inputs: SkeletonFnInput<Context, Params>,
 ): Promise<Skeleton> => {
   const { ctx, params } = inputs
   const parsedQuery = parsePostSearchQuery(params.q, {
     author: params.author,
   })
-
-  if (ctx.searchClient) {
-    // @NOTE cursors won't change on appview swap
-    const res = await ctx.searchClient.call(
-      app.bsky.unspecced.searchPostsSkeleton,
+  // @NOTE cursors won't change on appview swap
+  // Surface InvalidArgument errors as a 400 rather than a 500.
+  const res = await ctx.searchClient
+    .searchPostsV2(
       {
-        q: params.q,
-        cursor: params.cursor,
-        limit: params.limit,
-        author: params.author,
-        domain: params.domain,
-        lang: params.lang,
-        mentions: params.mentions,
-        since: params.since,
-        sort: params.sort,
-        tag: params.tag,
-        until: params.until,
-        url: params.url,
-        viewer: params.hydrateCtx.viewer ?? undefined,
+        allTime: true, // match v1 behavior, v2 defaults to false
+        params: {
+          query: params.q,
+          viewer: params.hydrateCtx.viewer ?? undefined,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
+        sort: postSortToV2(params.sort),
+        filters: {
+          authors: params.author ? [params.author] : [],
+          mentions: params.mentions ? [params.mentions] : [],
+          domains: params.domain ? [params.domain] : [],
+          urls: params.url ? [params.url] : [],
+          hashtags: params.tag ?? [],
+          languages: params.lang ? [params.lang] : [],
+        },
+        since: parseTimestamp(params.since),
+        until: parseTimestamp(params.until),
       },
       { signal: params.signal },
     )
-    return {
-      posts: res.posts.map(({ uri }) => uri as AtUriString),
-      cursor: parseString(res.cursor),
-      parsedQuery,
-    }
-  }
-
-  const res = await ctx.dataplane.searchPosts({
-    term: params.q,
-    limit: params.limit,
-    cursor: params.cursor,
-  })
-  return {
-    posts: res.uris as AtUriString[],
-    cursor: parseString(res.cursor),
-    parsedQuery,
-  }
-}
-
-const skeletonV2 = async (
-  inputs: SkeletonFnInput<Context, Params>,
-): Promise<Skeleton> => {
-  const { ctx, params } = inputs
-  const parsedQuery = parsePostSearchQuery(params.q, {
-    author: params.author,
-  })
-  // Surface dataplane InvalidArgument errors as a 400 rather than a 500.
-  const res = await ctx.dataplane
-    .searchPostsV2({
-      allTime: true, // match v1 behavior, v2 defaults to false
-      params: {
-        query: params.q,
-        viewer: params.hydrateCtx.viewer ?? undefined,
-        limit: params.limit,
-        cursor: sanitizeCursor(params.cursor),
-      },
-      sort: postSortToV2(params.sort),
-      filters: {
-        authors: params.author ? [params.author] : [],
-        mentions: params.mentions ? [params.mentions] : [],
-        domains: params.domain ? [params.domain] : [],
-        urls: params.url ? [params.url] : [],
-        hashtags: params.tag ?? [],
-        languages: params.lang ? [params.lang] : [],
-      },
-      since: parseTimestamp(params.since),
-      until: parseTimestamp(params.until),
-    })
     .catch(asInvalidRequest())
   return {
     posts: res.posts.map(({ uri }) => uri as AtUriString),
@@ -168,15 +122,6 @@ const skeletonV2 = async (
         : undefined,
     parsedQuery,
   }
-}
-
-const skeleton = async (input: SkeletonFnInput<Context, Params>) => {
-  const useV2 =
-    input.params.hydrateCtx.features.checkGate(
-      input.params.hydrateCtx.features.Gate.SearchV2Enable,
-    ) || input.params.isV2Override
-  const skeletonFn = useV2 ? skeletonV2 : skeletonV1
-  return skeletonFn(input)
 }
 
 const hydration = async (
@@ -268,17 +213,15 @@ const presentation = (
 
 type Context = {
   cfg: ServerConfig
-  dataplane: DataPlaneClient
+  searchClient: DataPlaneClient
   hydrator: Hydrator
   views: Views
-  searchClient?: Client
 }
 
 type Params = app.bsky.feed.searchPosts.$Params & {
   hydrateCtx: HydrateCtx
   signal: AbortSignal
   isModService: boolean
-  isV2Override: boolean
 }
 
 type Skeleton = {
@@ -299,18 +242,4 @@ const parseTimestamp = (value: string | undefined): Timestamp | undefined => {
   const date = new Date(value)
   if (isNaN(date.getTime())) return undefined
   return Timestamp.fromDate(date)
-}
-
-const sanitizeCursor = (cursor: string | undefined): string | undefined => {
-  if (!cursor) return undefined
-  try {
-    const decoded = Buffer.from(cursor, 'base64').toString('utf-8')
-    const parsed = JSON.parse(decoded)
-    if (typeof parsed === 'object' && parsed !== null) {
-      return cursor
-    }
-  } catch {
-    // fall through to throw below
-  }
-  throw new InvalidRequestError('Invalid cursor format')
 }

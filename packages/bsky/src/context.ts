@@ -31,9 +31,9 @@ export class AppContext {
       etcd: Etcd3 | undefined
       dataplane: DataPlaneClient
       dataplaneHostList: HostList
+      searchClient: DataPlaneClient
       typeaheadClient: DataPlaneClient | undefined
       typeaheadProhibitedTerms: ProhibitedTerms | undefined
-      searchClient: Client | undefined
       suggestionsClient: Client | undefined
       irisClient: Client | undefined
       hydrator: Hydrator
@@ -68,16 +68,16 @@ export class AppContext {
     return this.opts.dataplaneHostList
   }
 
+  get searchClient(): DataPlaneClient {
+    return this.opts.searchClient
+  }
+
   get typeaheadClient(): DataPlaneClient | undefined {
     return this.opts.typeaheadClient
   }
 
   get typeaheadProhibitedTerms(): ProhibitedTerms | undefined {
     return this.opts.typeaheadProhibitedTerms
-  }
-
-  get searchClient(): Client | undefined {
-    return this.opts.searchClient
   }
 
   get suggestionsClient(): Client | undefined {

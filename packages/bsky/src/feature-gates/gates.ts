@@ -11,20 +11,10 @@ export enum Gate {
   SuggestedUsersForDiscoverEnable = 'suggested_users:for_discover:enable',
   SuggestedUsersForSeeMoreEnable = 'suggested_users:for_see_more:enable',
   SuggestedUsersIrisEnable = 'suggested_users:iris:enable',
-  SearchV2Enable = 'search:v2:enable',
   TypeaheadServiceEnable = 'search:typeahead_service:enable',
-  IrisFeed = 'iris:feed:enable',
-  IrisFeedWithFriendsEnable = 'iris:feed:with-friends:enable',
-  IrisFeedThevidsEnable = 'iris:feed:thevids:enable',
-  IrisFeedMutualsEnable = 'iris:feed:mutuals:enable',
-  IrisFeedBskyTeamEnable = 'iris:feed:bsky-team:enable',
-  IrisFeedBestOfFollowsEnable = 'iris:feed:best-of-follows:enable',
-  IrisFeedFollowpicsEnable = 'iris:feed:followpics:enable',
-  IrisFeedLoggedOutEnable = 'iris:feed:logged_out:enable',
   KnownLikersFeedEnable = 'known_likers:feed:enable',
   AtmosphereScreenEndpointsEnable = 'atmosphere_screen_endpoints:enable',
-  AtmosphereExploreArticlesIrisEnable = 'atmosphere_explore:articles:iris:enable',
-  AtmosphereExploreGalleriesIrisEnable = 'atmosphere_explore:galleries:iris:enable',
+  AtmosphereRecordCompatibilityEnable = 'atmosphere_record_compatibility:enable',
 
   // temp
   AATest = 'aa-test-appview',
@@ -38,4 +28,6 @@ export enum Gate {
 export const IGNORE_METRICS_FOR_GATES: Set<Gate> = new Set([
   // Checked on every actor typeahead request, i.e. every keystroke.
   Gate.TypeaheadServiceEnable,
+  // @NOTE Evaluated per external embed while rendering feeds.
+  Gate.AtmosphereRecordCompatibilityEnable,
 ])

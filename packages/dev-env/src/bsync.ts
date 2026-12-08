@@ -20,10 +20,12 @@ export class TestBsync implements AsyncDisposable {
   }
 
   static async create(cfg: BsyncConfig): Promise<TestBsync> {
+    await using stack = new SetupStack()
+
     const port = cfg.port || (await getPort())
     const url = `http://localhost:${port}`
 
-    const config = bsync.envToCfg({
+    const service = await bsync.BsyncService.fromEnv({
       port,
       apiKeys: cfg.apiKeys ?? ['api-key'],
       dbSchema: 'bsync',
@@ -32,9 +34,6 @@ export class TestBsync implements AsyncDisposable {
       dbPoolSize: cfg.dbPoolSize ?? 5,
       ...cfg,
     })
-
-    await using stack = new SetupStack()
-    const service = await bsync.BsyncService.create(config)
     stack.defer(() => service.destroy())
     await service.ctx.db.migrateToLatestOrThrow()
     await service.start()

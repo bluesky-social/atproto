@@ -1,5 +1,20 @@
 # @atproto/identity
 
+## 0.5.30
+
+### Patch Changes
+
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/common-web@0.5.22
+
+## 0.5.29
+
+### Patch Changes
+
+- [#6060](https://github.com/bluesky-social/atproto/pull/6060) [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c) Thanks [@matthieusieben](https://github.com/matthieusieben)! - The default fetch, used when no `fetch` is passed to a resolver, now resolves hostnames with a `dns.Resolver` instead of `dns.lookup`, through `@atproto-labs/fetch-node`'s new `createSafeFetch` default. It does not read `/etc/hosts` or apply search domains.
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto-labs/fetch-node@0.6.0
+
 ## 0.5.28
 
 ### Patch Changes

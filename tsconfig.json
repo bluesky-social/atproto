@@ -10,6 +10,7 @@
     { "path": "./packages/common-web" },
     { "path": "./packages/crypto" },
     { "path": "./packages/dev-env" },
+    { "path": "./packages/dev-infra" },
     { "path": "./packages/did" },
     { "path": "./packages/identity" },
     { "path": "./packages/internal/did-resolver" },

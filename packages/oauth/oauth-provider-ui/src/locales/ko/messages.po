@@ -444,6 +444,10 @@ msgid "Copy to clipboard"
 msgstr "클립보드에 복사"
 
 #: src/components/utils/scope-description.tsx
+msgid "Could permanently break or steal your account"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "Create"
 msgstr "생성"
 
@@ -633,6 +637,10 @@ msgstr "비밀번호 입력"
 msgid "Every app currently connected to your account, as well as any \"app passwords\" you've created, will be revoked. You'll need to sign back in when you reactivate."
 msgstr "현재 계정에 연결된 모든 앱과 직접 만든 \"앱 비밀번호\"의 권한이 취소됩니다. 재활성화할 때 다시 로그인해야 합니다."
 
+#: src/components/utils/scope-description.tsx
+msgid "Every space and all of your personal data"
+msgstr ""
+
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
 msgstr "example-com-xxxxx-xxxxx"
@@ -802,8 +810,8 @@ msgstr "HTTP"
 msgid "I agree to the {links}"
 msgstr ""
 
-#: src/components/utils/scope-description.tsx
-msgid "I understand this app can access all of my private space data"
+#: src/components/consent-form.tsx
+msgid "I trust this app with sensitive access to my account"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1037,10 +1045,6 @@ msgstr "나를 대신하여 작업 수행"
 msgid "Perform authenticated actions towards <0>any service</0> on your behalf"
 msgstr "귀하를 대신하여 <0>모든 서비스</0>에 대해 인증된 작업을 수행합니다"
 
-#: src/components/utils/scope-description.tsx
-msgid "Permissioned spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
-msgstr ""
-
 #: src/components/authenticate-welcome-view.tsx
 msgid "Please authenticate to continue"
 msgstr "계속하려면 인증하세요"
@@ -1207,6 +1211,10 @@ msgstr "인증 이메일 보내기"
 msgid "Send verification code"
 msgstr "인증 코드 보내기"
 
+#: src/components/utils/scope-description.tsx
+msgid "Share email"
+msgstr ""
+
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
 msgid "Sign in"
@@ -1262,7 +1270,11 @@ msgid "Spaces"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces can hold private data"
+msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces can hold personal data"
 msgstr ""
 
 #: src/components/utils/scope-description.tsx
@@ -1383,10 +1395,6 @@ msgstr "이 앱은 계정을 통해 사용자를 고유하게 식별할 수 있�
 #: src/components/oauth-session-details-dialog.tsx
 msgid "This app has access to your account with the following permissions:"
 msgstr "이 앱은 다음 권한으로 계정에 접근할 수 있습니다:"
-
-#: src/components/utils/scope-description.tsx
-msgid "This app wants every private space you're in"
-msgstr ""
 
 #: src/components/consent-form.tsx
 msgid "This application identifies itself as:"
@@ -1524,10 +1532,6 @@ msgstr "기본 사용자 이름 사용"
 msgid "Use a domain name I own"
 msgstr "내가 소유한 도메인 이름 사용"
 
-#: src/components/utils/scope-description.tsx
-msgid "Use caution when granting apps access."
-msgstr ""
-
 #: src/components/forms/fields/handle-field.tsx
 #: src/routes/account/u/$accountId/manage.tsx
 msgid "Username"
@@ -1592,10 +1596,6 @@ msgstr "사람이 맞는지 확인"
 #: src/components/verify-email-dialog.tsx
 msgid "Verify your email"
 msgstr "이메일 인증"
-
-#: src/components/utils/scope-description.tsx
-msgid "Very few apps need this. If you don't know why this one does, deny access."
-msgstr ""
 
 #. placeholder {0}: error.issuer
 #: src/components/reset-password-request-form.tsx

@@ -1,5 +1,18 @@
 # @atproto/oauth-provider-ui
 
+## 0.11.6
+
+### Patch Changes
+
+- [#6101](https://github.com/bluesky-social/atproto/pull/6101) [`08fef4a`](https://github.com/bluesky-social/atproto/commit/08fef4a933d779ccc9529c9958b8648cd86ff1ff) Thanks [@dholms](https://github.com/dholms)! - Show how sensitive each permission is on the consent screen's permission row itself, on one scale (default, caution, danger), instead of in separate warning boxes below the list. Full control over the account's identity is now marked as dangerous alongside access to every space. Any dangerous permission asks for a single "I trust this app with sensitive access to my account" acknowledgment, which disables Authorize until ticked, the same way the terms do. The email permission is now a switch, and space access badges are neutral.
+
+## 0.11.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-provider-api@0.12.4
+
 ## 0.11.4
 
 ### Patch Changes

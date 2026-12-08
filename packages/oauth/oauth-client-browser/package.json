@@ -1,6 +1,6 @@
 {
   "name": "@atproto/oauth-client-browser",
-  "version": "0.5.20",
+  "version": "0.5.22",
   "license": "MIT",
   "description": "ATPROTO OAuth client for the browser (relies on WebCrypto & Indexed DB)",
   "keywords": [
@@ -41,8 +41,7 @@
     "@atproto/jwk": "workspace:^",
     "@atproto/jwk-webcrypto": "workspace:^",
     "@atproto/oauth-client": "workspace:^",
-    "@atproto/oauth-types": "workspace:^",
-    "core-js": "^3.50.0"
+    "@atproto/oauth-types": "workspace:^"
   },
   "scripts": {
     "build": "tsc --build tsconfig.build.json"

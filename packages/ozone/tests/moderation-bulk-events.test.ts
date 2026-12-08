@@ -1,47 +1,109 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   ComAtprotoModerationDefs,
   type ToolsOzoneModerationDefs,
 } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { SeedClient } from '@atproto/dev-env'
 import { app, chat, com, tools } from '../src/lexicons/index.js'
 import { ProtectedTagSettingKey } from '../src/setting/constants.js'
+import { postsTest } from './_fixtures.js'
 import { createReports, pooled } from './_inbox.js'
 
+const it = postsTest.extend(
+  'bulk',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const modClient = network.ozone.getModClient()
+    let fixtureNumber = 0
+    const fixture = pooled(createFixture, () => network.processAll())
+    async function createFixture() {
+      const name = `bulkfixture${++fixtureNumber}`
+      const { did } = await sc.createAccount(name, {
+        handle: `${name}.test`,
+        email: `${name}@example.com`,
+        password: 'password',
+      })
+      const posts = await Promise.all([
+        sc.post(did, 'Example post'),
+        sc.post(did, 'Another example'),
+      ])
+      const records = posts.map(({ ref }) =>
+        com.atproto.repo.strongRef.$build({ uri: ref.uriStr, cid: ref.cidStr }),
+      )
+      return {
+        did,
+        account: com.atproto.admin.defs.repoRef.$build({ did }),
+        records,
+        message: chat.bsky.convo.defs.messageRef.$build({
+          did,
+          convoId: 'bulk-convo',
+          messageId: 'bulk-message',
+        }),
+        conversation: chat.bsky.convo.defs.convoRef.$build({
+          did,
+          convoId: 'bulk-convo',
+        }),
+      }
+    }
+
+    type Fixture = Awaited<ReturnType<typeof createFixture>>
+    type Subject =
+      | Fixture['account' | 'message' | 'conversation']
+      | Fixture['records'][number]
+    /** File reports from bob in order; subjects without a reason are spam. */
+    async function reports(
+      inputs: (Subject | { subject: Subject; reasonType: string })[],
+    ) {
+      return createReports(
+        network,
+        sc,
+        inputs.map((input) => ({
+          reasonType: com.atproto.moderation.defs.ReasonSpam,
+          reportedBy: sc.dids.bob,
+          ...('subject' in input ? input : { subject: input }),
+        })),
+      )
+    }
+    async function report(subject: Subject) {
+      const [row] = await reports([subject])
+      return row
+    }
+    async function detail(id: number) {
+      return (
+        await modClient.agent.tools.ozone.report.getReport(
+          { id },
+          {
+            headers: await network.ozone.modHeaders(
+              tools.ozone.report.getReport.$lxm,
+            ),
+          },
+        )
+      ).data
+    }
+    return { fixture, reports, report, detail }
+  },
+)
+
 describe('bulk moderation events', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
   const REASONSPAM = ComAtprotoModerationDefs.REASONSPAM
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_bulk_events',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-  afterAll(async () => network?.close())
   describe('bulk events', () => {
     const repoRef = (did: string) => ({
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did,
     })
 
-    const strongRef = (did: string, postIndex = 0) => ({
+    const strongRef = (sc: SeedClient, did: string, postIndex = 0) => ({
       $type: 'com.atproto.repo.strongRef' as const,
       uri: sc.posts[did][postIndex].ref.uriStr,
       cid: sc.posts[did][postIndex].ref.cidStr,
     })
 
-    it('batch of valid acknowledge events on multiple subjects succeeds', async () => {
+    it('batch of valid acknowledge events on multiple subjects succeeds', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -61,7 +123,11 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('batch takedown on multiple repo subjects succeeds', async () => {
+    it('batch takedown on multiple repo subjects succeeds', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.carol), repoRef(sc.dids.dan)]
 
       const result = await modClient.emitEvents({
@@ -81,7 +147,11 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('batch with partial failure returns mixed results', async () => {
+    it('batch with partial failure returns mixed results', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       // First takedown alice
       await modClient.performTakedown({ subject: repoRef(sc.dids.alice) })
 
@@ -109,7 +179,8 @@ describe('bulk moderation events', () => {
       await modClient.performReverseTakedown({ subject: repoRef(sc.dids.bob) })
     })
 
-    it('rejects duplicate subjects', async () => {
+    it('rejects duplicate subjects', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subject = repoRef(sc.dids.carol)
       const subjects = [subject, subject]
 
@@ -124,7 +195,8 @@ describe('bulk moderation events', () => {
       ).rejects.toThrow('Subjects array contains duplicates')
     })
 
-    it('rejects empty subjects array', async () => {
+    it('rejects empty subjects array', async ({ network }) => {
+      const modClient = network.ozone.getModClient()
       await expect(
         modClient.emitEvents({
           event: {
@@ -136,8 +208,12 @@ describe('bulk moderation events', () => {
       ).rejects.toThrow('Subjects array must not be empty')
     })
 
-    it('works with strongRef subjects (records)', async () => {
-      const subjects = [strongRef(sc.dids.alice, 0), strongRef(sc.dids.bob, 0)]
+    it('works with strongRef subjects (records)', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
+      const subjects = [
+        strongRef(sc, sc.dids.alice, 0),
+        strongRef(sc, sc.dids.bob, 0),
+      ]
 
       const result = await modClient.emitEvents({
         event: {
@@ -151,8 +227,9 @@ describe('bulk moderation events', () => {
       expect(result.failedEvents).toHaveLength(0)
     })
 
-    it('works with mixed subject types', async () => {
-      const subjects = [repoRef(sc.dids.alice), strongRef(sc.dids.bob, 0)]
+    it('works with mixed subject types', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
+      const subjects = [repoRef(sc.dids.alice), strongRef(sc, sc.dids.bob, 0)]
 
       const result = await modClient.emitEvents({
         event: {
@@ -166,7 +243,11 @@ describe('bulk moderation events', () => {
       expect(result.failedEvents).toHaveLength(0)
     })
 
-    it('respects auth — triage can acknowledge but not takedown', async () => {
+    it('respects auth — triage can acknowledge but not takedown', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice)]
 
       // Triage can acknowledge
@@ -200,7 +281,8 @@ describe('bulk moderation events', () => {
       )
     })
 
-    it('tag events work in bulk', async () => {
+    it('tag events work in bulk', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -217,7 +299,8 @@ describe('bulk moderation events', () => {
       expect(result.failedEvents).toHaveLength(0)
     })
 
-    it('bulk label events on repo subjects', async () => {
+    it('bulk label events on repo subjects', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -240,8 +323,12 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk label events on record subjects', async () => {
-      const subjects = [strongRef(sc.dids.alice, 0), strongRef(sc.dids.bob, 0)]
+    it('bulk label events on record subjects', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
+      const subjects = [
+        strongRef(sc, sc.dids.alice, 0),
+        strongRef(sc, sc.dids.bob, 0),
+      ]
 
       const result = await modClient.emitEvents({
         event: {
@@ -260,7 +347,11 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk reverse takedown succeeds when all subjects are taken down', async () => {
+    it('bulk reverse takedown succeeds when all subjects are taken down', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.carol), repoRef(sc.dids.dan)]
 
       // First takedown both subjects
@@ -281,7 +372,11 @@ describe('bulk moderation events', () => {
       expect(result.failedEvents).toHaveLength(0)
     })
 
-    it('bulk reverse takedown — partial failure when subject not taken down', async () => {
+    it('bulk reverse takedown — partial failure when subject not taken down', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       // Takedown only carol
       await modClient.performTakedown({ subject: repoRef(sc.dids.carol) })
 
@@ -303,7 +398,8 @@ describe('bulk moderation events', () => {
       expect(result.failedEvents[0].error).toContain('not taken down')
     })
 
-    it('bulk acknowledge events', async () => {
+    it('bulk acknowledge events', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -323,7 +419,8 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk resolve appeal events', async () => {
+    it('bulk resolve appeal events', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -343,7 +440,8 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk report events', async () => {
+    it('bulk report events', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -365,8 +463,12 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk takedown on record subjects', async () => {
-      const subjects = [strongRef(sc.dids.alice, 0), strongRef(sc.dids.bob, 0)]
+    it('bulk takedown on record subjects', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
+      const subjects = [
+        strongRef(sc, sc.dids.alice, 0),
+        strongRef(sc, sc.dids.bob, 0),
+      ]
 
       const result = await modClient.emitEvents({
         event: {
@@ -385,7 +487,11 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('duplicate takedown in same batch is rejected', async () => {
+    it('duplicate takedown in same batch is rejected', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subject = repoRef(sc.dids.carol)
       const subjects = [subject, subject]
 
@@ -400,7 +506,8 @@ describe('bulk moderation events', () => {
       ).rejects.toThrow('Subjects array contains duplicates')
     })
 
-    it('bulk email events on repo subjects', async () => {
+    it('bulk email events on repo subjects', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       const result = await modClient.emitEvents({
@@ -420,8 +527,12 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk email events fail on record subjects', async () => {
-      const subjects = [strongRef(sc.dids.alice, 0), strongRef(sc.dids.bob, 0)]
+    it('bulk email events fail on record subjects', async ({ network, sc }) => {
+      const modClient = network.ozone.getModClient()
+      const subjects = [
+        strongRef(sc, sc.dids.alice, 0),
+        strongRef(sc, sc.dids.bob, 0),
+      ]
 
       const result = await modClient.emitEvents({
         event: {
@@ -440,7 +551,11 @@ describe('bulk moderation events', () => {
       )
     })
 
-    it('dispatches bulk credential revocations for account subjects', async () => {
+    it('dispatches bulk credential revocations for account subjects', async ({
+      network,
+      bulk: { fixture },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [(await fixture()).account, (await fixture()).account]
       using revoke = vi
         .spyOn(network.ozone.ctx.pdsClient!, 'call')
@@ -471,7 +586,11 @@ describe('bulk moderation events', () => {
       }
     })
 
-    it('bulk revokeAccountCredentials fails for non-admin', async () => {
+    it('bulk revokeAccountCredentials fails for non-admin', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice)]
 
       const result = await modClient.emitEvents(
@@ -493,7 +612,11 @@ describe('bulk moderation events', () => {
       )
     })
 
-    it('rejects bulk label events containing invalid characters', async () => {
+    it('rejects bulk label events containing invalid characters', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
       const subjects = [repoRef(sc.dids.alice), repoRef(sc.dids.bob)]
 
       await expect(
@@ -510,75 +633,14 @@ describe('bulk moderation events', () => {
     })
   })
 
-  let fixtureNumber = 0
-  const fixture = pooled(createFixture, () => network.processAll())
-  async function createFixture() {
-    const name = `bulkfixture${++fixtureNumber}`
-    const { did } = await sc.createAccount(name, {
-      handle: `${name}.test`,
-      email: `${name}@example.com`,
-      password: 'password',
-    })
-    const posts = await Promise.all([
-      sc.post(did, 'Example post'),
-      sc.post(did, 'Another example'),
-    ])
-    const records = posts.map(({ ref }) =>
-      com.atproto.repo.strongRef.$build({ uri: ref.uriStr, cid: ref.cidStr }),
-    )
-    return {
-      did,
-      account: com.atproto.admin.defs.repoRef.$build({ did }),
-      records,
-      message: chat.bsky.convo.defs.messageRef.$build({
-        did,
-        convoId: 'bulk-convo',
-        messageId: 'bulk-message',
-      }),
-      conversation: chat.bsky.convo.defs.convoRef.$build({
-        did,
-        convoId: 'bulk-convo',
-      }),
-    }
-  }
-
-  type Fixture = Awaited<ReturnType<typeof createFixture>>
-  type Subject =
-    Fixture['account' | 'message' | 'conversation'] | Fixture['records'][number]
-  /** File reports from bob in order; subjects without a reason are spam. */
-  async function reports(
-    inputs: (Subject | { subject: Subject; reasonType: string })[],
-  ) {
-    return createReports(
-      network,
-      sc,
-      inputs.map((input) => ({
-        reasonType: com.atproto.moderation.defs.ReasonSpam,
-        reportedBy: sc.dids.bob,
-        ...('subject' in input ? input : { subject: input }),
-      })),
-    )
-  }
-  async function report(subject: Subject) {
-    const [row] = await reports([subject])
-    return row
-  }
-  async function detail(id: number) {
-    return (
-      await modClient.agent.tools.ozone.report.getReport(
-        { id },
-        {
-          headers: await network.ozone.modHeaders(
-            tools.ozone.report.getReport.$lxm,
-          ),
-        },
-      )
-    ).data
-  }
   const acknowledge = () =>
     tools.ozone.moderation.defs.modEventAcknowledge.$build({})
 
-  it('targets different report IDs per entry and records notes and activity metadata', async () => {
+  it('targets different report IDs per entry and records notes and activity metadata', async ({
+    network,
+    bulk: { fixture, reports, detail },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const fixtures = [await fixture(), await fixture()]
     const created = await reports([
       ...fixtures.map((f) => f.account),
@@ -639,9 +701,10 @@ describe('bulk moderation events', () => {
       expect((await detail(row.id)).status).toBe('open')
   })
 
-  it.each(['all', 'types', 'subjects', 'subjectTypes', 'allOwned'] as const)(
+  it.for(['all', 'types', 'subjects', 'subjectTypes', 'allOwned'] as const)(
     'supports %s report targeting independently for each account',
-    async (mode) => {
+    async (mode, { network, bulk: { fixture, reports, detail } }) => {
+      const modClient = network.ozone.getModClient()
       const f = await fixture()
       const subjects = [f.account, ...f.records, f.message, f.conversation]
       const created = await reports(
@@ -688,7 +751,11 @@ describe('bulk moderation events', () => {
     },
   )
 
-  it('rolls back a failed entry without changing its reports or losing successful entries', async () => {
+  it('rolls back a failed entry without changing its reports or losing successful entries', async ({
+    network,
+    bulk: { fixture, reports, detail },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const first = await fixture()
     const second = await fixture()
     const [a, b] = await reports([first.account, second.account])
@@ -715,7 +782,7 @@ describe('bulk moderation events', () => {
     ).toEqual(before)
   })
 
-  it.each([
+  it.for([
     'empty',
     'mutually-exclusive',
     'cross-account',
@@ -725,7 +792,8 @@ describe('bulk moderation events', () => {
     'nonclosing-allOwned',
   ] as const)(
     'rejects %s report targeting per entry before logging an event',
-    async (mode) => {
+    async (mode, { network, bulk: { fixture } }) => {
+      const modClient = network.ozone.getModClient()
       const f = await fixture()
       const other = await fixture()
       const subject = mode.startsWith('record-') ? f.records[0] : f.account
@@ -767,7 +835,11 @@ describe('bulk moderation events', () => {
     },
   )
 
-  it('keeps message IDs scoped to their conversation when checking duplicates and targeting reports', async () => {
+  it('keeps message IDs scoped to their conversation when checking duplicates and targeting reports', async ({
+    network,
+    bulk: { fixture, reports, detail },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const messages = [
       f.message,
@@ -801,7 +873,11 @@ describe('bulk moderation events', () => {
     expect(conversations.events).toHaveLength(2)
   })
 
-  it('closes a message report with a takedown and allows reversal', async () => {
+  it('closes a message report with a takedown and allows reversal', async ({
+    network,
+    bulk: { fixture, report, detail },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const row = await report(f.message)
     const defs = tools.ozone.moderation.defs
@@ -822,7 +898,11 @@ describe('bulk moderation events', () => {
     expect(reverse.events).toMatchObject([{ subject: f.message }])
   })
 
-  it('rejects message labels without changing the report', async () => {
+  it('rejects message labels without changing the report', async ({
+    network,
+    bulk: { fixture, report, detail },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const row = await report(f.message)
     const result = await modClient.emitEvents({
@@ -838,7 +918,11 @@ describe('bulk moderation events', () => {
     expect((await detail(row.id)).status).toBe('open')
   })
 
-  it('links account-wide acknowledge cascades to owned reports', async () => {
+  it('links account-wide acknowledge cascades to owned reports', async ({
+    network,
+    bulk: { fixture, reports, detail },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const created = await reports([f.records[0], f.message, f.conversation])
     const result = await modClient.emitEvents({
@@ -856,7 +940,11 @@ describe('bulk moderation events', () => {
       })
   })
 
-  it('deduplicates external IDs per subject and preserves other entries', async () => {
+  it('deduplicates external IDs per subject and preserves other entries', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const other = await fixture()
     const input = {
@@ -877,7 +965,11 @@ describe('bulk moderation events', () => {
     ])
   })
 
-  it('rejects unsupported event types even though the event union is open', async () => {
+  it('rejects unsupported event types even though the event union is open', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     for (const event of [
       tools.ozone.moderation.defs.modEventDivert.$build({}),
@@ -890,7 +982,11 @@ describe('bulk moderation events', () => {
     expect((await modClient.queryEvents({ subject: f.did })).events).toEqual([])
   })
 
-  it('reports invalid subjects per entry', async () => {
+  it('reports invalid subjects per entry', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const result = await modClient.emitEvents({
       event: acknowledge(),
@@ -903,7 +999,11 @@ describe('bulk moderation events', () => {
     expect(result.failedEvents).toHaveLength(1)
   })
 
-  it('reports subject parsing errors per entry', async () => {
+  it('reports subject parsing errors per entry', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const subject = com.atproto.repo.strongRef.$build({
       uri: `at://alice.test/${app.bsky.feed.post.$type}/example`,
@@ -932,7 +1032,11 @@ describe('bulk moderation events', () => {
     ).toEqual([result.events[0].id])
   })
 
-  it('records email delivery independently for each recipient', async () => {
+  it('records email delivery independently for each recipient', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const fixtures = [await fixture(), await fixture()]
     const service = network.ozone.ctx.modService(network.ozone.ctx.db)
     const prototype: typeof service = Object.getPrototypeOf(service)
@@ -960,7 +1064,11 @@ describe('bulk moderation events', () => {
     expect(delivery).toEqual([true, false])
   })
 
-  it('honors report type validation and disabled automatic report tags', async () => {
+  it('honors report type validation and disabled automatic report tags', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const profile = network.ozone.ctx.moderationServiceProfile()
     const prototype: typeof profile = Object.getPrototypeOf(profile)
@@ -996,7 +1104,11 @@ describe('bulk moderation events', () => {
     }
   })
 
-  it('requires an admin for bulk feed-generator takedowns', async () => {
+  it('requires an admin for bulk feed-generator takedowns', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const subject = com.atproto.repo.strongRef.$build({
       uri: `at://${f.did}/${app.bsky.feed.generator.$type}/example`,
@@ -1016,7 +1128,11 @@ describe('bulk moderation events', () => {
     ).toEqual([])
   })
 
-  it('checks protected tag permissions globally and action permissions per subject', async () => {
+  it('checks protected tag permissions globally and action permissions per subject', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const other = await fixture()
     await modClient.upsertSettingOption({
@@ -1066,7 +1182,11 @@ describe('bulk moderation events', () => {
     }
   })
 
-  it('preserves successes and failure subjects across processing chunks', async () => {
+  it('preserves successes and failure subjects across processing chunks', async ({
+    network,
+    bulk: { fixture },
+  }) => {
+    const modClient = network.ozone.getModClient()
     const f = await fixture()
     const subjects = Array.from({ length: 12 }, (_, i) => ({
       subject: com.atproto.repo.strongRef.$build({
@@ -1096,22 +1216,25 @@ describe('bulk moderation events', () => {
     ).rejects.toThrow()
   })
 
-  it('routes bulk actions through the PDS to the moderation service by default', async () => {
+  it('routes bulk actions through the PDS to the moderation service by default', async ({
+    network,
+    sc,
+    bulk: { fixture },
+  }) => {
+    const pdsAgent = network.pds.getAgent()
     const f = await fixture()
     await network.ozone.addModeratorDid(sc.dids.alice)
-    const { data } = await network.pds
-      .getAgent()
-      .tools.ozone.moderation.emitEvents(
-        {
-          event: acknowledge(),
-          subjects: [{ subject: f.account }],
-          createdBy: sc.dids.alice,
-        },
-        {
-          encoding: 'application/json',
-          headers: sc.getHeaders(sc.dids.alice),
-        },
-      )
+    const { data } = await pdsAgent.tools.ozone.moderation.emitEvents(
+      {
+        event: acknowledge(),
+        subjects: [{ subject: f.account }],
+        createdBy: sc.dids.alice,
+      },
+      {
+        encoding: 'application/json',
+        headers: sc.getHeaders(sc.dids.alice),
+      },
+    )
     expect(data.events).toHaveLength(1)
     expect(data.failedEvents).toEqual([])
     expect(data.events[0].createdBy).toBe(sc.dids.alice)

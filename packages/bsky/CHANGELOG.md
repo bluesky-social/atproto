@@ -1,5 +1,106 @@
 # @atproto/bsky
 
+## 0.5.35
+
+### Patch Changes
+
+- [#6141](https://github.com/bluesky-social/atproto/pull/6141) [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Support category: featured in getAtmosphereApps, returning up to 10 worker-featured apps in curated order with hydrated profiles.
+
+- [#6141](https://github.com/bluesky-social/atproto/pull/6141) [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Remove the unused app.bsky.unspecced.getAtmosphereTimeline endpoint and its client schema. The V2 timeline remains available.
+- Updated dependencies [[`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb), [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb)]:
+  - @atproto/api@0.33.3
+
+## 0.5.34
+
+### Patch Changes
+
+- [#6139](https://github.com/bluesky-social/atproto/pull/6139) [`3d435e7`](https://github.com/bluesky-social/atproto/commit/3d435e7676749d86a487299756a8a8805adb2203) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Revert the Standard.site article image fallback to saved external embed thumbnails; handle the fallback in the frontend instead.
+
+- [#6140](https://github.com/bluesky-social/atproto/pull/6140) [`2d32cd6`](https://github.com/bluesky-social/atproto/commit/2d32cd65dd8154c1b051c3f3f9fb4ca0752e7a82) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Allow Standard.site document subpaths on custom domains in composer previews and saved external embeds behind the Atmosphere record compatibility feature gate.
+
+## 0.5.33
+
+### Patch Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Parse JSON payloads stored or received as bytes with `lexParseJsonBytes`.
+
+- [#6137](https://github.com/bluesky-social/atproto/pull/6137) [`fde33b6`](https://github.com/bluesky-social/atproto/commit/fde33b678779a8baa234ae8c4da7f304dbb8a2f9) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Return 401 `InvalidToken` instead of 500 for a bearer token that isn't a JWT.
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/lex-data@0.1.12
+  - @atproto/lex-json@0.2.0
+  - @atproto/xrpc-server@0.13.22
+  - @atproto/common@0.8.16
+  - @atproto/lex-client@0.7.3
+  - @atproto/lex-schema@0.4.1
+  - @atproto/repo@0.12.1
+  - @atproto/sync@0.4.37
+  - @atproto/api@0.33.2
+  - @atproto/identity@0.5.30
+  - @atproto-labs/xrpc-utils@0.1.43
+
+## 0.5.32
+
+### Patch Changes
+
+- [#6127](https://github.com/bluesky-social/atproto/pull/6127) [`0fee8d1`](https://github.com/bluesky-social/atproto/commit/0fee8d1d23a0138bd2759fcd1c2e2a10c94fffc9) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Fall back to the saved external embed thumbnail when a Standard.site article view has no cover image.
+
+## 0.5.31
+
+### Patch Changes
+
+- [#6126](https://github.com/bluesky-social/atproto/pull/6126) [`19d7b74`](https://github.com/bluesky-social/atproto/commit/19d7b74449312a13c3be5aeeeba7f99c025eca10) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Split Atmosphere recommendations into the mixed `app.bsky.unspecced.getAtmosphereRecommendedActivity` (articles and galleries only, no `kind` parameter) and the per-kind `app.bsky.unspecced.getAtmosphereRecommendations`. Both return the feedback feed URI and service DID for the recommendation source.
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+- Updated dependencies [[`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908)]:
+  - @atproto/api@0.33.1
+
+## 0.5.30
+
+### Patch Changes
+
+- [#6123](https://github.com/bluesky-social/atproto/pull/6123) [`ec80247`](https://github.com/bluesky-social/atproto/commit/ec80247136edf0cd2c7fda8ebdcb25c4c635926a) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Support Iris-backed publication recommendations in mixed Atmosphere activity and with kind=publication.
+
+## 0.5.29
+
+### Patch Changes
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Count the lists, feeds, starter packs and drafts of actors without posts or follows, which `getCountsForUsers` reported as 0, so the drafts limit never applied to them
+
+- [#6112](https://github.com/bluesky-social/atproto/pull/6112) [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Write image cache entries to a temporary file and rename them into place once complete, so that a request never gets served a partially written or failed entry
+
+- [#6119](https://github.com/bluesky-social/atproto/pull/6119) [`f291807`](https://github.com/bluesky-social/atproto/commit/f29180750006caec2b62cbf6a024fe54442681e9) Thanks [@treethought](https://github.com/treethought)! - Allow operators to configure how long AppView waits for active HTTP requests to finish during shutdown with `BSKY_HTTP_DRAIN_TIMEOUT_MS`.
+
+- [#6116](https://github.com/bluesky-social/atproto/pull/6116) [`78bc698`](https://github.com/bluesky-social/atproto/commit/78bc698d7a7048e7989336ca977ecd8257332071) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Render external embed modality views whose image exceeds its Lexicon `maxSize` (e.g. an oversized `coverImage`) instead of dropping the view. Images that are invalid in other ways are omitted from the view. The Atmosphere timelines apply the same rule, so these records keep their activity and associated Bluesky post.
+- Updated dependencies [[`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e)]:
+  - @atproto/xrpc-server@0.13.21
+  - @atproto-labs/xrpc-utils@0.1.42
+  - @atproto/sync@0.4.36
+
+## 0.5.28
+
+### Patch Changes
+
+- [#6110](https://github.com/bluesky-social/atproto/pull/6110) [`b8aa453`](https://github.com/bluesky-social/atproto/commit/b8aa453fe0ee7dfd93dbdc6ce62fa9224ed3983e) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Exclude foreign-authored gallery membership items and their photos from record-view and embed persistence associations.
+
+- [#6012](https://github.com/bluesky-social/atproto/pull/6012) [`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae) Thanks [@treethought](https://github.com/treethought)! - Add AppView support for accepted post version history.
+
+- [#6111](https://github.com/bluesky-social/atproto/pull/6111) [`bc47cf3`](https://github.com/bluesky-social/atproto/commit/bc47cf352627508423ce25528ce5ad646d7ebb80) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Align Atmosphere discovery mute filtering with Timeline V2 and limit Explore content hydration to publications and featured apps.
+
+- [#6088](https://github.com/bluesky-social/atproto/pull/6088) [`675396f`](https://github.com/bluesky-social/atproto/commit/675396f349891c9a153a0046d35c86ec7032bc82) Thanks [@blackmichael](https://github.com/blackmichael)! - Return up to three newest distinct hydrated subjects in Atmosphere V2 actor groups while preserving all activity references.
+
+- [#6095](https://github.com/bluesky-social/atproto/pull/6095) [`494f852`](https://github.com/bluesky-social/atproto/commit/494f8525ea3de891ee9274aa707a31a048e8fdc4) Thanks [@blackmichael](https://github.com/blackmichael)! - Add optional article and gallery filtering to getAtmosphereRecommendedActivity. Preserve mixed recommendations when kind is omitted and keep recommendation request IDs required.
+
+- [#6099](https://github.com/bluesky-social/atproto/pull/6099) [`f80d3e3`](https://github.com/bluesky-social/atproto/commit/f80d3e37d6b1ece0e3229687d821dc114470fb1c) Thanks [@cuducos](https://github.com/cuducos)! - Remove AppView's Iris rollout gates and allowlist for production custom feeds so those feeds use their published generator DID.
+
+- [#6109](https://github.com/bluesky-social/atproto/pull/6109) [`bd67b90`](https://github.com/bluesky-social/atproto/commit/bd67b90374a5f5b3b07bd3e9d011214d1547bb99) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Use consistent livestream liveness across modality views, including the initial createdAt heartbeat and future end times.
+
+- [#5819](https://github.com/bluesky-social/atproto/pull/5819) [`3e80e2d`](https://github.com/bluesky-social/atproto/commit/3e80e2d7be98aab4239b5c54cd0f05b33975b9d0) Thanks [@blackmichael](https://github.com/blackmichael)! - Populate external embed `data` in feed responses with article, publication, gallery, and livestream modality views, including engagement counts, publication subscriber previews, and viewer like/subscription state. Preserve legacy cards, exact root record pins, and latest publication dependencies. Share feed and compose URL-association validation, including configured safe domains for non-Standard.site embeds and Grain and Streamplace URL checks.
+- Updated dependencies [[`f608233`](https://github.com/bluesky-social/atproto/commit/f6082330b0464dd6d30a0addd279396dc58de6ae), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto/api@0.33.0
+  - @atproto-labs/fetch-node@0.6.0
+  - @atproto/identity@0.5.29
+  - @atproto/sync@0.4.35
+
 ## 0.5.27
 
 ### Patch Changes

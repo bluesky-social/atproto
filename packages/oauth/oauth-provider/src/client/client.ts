@@ -322,15 +322,54 @@ export class Client {
 
   /**
    * Validates the request parameters against the client metadata.
+   *
+   * @throws {InvalidRequestError} if the `client_id` does not match this
+   * client, or if the `redirect_uri` is missing or not registered.
+   * @throws {AuthorizationError} if any other parameter is invalid. Its
+   * `parameters` carry a validated `redirect_uri`.
    */
   public validateRequest(
     parameters: Readonly<OAuthAuthorizationRequestParameters>,
   ): Readonly<OAuthAuthorizationRequestParameters> {
+    // https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2.1
+    //
+    // > If the request fails due to a missing, invalid, or mismatching
+    // > redirection URI, or if the client identifier is missing or invalid, the
+    // > authorization server SHOULD inform the resource owner of the error and
+    // > MUST NOT automatically redirect the user-agent to the invalid
+    // > redirection URI.
+    //
+    // @NOTE These are validated first, and reported through errors that are
+    // not AuthorizationErrors (which would redirect the user to the
+    // redirect_uri).
+
     if (parameters.client_id !== this.id) {
-      throw new AuthorizationError(
-        parameters,
+      throw new InvalidRequestError(
         'The "client_id" parameter field does not match the value used to authenticate the client',
       )
+    }
+
+    const { redirect_uri } = parameters
+    if (redirect_uri) {
+      if (
+        !this.metadata.redirect_uris.some((uri) =>
+          compareRedirectUri(uri, redirect_uri),
+        )
+      ) {
+        throw new InvalidRequestError(`Invalid redirect_uri ${redirect_uri}`)
+      }
+    } else {
+      const { defaultRedirectUri } = this
+      if (defaultRedirectUri) {
+        parameters = { ...parameters, redirect_uri: defaultRedirectUri }
+      } else {
+        // https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-10#authorization-request
+        //
+        // > "redirect_uri": OPTIONAL if only one redirect URI is registered for
+        // > this client. REQUIRED if multiple redirect URIs are registered for this
+        // > client.
+        throw new InvalidRequestError('redirect_uri is required')
+      }
     }
 
     if (parameters.scope !== undefined) {
@@ -368,32 +407,6 @@ export class Client {
           parameters,
           `This client is not allowed to use the "authorization_code" grant type`,
         )
-      }
-    }
-
-    const { redirect_uri } = parameters
-    if (redirect_uri) {
-      if (
-        !this.metadata.redirect_uris.some((uri) =>
-          compareRedirectUri(uri, redirect_uri),
-        )
-      ) {
-        throw new AuthorizationError(
-          parameters,
-          `Invalid redirect_uri ${redirect_uri}`,
-        )
-      }
-    } else {
-      const { defaultRedirectUri } = this
-      if (defaultRedirectUri) {
-        parameters = { ...parameters, redirect_uri: defaultRedirectUri }
-      } else {
-        // https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-10#authorization-request
-        //
-        // > "redirect_uri": OPTIONAL if only one redirect URI is registered for
-        // > this client. REQUIRED if multiple redirect URIs are registered for this
-        // > client.
-        throw new AuthorizationError(parameters, 'redirect_uri is required')
       }
     }
 
