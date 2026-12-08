@@ -16,9 +16,42 @@ import { generateSessionId, sessionIdSchema } from './session-id.js'
  * @see {@link https://www.npmjs.com/package/keygrip | Keygrip}
  */
 export const keygripSchema = z.object({
-  sign: z.function().args(z.any()).returns(z.string()),
-  verify: z.function().args(z.any(), z.string()).returns(z.boolean()),
-  index: z.function().args(z.any(), z.string()).returns(z.number()),
+  sign: z
+    .custom<(data: z.infer<typeof z.any>) => string>(
+      (input) => typeof input === 'function',
+    )
+    .transform((sign) =>
+      z
+        .function({
+          input: z.tuple([z.any()]),
+          output: z.string(),
+        })
+        .implement(sign),
+    ),
+  verify: z
+    .custom<(data: z.infer<typeof z.any>, digest: string) => boolean>(
+      (input) => typeof input === 'function',
+    )
+    .transform((verify) =>
+      z
+        .function({
+          input: z.tuple([z.any(), z.string()]),
+          output: z.boolean(),
+        })
+        .implement(verify),
+    ),
+  index: z
+    .custom<(data: z.infer<typeof z.any>, digest: string) => number>(
+      (input) => typeof input === 'function',
+    )
+    .transform((index) =>
+      z
+        .function({
+          input: z.tuple([z.any(), z.string()]),
+          output: z.number(),
+        })
+        .implement(index),
+    ),
 })
 
 export const deviceManagerOptionsSchema = z.object({
@@ -27,9 +60,17 @@ export const deviceManagerOptionsSchema = z.object({
    * (if `true`), or from the `req.socket.remoteAddress` property (if `false`).
    */
   trustProxy: z
-    .function()
-    .args<[addr: z.ZodString, i: z.ZodNumber]>(z.string(), z.number())
-    .returns(z.boolean())
+    .custom<(addr: string, i: number) => boolean>(
+      (input) => typeof input === 'function',
+    )
+    .transform((trustProxy) =>
+      z
+        .function({
+          input: z.tuple([z.string(), z.number()]),
+          output: z.boolean(),
+        })
+        .implement(trustProxy),
+    )
     .optional(),
 
   /**

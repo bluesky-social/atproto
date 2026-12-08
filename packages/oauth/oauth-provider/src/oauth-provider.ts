@@ -1094,12 +1094,10 @@ export class OAuthProvider extends OAuthVerifier {
     input: OAuthAuthorizationCodeGrantTokenRequest,
     dpopProof: null | DpopProof,
   ): Promise<OAuthTokenResponse> {
-    const code = await codeSchema
-      .parseAsync(input.code, { path: ['code'] })
-      .catch((err) => {
-        const msg = formatError(err, 'Invalid code')
-        throw new InvalidGrantError(msg, err)
-      })
+    const code = await codeSchema.parseAsync(input.code).catch((err) => {
+      const msg = formatError(err, 'Invalid code')
+      throw new InvalidGrantError(msg, err)
+    })
 
     const data = await this.requestManager
       .consumeCode(code)
@@ -1211,7 +1209,7 @@ export class OAuthProvider extends OAuthVerifier {
     dpopProof: null | DpopProof,
   ): Promise<OAuthTokenResponse> {
     const refreshToken = await refreshTokenSchema
-      .parseAsync(input.refresh_token, { path: ['refresh_token'] })
+      .parseAsync(input.refresh_token)
       .catch((err) => {
         const msg = formatError(err, 'Invalid refresh token')
         throw new InvalidGrantError(msg, err)
