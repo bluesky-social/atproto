@@ -198,7 +198,7 @@ describe('actor typeahead from a typeahead service', () => {
             .mockReturnValue(undefined)
       using dataplane = spyDataplane()
 
-      // The dataplane applies prohibited terms itself, so they aren't checked here.
+      // The Search service applies prohibited terms itself, so they aren't checked here.
       await agent.app.bsky.actor.searchActorsTypeahead({ q: 'blockedterm' })
 
       expect(dataplane.searchActorsTypeahead).toHaveBeenCalledOnce()
