@@ -92,7 +92,7 @@ describe('admin get repo view', () => {
     )
     expect(admin.email).toEqual('bob@test.com')
     expect(moderator.email).toEqual('bob@test.com')
-    expect(admin.invites).toEqual([])
+    expect(admin).not.toHaveProperty('invites')
     expect(admin.invitesDisabled).toBe(false)
 
     const expected = { ...admin }
