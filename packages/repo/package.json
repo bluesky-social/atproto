@@ -36,7 +36,7 @@
     "@atproto/lex-cbor": "workspace:^",
     "@atproto/lex-data": "workspace:^",
     "@atproto/syntax": "workspace:^",
-    "zod": "^3.23.8"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "vitest": "^5.1.1"

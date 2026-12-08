@@ -87,7 +87,8 @@ export const jwtCharsRefinement = (data: string, ctx: RefinementCtx): void => {
     } else {
       // Invalid char might be a surrogate pair
       const invalidChar = String.fromCodePoint(data.codePointAt(i)!)
-      return ctx.addIssue({
+      ctx.issues.push({
+        input: data,
         code: ZodIssueCode.custom,
         message: `Invalid character "${invalidChar}" in JWT at position ${i}`,
       })
@@ -135,7 +136,8 @@ export const segmentedStringRefinementFactory = <C extends number>(
 
   return (data: string, ctx: RefinementCtx): data is SegmentedString<C> => {
     if (data.length < minTotalLength) {
-      ctx.addIssue({
+      ctx.issues.push({
+        input: data,
         code: ZodIssueCode.custom,
         message: `${errorPrefix}: too short`,
       })
@@ -145,14 +147,16 @@ export const segmentedStringRefinementFactory = <C extends number>(
     for (let i = 0; i < count - 1; i++) {
       const nextDot = data.indexOf('.', currentStart)
       if (nextDot === -1) {
-        ctx.addIssue({
+        ctx.issues.push({
+          input: data,
           code: ZodIssueCode.custom,
           message: `${errorPrefix}: expected ${count} segments, got ${i + 1}`,
         })
         return false
       }
       if (nextDot - currentStart < minPartLength) {
-        ctx.addIssue({
+        ctx.issues.push({
+          input: data,
           code: ZodIssueCode.custom,
           message: `${errorPrefix}: segment ${i + 1} is too short`,
         })
@@ -161,14 +165,16 @@ export const segmentedStringRefinementFactory = <C extends number>(
       currentStart = nextDot + 1
     }
     if (data.indexOf('.', currentStart) !== -1) {
-      ctx.addIssue({
+      ctx.issues.push({
+        input: data,
         code: ZodIssueCode.custom,
         message: `${errorPrefix}: too many segments`,
       })
       return false
     }
     if (data.length - currentStart < minPartLength) {
-      ctx.addIssue({
+      ctx.issues.push({
+        input: data,
         code: ZodIssueCode.custom,
         message: `${errorPrefix}: last segment is too short`,
       })

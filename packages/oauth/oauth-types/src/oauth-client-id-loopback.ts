@@ -26,7 +26,7 @@ export const oauthClientIdLoopbackSchema = oauthClientIdSchema.superRefine(
   (input, ctx): input is OAuthClientIdLoopback => {
     const result = safeParseOAuthLoopbackClientId(input)
     if (!result.success) {
-      ctx.addIssue({ code: 'custom', message: result.message })
+      ctx.issues.push({ input: input, code: 'custom', message: result.message })
     }
     return result.success
   },

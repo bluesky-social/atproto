@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import type { z } from 'zod'
 import { webUriSchema } from './uri.js'
 
 export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
@@ -6,8 +6,9 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
     // Validate the issuer (MIX-UP attacks)
 
     if (value.endsWith('/')) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Issuer URL must not end with a slash',
       })
       return false
@@ -16,16 +17,18 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
     const url = new URL(value)
 
     if (url.username || url.password) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Issuer URL must not contain a username or password',
       })
       return false
     }
 
     if (url.hash || url.search) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Issuer URL must not contain a query or fragment',
       })
       return false
@@ -33,8 +36,9 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
 
     const canonicalValue = url.pathname === '/' ? url.origin : url.href
     if (value !== canonicalValue) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Issuer URL must be in the canonical form',
       })
       return false

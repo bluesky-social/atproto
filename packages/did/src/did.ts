@@ -256,8 +256,9 @@ export const didSchema = z
       assertDid(value)
       return true
     } catch (err) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: err instanceof Error ? err.message : 'Unexpected error',
       })
       return false
