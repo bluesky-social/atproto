@@ -11,7 +11,6 @@ export enum Gate {
   SuggestedUsersForDiscoverEnable = 'suggested_users:for_discover:enable',
   SuggestedUsersForSeeMoreEnable = 'suggested_users:for_see_more:enable',
   SuggestedUsersIrisEnable = 'suggested_users:iris:enable',
-  SearchV2Enable = 'search:v2:enable',
   TypeaheadServiceEnable = 'search:typeahead_service:enable',
   KnownLikersFeedEnable = 'known_likers:feed:enable',
   AtmosphereScreenEndpointsEnable = 'atmosphere_screen_endpoints:enable',

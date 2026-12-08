@@ -67,7 +67,7 @@ const it = networkTestWithSeed(async (sc) => {
     'networkOptions',
     { scope: 'file' },
     {
-      bsky: { searchV2OverrideHeader: 'test', bsgJwtSecret },
+      bsky: { bsgJwtSecret },
     },
   )
   .extend('gen', { scope: 'file' }, async ({ network, sc }, { onCleanup }) => {
@@ -808,15 +808,15 @@ describe('feed generation', () => {
         dataplaneFirst.feedGenerators[0].uri,
       )
 
-      const override = { 'x-bsky-search-v2-override': 'test' }
-      const first = await agent.app.bsky.unspecced.getPopularFeedGenerators(
-        { query: 'Bad Pagination', limit: 1 },
-        { headers: override },
-      )
-      const second = await agent.app.bsky.unspecced.getPopularFeedGenerators(
-        { query: 'Bad Pagination', cursor: first.data.cursor, limit: 1 },
-        { headers: override },
-      )
+      const first = await agent.app.bsky.unspecced.getPopularFeedGenerators({
+        query: 'Bad Pagination',
+        limit: 1,
+      })
+      const second = await agent.app.bsky.unspecced.getPopularFeedGenerators({
+        query: 'Bad Pagination',
+        cursor: first.data.cursor,
+        limit: 1,
+      })
 
       expect(first.data.cursor).toBeDefined()
       expect(second.data.feeds).toHaveLength(1)
