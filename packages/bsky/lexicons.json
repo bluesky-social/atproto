@@ -154,7 +154,6 @@
     "app.bsky.unspecced.getAtmosphereRecommendedActivity",
     "app.bsky.unspecced.getAtmosphereRecordView",
     "app.bsky.unspecced.getAtmosphereRecordViews",
-    "app.bsky.unspecced.getAtmosphereTimeline",
     "app.bsky.unspecced.getAtmosphereTimelineV2",
     "app.bsky.unspecced.getConfig",
     "app.bsky.unspecced.getOnboardingSuggestedStarterPacks",
@@ -985,8 +984,8 @@
       "cid": "bafyreid74aol2l756zdxff336dud3ydqpi2cbm3pxkelmxcbziqy7iovai"
     },
     "app.bsky.unspecced.getAtmosphereApps": {
-      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereApps.json",
-      "cid": "bafyreifl5smpd6l4caewvgxdpybnjhbwxla54wj4gkzqjvar3wvwdqf33u"
+      "uri": "file://../../lexicons-overrides/app/bsky/unspecced/getAtmosphereApps.json",
+      "cid": "bafyreidi7427gg2awao3er6rpo4eyrxcbzvmzgz77smnbjkkmfvsuxrkm4"
     },
     "app.bsky.unspecced.getAtmosphereExploreArticleRecommendations": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereExploreArticleRecommendations.json",
@@ -1019,10 +1018,6 @@
     "app.bsky.unspecced.getAtmosphereRecordViews": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereRecordViews.json",
       "cid": "bafyreiezb7d6z2x7ay6tlcltibinxtwvbrka2btokd5g3xl5hirtaw3rb4"
-    },
-    "app.bsky.unspecced.getAtmosphereTimeline": {
-      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereTimeline.json",
-      "cid": "bafyreicspzwzz74a2xovpvz5qt5v6f362j7j3o3epuqsxfeowqkclycgbm"
     },
     "app.bsky.unspecced.getAtmosphereTimelineV2": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereTimelineV2.json",
