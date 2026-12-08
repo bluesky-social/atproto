@@ -1,5 +1,13 @@
 # @atproto/dev-env
 
+## 0.8.6
+
+### Patch Changes
+
+- Updated dependencies [[`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb), [`ead65f3`](https://github.com/bluesky-social/atproto/commit/ead65f37e90d7128829e94685ed37bce7db397bb)]:
+  - @atproto/api@0.33.3
+  - @atproto/bsky@0.5.35
+
 ## 0.8.5
 
 ### Patch Changes
