@@ -272,6 +272,40 @@ describe('file uploads', () => {
       expect(requests).toEqual(['GET'])
     })
 
+    it('answers HEAD from blob metadata, without redirecting or reading the blobstore', async ({
+      network,
+      sc,
+      uploads,
+    }) => {
+      const ctx = network.pds.ctx
+      const { alice } = sc.dids
+      const { smallBlob, smallFile } = uploads
+      const getDownloadUrl = vi.fn<S3BlobStore['getDownloadUrl']>()
+      const getStream = vi.fn<S3BlobStore['getStream']>()
+      using _blobstore = vi
+        .spyOn(ctx.actorStore.resources, 'blobstore')
+        .mockImplementation((did) =>
+          Object.assign(ctx.blobstore(did), { getDownloadUrl, getStream }),
+        )
+
+      const url = new URL(
+        `/xrpc/${com.atproto.sync.getBlob.$lxm}`,
+        network.pds.url,
+      )
+      url.searchParams.set('did', alice)
+      url.searchParams.set('cid', smallBlob.ref.toString())
+      const res = await fetch(url, { method: 'HEAD', redirect: 'manual' })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('location')).toBeNull()
+      expect(res.headers.get('content-length')).toBe(String(smallFile.length))
+      expect(res.headers.get('content-type')).toBe('image/jpeg')
+      expect(res.headers.get('content-disposition')).toBe(
+        `attachment; filename="${smallBlob.ref}"`,
+      )
+      expect(getDownloadUrl).not.toHaveBeenCalled()
+      expect(getStream).not.toHaveBeenCalled()
+    })
+
     it('checks blob metadata before asking S3 for a URL', async ({
       network,
       sc,

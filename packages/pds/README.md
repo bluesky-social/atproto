@@ -12,7 +12,9 @@ If you are interested in self-hosting a PDS, you probably want this repository i
 With S3 blob storage, `com.atproto.sync.getBlob` responds by default with a
 non-cacheable 307 redirect to a presigned download URL valid for one minute.
 Disk blob storage streams the response directly. Downloads retain their MIME
-type and use `Content-Disposition: attachment`.
+type and use `Content-Disposition: attachment`. `HEAD` requests are never
+redirected, since a presigned URL only accepts the method it was signed for:
+the PDS answers them from the blob's stored size and MIME type.
 
 Presigned URLs use the configured S3 region, endpoint, and path style. For
 Cloudflare R2, set `PDS_BLOBSTORE_S3_REGION=auto` and
