@@ -1,11 +1,12 @@
 import type { AtprotoDid } from '@atproto/did'
-import type { Key } from '@atproto/jwk'
+import { JwkError, type Key } from '@atproto/jwk'
 import {
   CachedGetter,
   type GetCachedOptions,
   type SimpleStore,
 } from '@atproto-labs/simple-store'
 import { AuthMethodUnsatisfiableError } from './errors/auth-method-unsatisfiable-error.js'
+import { DpopKeyUnsatisfiableError } from './errors/dpop-key-unsatisfiable-error.js'
 import { TokenInvalidError } from './errors/token-invalid-error.js'
 import { TokenRefreshError } from './errors/token-refresh-error.js'
 import { TokenRevokedError } from './errors/token-revoked-error.js'
@@ -37,17 +38,24 @@ export function isExpectedSessionError(err: unknown) {
     err instanceof TokenRefreshError ||
     err instanceof TokenRevokedError ||
     err instanceof TokenInvalidError ||
-    err instanceof AuthMethodUnsatisfiableError
+    err instanceof AuthMethodUnsatisfiableError ||
+    err instanceof DpopKeyUnsatisfiableError
   )
 }
 
 /**
- * The fetches made while getting a session go through `bindFetch()`, so a
- * `TypeError` means that the stored session is invalid (e.g. missing
- * properties) and cannot be used properly.
+ * The stored session can never be used again:
+ *
+ * - The fetches made while getting a session go through `bindFetch()`, so a
+ *   `TypeError` means that the stored session is invalid (e.g. missing
+ *   properties).
+ * - A {@link JwkError} means that its DPoP key cannot be loaded (e.g. a stored
+ *   JWK that is no longer valid, or not supported by this platform) or used. A
+ *   signing failure (`JwtCreateError`) is not one: the key loaded, so the
+ *   session is kept.
  */
-function isInvalidSessionError(err: unknown): err is TypeError {
-  return err instanceof TypeError
+function isInvalidSessionError(err: unknown): err is TypeError | JwkError {
+  return err instanceof TypeError || err instanceof JwkError
 }
 
 /**

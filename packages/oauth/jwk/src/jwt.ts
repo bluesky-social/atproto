@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { jwkPubSchema } from './jwk.js'
+import { publicJwkSchema } from './jwk.js'
+import { NUMERIC_DATE_LIMIT } from './numeric-date.js'
 import { jwtCharsRefinement, segmentedStringRefinementFactory } from './util.js'
 
 export const signedJwtSchema = z
@@ -11,15 +12,6 @@ export type SignedJwt = z.infer<typeof signedJwtSchema>
 export const isSignedJwt = (data: unknown): data is SignedJwt =>
   signedJwtSchema.safeParse(data).success
 
-export const unsignedJwtSchema = z
-  .string()
-  .superRefine(jwtCharsRefinement)
-  .superRefine(segmentedStringRefinementFactory(2))
-
-export type UnsignedJwt = z.infer<typeof unsignedJwtSchema>
-export const isUnsignedJwt = (data: unknown): data is UnsignedJwt =>
-  unsignedJwtSchema.safeParse(data).success
-
 /**
  * @see {@link https://www.rfc-editor.org/rfc/rfc7515.html#section-4}
  */
@@ -30,16 +22,7 @@ export const jwtHeaderSchema = z
     /** "jku" (JWK Set URL) Header Parameter */
     jku: z.string().url().optional(),
     /** "jwk" (JSON Web Key) Header Parameter */
-    jwk: z
-      .object({
-        kty: z.string(),
-        crv: z.string().optional(),
-        x: z.string().optional(),
-        y: z.string().optional(),
-        e: z.string().optional(),
-        n: z.string().optional(),
-      })
-      .optional(),
+    jwk: publicJwkSchema.optional(),
     /** "kid" (Key ID) Header Parameter */
     kid: z.string().optional(),
     /** "x5u" (X.509 URL) Header Parameter */
@@ -82,14 +65,23 @@ export const htuSchema = z.string().superRefine((value, ctx) => {
       })
     }
 
-    if (url.search) {
+    // @NOTE `URL.search` and `URL.hash` are empty for a bare "?" or "#", which
+    // RFC 3986 §3 still parses as an (empty) query or fragment. In a valid
+    // http(s) URL, a "?" before any "#" starts the query, and a "#" the
+    // fragment.
+    const fragmentIndex = value.indexOf('#')
+    const queryIndex = value.indexOf('?')
+    if (
+      queryIndex !== -1 &&
+      (fragmentIndex === -1 || queryIndex < fragmentIndex)
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Query string not allowed',
       })
     }
 
-    if (url.hash) {
+    if (fragmentIndex !== -1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Fragment not allowed',
@@ -105,15 +97,21 @@ export const htuSchema = z.string().superRefine((value, ctx) => {
   return value
 })
 
+/**
+ * A NumericDate (RFC 7519 §2): any JSON number, fractional ones included, with
+ * the range the claims validator applies (0 ≤ value < 253402300800).
+ */
+const numericDateSchema = z.number().min(0).lt(NUMERIC_DATE_LIMIT)
+
 // https://www.iana.org/assignments/jwt/jwt.xhtml
 export const jwtPayloadSchema = z
   .object({
     iss: z.string().optional(),
     aud: z.union([z.string(), z.array(z.string()).nonempty()]).optional(),
     sub: z.string().optional(),
-    exp: z.number().int().optional(),
-    nbf: z.number().int().optional(),
-    iat: z.number().int().optional(),
+    exp: numericDateSchema.optional(),
+    nbf: numericDateSchema.optional(),
+    iat: numericDateSchema.optional(),
     jti: z.string().optional(),
     htm: z.string().optional(),
     htu: htuSchema.optional(),
@@ -125,7 +123,7 @@ export const jwtPayloadSchema = z
     cnf: z
       .object({
         kid: z.string().optional(), // Key ID
-        jwk: jwkPubSchema.optional(), // JWK
+        jwk: publicJwkSchema.optional(), // JWK
         jwe: z.string().optional(), // Encrypted key
         jku: z.string().url().optional(), // JWK Set URI ("kid" should also be provided)
 
@@ -148,7 +146,7 @@ export const jwtPayloadSchema = z
     at_hash: z.string().optional(),
     c_hash: z.string().optional(),
     s_hash: z.string().optional(),
-    auth_time: z.number().int().optional(),
+    auth_time: numericDateSchema.optional(),
 
     // https://openid.net/specs/openid-connect-core-1_0.html#StandardClaims
 
@@ -175,7 +173,7 @@ export const jwtPayloadSchema = z
       .string()
       .regex(/^[a-z]{2,3}(-[A-Z]{2})?$/)
       .optional(),
-    updated_at: z.number().int().optional(),
+    updated_at: numericDateSchema.optional(),
 
     // OpenID: "email" scope
     email: z.string().optional(),

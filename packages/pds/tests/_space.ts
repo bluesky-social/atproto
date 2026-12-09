@@ -13,9 +13,10 @@ import {
   type TestPds,
 } from '@atproto/dev-env'
 import type { IdResolver } from '@atproto/identity'
+import type { JwsKey } from '@atproto/jwk'
+import { generateKey } from '@atproto/jwk-node'
 import { Client, type DidString } from '@atproto/lex'
 import { type LexMap, parseCid } from '@atproto/lex-data'
-import { JoseKey } from '@atproto/oauth-provider/provider'
 import { ReplayManager } from '@atproto/oauth-provider/verifier'
 import {
   COMMIT_MAC_PROFILE,
@@ -699,13 +700,13 @@ export class MockClientApp {
   private constructor(
     server: Server,
     public clientId: UriString,
-    public key: JoseKey,
+    public key: JwsKey,
   ) {
     this.terminator = createHttpTerminator({ server })
   }
 
   static async create(): Promise<MockClientApp> {
-    const key = await JoseKey.generate(['ES256'], 'key-1')
+    const key = await generateKey(['ES256'], { kid: 'key-1' })
 
     let base = ''
     await using stack = new AsyncDisposableStack()
@@ -779,7 +780,7 @@ export class MockClientApp {
   /** An attestation for `spaceHost`, signed by this app's own key by default. */
   async attest(
     spaceHost: string,
-    opts: { signWith?: JoseKey; expiresInSec?: number } = {},
+    opts: { signWith?: JwsKey; expiresInSec?: number } = {},
   ): Promise<string> {
     const { header, payload } = buildClientAttestation({
       clientId: this.clientId,

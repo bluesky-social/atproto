@@ -147,6 +147,59 @@ describe('auth', () => {
     ).rejects.toMatchObject({ status: 401, error: 'InvalidToken' })
   })
 
+  it('rejects a bearer token whose payload is not JSON', async ({
+    network,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const encode = (value: string) => Buffer.from(value).toString('base64url')
+    // xrpc-server's own parser answers it with a 500: the strict Bearer peek
+    // rejects it first.
+    const jwt = `${encode('{"alg":"ES256K"}')}.${encode('x')}.AA`
+    await expect(
+      agent.api.app.bsky.feed.getTimeline(
+        {},
+        { headers: { authorization: `Bearer ${jwt}` } },
+      ),
+    ).rejects.toMatchObject({ status: 401, error: 'InvalidToken' })
+  })
+
+  it('rejects a service JWT that is not canonical base64url', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
+    const keypair = await network.pds.ctx.actorStore.keypair(alice)
+    // xrpc-server's own parser accepts padded segments: the strict Bearer
+    // peek is what rejects them.
+    const getProfile = async (padded: boolean) => {
+      const encode = (value: object) => {
+        const b64 = Buffer.from(JSON.stringify(value)).toString('base64url')
+        return padded ? b64.padEnd(Math.ceil(b64.length / 4) * 4, '=') : b64
+      }
+      const iat = Math.floor(Date.now() / 1000)
+      // `{"alg":"ES256K"}` is 16 bytes: its padded base64url ends in "=="
+      const signingInput = `${encode({ alg: keypair.jwtAlg })}.${encode({
+        iss: alice,
+        aud: network.bsky.ctx.cfg.serverDid,
+        lxm: ids.AppBskyActorGetProfile,
+        iat,
+        exp: iat + 60,
+      })}`
+      const sig = await keypair.sign(Buffer.from(signingInput))
+      const jwt = `${signingInput}.${Buffer.from(sig).toString('base64url')}`
+      return agent.api.app.bsky.actor.getProfile(
+        { actor: bob },
+        { headers: { authorization: `Bearer ${jwt}` } },
+      )
+    }
+    await expect(getProfile(false)).resolves.toBeDefined()
+    await expect(getProfile(true)).rejects.toMatchObject({
+      status: 401,
+      error: 'InvalidToken',
+    })
+  })
+
   it('throws if the user key is incorrect', async ({ network, sc }) => {
     const agent = network.bsky.getAgent()
     const { alice, bob } = sc.dids

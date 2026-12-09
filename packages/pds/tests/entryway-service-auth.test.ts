@@ -25,6 +25,8 @@ type Route = {
     headers: Headers,
     carol: DidString,
   ) => Promise<unknown>
+  /** The route also accepts the mod service's service JWTs */
+  acceptsModService?: true
 }
 
 // Signs as the entryway and the mod service, and creates accounts as the
@@ -381,11 +383,13 @@ describe('entryway service auth', () => {
       lxm: com.atproto.admin.updateSubjectStatus.$lxm,
       call: (target, headers, carol) =>
         updateTakedown(target, carol, false, headers),
+      acceptsModService: true,
     },
     {
       lxm: com.atproto.admin.getSubjectStatus.$lxm,
       call: (target, headers, carol) =>
         getSubjectStatus(target, carol, headers),
+      acceptsModService: true,
     },
     {
       lxm: com.atproto.server.reserveSigningKey.$lxm,
@@ -595,7 +599,7 @@ describe('entryway service auth', () => {
     const rejections: {
       name: string
       overrides: (route: Route, modServiceKey: Keypair) => JwtOverrides
-      message: string
+      message: string | ((route: Route) => string)
     }[] = [
       {
         name: 'a wrong iss',
@@ -661,9 +665,12 @@ describe('entryway service auth', () => {
         message: 'Invalid jwt type',
       },
       {
+        // @NOTE The strict decoder refuses it as malformed, and routes that
+        // also accept the mod service then do not take it for the entryway's.
         name: 'an empty alg',
         overrides: () => ({ header: { alg: '' } }),
-        message: 'Invalid jwt algorithm',
+        message: (route) =>
+          route.acceptsModService ? 'Untrusted issuer' : 'poorly formatted jwt',
       },
       {
         name: 'a bad signature',
@@ -684,7 +691,9 @@ describe('entryway service auth', () => {
             route.lxm,
             overrides(route, modServiceKey),
           )
-          await expect(route.call(pds, headers, carol)).rejects.toThrow(message)
+          await expect(route.call(pds, headers, carol)).rejects.toThrow(
+            typeof message === 'function' ? message(route) : message,
+          )
         },
       )
 

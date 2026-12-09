@@ -1,6 +1,5 @@
 import assert from 'node:assert'
 import { randomBytes } from 'node:crypto'
-import * as jose from 'jose'
 import { describe, expect, vi } from 'vitest'
 import {
   AppBskyFeedDefs,
@@ -18,6 +17,7 @@ import {
   type TestNetwork,
   basicSeed,
 } from '@atproto/dev-env'
+import { importKey } from '@atproto/jwk-node'
 import type { SkeletonHandler, app } from '@atproto/pds'
 import type { DidString } from '@atproto/syntax'
 import { AuthRequiredError } from '@atproto/xrpc-server'
@@ -26,6 +26,11 @@ import { networkTestWithSeed } from './_fixtures.js'
 import { forSnapshot, paginateAll } from './_util.js'
 
 const bsgJwtSecret = randomBytes(32).toString('hex')
+const bsgJwtKey = importKey({
+  format: 'raw-secret',
+  key: Buffer.from(bsgJwtSecret, 'utf8'),
+  alg: 'HS256',
+})
 
 const it = networkTestWithSeed(async (sc) => {
   const { network } = sc
@@ -1275,17 +1280,18 @@ describe('feed generation', () => {
         alice: DidString,
         claims: Record<string, unknown>,
       ) => {
-        const token = await new jose.SignJWT({
-          iss: 'bsg',
-          aud: 'bsky',
-          lxm: ids.AppBskyFeedGetFeed,
-          scopes: ['read', 'write:service'],
-          sub: alice,
-          ...claims,
-        })
-          .setProtectedHeader({ alg: 'HS256', typ: 'bsg+jwt' })
-          .setExpirationTime('1m')
-          .sign(Buffer.from(bsgJwtSecret, 'utf8'))
+        const token = await bsgJwtKey.createJwt(
+          { alg: 'HS256', typ: 'bsg+jwt' },
+          {
+            iss: 'bsg',
+            aud: 'bsky',
+            lxm: ids.AppBskyFeedGetFeed,
+            scopes: ['read', 'write:service'],
+            sub: alice,
+            exp: Math.floor(Date.now() / 1000) + 60,
+            ...claims,
+          },
+        )
         return { authorization: `Bearer ${token}` }
       }
 

@@ -26,6 +26,7 @@ import {
 } from '@atproto-labs/simple-store'
 import { InvalidClientMetadataError } from '../errors/invalid-client-metadata-error.js'
 import { InvalidRedirectUriError } from '../errors/invalid-redirect-uri-error.js'
+import { getVerifyAlgorithms } from '../lib/jws-algorithms.js'
 import { callAsync } from '../lib/util/function.js'
 import type { Awaitable } from '../lib/util/type.js'
 import type { OAuthHooks } from '../oauth-hooks.js'
@@ -341,12 +342,29 @@ export class ClientManager {
             `Missing token_endpoint_auth_signing_alg client metadata`,
           )
         }
+        if (!isVerifyAlgorithm(metadata.token_endpoint_auth_signing_alg)) {
+          throw new InvalidClientMetadataError(
+            `Unsupported token_endpoint_auth_signing_alg "${metadata.token_endpoint_auth_signing_alg}"`,
+          )
+        }
         break
 
       default:
         throw new InvalidClientMetadataError(
           `Unsupported client authentication method "${metadata.token_endpoint_auth_method}". Make sure "token_endpoint_auth_method" is set to one of: "${Client.AUTH_METHODS_SUPPORTED.join('", "')}"`,
         )
+    }
+
+    // @NOTE "none" is accepted here, so that clients that never send a request
+    // object keep working, but is refused when a request object is used.
+    if (
+      metadata.request_object_signing_alg != null &&
+      metadata.request_object_signing_alg !== 'none' &&
+      !isVerifyAlgorithm(metadata.request_object_signing_alg)
+    ) {
+      throw new InvalidClientMetadataError(
+        `Unsupported request_object_signing_alg "${metadata.request_object_signing_alg}"`,
+      )
     }
 
     if (metadata.authorization_encrypted_response_enc) {
@@ -765,4 +783,8 @@ function buildJsonGetRequest(uri: string, options?: GetCachedOptions) {
     signal: options?.signal,
     redirect: 'error',
   })
+}
+
+function isVerifyAlgorithm(alg: string): boolean {
+  return (getVerifyAlgorithms() as readonly string[]).includes(alg)
 }

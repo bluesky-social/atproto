@@ -43,6 +43,7 @@
     { "path": "./packages/lexicon-resolver" },
     { "path": "./packages/oauth/jwk" },
     { "path": "./packages/oauth/jwk-jose" },
+    { "path": "./packages/oauth/jwk-node" },
     { "path": "./packages/oauth/jwk-webcrypto" },
     { "path": "./packages/oauth/oauth-client" },
     { "path": "./packages/oauth/oauth-client-browser" },

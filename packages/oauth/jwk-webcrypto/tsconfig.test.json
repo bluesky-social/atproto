@@ -3,6 +3,9 @@
   "include": ["./tests", "./src/**/*.test.ts"],
   "references": [{ "path": "./tsconfig.build.json" }],
   "compilerOptions": {
-    "rootDir": ".",
+    // tests/conformance.test.ts imports the shared backend conformance suite
+    // of @atproto/jwk, ../../jwk/tests/_conformance.js, from outside this
+    // package
+    "rootDir": "..",
   },
 }

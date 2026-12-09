@@ -1,5 +1,56 @@
 import { describe, expect, it, test, vi } from 'vitest'
-import { timeoutSignal } from './util.js'
+import { formatList, timeoutSignal } from './util.js'
+
+describe(formatList, () => {
+  it('quotes each value', () => {
+    expect(formatList(['ES256', 'Ed25519'])).toBe('"ES256", "Ed25519"')
+  })
+
+  it('names an empty list', () => {
+    expect(formatList([])).toBe('none')
+  })
+
+  it('cuts the list short', () => {
+    const values = Array.from({ length: 10 }, (_, i) => `${i}`)
+    expect(formatList(values)).toBe(
+      '"0", "1", "2", "3", "4", "5", "6", "7", and 2 more',
+    )
+    expect(formatList(values, 10)).not.toContain('more')
+  })
+
+  it('cuts each value short', () => {
+    expect(formatList(['a'.repeat(1000)])).toBe(`"${'a'.repeat(32)}"…`)
+  })
+
+  test.each([
+    {
+      note: 'line breaks',
+      value: 'X\r\nERROR forged',
+      expected: '"X\\r\\nERROR forged"',
+    },
+    {
+      note: 'other control characters',
+      value: '\x1b[31m\x7f',
+      expected: '"\\u001b[31m\\u007f"',
+    },
+    {
+      note: 'Unicode line separators',
+      value: 'a\u2028b\u0085',
+      expected: '"a\\u2028b\\u0085"',
+    },
+    { note: 'quotes', value: 'a", "b', expected: '"a\\", \\"b"' },
+    {
+      note: 'non-ASCII characters',
+      value: 'é\u{1f600}',
+      expected: '"\\u00e9\\ud83d\\ude00"',
+    },
+  ])('escapes $note', ({ value, expected }) => {
+    const formatted = formatList([value])
+    expect(formatted).toBe(expected)
+    expect(formatted).toMatch(/^[\x20-\x7e]+$/)
+    expect(JSON.parse(formatted)).toBe(value)
+  })
+})
 
 describe(timeoutSignal, () => {
   describe('with native AbortSignal.timeout', () => {

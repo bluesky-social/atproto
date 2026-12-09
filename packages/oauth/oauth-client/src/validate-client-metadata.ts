@@ -81,6 +81,14 @@ export function validateClientMetadata(
         )
       }
 
+      // The client signs its assertions with the declared algorithm only.
+      const methodKeys = keyset.list({ usage: 'sign', alg: methodAlg })
+      if (!Array.from(methodKeys).some((key) => key.kid)) {
+        throw new TypeError(
+          `"token_endpoint_auth_signing_alg" is "${methodAlg}", but no active signing key with a "kid" property supports it`,
+        )
+      }
+
       if (metadata.jwks) {
         // Ensure that all the signing keys that could end-up being used are
         // advertised in the JWKS.

@@ -1,8 +1,17 @@
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, it, test } from 'vitest'
-import { parameters, requestObject, setupProvider } from '../_provider.test.js'
+import { describe, expect, it, test, vi } from 'vitest'
+import { JwkError, Keyset } from '@atproto/jwk'
+import { generateKey } from '@atproto/jwk-node'
+import {
+  CLIENT_ID,
+  ISSUER,
+  parameters,
+  requestObject,
+  setupProvider,
+} from '../_provider.test.js'
 import { asHandler } from '../lib/http/middleware.js'
 import { type OAuthProvider, clientIpKey } from '../oauth-provider.js'
 import { createAuthorizationPageMiddleware } from './create-authorization-page-middleware.js'
@@ -124,6 +133,68 @@ describe(createAuthorizationPageMiddleware, () => {
       })
 
       expect(res).toEqual({ status: 400, location: undefined })
+    })
+
+    describe('passed as a request object', () => {
+      async function setupJar() {
+        const key = await generateKey(['ES256'], { kid: 'key-1' })
+        const setup = await setupProvider({
+          metadata,
+          client: { jwks: new Keyset([key]).toJSON() },
+        })
+        const createRequestObject = (signer = key) =>
+          signer.createJwt(
+            { alg: 'ES256', typ: 'oauth-authz-req+jwt' },
+            {
+              ...parameters,
+              iss: CLIENT_ID,
+              aud: ISSUER,
+              jti: randomUUID(),
+              iat: Math.floor(Date.now() / 1e3),
+            },
+          )
+        return { ...setup, createRequestObject }
+      }
+
+      it('redirects a valid request object to its redirect_uri', async () => {
+        const { provider, createRequestObject } = await setupJar()
+        await using page = await startAuthorizationPage(provider)
+
+        const res = await page.failCookieTest({
+          client_id: CLIENT_ID,
+          request: await createRequestObject(),
+        })
+
+        expect(res.status).toBe(303)
+      })
+
+      it('refuses a request object with an invalid signature (400), without redirecting', async () => {
+        const { provider, createRequestObject } = await setupJar()
+        await using page = await startAuthorizationPage(provider)
+        const other = await generateKey(['ES256'], { kid: 'key-1' })
+
+        const res = await page.failCookieTest({
+          client_id: CLIENT_ID,
+          request: await createRequestObject(other),
+        })
+
+        expect(res).toEqual({ status: 400, location: undefined })
+      })
+
+      it('answers 500 to an internal fault, without redirecting', async () => {
+        const { provider, client, createRequestObject } = await setupJar()
+        await using page = await startAuthorizationPage(provider)
+        using _ = vi
+          .spyOn(client, 'decodeRequestObject')
+          .mockRejectedValue(new JwkError('Unable to compute the digest'))
+
+        const res = await page.failCookieTest({
+          client_id: CLIENT_ID,
+          request: await createRequestObject(),
+        })
+
+        expect(res).toEqual({ status: 500, location: undefined })
+      })
     })
 
     it('refuses authorization requests passed by value past the rate limit, without redirecting', async () => {

@@ -1,28 +1,35 @@
-import { jwkAlgorithms } from './alg.js'
+import { JwkError } from './errors.js'
+import { extractJktComponents } from './jkt.js'
 import {
+  type BareJwk,
   type Jwk,
   type KeyUsage,
-  PUBLIC_KEY_USAGE,
   type PrivateJwk,
   type PublicJwk,
-  type PublicKeyUsage,
   hasSharedSecretJwk,
-  isEncKeyUsage,
   isPrivateJwk,
-  isPublicKeyUsage,
-  isSigKeyUsage,
-  jwkPubSchema,
   jwkSchema,
   pickPublicMembers,
+  publicJwkSchema,
 } from './jwk.js'
-import type { VerifyOptions, VerifyResult } from './jwt-verify.js'
-import type { JwtHeader, JwtPayload, SignedJwt } from './jwt.js'
+import {
+  type JwsAlgorithm,
+  type JwsHashAlgorithm,
+  jwsAlgorithmsForJwk,
+} from './jws-algorithms.js'
+import type { JwtPayload, SignedJwt } from './jwt.js'
 import { cachedGetter } from './util.js'
 
+export type { Awaitable } from './util.js'
+
 export type KeyMatchOptions = {
-  usage?: KeyUsage
-  kid?: string | string[]
-  alg?: string | string[]
+  /**
+   * "verify" matches any key that can verify, a private key included; "sign"
+   * only matches private keys.
+   */
+  usage?: 'sign' | 'verify'
+  kid?: string | readonly string[]
+  alg?: string | readonly string[]
   allowRevoked?: boolean
   /**
    * Leeway, in seconds, when checking the key's "nbf" and "exp". `Infinity`
@@ -32,19 +39,50 @@ export type KeyMatchOptions = {
   currentDate?: Date
 }
 
+/**
+ * The protected header of a JWT signed by one key, with one algorithm. The
+ * key's "kid", if it has one, is stamped on it.
+ */
+export type JwtSignHeader = Readonly<{
+  alg: JwsAlgorithm
+  typ?: string
+  kid?: string
+  /** For DPoP proofs: never a private key */
+  jwk?: BareJwk | PublicJwk
+  [param: string]: unknown
+}>
+
+const INSPECT = Symbol.for('nodejs.util.inspect.custom')
+
+/**
+ * Base class of every key, native ones (which cannot verify) included. See
+ * {@link JwsKey} for keys implemented on a JWS backend.
+ */
 export abstract class Key {
-  /**
-   * A validated, deeply frozen copy of the JWK the key was created with: the
-   * cached getters (`isPrivate`, `publicJwk`, `algorithms`, …) must not
-   * outlive a change to it, including to its `key_ops`.
-   */
-  readonly jwk: Readonly<Jwk>
+  readonly #jwk: Readonly<Jwk>
+  readonly #algorithms: readonly JwsAlgorithm[]
 
   /**
-   * @throws {ValidationError} if the JWK is not valid
+   * Keeps a validated, deeply frozen copy of the JWK as JSON data: `toJSON()`
+   * applies, and unknown or `undefined` members are dropped. The cached
+   * getters (`isPrivate`, `publicJwk`, …) cannot outlive a change to it.
+   *
+   * @throws {JwkError} if the JWK is not valid (with the `ValidationError` as
+   * `cause`), or cannot be used for signatures with any JWS algorithm (see
+   * {@link jwsAlgorithmsForJwk})
    */
   constructor(jwk: Readonly<Jwk>) {
-    this.jwk = deepFreeze(jwkSchema.parse(jsonCopy(jwk)))
+    const result = jwkSchema.safeParse(jsonCopy(jwk))
+    if (!result.success) {
+      throw new JwkError('Invalid JWK', { cause: result.error })
+    }
+
+    this.#jwk = deepFreeze(result.data)
+    this.#algorithms = jwsAlgorithmsForJwk(this.#jwk)
+  }
+
+  get jwk(): Readonly<Jwk> {
+    return this.#jwk
   }
 
   @cachedGetter
@@ -63,30 +101,36 @@ export abstract class Key {
     return this.jwk as Readonly<PrivateJwk>
   }
 
+  /**
+   * The public JWK of an asymmetric key: a public key's own JWK, or the members
+   * of {@link pickPublicMembers} of a private key, with `key_ops: ['verify']`
+   * whatever its own "key_ops". Verifying is the only public operation of a
+   * JWS key, and relying parties that import keys through WebCrypto (e.g. jose
+   * 6) reject a signature key whose "key_ops" holds "encrypt" or "wrapKey".
+   */
   @cachedGetter
   get publicJwk(): Readonly<PublicJwk> | undefined {
     if (this.isSymetric) return undefined
     if (!this.isPrivate) return this.jwk as Readonly<PublicJwk>
 
-    const jwk = pickPublicMembers(this.jwk)
-
-    const validated = jwkPubSchema.safeParse({
-      ...jwk,
-      key_ops: buildPublicKeyOps(this.keyOps) ?? PUBLIC_KEY_USAGE,
-    })
-
-    // Fails when no public operation is left (e.g. for a private key that can
-    // only "deriveBits"), as "key_ops" must not be empty.
-    if (!validated.success) return undefined
-
-    return deepFreeze(validated.data)
+    // @NOTE Cannot throw: a valid private JWK holds every public member of its
+    // key type, and no "use".
+    return deepFreeze(
+      publicJwkSchema.parse({
+        ...pickPublicMembers(this.jwk),
+        key_ops: ['verify'],
+      }),
+    )
   }
 
+  /**
+   * The members of the public key that its thumbprint covers (RFC 7638 §3.2,
+   * RFC 9964 §6), e.g. for a DPoP proof's "jwk" header.
+   */
   @cachedGetter
-  get bareJwk(): Readonly<Jwk> | undefined {
+  get bareJwk(): Readonly<BareJwk> | undefined {
     if (this.isSymetric) return undefined
-    const { kty, crv, e, n, x, y } = this.jwk as any
-    return Object.freeze(jwkSchema.parse({ crv, e, kty, n, x, y }))
+    return extractJktComponents(this.jwk) as Readonly<BareJwk>
   }
 
   /**
@@ -101,16 +145,16 @@ export abstract class Key {
   }
 
   /**
-   * The (forced) algorithm to use. If not provided, the key will be usable with
-   * any of the algorithms in {@link algorithms}.
+   * The algorithm the key is bound to, if any. Otherwise, the key can be used
+   * with any of its {@link algorithms}.
    *
-   * @see {@link https://datatracker.ietf.org/doc/html/rfc7518#section-3.1 | "alg" (Algorithm) Header Parameter Values for JWS}
+   * @see {@link https://datatracker.ietf.org/doc/html/rfc7517#section-4.4 RFC 7517 §4.4}
    */
-  get alg() {
+  get alg(): JwsAlgorithm | undefined {
     return this.jwk.alg
   }
 
-  get kid() {
+  get kid(): string | undefined {
     return this.jwk.kid
   }
 
@@ -119,15 +163,14 @@ export abstract class Key {
   }
 
   /**
-   * All the algorithms that this key can be used with. If `alg` is provided,
-   * this set will only contain that algorithm.
+   * The JWS algorithms this key can be used with (see
+   * {@link jwsAlgorithmsForJwk}): only its {@link alg}, if it has one.
    */
-  @cachedGetter
-  get algorithms(): readonly string[] {
-    return Object.freeze(Array.from(jwkAlgorithms(this.jwk)))
+  get algorithms(): readonly JwsAlgorithm[] {
+    return this.#algorithms
   }
 
-  get isRevoked() {
+  get isRevoked(): boolean {
     return this.jwk.revoked != null
   }
 
@@ -142,6 +185,7 @@ export abstract class Key {
     if (allowRevoked !== true && this.isRevoked) return false
 
     if (clockTolerance !== Infinity) {
+      // NaN (e.g. an invalid date) fails both checks
       const now = currentDate?.getTime() ?? Date.now()
       const tolerance = clockTolerance * 1e3
       const { exp, nbf } = this.jwk
@@ -151,68 +195,84 @@ export abstract class Key {
     }
 
     if (wantedKid != null) {
-      const matchesKid = Array.isArray(wantedKid)
-        ? this.kid != null && wantedKid.includes(this.kid)
-        : this.kid === wantedKid
+      const { kid } = this
+      const matchesKid =
+        typeof wantedKid === 'string'
+          ? kid === wantedKid
+          : kid != null && Array.isArray(wantedKid) && wantedKid.includes(kid)
       if (!matchesKid) return false
     }
 
     if (wantedAlg != null) {
-      const matchesAlg = Array.isArray(wantedAlg)
-        ? wantedAlg.some((a) => this.algorithms.includes(a))
-        : this.algorithms.includes(wantedAlg)
+      const algorithms: readonly string[] = this.algorithms
+      const matchesAlg =
+        typeof wantedAlg === 'string'
+          ? algorithms.includes(wantedAlg)
+          : Array.isArray(wantedAlg) &&
+            wantedAlg.some((a) => algorithms.includes(a))
       if (!matchesAlg) return false
     }
 
     if (wantedUsage != null) {
+      if (wantedUsage !== 'sign' && wantedUsage !== 'verify') return false
+
+      // @NOTE Because this.jwk represents the private key (used to sign), its
+      // public counterpart operation is allowed.
       const { keyOps } = this
       const matchesOps =
         keyOps == null ||
         keyOps.includes(wantedUsage) ||
-        // @NOTE Because this.jwk represents the private key (typically used for
-        // private operations), the public counterpart operations are allowed.
-        (wantedUsage === 'verify' && keyOps.includes('sign')) ||
-        (wantedUsage === 'encrypt' && keyOps.includes('decrypt')) ||
-        (wantedUsage === 'wrapKey' && keyOps.includes('unwrapKey'))
+        (wantedUsage === 'verify' && keyOps.includes('sign'))
       if (!matchesOps) return false
 
-      // "use" describes a public key
+      // "use" describes a public key: "sign" is a private operation
       const { use } = this
-      const matchesUse =
-        use == null ||
-        (((use === 'sig' && isSigKeyUsage(wantedUsage)) ||
-          (use === 'enc' && isEncKeyUsage(wantedUsage))) &&
-          isPublicKeyUsage(wantedUsage))
-      if (!matchesUse) return false
+      if (use != null && !(use === 'sig' && wantedUsage === 'verify')) {
+        return false
+      }
 
-      // @NOTE This is only relevant when "key_ops" and "use" are undefined.
-      // This line also ensures that when "usage" is a private key usage
-      // (e.g. "sign"), the key is indeed a private key.
-      const matchesKeyType = this.isPrivate || isPublicKeyUsage(wantedUsage)
-      if (!matchesKeyType) return false
+      // Only relevant when "key_ops" and "use" are undefined: signing requires
+      // a private key.
+      if (wantedUsage === 'sign' && !this.isPrivate) return false
     }
 
     return true
   }
 
-  abstract deriveJwkThumbprint(
-    digestAlgorithm?: 'sha256' | 'sha384' | 'sha512',
-  ): Promise<string>
+  /**
+   * Never private material.
+   */
+  toJSON(): Readonly<PublicJwk> | undefined {
+    return this.publicJwk
+  }
+
+  [INSPECT](): string {
+    const fields = [`kid: ${inspectValue(this.kid)}`]
+    fields.push(`kty: ${inspectValue(this.jwk.kty)}`)
+    if (this.crv !== undefined) fields.push(`crv: ${inspectValue(this.crv)}`)
+    fields.push(`algorithms: ${inspectValue(this.algorithms)}`)
+    fields.push(`private: ${this.isPrivate}`)
+    return `${this.constructor.name} { ${fields.join(', ')} }`
+  }
+
+  /**
+   * The JWK thumbprint (RFC 7638) of this key, base64url encoded.
+   *
+   * @throws {JwkError} if the digest fails
+   */
+  abstract deriveJwkThumbprint(hash?: JwsHashAlgorithm): Promise<string>
 
   /**
    * Create a signed JWT
-   */
-  abstract createJwt(header: JwtHeader, payload: JwtPayload): Promise<SignedJwt>
-
-  /**
-   * Verify the signature, headers and payload of a JWT
    *
-   * @throws {JwtVerifyError} if the JWT is invalid
+   * @throws {JwkError} if the key cannot sign with `header.alg`, or the header
+   * does not fit the key
+   * @throws {JwtCreateError} if signing fails
    */
-  abstract verifyJwt<C extends string = never>(
-    token: SignedJwt,
-    options?: VerifyOptions<C>,
-  ): Promise<VerifyResult<C>>
+  abstract createJwt(
+    header: JwtSignHeader,
+    payload: JwtPayload,
+  ): Promise<SignedJwt>
 }
 
 /**
@@ -240,19 +300,6 @@ function deepFreeze<T>(value: T): T {
   return value
 }
 
-function buildPublicKeyOps(
-  keyUsages?: readonly KeyUsage[],
-): PublicKeyUsage[] | undefined {
-  if (keyUsages == null) return undefined
-
-  // https://datatracker.ietf.org/doc/html/rfc7517#section-4.3
-  // > Duplicate key operation values MUST NOT be present in the array.
-  const publicOps = new Set(keyUsages.filter(isPublicKeyUsage))
-
-  // @NOTE Translating private key usage into public key usage
-  if (keyUsages.includes('sign')) publicOps.add('verify')
-  if (keyUsages.includes('decrypt')) publicOps.add('encrypt')
-  if (keyUsages.includes('unwrapKey')) publicOps.add('wrapKey')
-
-  return Array.from(publicOps)
+function inspectValue(value: unknown): string {
+  return value === undefined ? 'undefined' : JSON.stringify(value)
 }

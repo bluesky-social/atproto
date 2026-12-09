@@ -1,4 +1,4 @@
-import { Key, Keyset } from '@atproto/jwk'
+import { type JwsAlgorithm, Key, Keyset } from '@atproto/jwk'
 import {
   type CreateOAuthResolverOptions,
   type OAuthResolver,
@@ -25,6 +25,7 @@ import { HANDLE_INVALID } from '@atproto-labs/identity-resolver'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import { FALLBACK_ALG } from './constants.js'
 import { AuthMethodUnsatisfiableError } from './errors/auth-method-unsatisfiable-error.js'
+import { DpopKeyUnsatisfiableError } from './errors/dpop-key-unsatisfiable-error.js'
 import { TokenRevokedError } from './errors/token-revoked-error.js'
 import { OAuthCallbackError } from './oauth-callback-error.js'
 import { negotiateClientAuthMethod } from './oauth-client-auth.js'
@@ -32,7 +33,7 @@ import type { DpopNonceCache, OAuthServerAgent } from './oauth-server-agent.js'
 import { OAuthServerFactory } from './oauth-server-factory.js'
 import { OAuthSession } from './oauth-session.js'
 import type { RuntimeImplementation } from './runtime-implementation.js'
-import { Runtime } from './runtime.js'
+import { Runtime, resolveDpopAlgorithms } from './runtime.js'
 import {
   SessionGetter,
   type SessionGetterOptions,
@@ -87,6 +88,19 @@ export type OAuthClientOptions = {
    * @see {@link DidResolverCommonOptions.allowHttp}
    */
   allowHttp?: boolean
+
+  /**
+   * The algorithms allowed for new DPoP keys, in the order of preference. A
+   * new key uses the first one that both the runtime supports (see
+   * {@link RuntimeImplementation.getSupportedAlgorithms}) and the
+   * authorization server accepts.
+   *
+   * ML-DSA is only used when listed here: its proofs are several kilobytes
+   * long, and travel in the "DPoP" header of every request.
+   *
+   * @default ['ES256', 'Ed25519', 'EdDSA', 'ES384', 'ES512', 'ES256K', 'PS256', 'PS384', 'PS512', 'RS256', 'RS384', 'RS512']
+   */
+  dpopAlgorithms?: readonly JwsAlgorithm[]
 
   // Stores
   stateStore: StateStore
@@ -155,6 +169,7 @@ export class OAuthClient {
   readonly clientMetadata: ClientMetadata
   readonly responseMode: OAuthResponseMode
   readonly keyset?: Keyset
+  readonly dpopAlgorithms: readonly JwsAlgorithm[]
 
   // Services
   readonly runtime: Runtime
@@ -177,6 +192,7 @@ export class OAuthClient {
       clientMetadata,
       runtimeImplementation,
       keyset,
+      dpopAlgorithms,
     } = options
 
     this.keyset = keyset
@@ -186,6 +202,7 @@ export class OAuthClient {
       : undefined
     this.clientMetadata = validateClientMetadata(clientMetadata, this.keyset)
     this.responseMode = responseMode
+    this.dpopAlgorithms = resolveDpopAlgorithms(dpopAlgorithms)
 
     this.runtime = new Runtime(runtimeImplementation)
     this.fetch = options.fetch ?? globalThis.fetch
@@ -235,6 +252,7 @@ export class OAuthClient {
     const pkce = await this.runtime.generatePKCE()
     const dpopKey = await this.runtime.generateKey(
       metadata.dpop_signing_alg_values_supported || [FALLBACK_ALG],
+      this.dpopAlgorithms,
     )
 
     const authMethod = negotiateClientAuthMethod(
@@ -481,7 +499,10 @@ export class OAuthClient {
 
       return this.createSession(server, sub)
     } catch (err) {
-      if (err instanceof AuthMethodUnsatisfiableError) {
+      if (
+        err instanceof AuthMethodUnsatisfiableError ||
+        err instanceof DpopKeyUnsatisfiableError
+      ) {
         await this.sessionGetter.delStored(sub, err)
       }
 

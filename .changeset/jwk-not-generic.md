@@ -1,6 +1,5 @@
 ---
 '@atproto/jwk': minor
-'@atproto/jwk-jose': minor
 '@atproto/jwk-webcrypto': minor
 '@atproto/oauth-client': minor
 '@atproto/oauth-client-browser': minor

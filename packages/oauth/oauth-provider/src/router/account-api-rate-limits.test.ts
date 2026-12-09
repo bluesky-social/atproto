@@ -16,12 +16,12 @@ import type { HcaptchaConfig } from '../lib/hcaptcha.js'
 import { asHandler } from '../lib/http/middleware.js'
 import {
   AccessTokenMode,
-  JoseKey,
   Keyset,
   OAuthProvider,
   type RateLimiterFactory,
   type RateLimitsOptions,
   identifierKey,
+  importKey,
   ipKey,
 } from '../oauth-provider.js'
 import { createApiMiddleware } from './create-api-middleware.js'
@@ -151,7 +151,10 @@ async function startApi({
     store: store as unknown as AccountStore,
     issuer: ISSUER,
     keyset: new Keyset([
-      await JoseKey.fromKeyLike(crypto.randomBytes(32), 'k1', 'HS256'),
+      importKey(
+        { format: 'raw-secret', key: crypto.randomBytes(32), alg: 'HS256' },
+        { kid: 'k1' },
+      ),
     ]),
     safeFetch: globalThis.fetch,
     accessTokenMode: AccessTokenMode.stateless,

@@ -1,5 +1,5 @@
-import * as jose from 'jose'
 import { mapDefined, noUndefinedVals } from '@atproto/common'
+import { decodeJwtUnverified } from '@atproto/jwk'
 import {
   XrpcInvalidResponseError,
   XrpcResponseError,
@@ -398,11 +398,11 @@ const assertServiceJwtAudience = (
     appviewDids,
   }: { feedDid: DidString | undefined; appviewDids: Set<string> },
 ) => {
-  let claims: jose.JWTPayload
+  let claims: Readonly<Record<string, unknown>>
   try {
-    claims = jose.decodeJwt(serviceJwt)
-  } catch {
-    throw new AuthRequiredError('Malformed token', 'InvalidToken')
+    claims = decodeJwtUnverified(serviceJwt).payload
+  } catch (cause) {
+    throw new AuthRequiredError('Malformed token', 'InvalidToken', { cause })
   }
   const audDid =
     typeof claims.aud === 'string' ? claims.aud.split('#')[0] : undefined

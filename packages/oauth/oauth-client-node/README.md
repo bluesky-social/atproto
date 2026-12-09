@@ -22,8 +22,7 @@ needs of your application, and must respect the [ATPROTO].
 The `client_metadata` object will typically be built by the backend at startup.
 
 ```ts
-import { NodeOAuthClient, Session } from '@atproto/oauth-client-node'
-import { JoseKey } from '@atproto/jwk-jose'
+import { NodeOAuthClient, Session, importKey } from '@atproto/oauth-client-node'
 
 const client = new NodeOAuthClient({
   // This object will be used to build the payload of the /client-metadata.json
@@ -42,18 +41,23 @@ const client = new NodeOAuthClient({
     response_types: ['code'],
     application_type: 'web',
     token_endpoint_auth_method: 'private_key_jwt',
-    token_endpoint_auth_signing_alg: 'RS256',
+    // The client signs its assertions with this algorithm only, so at least
+    // one key of the keyset must support it. The atproto spec also requires an
+    // ES256 key.
+    token_endpoint_auth_signing_alg: 'ES256',
     dpop_bound_access_tokens: true,
     jwks_uri: 'https://my-app.com/jwks.json',
   },
 
   // Used to authenticate the client to the token endpoint. Will be used to
-  // build the jwks object to be exposed on the "jwks_uri" endpoint.
-  keyset: await Promise.all([
-    JoseKey.fromImportable(process.env.PRIVATE_KEY_1, 'key1'),
-    JoseKey.fromImportable(process.env.PRIVATE_KEY_2, 'key2'),
-    JoseKey.fromImportable(process.env.PRIVATE_KEY_3, 'key3'),
-  ]),
+  // build the jwks object to be exposed on the "jwks_uri" endpoint. The
+  // values are private ES256 keys, as JWK JSON or PKCS#8 PEM (see "Generating
+  // keys" below).
+  keyset: [
+    importKey(process.env.PRIVATE_KEY_1, { kid: 'key1' }),
+    importKey(process.env.PRIVATE_KEY_2, { kid: 'key2' }),
+    importKey(process.env.PRIVATE_KEY_3, { kid: 'key3' }),
+  ],
 
   // Interface to store authorization state data (during authorization flows)
   stateStore: {
@@ -142,6 +146,21 @@ async function worker() {
   const profile = await agent.getProfile({ actor: agent.did })
   console.log('Bsky profile:', profile.data)
 }
+```
+
+#### Generating keys
+
+`generateKey` creates a key for the first algorithm of its list that this
+runtime supports. Store its private JWK as a secret, e.g. in `PRIVATE_KEY_1`
+above:
+
+```ts
+import { generateKey } from '@atproto/oauth-client-node'
+
+const key = await generateKey(['ES256'], { kid: 'key1' })
+
+// `key.privateJwk`, not `key`: a key serializes to its public JWK
+console.log(JSON.stringify(key.privateJwk))
 ```
 
 #### From a native application

@@ -1,6 +1,14 @@
-import { assert, describe, expect, it, vi } from 'vitest'
-import type { Key } from '@atproto/jwk'
+import { assert, describe, expect, it, test, vi } from 'vitest'
+import {
+  JwkError,
+  JwkUnsupportedError,
+  JwtCreateError,
+  type Key,
+  ValidationError,
+} from '@atproto/jwk'
+import { StubKey, ecJwk } from './_stub-key.test.js'
 import { AuthMethodUnsatisfiableError } from './errors/auth-method-unsatisfiable-error.js'
+import { DpopKeyUnsatisfiableError } from './errors/dpop-key-unsatisfiable-error.js'
 import { TokenInvalidError } from './errors/token-invalid-error.js'
 import type { AtprotoDid } from './oauth-server-agent.ts'
 import type { OAuthServerFactory } from './oauth-server-factory.js'
@@ -30,16 +38,21 @@ function makeSession(): Session {
   }
 }
 
-/** Minimal fakes — setStored only touches serverFactory.fromIssuer + the store. */
+/**
+ * Minimal fakes — the getter and setStored only touch serverFactory.fromIssuer
+ * and the store.
+ */
 function makeGetter(opts: {
   store: SessionStore
   revoke?: (token: string) => Promise<void>
+  refresh?: () => Promise<never>
   onSessionUpdated?: (sub: AtprotoDid, session: Session) => void
   onSessionDeleted?: (sub: AtprotoDid, cause: unknown) => void
 }) {
   const revoke = opts.revoke ?? (async () => {})
+  const refresh = opts.refresh ?? (async () => expect.unreachable())
   const serverFactory = {
-    fromIssuer: vi.fn(async () => ({ revoke })),
+    fromIssuer: vi.fn(async () => ({ revoke, refresh })),
   } as unknown as OAuthServerFactory
   const runtime = {
     hasImplementationLock: true,
@@ -59,6 +72,7 @@ describe(isExpectedSessionError, () => {
     expect(isExpectedSessionError(new AuthMethodUnsatisfiableError())).toBe(
       true,
     )
+    expect(isExpectedSessionError(new DpopKeyUnsatisfiableError())).toBe(true)
   })
 
   it('does not match a network failure', () => {
@@ -97,6 +111,115 @@ describe(SessionGetter, () => {
           (err) => {
             assert(err instanceof TokenInvalidError)
             expect(err.cause).toBeInstanceOf(TypeError)
+            return true
+          },
+        )
+        expect(store.del).toHaveBeenCalledTimes(1)
+        expect(store.del).toHaveBeenCalledWith(SUB)
+        expect(onSessionDeleted).toHaveBeenCalledTimes(1)
+      },
+    )
+  })
+
+  describe('get, when using the stored session fails', () => {
+    function sessionStore(session: Session = makeSession()) {
+      let stored: Session | undefined = session
+      return {
+        get: async () => stored,
+        set: vi.fn(async () => {}),
+        del: vi.fn(async () => {
+          stored = undefined
+        }),
+      } satisfies SessionStore
+    }
+
+    // A stored key that can no longer be used, or a server that no longer
+    // accepts any of its algorithms: the session can never work again.
+    test.each([
+      { note: 'JwkError', error: new JwkError('Unusable key') },
+      {
+        note: 'JwkUnsupportedError',
+        error: new JwkUnsupportedError('Unsupported key'),
+      },
+    ])('deletes the session on a $note', async ({ error }) => {
+      const store = sessionStore()
+      const onSessionDeleted = vi.fn()
+      const { getter } = makeGetter({
+        store,
+        onSessionDeleted,
+        refresh: async () => {
+          throw error
+        },
+      })
+
+      await expect(getter.getSession(SUB, true)).rejects.toSatisfy((err) => {
+        assert(err instanceof TokenInvalidError)
+        expect(err.cause).toBe(error)
+        return true
+      })
+      expect(store.del).toHaveBeenCalledTimes(1)
+      expect(onSessionDeleted).toHaveBeenCalledTimes(1)
+      expect(onSessionDeleted).toHaveBeenCalledWith(SUB, error)
+    })
+
+    it('deletes the session on a DpopKeyUnsatisfiableError', async () => {
+      const error = new DpopKeyUnsatisfiableError('No common algorithm')
+      const store = sessionStore()
+      const onSessionDeleted = vi.fn()
+      const { getter } = makeGetter({
+        store,
+        onSessionDeleted,
+        refresh: async () => {
+          throw error
+        },
+      })
+
+      await expect(getter.getSession(SUB, true)).rejects.toBe(error)
+      expect(store.del).toHaveBeenCalledTimes(1)
+      expect(onSessionDeleted).toHaveBeenCalledWith(SUB, error)
+    })
+
+    // The key loaded: a signing failure may be transient
+    it('keeps the session on a JwtCreateError', async () => {
+      const error = new JwtCreateError('Signing failed')
+      const store = sessionStore()
+      const onSessionDeleted = vi.fn()
+      const { getter } = makeGetter({
+        store,
+        onSessionDeleted,
+        refresh: async () => {
+          throw error
+        },
+      })
+
+      await expect(getter.getSession(SUB, true)).rejects.toBe(error)
+      expect(store.del).not.toHaveBeenCalled()
+      expect(onSessionDeleted).not.toHaveBeenCalled()
+    })
+
+    // As a store does when it rebuilds the DPoP key of the stored session
+    it.each([
+      ['refreshing', true],
+      ['not refreshing', 'auto'],
+    ] as const)(
+      'deletes a session whose stored DPoP JWK fails validation, when %s',
+      async (_, refresh) => {
+        const invalidJwk = { ...ecJwk(), x: 'not-32-bytes' }
+        const store = {
+          get: vi.fn(async (): Promise<Session> => {
+            return { ...makeSession(), dpopKey: new StubKey(invalidJwk) }
+          }),
+          set: vi.fn(async () => {}),
+          del: vi.fn(async () => {}),
+        } satisfies SessionStore
+        const onSessionDeleted = vi.fn()
+        const { getter } = makeGetter({ store, onSessionDeleted })
+
+        await expect(getter.getSession(SUB, refresh)).rejects.toSatisfy(
+          (err) => {
+            assert(err instanceof TokenInvalidError)
+            assert(err.cause instanceof JwkError)
+            expect(err.cause.cause).toBeInstanceOf(ValidationError)
             return true
           },
         )

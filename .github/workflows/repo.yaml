@@ -88,8 +88,9 @@ jobs:
         with:
           cache: pnpm
           # @NOTE The floor of `devEngines.runtime.version` in package.json:
-          # tests rely on Node 24's AsyncDisposableStack.
-          node-version: '^24.22.1'
+          # tests rely on Node 24's AsyncDisposableStack. An exact version, as
+          # a range may resolve to any cached 24.x.
+          node-version: '24.23.0'
       - run: pnpm install --frozen-lockfile
         env:
           PUPPETEER_SKIP_DOWNLOAD: true
@@ -123,8 +124,9 @@ jobs:
         with:
           cache: pnpm
           # @NOTE The floor of `devEngines.runtime.version` in package.json:
-          # tests rely on Node 24's AsyncDisposableStack.
-          node-version: '^24.22.1'
+          # tests rely on Node 24's AsyncDisposableStack. An exact version, as
+          # a range may resolve to any cached 24.x.
+          node-version: '24.23.0'
       - run: echo "CURRENT_MONTH=$(date +'%Y-%m')" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
         name: Cache Puppeteer browser binaries
@@ -149,6 +151,43 @@ jobs:
           name: vitest-durations-${{ strategy.job-index }}
           retention-days: 14
           path: vitest-durations.json
+
+  # The jwk* packages also run on the other Node.js majors they support (their
+  # published `engines`) and on the latest. Running vitest from inside each
+  # package loads only its own config, never the root one and its dev-infra
+  # projects. Their ./tests suites run against the downloaded build.
+  test-jwk-runtimes:
+    name: Test jwk* (Node.js ${{ matrix.node-version }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22.23.5', '26.14.0']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      # pnpm refuses to run on a Node.js outside `devEngines.runtime.version`
+      - uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          node-version: '24.23.0'
+      - run: pnpm install --frozen-lockfile
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-artifacts
+          path: packages
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: node ../../../node_modules/vitest/vitest.mjs run
+        working-directory: packages/oauth/jwk
+      - run: node ../../../node_modules/vitest/vitest.mjs run
+        working-directory: packages/oauth/jwk-webcrypto
+      - run: node ../../../node_modules/vitest/vitest.mjs run
+        working-directory: packages/oauth/jwk-node
 
   verify:
     name: Verify

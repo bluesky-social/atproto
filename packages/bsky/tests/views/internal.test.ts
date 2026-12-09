@@ -1,16 +1,28 @@
-import { SignJWT } from 'jose'
 import { describe, expect } from 'vitest'
 import type { AppBskyActorDefs, AppBskyFeedDefs } from '@atproto/api'
+import { importKey } from '@atproto/jwk-node'
 import { networkTestWithSeed } from '../_fixtures.js'
 import { mixKnownFollowersSeed } from '../seed/known-followers.js'
 
 const chatSecret = 'chat-secret-for-internal-views-tests'
 
+const chatKey = importKey({
+  format: 'raw-secret',
+  key: Buffer.from(chatSecret, 'utf8'),
+  alg: 'HS256',
+})
+
 const internalHeaders = async (lxm: string, sub?: string) => {
-  const token = await new SignJWT({ iss: 'chat', aud: 'bsky', lxm, sub })
-    .setProtectedHeader({ alg: 'HS256', typ: 'internal+jwt' })
-    .setExpirationTime('1m')
-    .sign(Buffer.from(chatSecret, 'utf8'))
+  const token = await chatKey.createJwt(
+    { alg: 'HS256', typ: 'internal+jwt' },
+    {
+      iss: 'chat',
+      aud: 'bsky',
+      lxm,
+      sub,
+      exp: Math.floor(Date.now() / 1000) + 60,
+    },
+  )
   return { authorization: `Bearer ${token}` }
 }
 

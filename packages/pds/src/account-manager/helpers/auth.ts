@@ -1,8 +1,7 @@
 import assert from 'node:assert'
-import type { KeyObject } from 'node:crypto'
-import * as jose from 'jose'
 import * as ui8 from 'uint8arrays'
 import * as crypto from '@atproto/crypto'
+import { type JwsKey, decodeJwtUnverified } from '@atproto/jwk'
 import { AuthScope } from '../../auth-scope.js'
 import type { AccountDb } from '../db/index.js'
 import type { AppPassDescript } from './password.js'
@@ -15,80 +14,88 @@ export type AuthToken = {
 
 export type RefreshToken = AuthToken & { scope: AuthScope.Refresh; jti: string }
 
+const ACCESS_TOKEN_EXPIRES_IN_SEC = 2 * 60 * 60 // 120 minutes
+const REFRESH_TOKEN_EXPIRES_IN_SEC = 90 * 24 * 60 * 60 // 90 days
+
 export const createTokens = async (opts: {
   did: string
-  jwtKey: KeyObject
+  jwtKey: JwsKey
   serviceDid: string
   scope?: AuthScope
   jti?: string
-  expiresIn?: string | number
+  expiresInSec?: number
 }) => {
-  const { did, jwtKey, serviceDid, scope, jti, expiresIn } = opts
+  const { did, jwtKey, serviceDid, scope, jti, expiresInSec } = opts
   const [accessJwt, refreshJwt] = await Promise.all([
-    createAccessToken({ did, jwtKey, serviceDid, scope, expiresIn }),
-    createRefreshToken({ did, jwtKey, serviceDid, jti, expiresIn }),
+    createAccessToken({ did, jwtKey, serviceDid, scope, expiresInSec }),
+    createRefreshToken({ did, jwtKey, serviceDid, jti, expiresInSec }),
   ])
   return { accessJwt, refreshJwt }
 }
 
 export const createAccessToken = (opts: {
   did: string
-  jwtKey: KeyObject
+  jwtKey: JwsKey
   serviceDid: string
   scope?: AuthScope
-  expiresIn?: string | number
+  /** Seconds from "iat" to "exp" */
+  expiresInSec?: number
 }): Promise<string> => {
   const {
     did,
     jwtKey,
     serviceDid,
     scope = AuthScope.Access,
-    expiresIn = '120mins',
+    expiresInSec = ACCESS_TOKEN_EXPIRES_IN_SEC,
   } = opts
-  const signer = new jose.SignJWT({ scope })
-    .setProtectedHeader({
+  const iat = Math.floor(Date.now() / 1000)
+  return jwtKey.createJwt(
+    {
       typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
       alg: 'HS256', // only symmetric keys supported
-    })
-    .setAudience(serviceDid)
-    .setSubject(did)
-    .setIssuedAt()
-    .setExpirationTime(expiresIn)
-  return signer.sign(jwtKey)
+    },
+    { scope, aud: serviceDid, sub: did, iat, exp: iat + expiresInSec },
+  )
 }
 
 export const createRefreshToken = (opts: {
   did: string
-  jwtKey: KeyObject
+  jwtKey: JwsKey
   serviceDid: string
   jti?: string
-  expiresIn?: string | number
+  /** Seconds from "iat" to "exp" */
+  expiresInSec?: number
 }): Promise<string> => {
   const {
     did,
     jwtKey,
     serviceDid,
     jti = getRefreshTokenId(),
-    expiresIn = '90days',
+    expiresInSec = REFRESH_TOKEN_EXPIRES_IN_SEC,
   } = opts
-  const signer = new jose.SignJWT({ scope: AuthScope.Refresh })
-    .setProtectedHeader({
+  const iat = Math.floor(Date.now() / 1000)
+  return jwtKey.createJwt(
+    {
       typ: 'refresh+jwt',
       alg: 'HS256', // only symmetric keys supported
-    })
-    .setAudience(serviceDid)
-    .setSubject(did)
-    .setJti(jti)
-    .setIssuedAt()
-    .setExpirationTime(expiresIn)
-  return signer.sign(jwtKey)
+    },
+    {
+      scope: AuthScope.Refresh,
+      aud: serviceDid,
+      sub: did,
+      jti,
+      iat,
+      exp: iat + expiresInSec,
+    },
+  )
 }
 
 // @NOTE unsafe for verification, should only be used w/ direct output from createRefreshToken() or createTokens()
 export const decodeRefreshToken = (jwt: string) => {
-  const token = jose.decodeJwt(jwt)
-  assert.ok(token.scope === AuthScope.Refresh, 'not a refresh token')
-  return token as RefreshToken
+  // Not mapped to a 4xx: the token is our own output, so a failure is a bug.
+  const { payload } = decodeJwtUnverified(jwt)
+  assert.ok(payload.scope === AuthScope.Refresh, 'not a refresh token')
+  return payload as RefreshToken
 }
 
 export const storeRefreshToken = async (

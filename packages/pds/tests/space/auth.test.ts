@@ -1,7 +1,7 @@
-import { decodeJwt } from 'jose'
 import { describe, expect } from 'vitest'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { SeedClient } from '@atproto/dev-env'
+import { decodeJwtUnverified } from '@atproto/jwk'
 import { getBlobCidString } from '@atproto/lex-data'
 import {
   createDelegationToken,
@@ -384,7 +384,8 @@ describe('space auth', () => {
   })
 
   describe('credential revocation', () => {
-    const jti = (cred: SpaceCredential) => decodeJwt(cred.credential).jti!
+    const jti = (cred: SpaceCredential) =>
+      decodeJwtUnverified(cred.credential).payload.jti as string
 
     it('refuses a revoked credential, and accepts a repeated revocation', async ({
       sc,

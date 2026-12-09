@@ -1,4 +1,4 @@
-import { VERIFY_ALGOS } from '../lib/util/crypto.js'
+import { getVerifyAlgorithms } from '../lib/jws-algorithms.js'
 import { OAuthError } from './oauth-error.js'
 
 export type WWWAuthenticateParams = Record<string, string | undefined>
@@ -19,7 +19,10 @@ export class WWWAuthenticateError extends OAuthError {
       wwwAuthenticate['DPoP'] != null
         ? {
             ...wwwAuthenticate,
-            DPoP: { algs: VERIFY_ALGOS.join(' '), ...wwwAuthenticate['DPoP'] },
+            DPoP: {
+              algs: getVerifyAlgorithms().join(' '),
+              ...wwwAuthenticate['DPoP'],
+            },
           }
         : wwwAuthenticate
   }

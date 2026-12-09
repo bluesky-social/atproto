@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { JoseInternalError } from '@atproto/jwk'
 import {
   oauthAuthorizationRequestParSchema,
   oauthClientCredentialsSchema,
@@ -185,6 +186,10 @@ export function createOAuthMiddleware<
       try {
         await server.revoke(credentials, tokenIdentification, dpopProof)
       } catch (err) {
+        // A fault in our own keys or platform is not an invalid token: the
+        // token was not revoked.
+        if (err instanceof JoseInternalError) throw err
+
         // > Note: invalid tokens do not cause an error response since the
         // > client cannot handle such an error in a reasonable way.  Moreover,
         // > the purpose of the revocation request, invalidating the particular

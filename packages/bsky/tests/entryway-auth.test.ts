@@ -1,30 +1,37 @@
 import assert from 'node:assert'
-import * as nodeCrypto from 'node:crypto'
-import { secp256k1 } from '@noble/curves/secp256k1'
-import * as jose from 'jose'
 import * as ui8 from 'uint8arrays'
-import { describe, expect } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { AtUri } from '@atproto/api'
 import { MINUTE } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
 import { usersSeed } from '@atproto/dev-env'
+import { JwkError, type JwsKey } from '@atproto/jwk'
+import { importKey } from '@atproto/jwk-node'
 import { networkTestWithSeed } from './_fixtures.js'
 
 const derivePrivKey = async (
   keypair: crypto.ExportableKeypair,
-): Promise<nodeCrypto.KeyObject> => {
-  const privKeyRaw = await keypair.export()
-  const pubKeyRaw = secp256k1.getPublicKey(privKeyRaw, false)
-  return nodeCrypto.createPrivateKey({
-    format: 'jwk',
-    key: {
-      kty: 'EC',
-      crv: 'secp256k1',
-      d: ui8.toString(privKeyRaw, 'base64url'),
-      x: ui8.toString(pubKeyRaw.subarray(1, 33), 'base64url'),
-      y: ui8.toString(pubKeyRaw.subarray(33, 65), 'base64url'),
+): Promise<JwsKey> =>
+  importKey({ format: 'secp256k1-private', key: await keypair.export() })
+
+const createAccessToken = (
+  key: JwsKey,
+  claims: { sub: string; scope?: string; aud?: string; exp?: number },
+) => {
+  const iat = Math.floor(Date.now() / 1000)
+  return key.createJwt(
+    {
+      typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
+      alg: 'ES256K',
     },
-  })
+    {
+      scope: 'com.atproto.access',
+      aud: 'did:web:fake.server.bsky.network',
+      iat,
+      exp: iat + 60 * 60,
+      ...claims,
+    },
+  )
 }
 
 const it = networkTestWithSeed(async (sc) => {
@@ -56,16 +63,7 @@ describe('entryway auth', () => {
   it('works', async ({ network, sc, jwtPrivKey }) => {
     const agent = network.bsky.getAgent()
     const { alice } = sc.dids
-    const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
-      .setSubject(alice)
-      .setIssuedAt()
-      .setExpirationTime('60mins')
-      .setAudience('did:web:fake.server.bsky.network')
-      .setProtectedHeader({
-        typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
-        alg: 'ES256K',
-      })
-    const token = await signer.sign(jwtPrivKey)
+    const token = await createAccessToken(jwtPrivKey, { sub: alice })
     const res = await agent.app.bsky.actor.getProfile(
       { actor: sc.dids.bob },
       { headers: { authorization: `Bearer ${token}` } },
@@ -81,16 +79,10 @@ describe('entryway auth', () => {
   it('does not work on bad scopes', async ({ network, sc, jwtPrivKey }) => {
     const agent = network.bsky.getAgent()
     const { alice } = sc.dids
-    const signer = new jose.SignJWT({ scope: 'com.atproto.refresh' })
-      .setSubject(alice)
-      .setIssuedAt()
-      .setExpirationTime('60mins')
-      .setAudience('did:web:fake.server.bsky.network')
-      .setProtectedHeader({
-        typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
-        alg: 'ES256K',
-      })
-    const token = await signer.sign(jwtPrivKey)
+    const token = await createAccessToken(jwtPrivKey, {
+      sub: alice,
+      scope: 'com.atproto.refresh',
+    })
     const attempt = agent.app.bsky.actor.getProfile(
       { actor: sc.dids.bob },
       { headers: { authorization: `Bearer ${token}` } },
@@ -102,16 +94,10 @@ describe('entryway auth', () => {
     const agent = network.bsky.getAgent()
     const { alice } = sc.dids
     const time = Math.floor((Date.now() - 5 * MINUTE) / 1000)
-    const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
-      .setSubject(alice)
-      .setIssuedAt()
-      .setExpirationTime(time)
-      .setAudience('did:web:fake.server.bsky.network')
-      .setProtectedHeader({
-        typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
-        alg: 'ES256K',
-      })
-    const token = await signer.sign(jwtPrivKey)
+    const token = await createAccessToken(jwtPrivKey, {
+      sub: alice,
+      exp: time,
+    })
     const attempt = agent.app.bsky.actor.getProfile(
       { actor: sc.dids.bob },
       { headers: { authorization: `Bearer ${token}` } },
@@ -122,16 +108,10 @@ describe('entryway auth', () => {
   it('does not work on bad auds', async ({ network, sc, jwtPrivKey }) => {
     const agent = network.bsky.getAgent()
     const { alice } = sc.dids
-    const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
-      .setSubject(alice)
-      .setIssuedAt()
-      .setExpirationTime('60mins')
-      .setAudience('did:web:my.personal.pds.com')
-      .setProtectedHeader({
-        typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
-        alg: 'ES256K',
-      })
-    const token = await signer.sign(jwtPrivKey)
+    const token = await createAccessToken(jwtPrivKey, {
+      sub: alice,
+      aud: 'did:web:my.personal.pds.com',
+    })
     const attempt = agent.app.bsky.actor.getProfile(
       { actor: sc.dids.bob },
       { headers: { authorization: `Bearer ${token}` } },
@@ -144,21 +124,34 @@ describe('entryway auth', () => {
     const { alice } = sc.dids
     const fakeKey = await crypto.Secp256k1Keypair.create({ exportable: true })
     const fakeJwtKey = await derivePrivKey(fakeKey)
-    const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
-      .setSubject(alice)
-      .setIssuedAt()
-      .setExpirationTime('60mins')
-      .setAudience('did:web:my.personal.pds.com')
-      .setProtectedHeader({
-        typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
-        alg: 'ES256K',
-      })
-    const token = await signer.sign(fakeJwtKey)
+    const token = await createAccessToken(fakeJwtKey, {
+      sub: alice,
+      aud: 'did:web:my.personal.pds.com',
+    })
     const attempt = agent.app.bsky.actor.getProfile(
       { actor: sc.dids.bob },
       { headers: { authorization: `Bearer ${token}` } },
     )
     await expect(attempt).rejects.toThrow('Token could not be verified')
+  })
+
+  it('answers 500 to a fault of the entryway key', async ({
+    network,
+    sc,
+    jwtPrivKey,
+  }) => {
+    const { alice, bob } = sc.dids
+    const key = network.bsky.ctx.authVerifier['entrywayJwtPublicKey']
+    assert(key)
+    using _ = vi
+      .spyOn(key, 'verifyJwt')
+      .mockRejectedValue(new JwkError('Unable to verify the signature'))
+    const token = await createAccessToken(jwtPrivKey, { sub: alice })
+    const res = await fetch(
+      `${network.bsky.url}/xrpc/app.bsky.actor.getProfile?actor=${bob}`,
+      { headers: { authorization: `Bearer ${token}` } },
+    )
+    expect(res.status).toBe(500)
   })
 
   it('does not work on flexible aud routes', async ({
@@ -168,16 +161,7 @@ describe('entryway auth', () => {
   }) => {
     const agent = network.bsky.getAgent()
     const { alice } = sc.dids
-    const signer = new jose.SignJWT({ scope: 'com.atproto.access' })
-      .setSubject(alice)
-      .setIssuedAt()
-      .setExpirationTime('60mins')
-      .setAudience('did:web:fake.server.bsky.network')
-      .setProtectedHeader({
-        typ: 'at+jwt', // https://www.rfc-editor.org/rfc/rfc9068.html
-        alg: 'ES256K',
-      })
-    const token = await signer.sign(jwtPrivKey)
+    const token = await createAccessToken(jwtPrivKey, { sub: alice })
     const feedUri = AtUri.make(alice, 'app.bsky.feed.generator', 'fake-feed')
     const attempt = agent.app.bsky.feed.getFeed(
       { feed: feedUri.toString() },

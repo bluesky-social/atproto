@@ -1,14 +1,19 @@
 import type { Redis } from 'ioredis'
-import { createLocalJWKSet, jwtVerify } from 'jose'
 import { HOUR } from '@atproto/common'
-import { jwksPubSchema } from '@atproto/jwk'
-import type { ReplayManager } from '@atproto/oauth-provider/verifier'
+import { JwtVerifyError, jwksPubSchema, verifyJwtWithJwks } from '@atproto/jwk'
+import { jwkPlatform } from '@atproto/jwk-node'
+import {
+  type ReplayManager,
+  getVerifyAlgorithms,
+} from '@atproto/oauth-provider/verifier'
 import {
   type OAuthClientMetadata,
   oauthClientMetadataSchema,
 } from '@atproto/oauth-types'
 import {
   CLIENT_ATTESTATION_TYP,
+  CLOCK_SKEW_SEC,
+  SPACE_CREDENTIAL_MAX_AGE_SEC,
   SpaceTokenError,
   parseSpaceToken,
 } from '@atproto/space'
@@ -92,20 +97,31 @@ export class ClientAttestationVerifier {
 
     const keys = await this.resolveKeys(clientId, metadata)
 
-    await jwtVerify(attestation, createLocalJWKSet(keys), {
+    const { acceptableUntil } = await verifyJwtWithJwks(attestation, keys, {
       issuer: clientId,
       subject: clientId,
       audience: expectedAud,
       typ: CLIENT_ATTESTATION_TYP,
-      requiredClaims: ['jti', 'exp'],
-    }).catch(invalid(`Invalid client attestation for "${clientId}"`))
+      algorithms: getVerifyAlgorithms(),
+      // "maxLifetime" needs "iat", and bounds how long the jti is remembered
+      requiredClaims: ['jti', 'iat', 'exp'],
+      maxLifetime: SPACE_CREDENTIAL_MAX_AGE_SEC,
+      // As much skew as the space stack allows a credential's "iat"
+      clockTolerance: CLOCK_SKEW_SEC,
+      platform: jwkPlatform,
+    }).catch((err) => {
+      if (err instanceof JwtVerifyError) {
+        return invalid(`Invalid client attestation for "${clientId}"`)(err)
+      }
+      throw err
+    })
 
     // Verify the signature before consuming the jti.
     const unique = await this.replayManager.uniqueSpaceToken(
       'attestation',
       clientId,
       payload.jti,
-      payload.exp,
+      acceptableUntil,
     )
     if (!unique) {
       throw new InvalidRequestError(
@@ -131,8 +147,8 @@ export class ClientAttestationVerifier {
       )
     }
 
-    // Fetched through our own cached getter rather than jose's remote key set so
-    // that the SSRF-guarded fetch and the shared cache both apply.
+    // Fetched through our own cached getter so that the SSRF-guarded fetch and
+    // the shared cache both apply.
     return this.jwks
       .get(uri)
       .catch(invalid(`Could not resolve client JWKS from "${uri}"`))

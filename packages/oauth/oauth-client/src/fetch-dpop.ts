@@ -1,5 +1,10 @@
-import { base64url } from 'multiformats/bases/base64'
-import type { Key } from '@atproto/jwk'
+import {
+  type JwsAlgorithm,
+  type Key,
+  base64urlEncode,
+  isSymmetricJwsAlgorithm,
+  negotiateJwsAlgorithm,
+} from '@atproto/jwk'
 import {
   type Fetch,
   type FetchContext,
@@ -8,6 +13,8 @@ import {
   peekJson,
 } from '@atproto-labs/fetch'
 import type { SimpleStore } from '@atproto-labs/simple-store'
+import { DpopKeyUnsatisfiableError } from './errors/dpop-key-unsatisfiable-error.js'
+import { formatList } from './util.js'
 
 // "undefined" in non https environments or environments without crypto
 const subtle = globalThis.crypto?.subtle as SubtleCrypto | undefined
@@ -18,7 +25,8 @@ const ReadableStream = globalThis.ReadableStream as
 export type DpopFetchWrapperOptions<C = FetchContext> = {
   key: Key
   nonces: SimpleStore<string, string>
-  supportedAlgs?: string[]
+  /** The server's `dpop_signing_alg_values_supported`, if it lists them */
+  supportedAlgs?: readonly string[]
   sha256?: (input: string) => Promise<string>
 
   /**
@@ -47,8 +55,7 @@ export function dpopFetchWrapper<C = FetchContext>({
     )
   }
 
-  // Throws if negotiation fails
-  const alg = negotiateAlg(key, supportedAlgs)
+  const alg = negotiateDpopAlgorithm(key, supportedAlgs)
 
   return async function (this: C, input, init) {
     const request: Request =
@@ -172,7 +179,7 @@ function buildHtu(url: string): string {
 
 async function buildProof(
   key: Key,
-  alg: string,
+  alg: JwsAlgorithm,
   htm: string,
   htu: string,
   nonce?: string,
@@ -241,22 +248,32 @@ async function isUseDpopNonceError(
   return false
 }
 
-function negotiateAlg(key: Key, supportedAlgs: string[] | undefined): string {
-  // The key may also support key agreement (e.g. ECDH-ES), but a DPoP proof is
-  // signed with an asymmetric algorithm (RFC 9449, section 4.2), whatever the
-  // server lists. The order of supportedAlgs is the order of preference.
-  const alg = (supportedAlgs ?? key.algorithms).find(
-    (a) => isAsymmetricSigningAlg(a) && key.algorithms.includes(a),
-  )
+/**
+ * The session order picks among the algorithms of the key that the server
+ * lists, not the server's own order. A DPoP proof is verified with the public
+ * key it carries, so it is never signed with a symmetric algorithm (RFC 9449
+ * §4.2), whatever the server lists. An alg-less Ed25519 key signs "Ed25519"
+ * if the server lists it, and "EdDSA" otherwise.
+ *
+ * @throws {DpopKeyUnsatisfiableError} if the server lists none of the key's
+ * asymmetric algorithms
+ */
+function negotiateDpopAlgorithm(
+  key: Key,
+  supportedAlgs: readonly string[] | undefined,
+): JwsAlgorithm {
+  const available = key.algorithms.filter((a) => !isSymmetricJwsAlgorithm(a))
+  const alg = negotiateJwsAlgorithm({
+    purpose: 'session',
+    available,
+    accepted: supportedAlgs,
+  })
   if (alg) return alg
 
-  throw new Error('Key does not match any alg supported by the server')
-}
-
-// The JWS algorithms of RFC 7518 (section 3.1) and RFC 8037 that use a key pair
-function isAsymmetricSigningAlg(alg: string): boolean {
-  return /^(?:ES(?:256K?|384|512)|PS(?:256|384|512)|RS(?:256|384|512)|EdDSA)$/.test(
-    alg,
+  throw new DpopKeyUnsatisfiableError(
+    supportedAlgs
+      ? `The DPoP key (${formatList(available)}) matches none of the algorithms the server accepts (${formatList(supportedAlgs)})`
+      : `The DPoP key has no asymmetric algorithm`,
   )
 }
 
@@ -269,6 +286,5 @@ async function subtleSha256(input: string): Promise<string> {
 
   const bytes = new TextEncoder().encode(input)
   const digest = await subtle.digest('SHA-256', bytes)
-  const digestBytes = new Uint8Array(digest)
-  return base64url.baseEncode(digestBytes)
+  return base64urlEncode(new Uint8Array(digest))
 }

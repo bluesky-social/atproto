@@ -9,9 +9,9 @@ import type { UriString } from '@atproto/lex-schema'
 import {
   type AppContext,
   type AppContextOptions,
-  type KeyObject,
+  type JwsKey,
   PDS,
-  createSecretKeyObject,
+  createJwtSecretKey,
 } from '@atproto/pds'
 import { ADMIN_PASSWORD, EXAMPLE_LABELER, JWT_SECRET } from './const.js'
 import getPort from './get-port.js'
@@ -20,7 +20,7 @@ import type { PdsConfig } from './types.js'
 
 // Re-export types that are part of the public API
 export { AtpAgent, Client, PDS }
-export type { AppContextOptions, KeyObject, PdsConfig, UriString }
+export type { AppContextOptions, JwsKey, PdsConfig, UriString }
 
 export class TestPds implements AsyncDisposable {
   readonly #disposable: AsyncDisposable
@@ -126,8 +126,8 @@ export class TestPds implements AsyncDisposable {
     }
   }
 
-  jwtSecretKey() {
-    return createSecretKeyObject(JWT_SECRET)
+  jwtSecretKey(): JwsKey {
+    return createJwtSecretKey(JWT_SECRET)
   }
 
   async processAll() {

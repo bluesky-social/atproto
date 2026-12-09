@@ -15,6 +15,8 @@
     { "path": "../lex/lex-data/tsconfig.build.json" },
     { "path": "../lex/lex-json/tsconfig.build.json" },
     { "path": "../lex/lex-schema/tsconfig.build.json" },
+    { "path": "../oauth/jwk/tsconfig.build.json" },
+    { "path": "../oauth/jwk-node/tsconfig.build.json" },
     { "path": "../repo/tsconfig.build.json" },
     { "path": "../sync/tsconfig.build.json" },
     { "path": "../syntax/tsconfig.build.json" },

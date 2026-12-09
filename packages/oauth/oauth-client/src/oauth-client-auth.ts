@@ -8,7 +8,7 @@ import { FALLBACK_ALG } from './constants.js'
 import { AuthMethodUnsatisfiableError } from './errors/auth-method-unsatisfiable-error.js'
 import type { Runtime } from './runtime.js'
 import type { ClientMetadata } from './types.js'
-import type { Awaitable } from './util.js'
+import { type Awaitable, formatList } from './util.js'
 
 export type ClientAuthMethod =
   { method: 'none' } | { method: 'private_key_jwt'; kid: string }
@@ -27,9 +27,7 @@ export function negotiateClientAuthMethod(
   const methods = supportedMethods(serverMetadata)
   if (!methods.includes(method)) {
     throw new Error(
-      `The server does not support "${method}" authentication. Supported methods are: ${methods.join(
-        ', ',
-      )}.`,
+      `The server does not support "${method}" authentication. Supported methods are: ${formatList(methods)}.`,
     )
   }
 
@@ -38,22 +36,35 @@ export function negotiateClientAuthMethod(
     // "validateClientMetadata" already check this.
     if (!keyset) throw new Error('A keyset is required for private_key_jwt')
 
-    const alg = supportedAlgs(serverMetadata)
+    // Invalid client configuration. This should not happen either.
+    const alg = clientMetadata.token_endpoint_auth_signing_alg
+    if (!alg) {
+      throw new Error(
+        `Client authentication method "${method}" requires a "token_endpoint_auth_signing_alg"`,
+      )
+    }
+
+    const algs = supportedAlgs(serverMetadata)
+    if (!algs.includes(alg)) {
+      throw new Error(
+        algs.includes(FALLBACK_ALG)
+          ? `The server does not support the "${alg}" client authentication algorithm (token_endpoint_auth_signing_alg). Supported algorithms are: ${formatList(algs)}.`
+          : // AS is not compliant with the ATproto OAuth spec.
+            `Authorization server requires "${method}" authentication method, but does not support "${FALLBACK_ALG}" algorithm.`,
+      )
+    }
 
     // @NOTE we can't use `keyset.findPrivateKey` here because we can't enforce
     // that the returned key contains a "kid". The following implementation is
     // more robust against keysets containing keys without a "kid" property.
     for (const key of keyset.list({ alg, usage: 'sign' })) {
-      // Return the first key from the key set that matches the server's
-      // supported algorithms.
+      // Return the first key from the key set that supports the declared
+      // algorithm.
       if (key.kid) return { method: 'private_key_jwt', kid: key.kid }
     }
 
     throw new Error(
-      alg.includes(FALLBACK_ALG)
-        ? `Client authentication method "${method}" requires at least one "${FALLBACK_ALG}" signing key with a "kid" property`
-        : // AS is not compliant with the ATproto OAuth spec.
-          `Authorization server requires "${method}" authentication method, but does not support "${FALLBACK_ALG}" algorithm.`,
+      `Client authentication method "${method}" requires at least one "${alg}" signing key with a "kid" property`,
     )
   }
 
@@ -102,15 +113,30 @@ export function createClientCredentialsFactory(
   }
 
   if (authMethod.method === 'private_key_jwt') {
+    // The client signs with the algorithm it registered, which the server
+    // enforces (and may have stored with the session).
+    const alg = clientMetadata.token_endpoint_auth_signing_alg
+    if (!alg) {
+      throw new AuthMethodUnsatisfiableError(
+        'The client no longer declares a "token_endpoint_auth_signing_alg"',
+      )
+    }
+    if (!supportedAlgs(serverMetadata).includes(alg)) {
+      throw new AuthMethodUnsatisfiableError(
+        `Client authentication algorithm "${alg}" no longer supported`,
+      )
+    }
+
     try {
       // The client used to be a confidential client but no longer has a keyset.
       if (!keyset) throw new Error('A keyset is required for private_key_jwt')
 
-      // @NOTE throws if no matching key can be found
-      const { key, alg } = keyset.findPrivateKey({
+      // @NOTE throws if no matching key can be found. The algorithm found is
+      // the declared one.
+      const { key, alg: signingAlg } = keyset.findPrivateKey({
         usage: 'sign',
         kid: authMethod.kid,
-        alg: supportedAlgs(serverMetadata),
+        alg,
       })
 
       // https://www.rfc-editor.org/rfc/rfc7523.html#section-3
@@ -119,7 +145,8 @@ export function createClientCredentialsFactory(
           client_id: clientMetadata.client_id,
           client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
           client_assertion: await key.createJwt(
-            { alg },
+            // Explicit typing (RFC 10070 §5, formerly draft-ietf-oauth-rfc7523bis)
+            { alg: signingAlg, typ: 'client-authentication+jwt' },
             {
               // > The JWT MUST contain an "iss" (issuer) claim that contains a
               // > unique identifier for the entity that issued the JWT.

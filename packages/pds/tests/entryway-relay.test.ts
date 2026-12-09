@@ -2,7 +2,7 @@ import { createOp } from '@did-plc/lib'
 import { describe, expect, test } from 'vitest'
 import { type Keypair, Secp256k1Keypair, randomStr } from '@atproto/crypto'
 import { TestPds, TestPlc } from '@atproto/dev-env'
-import { createPublicKeyObject } from '../src/auth-verifier.js'
+import { createEntrywayJwtPublicKey } from '../src/auth-verifier.js'
 import {
   EntrywayRelayTokenError,
   verifyEntrywayRelayToken,
@@ -451,7 +451,9 @@ describe('entryway relay attribution', () => {
             {
               entrywayDid: ENTRYWAY_DID,
               pdsDid: pds.ctx.cfg.service.did,
-              key: createPublicKeyObject(jwtSigningKey.publicKeyStr('hex')),
+              key: createEntrywayJwtPublicKey(
+                jwtSigningKey.publicKeyStr('hex'),
+              ),
             },
           ),
         ).rejects.toBeInstanceOf(EntrywayRelayTokenError)

@@ -1,0 +1,53 @@
+[
+  {
+    "note": "bare secp256k1",
+    "algorithms": ["ES256K"],
+    "jkt": "VTeN9vw9deQuJNLvZsNPRFrfXfdOW13UroIiGIv9jgE",
+    "jwk": {
+      "kty": "EC",
+      "x": "Dl4B2-3RYTyvimYkK4EltiGtiLgsYIWYxKoA3GKEE6Y",
+      "y": "8WcuvXyTOUsd03ZL5VTILRlt0lwGiatiZIG-3Kon9d8",
+      "crv": "secp256k1",
+      "d": "h6VVRHrXzthULFEjw7kcPkiesMSrlenjTqXeN6Z8s0E"
+    }
+  },
+  {
+    "note": "bare P-256",
+    "algorithms": ["ES256"],
+    "jkt": "rPXpNW7m9Yp4jHOBN3ggatoDD2O6RlJYgeum9UdpaWA",
+    "jwk": {
+      "kty": "EC",
+      "x": "lcHyKGjQBBRTNNiLIWKAUbS9t1izvpkOO5j9obV6qJ0",
+      "y": "N7sYB4FwRT7YoPvTpWY4Wot8ImAoYXkUhX84yy6Es4E",
+      "crv": "P-256",
+      "d": "8c4DG8YHSd5zzeh8uW9xEDdAUTcGoNpfeRwjXQ2sU-M"
+    }
+  },
+  {
+    "note": "alg-less RSA",
+    "algorithms": ["PS256", "PS384", "PS512", "RS256", "RS384", "RS512"],
+    "jkt": "P75d3Kn1lkouVaw-E2nGmSuThFit0ahsJlJKH87Gcns",
+    "jwk": {
+      "kty": "RSA",
+      "n": "4BQon0moebAmh1KC-jwgt3VA3Lm4WbguMp703eLxkngW-Rn6X0RJgbWVRCcOYtj9dxehRF6ZI8cP2b7vge7DPzweqNxrDJRTxBKL5EmX2egpBtjtsGl_DA_kFPTmSQ76EbL1fOwGcaz1fTEwPdtkQmf7mXI8okszUYONEwkCpfRMWripC1zkFJh9Hiqa-3xCog2jOR7Xx7zpkbrQl2q_ynBuEq3pz1a9vw8CtI1qNmoI9NR1LZ-AKegqPcfAYv49uvE9mpV177gvr-h9Sc88g6JX8Y7otrpPoKq0mxFF0Ojq1tHHAUO4YZSlKYGF4DsJnhV_543vdB0rwlIB0yqu_Q",
+      "e": "AQAB",
+      "d": "DSVJm8ypsFfj7sDps6322mRr1XckyEislyYppeHEO8xFRsBeJpweNtiVBO5IowZpWkT93kGxeL6bILJZoTUFac6IWu4xboe-IUzYPaCOosdCrubnjNenjyjYf909LFCPXZ3y1m0PVLhpn3pVAu_9wgKRKVehFIFWZaQS0OjQqbUe73pcDEXQzPhJdi1TfeNajE2WNG-BeTxzSekzm3XmiwSpxH562i_waMaEuvgW75lRQFGkzKLdfxSgTCkVacBzFwF04ECN5AXAUIy2uQJ0NRtDP2fLs5Bofyl6ie3E7-usbXJY7ucwAx_ZWsLcQ4666pBPdFNffonHFyibl9_TCQ",
+      "p": "9obM-tFl5riMybJiVrY65lKaUT0B8lpNs_08Uj1h1axwYyeipkm2PIGMDZXehEso_vWmFUX6AHsnU_QY5bEtx8P7w1AN_f4FEbj-SkYRMkGQS58LfDx24FLTdzdmTAGZXLdgVnutHuSfUZ_w80vuMkLfJhO7j9pT_hE9nPIhkUU",
+      "q": "6LCHL72gsQjxUkbkXuPWDC6umK3hAnm1J4o9o6UO4-WfcW5MaPstxg65aAuRn75Cbj8-A5my1w-95hliT4tat42ek5AH-74e5QPQS-b7mXXTPE1AFU-5s3tRyp7sjbsYVWbR4NU3DoXF-Dnup48OmnIE3GPjblaiVanGhgoKVlk",
+      "dp": "AbFXQvmhG3506QWiiznhGafDi39BvipEklHQ0je9rjvq4aNqCH5FFBFHpug6iOoDNAz3wPmkB9DQqlDowtr-l3qPBf5Muku-OSruBBCLGa89kGddKtM3db7b2Nu2hhsUtIBF1xIuVCH5vhO9Ec6ZqhqvcZF9HjW_keUIaUV4WYk",
+      "dq": "13dPV0fS2twbCkMXCT8UX-eCSWMJbo9gziJWfYhER4fDovetzbB5bGMKEGxWBoPZY9kwBYl3b2nmQIHU5S93a2y6II5ItjYQyaREZ2SWKj5OwhIOey1-GdLhpCyRg5RyLfKt-fG1r77z2K1cbtArh5x5H9NnMC8M1yIE8O2vMNE",
+      "qi": "pxQXEvUHmrbB-a2uBSnwR6nHyK_vTvXuLo0r990C9oyi0tirTiG02Z7W6DvmTk0OlJLfEiZheIcEx8a5yoxJQKyBM7U5gPKyUepSpV52l2e6DxlSqSK6o-QBpOmQ6FSjoBf-6cPFqt-2nwAbIsQD7o057zpHBxifC6PP5oP8rHU"
+    }
+  },
+  {
+    "note": "alg-less Ed25519",
+    "algorithms": ["Ed25519", "EdDSA"],
+    "jkt": "ZmgE0rlOvr94BtvmJbru7JdxVLKHNYDEuKxj-JBQw7I",
+    "jwk": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "3qyI5aaAcLR4yDVWxQaGaxAKXCB9CHdRAMNgOPHu0BI",
+      "d": "ZLVLlpxP5jTjVwgX9NEs5ELx9us0dmnb598iKgO2RJg"
+    }
+  }
+]

@@ -1,9 +1,63 @@
-import * as jose from 'jose'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { request as undiciRequest } from 'undici'
-import { describe, expect, vi } from 'vitest'
-import { SeedClient } from '@atproto/dev-env'
+import { assert, describe, expect, vi } from 'vitest'
+import { JWT_SECRET, SeedClient, TestPds } from '@atproto/dev-env'
+import {
+  JwkError,
+  JwsKey,
+  base64urlEncode,
+  decodeJwtUnverified,
+} from '@atproto/jwk'
+import { generateKey } from '@atproto/jwk-node'
+import { pdsLogger } from '../dist/logger.js'
 import { createRefreshToken } from '../src/account-manager/helpers/auth.js'
 import { noAppViewTest } from './_fixtures.js'
+
+const HMAC_HASHES = { HS256: 'sha256', HS384: 'sha384', HS512: 'sha512' }
+
+type ForgeOptions = {
+  header?: { typ: string; alg: keyof typeof HMAC_HASHES }
+  /** Merged over the claims of a valid access token */
+  claims?: Record<string, unknown>
+  /** Seconds added to "iat" (now) */
+  iatOffset?: number
+  /** Appended to the token */
+  suffix?: string
+}
+
+/**
+ * Forges a legacy access token as earlier releases signed them: an HMAC over
+ * the UTF-8 bytes of the PDS_JWT_SECRET dev-env runs the PDS with.
+ */
+const forgeAccessToken = (
+  { aud, sub }: { aud: string; sub: string },
+  {
+    header = { typ: 'at+jwt', alg: 'HS256' },
+    claims,
+    iatOffset = 0,
+    suffix = '',
+  }: ForgeOptions = {},
+) => {
+  const now = Math.floor(Date.now() / 1000)
+  const payload = {
+    scope: 'com.atproto.access',
+    aud,
+    sub,
+    iat: now + iatOffset,
+    exp: now + 600,
+    ...claims,
+  }
+  const b64 = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString('base64url')
+  const input = `${b64(header)}.${b64(payload)}`
+  const signature = createHmac(
+    HMAC_HASHES[header.alg],
+    Buffer.from(JWT_SECRET, 'utf8'),
+  )
+    .update(input)
+    .digest('base64url')
+  return `${input}.${signature}${suffix}`
+}
 
 const it = noAppViewTest
   .extend(
@@ -91,6 +145,15 @@ const it = noAppViewTest
     })
     return jane
   })
+  // Nadia, whose session tokens the 'legacy session tokens' tests read, and in
+  // whose name they sign their own.
+  .extend('nadia', { scope: 'file' }, async ({ sessions }) =>
+    sessions.createAccount({
+      handle: 'nadia.test',
+      email: 'nadia@test.com',
+      password: 'password',
+    }),
+  )
 
 describe('auth', () => {
   it.beforeEach(({ sendMailMock }) => {
@@ -315,11 +378,11 @@ describe('auth', () => {
     const tokenIdPromises: Promise<string>[] = []
     const doRefresh = async () => {
       const res = await refreshSession(account.refreshJwt)
-      const decoded = jose.decodeJwt(res.refreshJwt)
-      if (!decoded?.jti) {
+      const { jti } = decodeJwtUnverified(res.refreshJwt).payload
+      if (typeof jti !== 'string') {
         throw new Error('undefined jti on refresh token')
       }
-      return decoded.jti
+      return jti
     }
     for (let i = 0; i < 10; i++) {
       tokenIdPromises.push(doRefresh())
@@ -341,9 +404,9 @@ describe('auth', () => {
     const refresh1 = await refreshSession(account.refreshJwt)
     const refresh2 = await refreshSession(account.refreshJwt)
 
-    const token0 = jose.decodeJwt(account.refreshJwt)
-    const token1 = jose.decodeJwt(refresh1.refreshJwt)
-    const token2 = jose.decodeJwt(refresh2.refreshJwt)
+    const token0 = decodeJwtUnverified(account.refreshJwt).payload
+    const token1 = decodeJwtUnverified(refresh1.refreshJwt).payload
+    const token2 = decodeJwtUnverified(refresh2.refreshJwt).payload
 
     expect(typeof token1?.jti).toEqual('string')
     expect(token1?.jti).toEqual(token2?.jti)
@@ -362,13 +425,13 @@ describe('auth', () => {
       password: 'password',
     })
     await refreshSession(account.refreshJwt)
-    const token = jose.decodeJwt(account.refreshJwt)
+    const token = decodeJwtUnverified(account.refreshJwt).payload
 
     // Update expiration (i.e. grace period) to end immediately
     const refreshUpdated = await db.db
       .updateTable('refresh_token')
       .set({ expiresAt: new Date().toISOString() })
-      .where('id', '=', token?.jti ?? '')
+      .where('id', '=', String(token.jti))
       .executeTakeFirst()
     expect(Number(refreshUpdated.numUpdatedRows)).toEqual(1)
 
@@ -380,7 +443,7 @@ describe('auth', () => {
     const refreshInfo = await db.db
       .selectFrom('refresh_token')
       .selectAll()
-      .where('id', '=', token?.jti ?? '')
+      .where('id', '=', String(token.jti))
       .executeTakeFirst()
     expect(refreshInfo).toBeUndefined()
   })
@@ -426,7 +489,7 @@ describe('auth', () => {
       did: account.did,
       jwtKey: network.pds.jwtSecretKey(),
       serviceDid: network.pds.ctx.cfg.service.did,
-      expiresIn: -1,
+      expiresInSec: -1,
     })
     const refreshExpired = refreshSession(refreshJwt)
     await expect(refreshExpired).rejects.toThrow('Token has expired')
@@ -489,6 +552,195 @@ describe('auth', () => {
     await expect(refreshSession(account.refreshJwt)).rejects.toMatchObject({
       error: 'AccountTakedown',
     })
+  })
+
+  describe('token and key faults', () => {
+    it('answers a malformed Bearer token with a 4xx, not a 500', async ({
+      network,
+    }) => {
+      const res = await fetch(
+        `${network.pds.url}/xrpc/com.atproto.repo.uploadBlob`,
+        {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer garbage',
+            'content-type': 'text/plain',
+          },
+          body: 'hello',
+        },
+      )
+      expect(res.status).toBe(400)
+      await expect(res.json()).resolves.toMatchObject({
+        error: 'InvalidToken',
+      })
+    })
+
+    it('answers a legacy token with a 500 when our key fails', async ({
+      network,
+      sessions: { createAccount, getSession },
+    }) => {
+      const account = await createAccount({
+        handle: 'kyle.test',
+        email: 'kyle@test.com',
+        password: 'password',
+      })
+      // The HS256 key that also verifies legacy tokens
+      using _verifyJwt = vi
+        .spyOn(network.pds.ctx.accountManager.jwtKey, 'verifyJwt')
+        .mockRejectedValue(new JwkError('stubbed key fault'))
+      await expect(getSession(account.accessJwt)).rejects.toMatchObject({
+        status: 500,
+      })
+    })
+
+    it('answers an OAuth resource request with a 500 when our key fails', async ({
+      network,
+      sessions: { createAccount },
+    }) => {
+      const account = await createAccount({
+        handle: 'lena.test',
+        email: 'lena@test.com',
+        password: 'password',
+      })
+      const { oauthVerifier } = network.pds.ctx.authVerifier
+      const [key] = oauthVerifier.keyset
+      assert(key instanceof JwsKey)
+
+      const path = '/xrpc/com.atproto.server.getSession'
+      // Any HS256 token reaches the key: the legacy access token will do.
+      const token = account.accessJwt
+      const dpopKey = await generateKey(['ES256'])
+      const request = async () => {
+        const proof = await dpopKey.createJwt(
+          { alg: 'ES256', typ: 'dpop+jwt', jwk: dpopKey.bareJwk! },
+          {
+            htm: 'GET',
+            htu: `${network.pds.ctx.cfg.service.publicUrl}${path}`,
+            iat: Math.floor(Date.now() / 1000),
+            jti: randomUUID(),
+            nonce: oauthVerifier.nextDpopNonce(),
+            ath: base64urlEncode(createHash('sha256').update(token).digest()),
+          },
+        )
+        const res = await fetch(`${network.pds.url}${path}`, {
+          headers: { authorization: `DPoP ${token}`, dpop: proof },
+        })
+        return res.status
+      }
+
+      // Not an OAuth access token: refused as such while the key works
+      await expect(request()).resolves.toBe(401)
+
+      // Keyset.verifyJwt() verifies with the key's verifyJws()
+      using _verifyJws = vi
+        .spyOn(key, 'verifyJws')
+        .mockRejectedValue(new JwkError('stubbed key fault'))
+      await expect(request()).resolves.toBe(500)
+    })
+  })
+
+  // @NOTE Sessions live across releases: tokens minted by one must keep
+  // verifying in the next, byte for byte.
+  describe('legacy session tokens', () => {
+    it('mints them with the header and claims of earlier releases', async ({
+      network,
+      nadia,
+    }) => {
+      const aud = network.pds.ctx.cfg.service.did
+
+      const access = decodeJwtUnverified(nadia.accessJwt)
+      expect(access.header).toEqual({ typ: 'at+jwt', alg: 'HS256' })
+      const accessIat = access.payload.iat
+      assert(typeof accessIat === 'number')
+      expect(Number.isInteger(accessIat)).toBe(true)
+      expect(access.payload).toEqual({
+        scope: 'com.atproto.access',
+        aud,
+        sub: nadia.did,
+        iat: accessIat,
+        exp: accessIat + 7200,
+      })
+
+      const refresh = decodeJwtUnverified(nadia.refreshJwt)
+      expect(refresh.header).toEqual({ typ: 'refresh+jwt', alg: 'HS256' })
+      const refreshIat = refresh.payload.iat
+      assert(typeof refreshIat === 'number')
+      expect(Number.isInteger(refreshIat)).toBe(true)
+      expect(refresh.payload).toEqual({
+        scope: 'com.atproto.refresh',
+        aud,
+        sub: nadia.did,
+        jti: expect.any(String),
+        iat: refreshIat,
+        exp: refreshIat + 7776000,
+      })
+    })
+
+    it.for([
+      { note: 'issued now' },
+      // Within the 60 s allowed for clock skew
+      { note: 'issued 30 s in the future', iatOffset: 30 },
+    ] satisfies ({ note: string } & ForgeOptions)[])(
+      'accepts a token signed as earlier releases did, $note',
+      async (options, { network, nadia, sessions: { getSession } }) => {
+        const aud = network.pds.ctx.cfg.service.did
+        const token = forgeAccessToken({ aud, sub: nadia.did }, options)
+        await expect(getSession(token)).resolves.toMatchObject({
+          did: nadia.did,
+        })
+      },
+    )
+
+    it.for([
+      { note: 'signed with HS512', header: { typ: 'at+jwt', alg: 'HS512' } },
+      { note: 'signed with HS384', header: { typ: 'at+jwt', alg: 'HS384' } },
+      // JSON.stringify() leaves out undefined members
+      { note: 'without "exp"', claims: { exp: undefined } },
+      { note: 'issued 120 s in the future', iatOffset: 120 },
+      // The signature decodes to the same bytes with or without it
+      { note: 'with base64 padding', suffix: '=' },
+    ] satisfies ({ note: string } & ForgeOptions)[])(
+      'refuses a token $note',
+      async (options, { network, nadia }) => {
+        const aud = network.pds.ctx.cfg.service.did
+        const token = forgeAccessToken({ aud, sub: nadia.did }, options)
+        const res = await fetch(
+          `${network.pds.url}/xrpc/com.atproto.server.getSession`,
+          { headers: { authorization: `Bearer ${token}` } },
+        )
+        expect(res.status).toBe(400)
+        await expect(res.json()).resolves.toEqual({
+          error: 'InvalidToken',
+          message: 'Token could not be verified',
+        })
+      },
+    )
+  })
+
+  it('starts with a PDS_JWT_SECRET shorter than 32 bytes, and warns', async ({
+    network,
+  }) => {
+    // The service code logs through the built PDS's loggers
+    using warn = vi.spyOn(pdsLogger, 'warn')
+    await using pds = await TestPds.create({
+      didPlcUrl: network.plc.url,
+      jwtSecret: 'jwt-secret',
+    })
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('PDS_JWT_SECRET is shorter than 32 bytes'),
+    )
+
+    const agent = pds.getAgent()
+    const { data: account } = await agent.com.atproto.server.createAccount({
+      handle: 'mona.test',
+      email: 'mona@test.com',
+      password: 'password',
+    })
+    const { data: session } = await agent.com.atproto.server.getSession(
+      {},
+      { headers: SeedClient.getHeaders(account.accessJwt) },
+    )
+    expect(session.did).toBe(account.did)
   })
 
   describe('when 2FA is enabled', () => {

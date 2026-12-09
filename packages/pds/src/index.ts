@@ -19,7 +19,7 @@ import {
 } from '@atproto/xrpc-server'
 import apiRoutes from './api/index.js'
 import * as authRoutes from './auth-routes.js'
-import { createPublicKeyObject } from './auth-verifier.js'
+import { createEntrywayJwtPublicKey } from './auth-verifier.js'
 import * as basicRoutes from './basic-routes.js'
 import {
   type ServerConfig,
@@ -42,11 +42,11 @@ import { buildRateLimitsConfig } from './rate-limits.js'
 import compression from './util/compression.js'
 import * as wellKnown from './well-known.js'
 
+export type { JwsKey } from '@atproto/jwk'
 export {
-  type KeyObject,
   bearerTokenFromReq,
-  createPublicKeyObject,
-  createSecretKeyObject,
+  createEntrywayJwtPublicKey,
+  createJwtSecretKey,
 } from './auth-verifier.js'
 export * from './config/index.js'
 export { AppContext, type AppContextOptions } from './context.js'
@@ -220,7 +220,7 @@ export class PDS implements AsyncDisposable {
         entrywayAttribution({
           entrywayDid: cfg.entryway.did,
           pdsDid: cfg.service.did,
-          key: createPublicKeyObject(cfg.entryway.jwtPublicKeyHex),
+          key: createEntrywayJwtPublicKey(cfg.entryway.jwtPublicKeyHex),
         }),
       )
     }

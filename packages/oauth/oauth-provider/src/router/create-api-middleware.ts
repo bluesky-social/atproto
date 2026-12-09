@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import createHttpError from 'http-errors'
 import { z } from 'zod'
 import { type Did, didSchema } from '@atproto/did'
-import { signedJwtSchema } from '@atproto/jwk'
+import { JoseInternalError, signedJwtSchema } from '@atproto/jwk'
 import type {
   ActiveAccountSession,
   ActiveOAuthSession,
@@ -1001,6 +1001,8 @@ export function createApiMiddleware<
         }
       } catch (err) {
         if (err instanceof WWWAuthenticateError) throw err
+        // Own keys or platform at fault (a server error), not the token
+        if (err instanceof JoseInternalError) throw err
         throw new WWWAuthenticateError(
           'unauthorized',
           `Invalid or expired bearer token`,

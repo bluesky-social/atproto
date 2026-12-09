@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { jwkPubSchema, jwkSchema } from './jwk.js'
+import { jwkSchema, jwksEntrySchema } from './jwk.js'
 
 /**
  * JSON Web Key Set schema. The keys set, in this context, represents a
@@ -30,7 +30,7 @@ export const jwksPubSchema = z.object({
     // > required members, or for which values are out of the supported
     // > ranges.
     return input
-      .map((item) => jwkPubSchema.safeParse(item))
+      .map((item) => jwksEntrySchema.safeParse(item))
       .filter((res) => res.success)
       .map((res) => res.data)
   }),

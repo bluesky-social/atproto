@@ -12,7 +12,6 @@ import { Client } from '@atproto/lex-client'
 import { parseCid } from '@atproto/lex-data'
 import {
   AccessTokenMode,
-  JoseKey,
   LexResolver,
   LexResolverError,
   OAuthProvider,
@@ -31,8 +30,8 @@ import { ActorStore } from './actor-store/actor-store.js'
 import { authPassthru, forwardedFor } from './api/proxy.js'
 import {
   AuthVerifier,
-  createPublicKeyObject,
-  createSecretKeyObject,
+  createEntrywayJwtPublicKey,
+  createJwtSecretKey,
 } from './auth-verifier.js'
 import { BackgroundQueue } from './background.js'
 import { BskyAppView } from './bsky-app-view.js'
@@ -50,7 +49,12 @@ import { DidSqliteCache } from './did-cache/index.js'
 import { DiskBlobStore } from './disk-blobstore.js'
 import { events } from './events.js'
 import { ImageUrlBuilder } from './image/image-url-builder.js'
-import { fetchLogger, lexiconResolverLogger, oauthLogger } from './logger.js'
+import {
+  fetchLogger,
+  lexiconResolverLogger,
+  oauthLogger,
+  pdsLogger,
+} from './logger.js'
 import { ServerMailer } from './mailer/index.js'
 import { ModerationMailer } from './mailer/moderation.js'
 import { buildProxyAgent, safeSystemDnsLookup } from './pipethrough.js'
@@ -399,9 +403,18 @@ export class AppContext implements AsyncDisposable {
           )
         : undefined
 
-    const jwtSecretKey = createSecretKeyObject(secrets.jwtSecret)
+    // RFC 7518 §3.2 requires an HS256 key of at least 32 bytes
+    const allowShortSecret = Buffer.byteLength(secrets.jwtSecret) < 32
+    if (allowShortSecret) {
+      pdsLogger.warn(
+        'PDS_JWT_SECRET is shorter than 32 bytes, which a future release will refuse: replace it with at least 32 random bytes (e.g. `openssl rand -hex 32`)',
+      )
+    }
+    const jwtSecretKey = createJwtSecretKey(secrets.jwtSecret, {
+      allowShortSecret,
+    })
     const jwtPublicKey = cfg.entryway
-      ? createPublicKeyObject(cfg.entryway.jwtPublicKeyHex)
+      ? createEntrywayJwtPublicKey(cfg.entryway.jwtPublicKeyHex)
       : null
 
     const imageUrlBuilder = new ImageUrlBuilder(
@@ -554,7 +567,7 @@ export class AppContext implements AsyncDisposable {
     const oauthProvider = cfg.oauth.provider
       ? new OAuthProvider({
           issuer: cfg.oauth.issuer,
-          keyset: [await JoseKey.fromKeyLike(jwtSecretKey, undefined, 'HS256')],
+          keyset: [jwtSecretKey],
           store: new OAuthStore(
             accountManager,
             actorStore,
@@ -689,19 +702,10 @@ export class AppContext implements AsyncDisposable {
       oauthProvider ?? // OAuthProvider extends OAuthVerifier
       new OAuthVerifier({
         issuer: cfg.oauth.issuer,
-        keyset: [await JoseKey.fromKeyLike(jwtPublicKey!, undefined, 'ES256K')],
+        keyset: [jwtPublicKey!],
         dpopSecret: secrets.dpopSecret,
         replayStore,
-        onDecodeToken: async ({ payload, dpopProof }) => {
-          // @TODO drop this once oauth provider no longer accepts DPoP proof with
-          // query or fragment in "htu" claim.
-          if (dpopProof?.htu.match(/[?#]/)) {
-            oauthLogger.info(
-              { htu: dpopProof.htu, client_id: payload.client_id },
-              'DPoP proof "htu" contains query or fragment',
-            )
-          }
-
+        onDecodeToken: async ({ payload }) => {
           if (scopeRefGetter) {
             payload.scope = await scopeRefGetter.dereference(payload.scope)
           }

@@ -1,6 +1,8 @@
-import { describe, expect, it, test, vi } from 'vitest'
-import type { Key } from '@atproto/jwk'
+import { assert, describe, expect, it, test, vi } from 'vitest'
+import { type Key, decodeJwtUnverified } from '@atproto/jwk'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
+import { StubKey, ecJwk, ed25519Jwk, mlDsa44Jwk } from './_stub-key.test.js'
+import { DpopKeyUnsatisfiableError } from './errors/dpop-key-unsatisfiable-error.js'
 import { dpopFetchWrapper } from './fetch-dpop.js'
 
 const PAR_URL = 'https://as.example.com/oauth/par'
@@ -140,21 +142,65 @@ describe('the DPoP proof algorithm', () => {
     return header.alg
   }
 
-  it('is the first of the server algorithms that the key supports', async () => {
-    await expect(sign(['ES256', 'ES384'], ['ES384', 'ES256'])).resolves.toBe(
-      'ES384',
-    )
-  })
-
-  it('is a signing algorithm, even if the server lists another one', async () => {
-    const algorithms = ['ECDH-ES', 'ES256']
-    await expect(sign(algorithms, ['ECDH-ES', 'ES256'])).resolves.toBe('ES256')
-  })
-
-  it('is a signing algorithm of the key, when the server lists none', async () => {
-    // As for an EC key without "alg", which also supports key agreement
-    const algorithms = ['ECDH-ES', 'ECDH-ES+A128KW', 'ES256']
-    await expect(sign(algorithms)).resolves.toBe('ES256')
+  test.each([
+    {
+      // The client's session order wins over the server's list order
+      note: 'the session order among the server algorithms the key supports',
+      algorithms: ['ES256', 'ES384'],
+      supported: ['ES384', 'ES256'],
+      expected: 'ES256',
+    },
+    {
+      note: 'a signing algorithm, even if the server lists another one',
+      algorithms: ['ECDH-ES', 'ES256'],
+      supported: ['ECDH-ES', 'ES256'],
+      expected: 'ES256',
+    },
+    {
+      note: 'asymmetric, even if the server lists a symmetric one first',
+      algorithms: ['HS256', 'ES256'],
+      supported: ['HS256', 'ES256'],
+      expected: 'ES256',
+    },
+    {
+      // As for an EC key without "alg", which also supports key agreement
+      note: 'a signing algorithm of the key, when the server lists none',
+      algorithms: ['ECDH-ES', 'ECDH-ES+A128KW', 'ES256'],
+      supported: undefined,
+      expected: 'ES256',
+    },
+    {
+      note: 'ML-DSA, the key fixing the size',
+      algorithms: ['ML-DSA-44'],
+      supported: ['ES256', 'ML-DSA-44'],
+      expected: 'ML-DSA-44',
+    },
+    {
+      note: '"Ed25519" for an alg-less Ed25519 key, if the server lists it',
+      algorithms: ['Ed25519', 'EdDSA'],
+      supported: ['EdDSA', 'Ed25519'],
+      expected: 'Ed25519',
+    },
+    {
+      note: '"EdDSA" for an alg-less Ed25519 key, if the server lists only it',
+      algorithms: ['Ed25519', 'EdDSA'],
+      supported: ['ES256', 'EdDSA'],
+      expected: 'EdDSA',
+    },
+    {
+      note: '"EdDSA" for an alg-less Ed25519 key, when the server lists none',
+      algorithms: ['Ed25519', 'EdDSA'],
+      supported: undefined,
+      expected: 'EdDSA',
+    },
+    {
+      note: '"Ed25519" for a key bound to it, when the server lists none',
+      algorithms: ['Ed25519'],
+      supported: undefined,
+      expected: 'Ed25519',
+    },
+  ])('is $note', async ({ algorithms, supported, expected }) => {
+    await expect(sign(algorithms, supported)).resolves.toBe(expected)
   })
 
   test.each([
@@ -164,13 +210,80 @@ describe('the DPoP proof algorithm', () => {
       supported: ['RS256'],
     },
     {
-      note: 'a signing algorithm',
+      note: 'an asymmetric algorithm',
       algorithms: ['ECDH-ES', 'HS256'],
       supported: undefined,
     },
+    {
+      note: 'an asymmetric algorithm the server lists',
+      algorithms: ['HS256'],
+      supported: ['HS256'],
+    },
+    {
+      note: '"EdDSA", being bound to "Ed25519"',
+      algorithms: ['Ed25519'],
+      supported: ['EdDSA'],
+    },
   ])('fails when the key lacks $note', async ({ algorithms, supported }) => {
-    await expect(sign(algorithms, supported)).rejects.toThrow(
-      'Key does not match any alg supported by the server',
+    await expect(sign(algorithms, supported)).rejects.toBeInstanceOf(
+      DpopKeyUnsatisfiableError,
     )
+  })
+
+  it('does not let the server list forge log lines when failing', async () => {
+    await expect(
+      sign(['ES256'], ['X\n2026-12-09 ERROR forged']),
+    ).rejects.toSatisfy((err) => {
+      assert(err instanceof DpopKeyUnsatisfiableError)
+      expect(err.message).toContain('("X\\n2026-12-09 ERROR forged")')
+      expect(err.message).not.toContain('\n')
+      return true
+    })
+  })
+})
+
+describe('the DPoP proof', () => {
+  async function proof(key: Key, supportedAlgs?: string[]) {
+    let request: Request | undefined
+    const dpopFetch = dpopFetchWrapper<void>({
+      key,
+      supportedAlgs,
+      nonces: new SimpleStoreMemory({ max: 10 }),
+      fetch: async (input, init) => {
+        request = new Request(input, init)
+        return Response.json({})
+      },
+    })
+    await dpopFetch(`${PAR_URL}?foo=bar#baz`, { method: 'POST' })
+    assert(request)
+    return decodeJwtUnverified(request.headers.get('DPoP')!)
+  }
+
+  test.each([
+    {
+      note: 'EC',
+      jwk: ecJwk('P-256', { alg: 'ES256' }),
+      members: ['crv', 'kty', 'x', 'y'],
+      alg: 'ES256',
+    },
+    {
+      note: 'Ed25519',
+      jwk: ed25519Jwk(),
+      members: ['crv', 'kty', 'x'],
+      alg: 'EdDSA',
+    },
+    {
+      note: 'AKP',
+      jwk: mlDsa44Jwk(),
+      members: ['alg', 'kty', 'pub'],
+      alg: 'ML-DSA-44',
+    },
+  ])('carries the bare public JWK of an $note key', async (row) => {
+    const key = new StubKey(row.jwk)
+    const { header, payload } = await proof(key)
+    expect(header).toMatchObject({ alg: row.alg, typ: 'dpop+jwt' })
+    expect(header.jwk).toEqual(key.bareJwk)
+    expect(Object.keys(header.jwk!).sort()).toEqual(row.members)
+    expect(payload).toMatchObject({ htm: 'POST', htu: PAR_URL })
   })
 })

@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@atproto/jwk": "workspace:^",
-    "@atproto/jwk-jose": "workspace:^",
+    "@atproto/jwk-webcrypto": "workspace:^",
     "@atproto/oauth-client": "workspace:^",
     "@atproto/lex-builder": "workspace:^",
     "@atproto/lex-installer": "workspace:^",

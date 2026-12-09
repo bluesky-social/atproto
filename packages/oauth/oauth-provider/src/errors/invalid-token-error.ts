@@ -1,10 +1,7 @@
-import { errors } from 'jose'
 import { ZodError } from 'zod'
 import { JwtVerifyError } from '@atproto/jwk'
 import { OAuthError } from './oauth-error.js'
 import { WWWAuthenticateError } from './www-authenticate-error.js'
-
-const { JOSEError } = errors
 
 /**
  * @see
@@ -27,10 +24,6 @@ export class InvalidTokenError extends WWWAuthenticateError {
 
     if (err instanceof OAuthError) {
       return new InvalidTokenError(tokenType, err.error_description, err)
-    }
-
-    if (err instanceof JOSEError) {
-      return new InvalidTokenError(tokenType, err.message, err)
     }
 
     if (err instanceof JwtVerifyError) {

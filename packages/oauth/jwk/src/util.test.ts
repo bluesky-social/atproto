@@ -1,40 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cachedGetter, parseB64uJson } from './util.js'
-
-describe(parseB64uJson, () => {
-  it('decodes base64url-encoded JSON', () => {
-    // '{"x":"<<??>>"}', whose encoding has both "_" and "-"
-    expect(parseB64uJson('eyJ4IjoiPDw_Pz4-In0')).toEqual({ x: '<<??>>' })
-  })
-
-  it('accepts padding', () => {
-    expect(parseB64uJson('eyJhIjoxfQ==')).toEqual({ a: 1 })
-    expect(parseB64uJson('eyJhIjoxfQ')).toEqual({ a: 1 })
-    // '{"x":"<<??>>"}' and '{"x":"<<??>"}', padded with one and two "="
-    expect(parseB64uJson('eyJ4IjoiPDw_Pz4-In0=')).toEqual({ x: '<<??>>' })
-    expect(parseB64uJson('eyJ4IjoiPDw_Pz4ifQ==')).toEqual({ x: '<<??>' })
-  })
-
-  it('rejects invalid padding', () => {
-    expect(() => parseB64uJson('eyJhIjoxfQ=')).toThrow()
-    expect(() => parseB64uJson('eyJhIjoxfQ===')).toThrow()
-    expect(() => parseB64uJson('eyJ4IjoiPDw_Pz4-In0==')).toThrow()
-  })
-
-  it('rejects whitespace', () => {
-    expect(() => parseB64uJson('eyJhIjox fQ')).toThrow()
-    expect(() => parseB64uJson('eyJhIjoxfQ\n')).toThrow()
-  })
-
-  it('rejects the base64 alphabet', () => {
-    expect(() => parseB64uJson('eyJ4IjoiPDw/Pz4+In0')).toThrow()
-    expect(() => parseB64uJson('eyJ4IjoiPDw/Pz4+In0=')).toThrow()
-  })
-
-  it('rejects input that is not JSON', () => {
-    expect(() => parseB64uJson('bm9wZQ')).toThrow(SyntaxError)
-  })
-})
+import { cachedGetter } from './util.js'
 
 describe(cachedGetter, () => {
   // The vitest transform (oxc) only lowers legacy decorators: apply it by hand,

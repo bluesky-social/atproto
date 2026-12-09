@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { JoseKey } from '@atproto/jwk-jose'
+import { generateKey, getSupportedAlgorithms } from '@atproto/jwk-node'
 import {
   type HandleResolver,
   OAuthClient,
@@ -72,7 +72,8 @@ export class NodeOAuthClient extends OAuthClient {
 
     runtimeImplementation = {
       requestLock,
-      createKey: (algs) => JoseKey.generate(algs),
+      createKey: (algs) => generateKey(algs),
+      getSupportedAlgorithms,
       getRandomValues: randomBytes,
       digest: (bytes, algorithm) =>
         createHash(algorithm.name).update(bytes).digest(),

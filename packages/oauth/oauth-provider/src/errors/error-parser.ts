@@ -1,10 +1,7 @@
-import { errors } from 'jose'
 import { ZodError } from 'zod'
-import { JwtVerifyError } from '@atproto/jwk'
+import { JoseInternalError, JwtVerifyError } from '@atproto/jwk'
 import { formatZodError } from '../lib/util/zod-error.js'
 import { OAuthError } from './oauth-error.js'
-
-const { JOSEError } = errors
 
 const INVALID_REQUEST = 'invalid_request'
 const SERVER_ERROR = 'server_error'
@@ -14,15 +11,18 @@ export function buildErrorStatus(error: unknown): number {
     return error.statusCode
   }
 
+  // A token that a call site forgot to map: every token verified here comes
+  // from the request.
   if (error instanceof JwtVerifyError) {
     return 400
   }
 
-  if (error instanceof ZodError) {
-    return 400
+  // Own keys, configuration or platform at fault
+  if (error instanceof JoseInternalError) {
+    return 500
   }
 
-  if (error instanceof JOSEError) {
+  if (error instanceof ZodError) {
     return 400
   }
 
@@ -68,10 +68,17 @@ export function buildErrorPayload(error: unknown): ErrorPayload {
     }
   }
 
-  if (error instanceof JOSEError) {
+  if (error instanceof JwtVerifyError) {
     return {
       error: INVALID_REQUEST,
       error_description: error.message,
+    }
+  }
+
+  if (error instanceof JoseInternalError) {
+    return {
+      error: SERVER_ERROR,
+      error_description: 'Server error',
     }
   }
 

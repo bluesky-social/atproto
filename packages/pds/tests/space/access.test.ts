@@ -1,6 +1,6 @@
-import { decodeJwt } from 'jose'
 import { describe, expect } from 'vitest'
-import { JoseKey } from '@atproto/oauth-provider/provider'
+import { type JwsKey, decodeJwtUnverified } from '@atproto/jwk'
+import { generateKey } from '@atproto/jwk-node'
 import { spaceHostAud } from '@atproto/space'
 import type { UriString } from '@atproto/syntax'
 import { com } from '../../src/lexicons/index.js'
@@ -33,7 +33,7 @@ const it = spaceTest
       const attest = ({
         app = clientApp,
         signWith,
-      }: { app?: MockClientApp; signWith?: JoseKey } = {}) =>
+      }: { app?: MockClientApp; signWith?: JwsKey } = {}) =>
         app.attest(spaceHostAud(alice.did), { signWith })
 
       const memberspaceWith = (
@@ -175,7 +175,7 @@ describe('space access', () => {
     }) => {
       const space = await allowingClientApp()
       const forged = await attest({
-        signWith: await JoseKey.generate(['ES256'], 'key-1'),
+        signWith: await generateKey(['ES256'], { kid: 'key-1' }),
       })
       await expect(
         sc.authorize(space, { clientAttestation: forged }),
@@ -266,7 +266,7 @@ describe('space access', () => {
 
       const [scheme, jwt] = app.callsTo(checkAccess.$lxm)[0].auth!.split(' ')
       expect(scheme).toBe('Bearer')
-      expect(decodeJwt(jwt)).toMatchObject({
+      expect(decodeJwtUnverified(jwt).payload).toMatchObject({
         iss: alice.did,
         aud: app.serviceRef,
         lxm: checkAccess.$lxm,

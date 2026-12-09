@@ -1,6 +1,7 @@
 node_modules
 interop-test-files
 packages/star/tests/interop
+packages/oauth/jwk/tests/vectors/wycheproof
 __snapshots__
 dist
 pnpm-lock.yaml

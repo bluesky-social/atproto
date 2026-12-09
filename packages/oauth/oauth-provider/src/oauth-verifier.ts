@@ -1,5 +1,11 @@
 import type { Redis, RedisOptions } from 'ioredis'
-import { Key, Keyset, isSignedJwt } from '@atproto/jwk'
+import {
+  JoseInternalError,
+  JwtVerifyError,
+  Key,
+  Keyset,
+  isSignedJwt,
+} from '@atproto/jwk'
 import {
   type OAuthAccessToken,
   type OAuthIssuerIdentifier,
@@ -14,6 +20,7 @@ import { InvalidDpopProofError } from './errors/invalid-dpop-proof-error.js'
 import { InvalidTokenError } from './errors/invalid-token-error.js'
 import { UseDpopNonceError } from './errors/use-dpop-nonce-error.js'
 import { WWWAuthenticateError } from './errors/www-authenticate-error.js'
+import { getVerifyAlgorithms } from './lib/jws-algorithms.js'
 import { parseAuthorizationHeader } from './lib/util/authorization-header.js'
 import { includedIn } from './lib/util/function.js'
 import type { OAuthHooks } from './oauth-hooks.js'
@@ -56,7 +63,7 @@ export type VerifyTokenPayloadOptions = {
   scope?: [string, ...string[]]
 }
 
-export { DpopNonce, Key, Keyset, ReplayManager }
+export { DpopNonce, Key, Keyset, ReplayManager, getVerifyAlgorithms }
 export type {
   AccessTokenPayload,
   DpopProof,
@@ -126,7 +133,10 @@ export class OAuthVerifier {
     )
 
     if (dpopProof) {
-      const unique = await this.replayManager.uniqueDpop(dpopProof.jti)
+      const unique = await this.replayManager.uniqueDpop(
+        dpopProof.jti,
+        dpopProof.acceptableUntil,
+      )
       if (!unique) throw new InvalidDpopProofError('DPoP proof replayed')
     }
 
@@ -145,7 +155,10 @@ export class OAuthVerifier {
     const { payload } = await this.signer
       .verifyAccessToken(token)
       .catch((err) => {
-        throw InvalidTokenError.from(err, tokenType)
+        if (err instanceof JwtVerifyError) {
+          throw InvalidTokenError.from(err, tokenType)
+        }
+        throw err
       })
 
     if (payload.cnf?.jkt) {
@@ -191,6 +204,8 @@ export class OAuthVerifier {
   /**
    * @throws {WWWAuthenticateError}
    * @throws {InvalidTokenError}
+   * @throws {JoseInternalError} if the keyset or the platform fails (a server
+   * error)
    */
   public async authenticateRequest(
     httpMethod: string,
@@ -217,6 +232,8 @@ export class OAuthVerifier {
     } catch (err) {
       if (err instanceof UseDpopNonceError) throw err.toWwwAuthenticateError()
       if (err instanceof WWWAuthenticateError) throw err
+      // Own keys or platform at fault (a server error), not the token
+      if (err instanceof JoseInternalError) throw err
 
       throw InvalidTokenError.from(err, tokenType)
     }

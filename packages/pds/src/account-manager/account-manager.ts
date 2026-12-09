@@ -1,11 +1,11 @@
 import assert from 'node:assert'
-import type { KeyObject } from 'node:crypto'
 import type { Client as PlcClient } from '@did-plc/lib'
 import { isEmailValid } from '@hapi/address'
 import { isDisposableEmail } from 'disposable-email-domains-js'
 import { HOUR, obfuscateEmail, wait } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
 import type { IdResolver } from '@atproto/identity'
+import type { JwsKey } from '@atproto/jwk'
 import type { Cid } from '@atproto/lex-data'
 import {
   type AtIdentifierString,
@@ -123,7 +123,7 @@ export class AccountManager {
     readonly cfg: ServerConfig,
     readonly actorStore: ActorStore,
     readonly idResolver: IdResolver,
-    readonly jwtKey: KeyObject,
+    readonly jwtKey: JwsKey,
     readonly mailer: ServerMailer,
     readonly sequencer: Sequencer,
     readonly plcClient: PlcClient,
