@@ -379,7 +379,6 @@ it.for([
 
 it.for([
   { note: 'an allowlisted service', proxy: APPVIEW_PROXY, service: 'appview' },
-  { note: 'no proxy header', proxy: undefined, service: 'default' },
   {
     note: 'an unknown service id',
     proxy: `${APPVIEW_DID}#made_up`,
@@ -395,7 +394,7 @@ it.for([
   'records requests served by the catchall as proxy, to $note',
   async ({ proxy, service }, { origin, metrics }) => {
     const res = await fetch(`${origin}/xrpc/io.example.proxied`, {
-      headers: proxy ? { 'atproto-proxy': proxy } : {},
+      headers: { 'atproto-proxy': proxy },
     })
     await res.arrayBuffer()
 
@@ -413,12 +412,32 @@ it.for([
   },
 )
 
+it('records requests served by the catchall without a proxy header as local', async ({
+  origin,
+  metrics,
+}) => {
+  // e.g. a client making up a method
+  const res = await fetch(`${origin}/xrpc/io.example.proxied`)
+  await res.arrayBuffer()
+
+  const { timeToHeaders } = await metrics.recorded()
+  // Neither a service nor the catchall's input and output
+  expect(timeToHeaders).toEqual([
+    {
+      attributes: prefixed({ mode: 'local' }),
+      count: 1,
+      sum: expect.any(Number),
+    },
+  ])
+})
+
 it('records the input of proxied procedures as streamed', async ({
   origin,
   metrics,
 }) => {
   const res = await fetch(`${origin}/xrpc/io.example.proxied`, {
     method: 'POST',
+    headers: { 'atproto-proxy': APPVIEW_PROXY },
     body: 'bytes',
   })
   await res.arrayBuffer()
@@ -428,7 +447,7 @@ it('records the input of proxied procedures as streamed', async ({
     {
       attributes: prefixed({
         mode: 'proxy',
-        service: 'default',
+        service: 'appview',
         input: 'stream',
         output: 'stream',
       }),
@@ -438,6 +457,7 @@ it('records the input of proxied procedures as streamed', async ({
 
 it('records proxied redirects', async ({ origin, metrics }) => {
   const res = await fetch(`${origin}/xrpc/io.example.redirect`, {
+    headers: { 'atproto-proxy': APPVIEW_PROXY },
     redirect: 'manual',
   })
   await res.arrayBuffer()

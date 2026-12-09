@@ -1,4 +1,8 @@
-import type { IncomingHttpHeaders, ServerResponse } from 'node:http'
+import type {
+  IncomingHttpHeaders,
+  IncomingMessage,
+  ServerResponse,
+} from 'node:http'
 import {
   type Attributes,
   type Counter,
@@ -184,8 +188,15 @@ export class XrpcMetricsRecorder {
 function getMode(state: XrpcRequestState): XrpcMode {
   // @NOTE The route is set by express itself (not its instrumentation) when it
   // enters the route, and left as is afterwards.
-  const { route } = state.res.req as { route?: { path?: unknown } }
-  if (route?.path === XRPC_CATCHALL_ROUTE) return 'proxy'
+  const { route, headers } = state.res.req as IncomingMessage & {
+    route?: { path?: unknown }
+  }
+  // @NOTE Only requests that ask to be proxied: the catchall also serves (and
+  // rejects) requests to any unknown method, e.g. from scanners. The PDS treats
+  // an empty header as a missing one.
+  if (route?.path === XRPC_CATCHALL_ROUTE && headers['atproto-proxy']) {
+    return 'proxy'
+  }
   if (state.forwarded) return 'forward'
   if (state.calledUpstream) return 'local_upstream'
   return 'local'

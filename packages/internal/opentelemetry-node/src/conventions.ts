@@ -18,7 +18,8 @@ export const ATTR_XRPC_ABORT_BY = 'xrpc.abort.by'
 
 /**
  * How a request was served, by precedence:
- * - `proxy`: by the XRPC catchall, which forwards it to another service;
+ * - `proxy`: by the XRPC catchall, for a request with an `atproto-proxy`
+ *   header (asking it to be forwarded to another service);
  * - `forward`: by a method handler that forwarded it to another service;
  * - `local_upstream`: by a method handler that called another service before
  *   responding;

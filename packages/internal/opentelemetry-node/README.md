@@ -94,9 +94,10 @@ await setup(() => ({
   it a lower bound. Calls made over HTTP/2 (e.g. Connect or gRPC clients) are
   not tracked: their time counts as the service's own.
 - `xrpc.mode` is, by precedence: `proxy` (served by the `@atproto/xrpc-server`
-  catchall, i.e. its `/xrpc/:nsid` route), `forward` (a method that forwarded
-  the request, see `markXrpcForwarded()`), `local_upstream` (a method that
-  called another service before responding) or `local`.
+  catchall, i.e. its `/xrpc/:nsid` route, for a request with an
+  `atproto-proxy` header), `forward` (a method that forwarded the request, see
+  `markXrpcForwarded()`), `local_upstream` (called another service before
+  responding) or `local`.
 - `xrpc.service` is only set for `proxy` and `forward`. It comes from the
   `atproto-proxy` header (`did:...#<id>`), through `serviceIds` (by default
   `bsky_appview` → `appview`, `bsky_chat` → `chat`, `atproto_labeler` →
