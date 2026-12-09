@@ -517,19 +517,20 @@ describe('appview thread views', () => {
   })
 
   describe('listblock', () => {
+    // bob doesn't follow dan, so the list block applies to him. dan following bob doesn't change that.
     it(`doesn't apply listblock if list was taken down by private takedown`, async ({
       network,
       sc,
     }) => {
       const agent = network.bsky.getAgent()
       const pdsAgent = network.pds.getAgent()
-      const { alice, bob, carol } = sc.dids
-      const post = await sc.post(carol, `I'm carol`)
-      const reply = await sc.reply(bob, post.ref, post.ref, `hi carol`)
+      const { alice, bob, dan } = sc.dids
+      const post = await sc.post(dan, `I'm dan`)
+      const reply = await sc.reply(bob, post.ref, post.ref, `hi dan`)
 
-      // alice creates a block list that includes carol
+      // alice creates a block list that includes dan
       const listRef = await sc.createList(alice, 'alice blocks', 'mod')
-      await sc.addToList(alice, carol, listRef)
+      await sc.addToList(alice, dan, listRef)
       // bob subscribes to that list
       const listblockRef = await pdsAgent.app.bsky.graph.listblock.create(
         { repo: bob },
@@ -545,7 +546,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },
@@ -564,7 +565,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },
@@ -588,13 +589,13 @@ describe('appview thread views', () => {
     }) => {
       const agent = network.bsky.getAgent()
       const pdsAgent = network.pds.getAgent()
-      const { alice, bob, carol } = sc.dids
-      const post = await sc.post(carol, `I'm carol`)
-      const reply = await sc.reply(bob, post.ref, post.ref, `hi carol`)
+      const { alice, bob, dan } = sc.dids
+      const post = await sc.post(dan, `I'm dan`)
+      const reply = await sc.reply(bob, post.ref, post.ref, `hi dan`)
 
-      // alice creates a block list that includes carol
+      // alice creates a block list that includes dan
       const listRef = await sc.createList(alice, 'alice blocks', 'mod')
-      await sc.addToList(alice, carol, listRef)
+      await sc.addToList(alice, dan, listRef)
       // bob subscribes to that list
       const listblockRef = await pdsAgent.app.bsky.graph.listblock.create(
         { repo: bob },
@@ -611,7 +612,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },
@@ -638,7 +639,7 @@ describe('appview thread views', () => {
         { depth: 1, uri: reply.ref.uriStr },
         {
           headers: await network.serviceHeaders(
-            carol,
+            dan,
             ids.AppBskyFeedGetPostThread,
           ),
         },

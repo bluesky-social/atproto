@@ -70,6 +70,18 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .innerJoin('list_item', 'list_item.listUri', 'list_mute.listUri')
       .where('list_mute.mutedByDid', '=', actorDid)
       .where('list_item.subjectDid', '=', targetDid)
+      // List mutes don't apply to accounts the subscriber follows.
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('follow')
+              .where('follow.creator', '=', actorDid)
+              .where('follow.subjectDid', '=', targetDid)
+              .select('follow.uri'),
+          ),
+        ),
+      )
       .select('list_mute.listUri')
       .limit(1)
       .executeTakeFirst()
