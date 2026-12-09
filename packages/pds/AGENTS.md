@@ -28,6 +28,18 @@ A procedure that takes records in its JSON body (`createRecord`, `putRecord`,
 the body. Without it, the input is parsed with lenient limits, and the route
 accepts records the others reject.
 
+## XRPC telemetry patches PDS modules by name
+
+When OpenTelemetry is enabled, `src/instrumentation.ts` instruments PDS modules
+through their exports: `pipethrough` and `parseProxyInfo`
+(`src/pipethrough.ts`), `BackgroundQueue.prototype.add`
+(`src/background.ts`) and `ProxyLimiter.prototype.acquire`
+(`src/proxy-limiter.ts`). Renaming or moving those, or forwarding requests
+through a new function, needs the instrumentation updated with it. Only calls
+from other modules are seen: a call within the same file goes through the
+local binding, not the export. `src/instrumentation.test.ts` checks that the
+built modules get patched under `node --import`.
+
 ## Spaces migration path is temporary
 
 Migrating accounts to spaces readiness (publisher, sweep, progress table use,

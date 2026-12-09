@@ -1,15 +1,74 @@
 import { AwsInstrumentation } from '@opentelemetry/instrumentation-aws-sdk'
 import { IORedisInstrumentation } from '@opentelemetry/instrumentation-ioredis'
 import pkg from '@atproto/pds/package.json' with { type: 'json' }
-import { setup } from '@atproto-labs/opentelemetry-node'
+import {
+  type XrpcMetricsOptions,
+  setup,
+} from '@atproto-labs/opentelemetry-node'
 import { BetterSqlite3Instrumentation } from '@atproto-labs/opentelemetry-node/better-sqlite3-plugin'
+import { PdsInstrumentation } from './instrumentation.js'
 
 await setup(() => ({
   name: pkg.name,
   version: pkg.version,
+  xrpcMetrics: getXrpcMetricsOptions(),
+  httpClientAddressAllowlist: getHttpClientAddressAllowlist(),
   instrumentations: [
     new AwsInstrumentation(),
     new IORedisInstrumentation(),
     new BetterSqlite3Instrumentation(),
+    new PdsInstrumentation(),
   ],
 }))
+
+export function getXrpcMetricsOptions(env = process.env): XrpcMetricsOptions {
+  const serviceDids = new Set([
+    ...parseList(env.PDS_BSKY_APP_VIEW_DID),
+    ...parseList(env.PDS_MOD_SERVICE_DID),
+    ...parseList(env.PDS_REPORT_SERVICE_DID),
+    ...parseList(env.PDS_ENTRYWAY_DID),
+    ...parseList(env.PDS_OTEL_XRPC_SERVICE_DIDS),
+  ])
+  return { serviceDids }
+}
+
+export function getHttpClientAddressAllowlist(env = process.env): Set<string> {
+  const addresses = new Set(parseList(env.PDS_OTEL_CLIENT_ADDRESS_ALLOWLIST))
+  for (const url of [
+    env.PDS_BSKY_APP_VIEW_URL,
+    env.PDS_MOD_SERVICE_URL,
+    env.PDS_REPORT_SERVICE_URL,
+    env.PDS_ENTRYWAY_URL,
+    env.PDS_ENTRYWAY_API_URL,
+    env.PDS_DID_PLC_URL,
+    ...parseList(env.PDS_CRAWLERS),
+  ]) {
+    const host = parseHostname(url)
+    if (host) addresses.add(host)
+  }
+  const s3Host = parseHostname(env.PDS_BLOBSTORE_S3_ENDPOINT)
+  if (s3Host) {
+    // Virtual-hosted-style requests go to "<bucket>.<endpoint host>"
+    addresses.add(s3Host)
+    addresses.add(`.${s3Host}`)
+  }
+
+  return addresses
+}
+
+function parseList(value: string | undefined): string[] {
+  if (!value) return []
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function parseHostname(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url).hostname || undefined
+  } catch {
+    return undefined
+  }
+}
