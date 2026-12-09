@@ -2,7 +2,8 @@ import { type EventEmitter, errorMonitor } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type Context, context, createContextKey } from '@opentelemetry/api'
 import { RPCType, getRPCMetadata } from '@opentelemetry/core'
-import type { XrpcInput, XrpcOutput } from './conventions.js'
+import type { XrpcInput, XrpcOutput } from '../conventions.js'
+import type { UpstreamCallEnd } from './types.js'
 
 // @NOTE Symbol.for() and createContextKey() (which also uses Symbol.for()) so
 // that the state can be shared by several copies of this package.
@@ -91,9 +92,6 @@ export class XrpcRequestState {
     })
   }
 }
-
-/** Ends an upstream call, telling whether it failed. Idempotent. */
-export type UpstreamCallEnd = (failed?: boolean) => void
 
 export function attachXrpcRequestState(
   state: XrpcRequestState,

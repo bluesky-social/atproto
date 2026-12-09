@@ -445,7 +445,7 @@ export class Server {
     )
   }
 
-  // @NOTE The XrpcServerInstrumentation of @atproto-labs/opentelemetry-node
+  // @NOTE The XrpcInstrumentation of @atproto-labs/opentelemetry-node
   // patches this method by name, and wraps two of its arguments by position:
   // `inputVerifier` (3rd) and `handler` (5th). Update it along with any change
   // to this signature.

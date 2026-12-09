@@ -23,36 +23,9 @@ import {
   type XrpcMode,
   type XrpcOutput,
 } from '../conventions.js'
-import { XrpcRequestState, attachXrpcRequestState } from '../xrpc-request.js'
-
-export type XrpcMetricsOptions = {
-  /**
-   * DIDs of the services whose `atproto-proxy` service ids are reported in
-   * `xrpc.service` (see {@link serviceIds}). Requests proxied to any other DID
-   * are reported as `other`. When omitted, the DID is not checked.
-   */
-  serviceDids?: Iterable<string>
-  /**
-   * Maps the service id of an `atproto-proxy` header (`did:...#<id>`) to the
-   * `xrpc.service` it is reported as. Ids not listed here are reported as
-   * `other`. Defaults to {@link DEFAULT_XRPC_SERVICE_IDS}.
-   */
-  serviceIds?: Record<string, string>
-}
-
-export const DEFAULT_XRPC_SERVICE_IDS: Readonly<Record<string, string>> = {
-  bsky_appview: 'appview',
-  bsky_chat: 'chat',
-  atproto_labeler: 'labeler',
-  bsky_fg: 'feedgen',
-  bsky_notif: 'notif',
-}
-
-/**
- * The express route of the requests served by the `@atproto/xrpc-server`
- * catchall (which the PDS uses to proxy requests).
- */
-export const XRPC_CATCHALL_ROUTE = '/xrpc/:nsid'
+import { XrpcRequestState, attachXrpcRequestState } from './request-state.js'
+import { XRPC_CATCHALL_ROUTE } from './routes.js'
+import { DEFAULT_XRPC_SERVICE_IDS, type XrpcMetricsOptions } from './types.js'
 
 const TIME_TO_HEADERS_BUCKETS = [
   0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
@@ -64,11 +37,11 @@ const SELF_TIME_BUCKETS = [0.01, 0.05, 0.25, 1, 2.5, 5, 10, 30]
  * {@link METRIC_XRPC_SERVER_SELF_TIME} and
  * {@link METRIC_XRPC_SERVER_RESPONSE_ABORTED}.
  *
- * @note The http instrumentation drives it: {@link startRequest} when a
- * request starts, and {@link endRequest} when its response closes. The other
- * instrumentations fill in the request's state in between.
+ * @note The XrpcInstrumentation drives it: {@link startRequest} when a request
+ * starts, and {@link endRequest} when its response closes. Its xrpc-server
+ * patch and upstream tracking fill in the request's state in between.
  */
-export class XrpcServerMetrics {
+export class XrpcMetricsRecorder {
   private readonly serviceDids?: ReadonlySet<string>
   private readonly serviceIds: ReadonlyMap<string, string>
 

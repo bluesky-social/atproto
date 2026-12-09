@@ -12,13 +12,9 @@ import { PinoInstrumentation } from '@opentelemetry/instrumentation-pino'
 import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node'
 import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici'
 import { ATTR_XRPC_METHOD } from './conventions.js'
-import {
-  XrpcHttpInstrumentation,
-  extractUrlXrpcMethodName,
-} from './instrumentations/xrpc-http-instrumentation.js'
-import { XrpcServerInstrumentation } from './instrumentations/xrpc-server-instrumentation.js'
-import type { XrpcMetricsOptions } from './instrumentations/xrpc-server-metrics.js'
-import { XrpcUpstreamInstrumentation } from './instrumentations/xrpc-upstream-instrumentation.js'
+import { XrpcInstrumentation } from './xrpc/instrumentation.js'
+import type { XrpcMetricsOptions } from './xrpc/types.js'
+import { extractUrlXrpcMethodName } from './xrpc/url.js'
 
 export type BuildInstrumentationsOptions =
   DefaultAtprotoInstrumentationsOptions & {
@@ -79,13 +75,13 @@ export function getInstrumentedModules(
 }
 
 type DefaultAtprotoInstrumentationsOptions = {
-  xrpcMethods?: Iterable<string>
   /**
-   * Enables the XRPC server metrics (`xrpc.server.*`). Off by default.
+   * How the XRPC server metrics (`xrpc.server.*`) report the services requests
+   * target, or `false` to drop these metrics.
    *
    * @see {@link XrpcMetricsOptions}
    */
-  xrpcMetrics?: XrpcMetricsOptions
+  xrpcMetrics?: XrpcMetricsOptions | false
 }
 
 /**
@@ -103,13 +99,9 @@ function getDefaultAtprotoInstrumentations(
     new RuntimeNodeInstrumentation({
       captureUncaughtException: true,
     }),
-    new XrpcHttpInstrumentation({
-      xrpcMethods: options?.xrpcMethods,
-      xrpcMetrics: options?.xrpcMetrics,
+    new XrpcInstrumentation({
+      xrpcMetrics: options?.xrpcMetrics || undefined,
     }),
-    ...(options?.xrpcMetrics
-      ? [new XrpcServerInstrumentation(), new XrpcUpstreamInstrumentation()]
-      : []),
     new ExpressInstrumentation({
       ignoreLayersType: [ExpressLayerType.MIDDLEWARE],
     }),

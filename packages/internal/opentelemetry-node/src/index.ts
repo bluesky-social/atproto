@@ -30,16 +30,7 @@ import { buildViews } from './views.js'
 export type { Attributes, Instrumentation }
 export { InstrumentationMismatchError }
 export { createFileModuleDefinition } from './file-module-definition.js'
-export {
-  DEFAULT_XRPC_SERVICE_IDS,
-  type XrpcMetricsOptions,
-} from './instrumentations/xrpc-server-metrics.js'
-export {
-  type UpstreamCallEnd,
-  markXrpcForwarded,
-  startXrpcUpstreamCall,
-  suppressXrpcUpstreamTracking,
-} from './xrpc-request.js'
+export * from './xrpc/index.js'
 
 export type SetupOptions = BuildInstrumentationsOptions & {
   name: string
@@ -127,7 +118,7 @@ export async function setup(getOptions: () => SetupOptions): Promise<void> {
       instrumentations,
       views: buildViews({
         httpClientAddressAllowlist: options.httpClientAddressAllowlist,
-        xrpcMetrics: options.xrpcMetrics != null,
+        xrpcMetrics: options.xrpcMetrics !== false,
       }),
 
       // @NOTE The gate above enables the SDK as soon as *any* signal is

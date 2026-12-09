@@ -1,34 +1,20 @@
 import type { EventEmitter } from 'node:events'
-import type { IncomingMessage } from 'node:http'
+import type { DiagLogger } from '@opentelemetry/api'
 import {
-  InstrumentationBase,
-  type InstrumentationConfig,
-  type InstrumentationModuleDefinition,
   InstrumentationNodeModuleDefinition,
   isWrapped,
 } from '@opentelemetry/instrumentation'
 import type { XrpcInput, XrpcOutput } from '../conventions.js'
-import { getXrpcRequestState } from '../xrpc-request.js'
-
-// @NOTE The parts of "@atproto/xrpc-server" used here, typed loosely: this
-// package doesn't depend on it, and supports any version that has them.
-type OutputGuard = (output: unknown) => boolean
-type XrpcServerExports = {
-  Server?: { prototype: XrpcServerPrototype }
-  isHandlerSuccess?: OutputGuard
-  isHandlerPipeThroughBuffer?: OutputGuard
-  isHandlerPipeThroughStream?: OutputGuard
-}
-type XrpcServerPrototype = { createHandlerInternal: CreateHandlerInternal }
-type CreateHandlerInternal = (this: unknown, ...args: unknown[]) => unknown
-type InputVerifier = (req: IncomingMessage, res: unknown) => Promise<unknown>
-type HandlerContext = { req: IncomingMessage }
-type Handler = (ctx: HandlerContext) => unknown
-type OutputGuards = {
-  isHandlerSuccess: OutputGuard
-  isHandlerPipeThroughBuffer: OutputGuard
-  isHandlerPipeThroughStream: OutputGuard
-}
+import type {
+  CreateHandlerInternal,
+  Handler,
+  InputVerifier,
+  ModuleShim,
+  OutputGuards,
+  XrpcServerExports,
+} from './internal-types.js'
+import { getXrpcRequestState } from './request-state.js'
+import { runSafely } from './utils.js'
 
 /**
  * Positions of the arguments of `Server.createHandlerInternal()`, through
@@ -41,52 +27,53 @@ const INPUT_VERIFIER_ARG = 2
 const HANDLER_ARG = 4
 
 /**
- * Sets the `xrpc.input` and `xrpc.output` of the XRPC server metrics (see
- * XrpcMetricsOptions) from the XRPC methods of `@atproto/xrpc-server`, and
- * watches their output streams for server-side failures.
- *
- * @note Does nothing for requests that have no XRPC request state, i.e. when
- * the XRPC server metrics are disabled.
+ * The versions of `@atproto/xrpc-server` whose `createHandlerInternal()` has
+ * the arguments described above.
  */
-export class XrpcServerInstrumentation extends InstrumentationBase {
-  constructor(config: InstrumentationConfig = {}) {
-    super('@atproto-labs/opentelemetry-node/xrpc-server', '1.0.0', config)
-  }
+export const XRPC_SERVER_SUPPORTED_VERSIONS = ['>=0.10.15 <1']
 
-  protected init(): InstrumentationModuleDefinition[] {
-    return [
-      new InstrumentationNodeModuleDefinition(
-        '@atproto/xrpc-server',
-        ['*'],
-        (moduleExports: XrpcServerExports) => {
-          const prototype = moduleExports.Server?.prototype
-          const guards = getOutputGuards(moduleExports)
-          if (
-            !prototype ||
-            !guards ||
-            typeof prototype.createHandlerInternal !== 'function' ||
-            prototype.createHandlerInternal.length !==
-              CREATE_HANDLER_INTERNAL_ARITY
-          ) {
-            this._diag.warn(
-              'Unsupported version of @atproto/xrpc-server: XRPC inputs and outputs will not be recorded',
-            )
-          } else if (!isWrapped(prototype.createHandlerInternal)) {
-            this._wrap(prototype, 'createHandlerInternal', (original) =>
-              patchCreateHandlerInternal(original, guards),
-            )
-          }
-          return moduleExports
-        },
-        (moduleExports?: XrpcServerExports) => {
-          const prototype = moduleExports?.Server?.prototype
-          if (prototype && isWrapped(prototype.createHandlerInternal)) {
-            this._unwrap(prototype, 'createHandlerInternal')
-          }
-        },
-      ),
-    ]
-  }
+/**
+ * Patches `@atproto/xrpc-server`, when the service uses it, to set the
+ * `xrpc.input` and `xrpc.output` of the XRPC server metrics, and to watch the
+ * output streams of its methods for server-side failures.
+ *
+ * @note The wrappers do nothing for requests that have no XRPC request state,
+ * i.e. that the http instrumentation didn't see.
+ */
+export function createXrpcServerModuleDefinition(
+  shim: ModuleShim,
+): InstrumentationNodeModuleDefinition {
+  return new InstrumentationNodeModuleDefinition(
+    '@atproto/xrpc-server',
+    XRPC_SERVER_SUPPORTED_VERSIONS,
+    (moduleExports: XrpcServerExports) => {
+      const prototype = moduleExports.Server?.prototype
+      const guards = getOutputGuards(moduleExports)
+      if (
+        !prototype ||
+        !guards ||
+        typeof prototype.createHandlerInternal !== 'function' ||
+        prototype.createHandlerInternal.length !== CREATE_HANDLER_INTERNAL_ARITY
+      ) {
+        // @NOTE A conditional patch, which the diag logging of the base class
+        // doesn't cover
+        shim.diag.warn(
+          'Unsupported version of @atproto/xrpc-server: XRPC inputs and outputs will not be recorded',
+        )
+      } else if (!isWrapped(prototype.createHandlerInternal)) {
+        shim.wrap(prototype, 'createHandlerInternal', (original) =>
+          patchCreateHandlerInternal(original, guards, shim.diag),
+        )
+      }
+      return moduleExports
+    },
+    (moduleExports?: XrpcServerExports) => {
+      const prototype = moduleExports?.Server?.prototype
+      if (prototype && isWrapped(prototype.createHandlerInternal)) {
+        shim.unwrap(prototype, 'createHandlerInternal')
+      }
+    },
+  )
 }
 
 function getOutputGuards(
@@ -121,32 +108,46 @@ function getOutputGuards(
 function patchCreateHandlerInternal(
   original: CreateHandlerInternal,
   guards: OutputGuards,
+  diag: DiagLogger,
 ): CreateHandlerInternal {
   return function (this: unknown, ...args: unknown[]) {
     const inputVerifier = args[INPUT_VERIFIER_ARG]
     if (typeof inputVerifier === 'function') {
       args[INPUT_VERIFIER_ARG] = wrapInputVerifier(
         inputVerifier as InputVerifier,
+        diag,
       )
     }
     const handler = args[HANDLER_ARG]
     if (typeof handler === 'function') {
-      args[HANDLER_ARG] = wrapHandler(handler as Handler, guards)
+      args[HANDLER_ARG] = wrapHandler(handler as Handler, guards, diag)
     }
     return original.apply(this, args)
   }
 }
 
-function wrapInputVerifier(inputVerifier: InputVerifier): InputVerifier {
+// @NOTE The wrappers return what the functions they wrap return, and their
+// own failures are logged, never thrown.
+
+function wrapInputVerifier(
+  inputVerifier: InputVerifier,
+  diag: DiagLogger,
+): InputVerifier {
   return async (req, res) => {
     const input = await inputVerifier(req, res)
-    const state = getXrpcRequestState(req)
-    if (state) state.input = classifyInput(input)
+    runSafely(diag, () => {
+      const state = getXrpcRequestState(req)
+      if (state) state.input = classifyInput(input)
+    })
     return input
   }
 }
 
-function wrapHandler(handler: Handler, guards: OutputGuards): Handler {
+function wrapHandler(
+  handler: Handler,
+  guards: OutputGuards,
+  diag: DiagLogger,
+): Handler {
   return async (ctx) => {
     const state = getXrpcRequestState(ctx.req)
     if (!state) return handler(ctx)
@@ -159,9 +160,11 @@ function wrapHandler(handler: Handler, guards: OutputGuards): Handler {
       throw err
     }
 
-    const [kind, stream] = classifyOutput(output, guards)
-    state.output = kind
-    if (stream) state.monitorOutputStream(stream)
+    runSafely(diag, () => {
+      const [kind, stream] = classifyOutput(output, guards)
+      state.output = kind
+      if (stream) state.monitorOutputStream(stream)
+    })
     return output
   }
 }

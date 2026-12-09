@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type Attributes, context } from '@opentelemetry/api'
+import { type Attributes, context, diag } from '@opentelemetry/api'
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
 import type { InstrumentationBase } from '@opentelemetry/instrumentation'
 import {
@@ -20,10 +20,9 @@ import {
   METRIC_XRPC_SERVER_SELF_TIME,
   METRIC_XRPC_SERVER_TIME_TO_HEADERS,
 } from '../src/conventions.js'
-import { XrpcHttpInstrumentation } from '../src/instrumentations/xrpc-http-instrumentation.js'
-import { XrpcServerInstrumentation } from '../src/instrumentations/xrpc-server-instrumentation.js'
-import { XrpcUpstreamInstrumentation } from '../src/instrumentations/xrpc-upstream-instrumentation.js'
-import { markXrpcForwarded } from '../src/xrpc-request.js'
+import { XrpcInstrumentation } from '../src/xrpc/instrumentation.js'
+import { markXrpcForwarded } from '../src/xrpc/request-state.js'
+import { subscribeUndiciUpstreamCalls } from '../src/xrpc/undici.js'
 
 const APPVIEW_DID = 'did:web:appview.test'
 const APPVIEW_PROXY = `${APPVIEW_DID}#bsky_appview`
@@ -128,6 +127,10 @@ async function collect(reader: MetricReader) {
       sum: dp.value.sum ?? NaN,
     }))
   return {
+    httpRoutes: histogram('http.server.request.duration').map((r) => [
+      r.attributes['http.route'],
+      r.count,
+    ]),
     timeToHeaders: histogram(METRIC_XRPC_SERVER_TIME_TO_HEADERS),
     selfTime: histogram(METRIC_XRPC_SERVER_SELF_TIME),
     aborted: (
@@ -150,20 +153,16 @@ const it = test
     )
     stack.defer(() => context.disable())
 
-    const instrumentation = new XrpcHttpInstrumentation({
+    const instrumentation = new XrpcInstrumentation({
       enabled: false,
       xrpcMetrics: { serviceDids: [APPVIEW_DID] },
     })
     stack.defer(patchModule(instrumentation, 'http', http))
     stack.defer(
-      patchModule(
-        new XrpcServerInstrumentation({ enabled: false }),
-        '@atproto/xrpc-server',
-        xrpcServer,
-      ),
+      patchModule(instrumentation, '@atproto/xrpc-server', xrpcServer),
     )
-    const upstream = new XrpcUpstreamInstrumentation()
-    stack.defer(() => upstream.disable())
+    // What enable() subscribes to
+    stack.defer(subscribeUndiciUpstreamCalls(diag))
 
     const cleanup = stack.move()
     onCleanup(() => cleanup.disposeAsync())
@@ -597,6 +596,34 @@ it('records the server failing during the body', async ({
       }),
       value: 1,
     },
+  ])
+})
+
+it('reports the method a request was routed to as its http.route', async ({
+  origin,
+  metrics,
+}) => {
+  for (const [path, method] of [
+    ['/xrpc/io.example.json', 'GET'],
+    // The same method, the authority of its NSID being case-insensitive
+    ['/xrpc/IO.Example.json', 'GET'],
+    // Served by the catchall
+    ['/xrpc/io.example.proxied', 'GET'],
+    ['/xrpc/io.example.json', 'OPTIONS'],
+  ]) {
+    await fetch(`${origin}${path}`, { method }).then((r) => r.arrayBuffer())
+  }
+
+  const { httpRoutes } = await vi.waitFor(async () => {
+    const recorded = await metrics.collect()
+    const total = recorded.httpRoutes.reduce((n, [, c]) => n + Number(c), 0)
+    expect(total).toBe(4)
+    return recorded
+  })
+  expect(httpRoutes.sort()).toEqual([
+    ['/xrpc/io.example.json', 2],
+    ['/xrpc/{preflight}', 1],
+    ['/xrpc/{unknown}', 1],
   ])
 })
 

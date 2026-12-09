@@ -68,8 +68,29 @@ describe(createServerAddressAllowlistProcessor, () => {
 })
 
 describe(buildViews, () => {
-  it('adds no views by default', () => {
-    expect(buildViews({})).toEqual([])
+  it('keeps the XRPC server metrics by default, with a cardinality limit', () => {
+    expect(buildViews({})).toEqual([
+      {
+        instrumentName: 'xrpc.server.*',
+        aggregationCardinalityLimit: XRPC_SERVER_CARDINALITY_LIMIT,
+      },
+    ])
+  })
+
+  it('drops the XRPC server metrics when asked to', async () => {
+    const reader = new TestMetricReader()
+    const meterProvider = new MeterProvider({
+      readers: [reader],
+      views: buildViews({ xrpcMetrics: false }),
+    })
+    meterProvider
+      .getMeter('test')
+      .createHistogram(METRIC_XRPC_SERVER_TIME_TO_HEADERS)
+      .record(0.1)
+
+    expect(
+      await collectHistogram(reader, METRIC_XRPC_SERVER_TIME_TO_HEADERS),
+    ).toEqual([])
   })
 
   it('allowlists and re-buckets the http client duration', async () => {

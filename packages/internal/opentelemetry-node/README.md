@@ -46,42 +46,21 @@ is configured.
 
 ### XRPC routes on metrics
 
-Pass the known XRPC methods the service may answer (including the ones it
-proxies) as `xrpcMethods`. This allows to set the `http.route` attribute
-correctly for these methods in the metrics. When `xrpcMethods` is omitted, the
-`http.route` of the metrics is left as set by the Express instrumentation.
-
-```ts
-// @NOTE **do not** import runtime code here (like `ids` from
-// `@atproto/lex-cli`'s `./lexicon/lexicons.js`) as telemetry setup must run
-// before any instrumented module. Importing from the `@atproto/lex` manifest
-// (JSON) is fine.
-
-import { setup } from '@atproto-labs/opentelemetry-node'
-import pkg from './package.json' with { type: 'json' }
-import lex from './lexicons.json' with { type: 'json' }
-
-await setup(() => ({
-  name: pkg.name,
-  version: pkg.version,
-  xrpcMethods: lex.lexicons
-    // @NOTE we only care about methods, which, by convention, have a verb
-    // followed by a capitalized noun (e.g., `getFeed`). Reducing the list
-    // helps keep the attribute low-cardinality.
-    .filter((v) => /[A-Z]/.test(v)),
-}))
-```
-
-This sets the `http.route` attribute of the HTTP server duration metric to
-`/xrpc/<nsid>` for these methods, and to `/xrpc/{unknown}` for any other NSID.
-The list is what keeps the attribute low-cardinality: any client
-can make up an NSID. Span names aren't affected.
+For XRPC requests, the `http.route` attribute of the HTTP server duration
+metric is the method the request was routed to: `/xrpc/<nsid>`, as
+`@atproto/xrpc-server` registers a route for each method. Requests that were
+not routed to a method (served by the catchall, or by no route at all) get
+`/xrpc/{unknown}`, and CORS preflights `/xrpc/{preflight}`. The methods a
+service registers keep the attribute low-cardinality, whatever NSIDs clients
+make up. Spans are still named after the requested NSID.
 
 ### XRPC server metrics
 
-Set `xrpcMetrics` to record how long XRPC requests take to start their
-response, and how much of that the service spends waiting for other services.
-They are off by default.
+The `XrpcInstrumentation` (one of the instrumentations `setup()` always
+registers) records how long XRPC requests take to start their response, and
+how much of that the service spends waiting for other services. `xrpcMetrics`
+configures how they report the services requests target, and
+`xrpcMetrics: false` drops them.
 
 ```ts
 await setup(() => ({
@@ -112,7 +91,8 @@ await setup(() => ({
 - `self_time` is `time_to_headers` minus the time during which at least one
   call to another service (through undici, `fetch()` or `node:http`) was in
   flight. Calls started after the headers don't count. Event loop delays make
-  it a lower bound.
+  it a lower bound. Calls made over HTTP/2 (e.g. Connect or gRPC clients) are
+  not tracked: their time counts as the service's own.
 - `xrpc.mode` is, by precedence: `proxy` (served by the `@atproto/xrpc-server`
   catchall, i.e. its `/xrpc/:nsid` route), `forward` (a method that forwarded
   the request, see `markXrpcForwarded()`), `local_upstream` (a method that
@@ -132,16 +112,18 @@ await setup(() => ({
   call, failed after the headers while the client was still connected.
 - Each `xrpc.server.*` metric is limited to 1000 attribute sets per process.
 
-Without `xrpcMethods`, `xrpcMetrics` also completes the `http.route` of the
-HTTP server duration metric for XRPC requests: `/xrpc/{preflight}` for CORS
-preflights, and `/xrpc/{unknown}` for those that matched no route.
-
 Services can tell the metrics more about a request from instrumentations of
 their own: `markXrpcForwarded(req)` marks a request as forwarded,
 `suppressXrpcUpstreamTracking(ctx)` excludes the calls made in a context (e.g.
 background tasks) from the request's upstream time, and
 `startXrpcUpstreamCall()` counts another kind of wait as upstream time. Use
 `createFileModuleDefinition()` to instrument a file of the service itself.
+
+#### Supported versions
+
+- `@atproto/xrpc-server` `>=0.10.15 <1`, for the inputs and outputs of its
+  methods. Proxied requests (`xrpc.mode="proxy"`) are recognized from the
+  version that serves its catchall as the `/xrpc/:nsid` route.
 
 Instrumentations you supply must be built on the same
 `@opentelemetry/instrumentation` as this package, or ESM imports of the modules

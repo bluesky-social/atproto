@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { XrpcServerMetrics } from './xrpc-server-metrics.js'
+import { XrpcMetricsRecorder } from './metrics.js'
 
-describe('XrpcServerMetrics.classifyService', () => {
+describe('XrpcMetricsRecorder.classifyService', () => {
   const APPVIEW = 'did:web:api.bsky.app'
 
   describe('with service DIDs', () => {
-    const metrics = new XrpcServerMetrics({ serviceDids: [APPVIEW] })
+    const metrics = new XrpcMetricsRecorder({ serviceDids: [APPVIEW] })
 
     test.each([
       { note: 'no header', header: undefined, expected: 'default' },
@@ -40,7 +40,7 @@ describe('XrpcServerMetrics.classifyService', () => {
   })
 
   test('without service DIDs, any DID is mapped', () => {
-    const metrics = new XrpcServerMetrics({})
+    const metrics = new XrpcMetricsRecorder({})
     expect(
       metrics.classifyService({
         'atproto-proxy': 'did:web:feeds.example.com#bsky_fg',
@@ -49,7 +49,7 @@ describe('XrpcServerMetrics.classifyService', () => {
   })
 
   test('with service ids, they replace the default ones', () => {
-    const metrics = new XrpcServerMetrics({ serviceIds: { my_id: 'mine' } })
+    const metrics = new XrpcMetricsRecorder({ serviceIds: { my_id: 'mine' } })
     expect(
       metrics.classifyService({ 'atproto-proxy': 'did:web:x.test#my_id' }),
     ).toBe('mine')

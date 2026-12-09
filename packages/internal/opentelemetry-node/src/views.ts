@@ -23,9 +23,10 @@ export type ViewsOptions = {
    */
   httpClientAddressAllowlist?: Iterable<string>
   /**
-   * Limits each `xrpc.server.*` metric to
-   * {@link XRPC_SERVER_CARDINALITY_LIMIT} attribute sets. Any other set is
-   * reported in the SDK's `otel.metric.overflow` series.
+   * Whether to keep the XRPC server metrics (`xrpc.server.*`), each limited to
+   * {@link XRPC_SERVER_CARDINALITY_LIMIT} attribute sets (rather than the
+   * SDK's default of 2000; other sets are reported in the SDK's
+   * `otel.metric.overflow` series). `false` drops them. Kept by default.
    */
   xrpcMetrics?: boolean
 }
@@ -47,7 +48,6 @@ export const XRPC_SERVER_CARDINALITY_LIMIT = 1000
 
 /**
  * The metric views (see the NodeSDK `views` option) the options call for.
- * None by default.
  */
 export function buildViews(options: ViewsOptions): ViewOptions[] {
   const views: ViewOptions[] = []
@@ -67,12 +67,17 @@ export function buildViews(options: ViewsOptions): ViewOptions[] {
     })
   }
 
-  if (options.xrpcMetrics) {
-    views.push({
-      instrumentName: 'xrpc.server.*',
-      aggregationCardinalityLimit: XRPC_SERVER_CARDINALITY_LIMIT,
-    })
-  }
+  views.push(
+    options.xrpcMetrics === false
+      ? {
+          instrumentName: 'xrpc.server.*',
+          aggregation: { type: AggregationType.DROP },
+        }
+      : {
+          instrumentName: 'xrpc.server.*',
+          aggregationCardinalityLimit: XRPC_SERVER_CARDINALITY_LIMIT,
+        },
+  )
 
   return views
 }

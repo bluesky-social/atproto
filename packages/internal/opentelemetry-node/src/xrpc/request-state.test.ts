@@ -10,7 +10,7 @@ import {
   markXrpcForwarded,
   startXrpcUpstreamCall,
   suppressXrpcUpstreamTracking,
-} from './xrpc-request.js'
+} from './request-state.js'
 
 // A clock the tests move by hand, read through performance.now()
 const it = test.extend('clock', ({}, { onCleanup }) => {
