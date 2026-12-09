@@ -16,6 +16,9 @@ import {
   XrpcHttpInstrumentation,
   extractUrlXrpcMethodName,
 } from './instrumentations/xrpc-http-instrumentation.js'
+import { XrpcServerInstrumentation } from './instrumentations/xrpc-server-instrumentation.js'
+import type { XrpcMetricsOptions } from './instrumentations/xrpc-server-metrics.js'
+import { XrpcUpstreamInstrumentation } from './instrumentations/xrpc-upstream-instrumentation.js'
 
 export type BuildInstrumentationsOptions =
   DefaultAtprotoInstrumentationsOptions & {
@@ -77,6 +80,12 @@ export function getInstrumentedModules(
 
 type DefaultAtprotoInstrumentationsOptions = {
   xrpcMethods?: Iterable<string>
+  /**
+   * Enables the XRPC server metrics (`xrpc.server.*`). Off by default.
+   *
+   * @see {@link XrpcMetricsOptions}
+   */
+  xrpcMetrics?: XrpcMetricsOptions
 }
 
 /**
@@ -96,7 +105,11 @@ function getDefaultAtprotoInstrumentations(
     }),
     new XrpcHttpInstrumentation({
       xrpcMethods: options?.xrpcMethods,
+      xrpcMetrics: options?.xrpcMetrics,
     }),
+    ...(options?.xrpcMetrics
+      ? [new XrpcServerInstrumentation(), new XrpcUpstreamInstrumentation()]
+      : []),
     new ExpressInstrumentation({
       ignoreLayersType: [ExpressLayerType.MIDDLEWARE],
     }),

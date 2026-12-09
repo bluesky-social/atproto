@@ -77,6 +77,72 @@ This sets the `http.route` attribute of the HTTP server duration metric to
 The list is what keeps the attribute low-cardinality: any client
 can make up an NSID. Span names aren't affected.
 
+### XRPC server metrics
+
+Set `xrpcMetrics` to record how long XRPC requests take to start their
+response, and how much of that the service spends waiting for other services.
+They are off by default.
+
+```ts
+await setup(() => ({
+  name: pkg.name,
+  version: pkg.version,
+  xrpcMetrics: {
+    // DIDs whose atproto-proxy service ids are reported as is. Others are
+    // reported as "other".
+    serviceDids: ['did:web:api.bsky.app'],
+  },
+  // Optional: keep these `server.address` values on the HTTP client metric
+  // and report any other as `_OTHER`. A leading dot matches subdomains.
+  httpClientAddressAllowlist: ['.bsky.app', 'plc.directory'],
+}))
+```
+
+| Metric                         | Type          | Attributes                                                                      |
+| ------------------------------ | ------------- | ------------------------------------------------------------------------------- |
+| `xrpc.server.time_to_headers`  | histogram (s) | `xrpc.mode`, `xrpc.service`, `xrpc.input`, `xrpc.output`, `error.type` (5xx)    |
+| `xrpc.server.self_time`        | histogram (s) | `xrpc.mode`, `xrpc.input`, `xrpc.output`                                        |
+| `xrpc.server.response.aborted` | counter       | `xrpc.mode`, `xrpc.service`, `xrpc.output`, `xrpc.abort.phase`, `xrpc.abort.by` |
+
+- `time_to_headers` runs from the start of the request to its response
+  headers, or to its closing when it had none (e.g. the client gave up first).
+  A response that waits on a slow upstream service until that service times
+  out is counted with the time it took to fail: with a 30s upstream timeout,
+  those land in the `+Inf` bucket.
+- `self_time` is `time_to_headers` minus the time during which at least one
+  call to another service (through undici, `fetch()` or `node:http`) was in
+  flight. Calls started after the headers don't count. Event loop delays make
+  it a lower bound.
+- `xrpc.mode` is, by precedence: `proxy` (served by the `@atproto/xrpc-server`
+  catchall, i.e. its `/xrpc/:nsid` route), `forward` (a method that forwarded
+  the request, see `markXrpcForwarded()`), `local_upstream` (a method that
+  called another service before responding) or `local`.
+- `xrpc.service` is only set for `proxy` and `forward`. It comes from the
+  `atproto-proxy` header (`did:...#<id>`), through `serviceIds` (by default
+  `bsky_appview` → `appview`, `bsky_chat` → `chat`, `atproto_labeler` →
+  `labeler`, `bsky_fg` → `feedgen`, `bsky_notif` → `notif`). It is `default`
+  without the header, and `other` for any other id or DID. The DID itself is
+  never reported.
+- `xrpc.input` (`none`, `buffered`, `stream`) and `xrpc.output` (`empty`,
+  `buffered`, `stream`, `redirect`, `error`) describe how the request and the
+  response bodies are handled.
+- `xrpc.abort.phase` (`before_headers`, `during_body`) and `xrpc.abort.by`
+  (`client`, `server`) describe a response closed before being fully sent.
+  It is the server's when a stream the body was piped from, or an upstream
+  call, failed after the headers while the client was still connected.
+- Each `xrpc.server.*` metric is limited to 1000 attribute sets per process.
+
+Without `xrpcMethods`, `xrpcMetrics` also completes the `http.route` of the
+HTTP server duration metric for XRPC requests: `/xrpc/{preflight}` for CORS
+preflights, and `/xrpc/{unknown}` for those that matched no route.
+
+Services can tell the metrics more about a request from instrumentations of
+their own: `markXrpcForwarded(req)` marks a request as forwarded,
+`suppressXrpcUpstreamTracking(ctx)` excludes the calls made in a context (e.g.
+background tasks) from the request's upstream time, and
+`startXrpcUpstreamCall()` counts another kind of wait as upstream time. Use
+`createFileModuleDefinition()` to instrument a file of the service itself.
+
 Instrumentations you supply must be built on the same
 `@opentelemetry/instrumentation` as this package, or ESM imports of the modules
 they target can't be instrumented: `setup()` then rejects with an

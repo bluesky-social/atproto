@@ -53,13 +53,14 @@
     "@opentelemetry/instrumentation-undici": "^0.35.1",
     "@opentelemetry/resource-detector-container": "^0.9.1",
     "@opentelemetry/resources": "^3.1.1",
+    "@opentelemetry/sdk-metrics": "^3.1.1",
     "@opentelemetry/sdk-node": "^0.301.2",
     "@opentelemetry/semantic-conventions": "^1.45.0",
     "import-in-the-middle": "^3.6.0"
   },
   "devDependencies": {
+    "@atproto/xrpc-server": "workspace:^",
     "@opentelemetry/context-async-hooks": "^3.1.1",
-    "@opentelemetry/sdk-metrics": "^3.1.1",
     "@opentelemetry/sdk-trace": "^3.1.1",
     "@types/better-sqlite3": "^7.6.13",
     "better-sqlite3": "^12.9.0",

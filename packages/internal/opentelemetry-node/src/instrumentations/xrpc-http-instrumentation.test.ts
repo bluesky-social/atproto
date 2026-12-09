@@ -14,6 +14,7 @@ import {
 import { beforeAll, describe, expect, test } from 'vitest'
 import { ATTR_HTTP_ROUTE, ATTR_XRPC_METHOD } from '../conventions.js'
 import {
+  PREFLIGHT_XRPC_ROUTE,
   UNKNOWN_XRPC_ROUTE,
   XrpcHttpInstrumentation,
   type XrpcHttpInstrumentationConfig,
@@ -89,11 +90,13 @@ class TestMetricReader extends MetricReader {
 function describeHttpServerInstrumentation(options: {
   name: string
   xrpcMethods: XrpcHttpInstrumentationConfig['xrpcMethods']
+  xrpcMetrics?: XrpcHttpInstrumentationConfig['xrpcMetrics']
   /** The route the (mimicked) express instrumentation leaves on the request */
-  expressRoute: (url: string) => string
-  expectedMetricRoutes: string[]
+  expressRoute: (url: string) => string | undefined
+  expectedMetricRoutes: (string | undefined)[]
 }) {
-  const { name, xrpcMethods, expressRoute, expectedMetricRoutes } = options
+  const { name, xrpcMethods, xrpcMetrics, expressRoute, expectedMetricRoutes } =
+    options
 
   describe(`http server instrumentation ${name}`, () => {
     const reader = new TestMetricReader()
@@ -118,6 +121,7 @@ function describeHttpServerInstrumentation(options: {
 
       const instrumentation = new XrpcHttpInstrumentation({
         xrpcMethods,
+        xrpcMetrics,
         enabled: false,
       })
       instrumentation.setMeterProvider(new MeterProvider({ readers: [reader] }))
@@ -161,6 +165,10 @@ function describeHttpServerInstrumentation(options: {
       ]) {
         await fetch(`${origin}${path}`)
       }
+      // A CORS preflight
+      await fetch(`${origin}/xrpc/com.example.knownMethod`, {
+        method: 'OPTIONS',
+      })
       // Let the "close" listeners run
       await new Promise((resolve) => setTimeout(resolve, 10))
     })
@@ -168,7 +176,7 @@ function describeHttpServerInstrumentation(options: {
     test('spans are named after the requested NSID', () => {
       const spans = spanExporter
         .getFinishedSpans()
-        .filter((s) => s.kind === SpanKind.SERVER)
+        .filter((s) => s.kind === SpanKind.SERVER && s.name.startsWith('GET '))
         .map((s) => [s.name, s.attributes[ATTR_XRPC_METHOD]])
         .sort()
       expect(spans).toEqual([
@@ -219,6 +227,7 @@ describeHttpServerInstrumentation({
     // Non-XRPC requests keep whatever route express set
     '/',
     '/xrpc/com.example.knownMethod',
+    '/xrpc/com.example.knownMethod', // The preflight
     '/xrpc/com.example.otherMethod',
     UNKNOWN_XRPC_ROUTE,
   ],
@@ -238,6 +247,27 @@ describeHttpServerInstrumentation({
   expectedMetricRoutes: [
     '/',
     '/xrpc/com.example.knownMethod',
+    '/xrpc/com.example.knownMethod', // The preflight
     '/xrpc/com.example.otherMethod',
+  ],
+})
+
+describeHttpServerInstrumentation({
+  name: 'with xrpcMetrics, without xrpcMethods',
+  xrpcMethods: undefined,
+  xrpcMetrics: {},
+  // Express registers one route per XRPC method; other XRPC URLs match none
+  expressRoute: (url) => {
+    const lxm = extractUrlXrpcMethodName(url)
+    if (!lxm) return '/'
+    return ROUTED.has(lxm) ? `/xrpc/${lxm}` : undefined
+  },
+  // Only the XRPC routes express did not provide are completed
+  expectedMetricRoutes: [
+    '/',
+    '/xrpc/com.example.knownMethod',
+    '/xrpc/com.example.otherMethod',
+    PREFLIGHT_XRPC_ROUTE,
+    UNKNOWN_XRPC_ROUTE,
   ],
 })

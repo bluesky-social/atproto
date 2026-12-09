@@ -11,6 +11,11 @@ import {
   ATTR_XRPC_PROXIED,
   ATTR_XRPC_PROXY,
 } from '../conventions.js'
+import { startXrpcUpstreamCall } from '../xrpc-request.js'
+import {
+  type XrpcMetricsOptions,
+  XrpcServerMetrics,
+} from './xrpc-server-metrics.js'
 
 export type XrpcHttpInstrumentationConfig = HttpInstrumentationConfig & {
   /**
@@ -28,6 +33,18 @@ export type XrpcHttpInstrumentationConfig = HttpInstrumentationConfig & {
    * requested NSID regardless.
    */
   xrpcMethods?: Iterable<string>
+  /**
+   * Enables the XRPC server metrics (`xrpc.server.*`, see
+   * {@link XrpcServerMetrics}). Their `xrpc.input` and `xrpc.output`
+   * attributes require the XrpcServerInstrumentation, and their upstream time
+   * the XrpcUpstreamInstrumentation (for undici).
+   *
+   * Without {@link xrpcMethods}, this also completes the "http.route" express
+   * records on server metrics for XRPC requests: {@link PREFLIGHT_XRPC_ROUTE}
+   * for CORS preflights, and {@link UNKNOWN_XRPC_ROUTE} for requests that
+   * matched no XRPC route.
+   */
+  xrpcMetrics?: XrpcMetricsOptions
 }
 
 /**
@@ -36,6 +53,13 @@ export type XrpcHttpInstrumentationConfig = HttpInstrumentationConfig & {
  * can't appear in an NSID, so this can't collide with a real method.
  */
 export const UNKNOWN_XRPC_ROUTE = '/xrpc/{unknown}'
+
+/**
+ * The "http.route" reported on metrics for CORS preflight (OPTIONS) requests
+ * to XRPC paths, when {@link XrpcHttpInstrumentationConfig.xrpcMetrics} is
+ * set without {@link XrpcHttpInstrumentationConfig.xrpcMethods}.
+ */
+export const PREFLIGHT_XRPC_ROUTE = '/xrpc/{preflight}'
 
 const XRPC_HTTP_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD'])
 
@@ -46,12 +70,17 @@ const XRPC_HTTP_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD'])
  * `@atproto/xrpc-server` directly.
  */
 export class XrpcHttpInstrumentation extends HttpInstrumentation {
+  private xrpcServerMetrics?: XrpcServerMetrics
+
   constructor({
     xrpcMethods,
+    xrpcMetrics,
     applyCustomAttributesOnSpan,
+    requestHook,
     responseHook,
     ...config
   }: XrpcHttpInstrumentationConfig = {}) {
+    const metrics = xrpcMetrics ? new XrpcServerMetrics(xrpcMetrics) : undefined
     const lxmToRoute = xrpcMethods
       ? new Map<string, `/xrpc/${string}`>(
           // @NOTE Instead of using a Set, we pre-compute the route name so that
@@ -106,7 +135,29 @@ export class XrpcHttpInstrumentation extends HttpInstrumentation {
 
         return applyCustomAttributesOnSpan?.(span, request, response)
       },
-      // Sets the (low-cardinality) XRPC route recorded on the server metric.
+      // Tracks the upstream calls (made through node:http) of the XRPC
+      // request they are made for.
+      //
+      // @NOTE Only a "close" listener: "response" or "data" listeners would
+      // change how the response is consumed.
+      requestHook: metrics
+        ? (span, request) => {
+            if (isClientRequest(request)) {
+              const end = startXrpcUpstreamCall()
+              if (end) {
+                request.once('close', () => {
+                  // @NOTE Node.js sets "res" (undocumented) on the request
+                  // when the response starts
+                  const { res } = request as { res?: IncomingMessage | null }
+                  end(!res?.complete)
+                })
+              }
+            }
+            return requestHook?.(span, request)
+          }
+        : requestHook,
+      // Sets the (low-cardinality) XRPC route recorded on the server metric,
+      // and records the XRPC server metrics.
       //
       // @NOTE The metric's "http.route" isn't taken from the span: it's read
       // from the shared rpcMetadata.route when the response closes, before
@@ -117,29 +168,62 @@ export class XrpcHttpInstrumentation extends HttpInstrumentation {
       // first.
       // Opt-in: without a method list every XRPC request would be reported as
       // "unknown", which is worse than the route express recorded.
-      responseHook: lxmToRoute
-        ? (span, response) => {
-            if (isServerResponse(response)) {
-              const rpcMetadata = getRPCMetadata(context.active())
-              if (rpcMetadata && rpcMetadata.type === RPCType.HTTP) {
-                const { method, url } = response.req
-                if (method && XRPC_HTTP_METHODS.has(method)) {
-                  const lxm = extractUrlXrpcMethodName(url)
-                  if (lxm) {
-                    response.once('close', () => {
-                      const route = lxmToRoute.get(lxm) ?? UNKNOWN_XRPC_ROUTE
-                      rpcMetadata.route = route
-                    })
-                  }
-                }
+      responseHook:
+        lxmToRoute || metrics
+          ? (span, response) => {
+              if (isServerResponse(response)) {
+                onServerResponse(response, lxmToRoute, metrics)
               }
-            }
 
-            return responseHook?.(span, response)
-          }
-        : responseHook,
+              return responseHook?.(span, response)
+            }
+          : responseHook,
     })
+
+    this.xrpcServerMetrics = metrics
+    metrics?.updateInstruments(this.meter)
   }
+
+  protected override _updateMetricInstruments() {
+    super._updateMetricInstruments()
+    // @NOTE Undefined when called from the base class constructor: the
+    // instruments are then created once the constructor above sets it.
+    this.xrpcServerMetrics?.updateInstruments(this.meter)
+  }
+}
+
+function onServerResponse(
+  response: ServerResponse,
+  lxmToRoute: ReadonlyMap<string, string> | undefined,
+  metrics: XrpcServerMetrics | undefined,
+) {
+  const rpcMetadata = getRPCMetadata(context.active())
+  if (rpcMetadata?.type !== RPCType.HTTP) return
+
+  const { method, url } = response.req
+  if (!method || !XRPC_HTTP_METHODS.has(method)) return
+
+  const lxm = extractUrlXrpcMethodName(url)
+  if (!lxm) return
+
+  // @NOTE Preflights are answered by the CORS middleware, not by XRPC
+  const state =
+    metrics && method !== 'OPTIONS'
+      ? metrics.startRequest(response, rpcMetadata)
+      : undefined
+
+  // @NOTE The only "close" listener we add to the response
+  response.once('close', () => {
+    if (lxmToRoute) {
+      rpcMetadata.route = lxmToRoute.get(lxm) ?? UNKNOWN_XRPC_ROUTE
+    } else if (method === 'OPTIONS') {
+      rpcMetadata.route = PREFLIGHT_XRPC_ROUTE
+    } else if (!rpcMetadata.route?.startsWith('/xrpc/')) {
+      rpcMetadata.route = UNKNOWN_XRPC_ROUTE
+    }
+
+    if (state) metrics!.endRequest(state)
+  })
 }
 
 // @NOTE Duck-typed rather than using instanceof, to avoid importing "node:http"
