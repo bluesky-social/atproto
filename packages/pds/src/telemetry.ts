@@ -40,7 +40,8 @@ export function getHttpClientAddressAllowlist(env = process.env): Set<string> {
     env.PDS_REPORT_SERVICE_URL,
     env.PDS_ENTRYWAY_URL,
     env.PDS_ENTRYWAY_API_URL,
-    env.PDS_DID_PLC_URL,
+    // Same default as the PDS config
+    env.PDS_DID_PLC_URL ?? 'https://plc.directory',
     ...parseList(env.PDS_CRAWLERS),
   ]) {
     const host = parseHostname(url)
@@ -51,6 +52,10 @@ export function getHttpClientAddressAllowlist(env = process.env): Set<string> {
     // Virtual-hosted-style requests go to "<bucket>.<endpoint host>"
     addresses.add(s3Host)
     addresses.add(`.${s3Host}`)
+  } else if (env.PDS_BLOBSTORE_S3_BUCKET) {
+    // Without an endpoint, the AWS SDK uses AWS's own (e.g.
+    // "<bucket>.s3.<region>.amazonaws.com")
+    addresses.add('.amazonaws.com')
   }
 
   return addresses

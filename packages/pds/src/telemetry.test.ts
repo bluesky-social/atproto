@@ -37,7 +37,8 @@ describe(getHttpClientAddressAllowlist, () => {
       PDS_MOD_SERVICE_URL: 'https://mod.bsky.app',
       PDS_ENTRYWAY_URL: 'https://bsky.social',
       PDS_ENTRYWAY_API_URL: 'http://127.0.0.1:4443',
-      PDS_DID_PLC_URL: 'https://plc.directory',
+      PDS_DID_PLC_URL: 'https://plc.example.com',
+      PDS_BLOBSTORE_S3_BUCKET: 'blobs',
       PDS_BLOBSTORE_S3_ENDPOINT: 'https://account.r2.cloudflarestorage.com',
       PDS_CRAWLERS: 'https://bsky.network,not a url',
       PDS_OTEL_CLIENT_ADDRESS_ALLOWLIST: '.bsky.app,.svc.cluster.local',
@@ -51,11 +52,23 @@ describe(getHttpClientAddressAllowlist, () => {
         'mod.bsky.app',
         'bsky.social',
         '127.0.0.1',
-        'plc.directory',
+        'plc.example.com',
         'bsky.network',
         'account.r2.cloudflarestorage.com',
         '.account.r2.cloudflarestorage.com',
       ]),
     )
+  })
+
+  it('allows the services the PDS uses by default', () => {
+    expect(getHttpClientAddressAllowlist({})).toEqual(
+      new Set(['plc.directory']),
+    )
+  })
+
+  it('allows AWS when an S3 bucket has no endpoint', () => {
+    expect(
+      getHttpClientAddressAllowlist({ PDS_BLOBSTORE_S3_BUCKET: 'blobs' }),
+    ).toEqual(new Set(['plc.directory', '.amazonaws.com']))
   })
 })
