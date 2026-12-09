@@ -360,6 +360,12 @@ importers:
       '@atproto/identity':
         specifier: workspace:^
         version: link:../identity
+      '@atproto/jwk':
+        specifier: workspace:^
+        version: link:../oauth/jwk
+      '@atproto/jwk-node':
+        specifier: workspace:^
+        version: link:../oauth/jwk-node
       '@atproto/lex-client':
         specifier: workspace:^
         version: link:../lex/lex-client
@@ -405,9 +411,6 @@ importers:
       '@hapi/address':
         specifier: ^5.1.1
         version: 5.1.1
-      '@noble/curves':
-        specifier: ^1.7.0
-        version: 1.8.0
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -441,9 +444,6 @@ importers:
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@8.1.1)
-      jose:
-        specifier: ^5.0.1
-        version: 5.1.3
       kysely:
         specifier: ^0.29.2
         version: 0.29.2
@@ -1482,9 +1482,9 @@ importers:
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../../oauth/jwk
-      '@atproto/jwk-jose':
+      '@atproto/jwk-webcrypto':
         specifier: workspace:^
-        version: link:../../oauth/jwk-jose
+        version: link:../../oauth/jwk-webcrypto
       '@atproto/lex-builder':
         specifier: workspace:^
         version: link:../lex-builder
@@ -1575,18 +1575,20 @@ importers:
         specifier: ^3.23.8
         version: 3.24.2
     devDependencies:
+      jose:
+        specifier: ^6.2.19
+        version: 6.2.19
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
-  packages/oauth/jwk-jose:
+  packages/oauth/jwk-jose: {}
+
+  packages/oauth/jwk-node:
     dependencies:
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../jwk
-      jose:
-        specifier: ^5.2.0
-        version: 5.3.0
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1597,13 +1599,7 @@ importers:
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../jwk
-      '@atproto/jwk-jose':
-        specifier: workspace:^
-        version: link:../jwk-jose
     devDependencies:
-      jose:
-        specifier: ^5.2.0
-        version: 5.3.0
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
@@ -1643,9 +1639,6 @@ importers:
       '@atproto/xrpc':
         specifier: workspace:^
         version: link:../../xrpc
-      multiformats:
-        specifier: ^13.0.0
-        version: 13.4.2
       zod:
         specifier: ^3.23.8
         version: 3.24.2
@@ -1680,6 +1673,10 @@ importers:
       '@atproto/oauth-types':
         specifier: workspace:^
         version: link:../oauth-types
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/oauth/oauth-client-browser-example:
     dependencies:
@@ -1756,6 +1753,10 @@ importers:
       react-native-url-polyfill:
         specifier: '*'
         version: 4.0.0(react-native@0.86.2(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/oauth/oauth-client-node:
     dependencies:
@@ -1774,18 +1775,19 @@ importers:
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../jwk
-      '@atproto/jwk-jose':
+      '@atproto/jwk-node':
         specifier: workspace:^
-        version: link:../jwk-jose
-      '@atproto/jwk-webcrypto':
-        specifier: workspace:^
-        version: link:../jwk-webcrypto
+        version: link:../jwk-node
       '@atproto/oauth-client':
         specifier: workspace:^
         version: link:../oauth-client
       '@atproto/oauth-types':
         specifier: workspace:^
         version: link:../oauth-types
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/oauth/oauth-provider:
     dependencies:
@@ -1819,9 +1821,9 @@ importers:
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../jwk
-      '@atproto/jwk-jose':
+      '@atproto/jwk-node':
         specifier: workspace:^
-        version: link:../jwk-jose
+        version: link:../jwk-node
       '@atproto/lex-document':
         specifier: workspace:^
         version: link:../../lex/lex-document
@@ -1873,9 +1875,6 @@ importers:
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@8.1.1)
-      jose:
-        specifier: ^5.2.0
-        version: 5.3.0
       zod:
         specifier: ^3.23.8
         version: 3.24.2
@@ -2248,6 +2247,9 @@ importers:
       '@atproto/jwk':
         specifier: workspace:^
         version: link:../oauth/jwk
+      '@atproto/jwk-node':
+        specifier: workspace:^
+        version: link:../oauth/jwk-node
       '@atproto/lex-cbor':
         specifier: workspace:^
         version: link:../lex/lex-cbor
@@ -2296,9 +2298,6 @@ importers:
       '@hapi/address':
         specifier: ^5.1.1
         version: 5.1.1
-      '@noble/curves':
-        specifier: ^1.7.0
-        version: 1.8.0
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -2338,9 +2337,6 @@ importers:
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@8.1.1)
-      jose:
-        specifier: ^5.0.1
-        version: 5.1.3
       kysely:
         specifier: ^0.29.2
         version: 0.29.2
@@ -2704,9 +2700,6 @@ importers:
       get-port:
         specifier: ^6.1.2
         version: 6.1.2
-      jose:
-        specifier: ^5.0.1
-        version: 5.3.0
       multiformats:
         specifier: ^13.0.0
         version: 13.4.2
@@ -7328,11 +7321,8 @@ packages:
   jju@1.4.0:
     resolution: {integrity: sha512-8wb9Yw966OSxApiCt0K3yNJL8pnNeIv+OEq2YMidz4FKP6nonSRoOXc80iXY4JaN2FC11B9qsNmDsm+ZOfMROA==}
 
-  jose@5.1.3:
-    resolution: {integrity: sha512-GPExOkcMsCLBTi1YetY2LmkoY559fss0+0KVa6kOfb2YFe84nAM7Nm/XzuZozah4iHgmBGrCOHL5/cy670SBRw==}
-
-  jose@5.3.0:
-    resolution: {integrity: sha512-IChe9AtAE79ru084ow8jzkN2lNrG3Ntfiv65Cvj9uOCE2m5LNsdHG+9EbxWxAoWRF9TgDOqLN5jm08++owDVRg==}
+  jose@6.2.19:
+    resolution: {integrity: sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==}
 
   joycon@3.1.1:
     resolution: {integrity: sha512-34wB/Y7MW7bzjKRjUKTa46I2Z7eV62Rkhva+KkopW7Qvv/OSWBqvkSY7vusOPrNuZcUG3tApvdVgNB8POj3SPw==}
@@ -15006,9 +14996,7 @@ snapshots:
 
   jju@1.4.0: {}
 
-  jose@5.1.3: {}
-
-  jose@5.3.0: {}
+  jose@6.2.19: {}
 
   joycon@3.1.1: {}
 

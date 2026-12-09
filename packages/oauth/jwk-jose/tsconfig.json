@@ -1,8 +1,5 @@
 {
   "include": [],
-  "references": [
-    { "path": "./tsconfig.build.json" },
-    { "path": "./tsconfig.test.json" },
-    { "path": "./tsconfig.config.json" },
-  ],
+  // No test or config project: an empty one fails "tsc --build" (TS18003)
+  "references": [{ "path": "./tsconfig.build.json" }],
 }

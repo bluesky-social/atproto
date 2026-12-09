@@ -1,6 +1,5 @@
-import { type KeyObject, createPrivateKey } from 'node:crypto'
+import { type KeyObject, createPrivateKey, sign } from 'node:crypto'
 import { secp256k1 } from '@noble/curves/secp256k1'
-import * as jose from 'jose'
 import { describe, expect, test } from 'vitest'
 import { MINUTE } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
@@ -300,9 +299,15 @@ describe('Auth', () => {
         iss: 'did:example:iss',
         exp: Math.floor((Date.now() + MINUTE) / 1000),
       }
-      const jwt = await new jose.SignJWT(payload)
-        .setProtectedHeader({ typ: 'JWT', alg: keypair.jwtAlg })
-        .sign(signingKey)
+      const header = { typ: 'JWT', alg: keypair.jwtAlg }
+      const signingInput = [header, payload]
+        .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
+        .join('.')
+      const signature = sign('sha256', Buffer.from(signingInput), {
+        key: signingKey,
+        dsaEncoding: 'ieee-p1363',
+      })
+      const jwt = `${signingInput}.${signature.toString('base64url')}`
       const tryVerify = xrpcServer.verifyJwt(
         jwt,
         'did:example:aud',

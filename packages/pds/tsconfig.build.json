@@ -24,6 +24,7 @@
     { "path": "../lex/lex-json/tsconfig.build.json" },
     { "path": "../lex/lex-schema/tsconfig.build.json" },
     { "path": "../oauth/jwk/tsconfig.build.json" },
+    { "path": "../oauth/jwk-node/tsconfig.build.json" },
     { "path": "../oauth/oauth-provider/tsconfig.build.json" },
     { "path": "../oauth/oauth-scopes/tsconfig.build.json" },
     { "path": "../oauth/oauth-types/tsconfig.build.json" },

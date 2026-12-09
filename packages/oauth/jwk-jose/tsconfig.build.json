@@ -1,8 +1,7 @@
 {
   "extends": ["../../../tsconfig/node.tsconfig.json"],
   "include": ["./src"],
-  "exclude": ["**/*.test.ts"],
-  "references": [{ "path": "../jwk/tsconfig.build.json" }],
+  "references": [],
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",

@@ -1,5 +1,4 @@
 ---
-'@atproto/jwk-jose': patch
 '@atproto/jwk-webcrypto': patch
 ---
 

@@ -164,6 +164,7 @@ export default [
     // @atproto/lex depends on the codegen tooling its `lex` CLI needs, which
     // services must not ship. Packages only depend on it to run `lex` or in
     // tests, so their production code imports the packages it re-exports.
+    // jose is a devDependency of @atproto/jwk, for its differential tests only.
     files: ['packages/**/src/**/*.ts'],
     ignores: [
       '**/*.test.ts',
@@ -179,6 +180,11 @@ export default [
               name: '@atproto/lex',
               message:
                 'Import from the @atproto/lex-* package that re-exports it (lex-client, lex-schema, lex-data, lex-json, lex-cbor, etc.), and depend on it instead.',
+            },
+            {
+              name: 'jose',
+              message:
+                'Use @atproto/jwk, with @atproto/jwk-node (Node.js) or @atproto/jwk-webcrypto (elsewhere) for the crypto.',
             },
           ],
         },
@@ -219,6 +225,83 @@ export default [
     files: ['**/*.test.ts', '**/tests/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [testFileImportPattern] }],
+    },
+  },
+  {
+    // The backend conformance suite runs in @atproto/jwk-node's and
+    // @atproto/jwk-webcrypto's tests, which must not load jose.
+    files: ['packages/oauth/jwk/tests/_conformance.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          // Replaces the options of the block above for this file
+          patterns: [testFileImportPattern],
+          paths: [
+            {
+              name: 'jose',
+              message:
+                'The conformance suite runs in every backend: compare with jose in tests/jose-differential.test.ts instead.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The jwk* packages, their tests included, also run on Node 22
+    files: ['packages/oauth/jwk*/**'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...['AsyncDisposableStack', 'DisposableStack'].map((name) => ({
+          name,
+          message: `${name} is a Node 24 global, and the jwk* packages also run on Node 22.`,
+        })),
+      ],
+    },
+  },
+  {
+    // @atproto/jwk-node uses node:crypto's KeyObject API, never WebCrypto,
+    // whose types must not reach its declarations either.
+    files: ['packages/oauth/jwk-node/src/**'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        // Replaces the options of the block above for these files
+        ...['AsyncDisposableStack', 'DisposableStack'].map((name) => ({
+          name,
+          message: `${name} is a Node 24 global, and the jwk* packages also run on Node 22.`,
+        })),
+        ...['crypto', 'CryptoKey', 'SubtleCrypto'].map((name) => ({
+          name,
+          message: `${name} is WebCrypto: use node:crypto's KeyObject API.`,
+        })),
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'ImportDeclaration[source.value=/^(node:)?crypto$/] > ImportSpecifier[imported.name=/^(webcrypto|subtle)$/]',
+          message: "WebCrypto: use node:crypto's KeyObject API.",
+        },
+        {
+          selector: 'MemberExpression[property.name=/^(webcrypto|subtle)$/]',
+          message: "WebCrypto: use node:crypto's KeyObject API.",
+        },
+        {
+          // no-restricted-globals sees neither of these
+          selector:
+            'MemberExpression[object.name=/^(globalThis|global)$/][property.name=/^(crypto|CryptoKey|SubtleCrypto)$/], TSTypeReference[typeName.name=/^(CryptoKey|CryptoKeyPair|SubtleCrypto)$/]',
+          message: "WebCrypto: use node:crypto's KeyObject API.",
+        },
+        {
+          selector: "CallExpression[callee.property.name='toCryptoKey']",
+          message:
+            "KeyObject#toCryptoKey makes a WebCrypto key: use node:crypto's KeyObject API.",
+        },
+      ],
     },
   },
   {

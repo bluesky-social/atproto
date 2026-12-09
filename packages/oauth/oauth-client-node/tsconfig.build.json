@@ -1,13 +1,13 @@
 {
   "extends": ["../../../tsconfig/node.tsconfig.json"],
   "include": ["./src"],
+  "exclude": ["**/*.test.ts"],
   "references": [
     { "path": "../../did/tsconfig.build.json" },
     { "path": "../../internal/did-resolver/tsconfig.build.json" },
     { "path": "../../internal/handle-resolver-node/tsconfig.build.json" },
     { "path": "../../internal/simple-store/tsconfig.build.json" },
-    { "path": "../jwk-jose/tsconfig.build.json" },
-    { "path": "../jwk-webcrypto/tsconfig.build.json" },
+    { "path": "../jwk-node/tsconfig.build.json" },
     { "path": "../jwk/tsconfig.build.json" },
     { "path": "../oauth-client/tsconfig.build.json" },
     { "path": "../oauth-types/tsconfig.build.json" },

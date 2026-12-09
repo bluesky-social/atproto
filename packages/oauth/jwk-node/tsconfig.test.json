@@ -1,0 +1,10 @@
+{
+  "extends": ["../../../tsconfig/vitest.tsconfig.json"],
+  "include": ["./tests", "./src/**/*.test.ts"],
+  "references": [{ "path": "./tsconfig.build.json" }],
+  "compilerOptions": {
+    // ".." because tests/conformance.test.ts imports the backend conformance
+    // suite from ../../jwk/tests/_conformance.js
+    "rootDir": "..",
+  },
+}

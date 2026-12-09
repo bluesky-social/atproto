@@ -1,8 +1,13 @@
-import type { Key } from '@atproto/jwk'
+import type { JwsAlgorithm, Key } from '@atproto/jwk'
 import type { Awaitable } from './util.js'
 
 export type { Key }
-export type RuntimeKeyFactory = (algs: string[]) => Key | PromiseLike<Key>
+
+/**
+ * Creates a DPoP key for the first algorithm of `algs` that it can: they are
+ * the candidates, in the order of preference, never empty.
+ */
+export type RuntimeKeyFactory = (algs: JwsAlgorithm[]) => Key | PromiseLike<Key>
 
 export type RuntimeRandomValues = (length: number) => Awaitable<Uint8Array>
 
@@ -19,6 +24,13 @@ export type RuntimeLock = <T>(
 
 export interface RuntimeImplementation {
   createKey: RuntimeKeyFactory
+  /**
+   * The JWS algorithms {@link createKey} can create keys for (e.g. the
+   * `getSupportedAlgorithms` of `@atproto/jwk-node` or
+   * `@atproto/jwk-webcrypto`). When omitted, every asymmetric algorithm is
+   * assumed to be.
+   */
+  getSupportedAlgorithms?: () => Iterable<string>
   getRandomValues: RuntimeRandomValues
   digest: RuntimeDigest
   requestLock?: RuntimeLock

@@ -36,12 +36,15 @@
     "@atproto-labs/simple-store": "workspace:^",
     "@atproto/did": "workspace:^",
     "@atproto/jwk": "workspace:^",
-    "@atproto/jwk-jose": "workspace:^",
-    "@atproto/jwk-webcrypto": "workspace:^",
+    "@atproto/jwk-node": "workspace:^",
     "@atproto/oauth-client": "workspace:^",
     "@atproto/oauth-types": "workspace:^"
   },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  },
   "scripts": {
-    "build": "tsc --build tsconfig.build.json"
+    "build": "tsc --build tsconfig.build.json",
+    "test": "vitest run"
   }
 }

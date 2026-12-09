@@ -11,8 +11,15 @@ For a node specific implementation, see
 ### Configuration
 
 ```ts
-import { OAuthClient, Key, Session } from '@atproto/oauth-client'
-import { JoseKey } from '@atproto/jwk-jose' // NodeJS/Browser only
+import { OAuthClient, JwsAlgorithm, Key, Session } from '@atproto/oauth-client'
+// NodeJS only. "@atproto/jwk-webcrypto" exports the same functions, for
+// environments that have WebCrypto (browsers, Deno, …). Its "importKey" is
+// async.
+import {
+  generateKey,
+  getSupportedAlgorithms,
+  importKey,
+} from '@atproto/jwk-node'
 
 const client = new OAuthClient({
   handleResolver: 'https://my-backend.example', // backend instances should use a DNS based resolver
@@ -23,24 +30,44 @@ const client = new OAuthClient({
   clientMetadata: {
     client_id: 'https://my-app.example/atproto-oauth-client.json',
     jwks_uri: 'https://my-app.example/jwks.json',
+    // Backend clients only (see "keyset" below). The client signs its
+    // assertions with this algorithm only, so at least one key of the keyset
+    // must support it. The atproto spec also requires an ES256 key.
+    token_endpoint_auth_method: 'private_key_jwt',
+    token_endpoint_auth_signing_alg: 'ES256',
   },
+
+  // The algorithms allowed for new DPoP keys, in order of preference
+  // (optional). The default is every asymmetric algorithm whose signatures
+  // are short, ES256 first. ML-DSA is only used when listed here: its DPoP
+  // proofs are several kilobytes long, and are sent in a header with every
+  // request. E.g. ['ML-DSA-44', 'ES256'] uses ML-DSA-44 with the servers that
+  // accept it, and ES256 with the others.
+  dpopAlgorithms: ['ES256', 'ES256K'],
 
   runtimeImplementation: {
     // A runtime specific implementation of the crypto operations needed by the
     // OAuth client. See "@atproto/oauth-client-browser" for a browser specific
     // implementation. The following example is suitable for use in NodeJS.
 
-    createKey(algs: string[]): Promise<Key> {
-      // algs is an ordered array of preferred algorithms (e.g. ['RS256', 'ES256'])
+    createKey(algs: JwsAlgorithm[]): Promise<Key> {
+      // Creates a DPoP key. "algs" is never empty: it holds the candidate
+      // algorithms, in order of preference, i.e. those of "dpopAlgorithms"
+      // that "getSupportedAlgorithms" returns and that the authorization
+      // server accepts (e.g. ['ES256', 'ES256K']). Use the first one you can.
 
       // Note, in browser environments, it is better to use non extractable keys
-      // to prevent the private key from being stolen. This can be done using
-      // the WebcryptoKey class from the "@atproto/jwk-webcrypto" package. The
-      // inconvenient of these keys (which is also what makes them stronger) is
-      // that the only way to persist them across browser reloads is to save
-      // them in the indexed DB.
-      return JoseKey.generate(algs)
+      // to prevent the private key from being stolen. The "generateKey"
+      // function of the "@atproto/jwk-webcrypto" package makes such keys by
+      // default. The inconvenient of these keys (which is also what makes them
+      // stronger) is that the only way to persist them across browser reloads
+      // is to save their CryptoKeyPair in the indexed DB.
+      return generateKey(algs)
     },
+
+    // The algorithms "createKey" can create keys for (optional). When omitted,
+    // every asymmetric algorithm is assumed to be supported.
+    getSupportedAlgorithms,
 
     getRandomValues(length: number): Uint8Array | PromiseLike<Uint8Array> {
       return crypto.getRandomValues(new Uint8Array(length))
@@ -123,9 +150,13 @@ const client = new OAuthClient({
     // credentials. These keys MUST correspond to the public keys exposed on the
     // "jwks_uri" of the client metadata. Note that the jwks JSON corresponding
     // to the following keys can be obtained using the `client.jwks` getter.
-    await JoseKey.fromImportable(process.env.PRIVATE_KEY_1),
-    await JoseKey.fromImportable(process.env.PRIVATE_KEY_2),
-    await JoseKey.fromImportable(process.env.PRIVATE_KEY_3),
+    //
+    // The values are private JWKs as JSON (or, with "@atproto/jwk-node", PEM
+    // encoded keys). Make one with
+    // `(await generateKey(['ES256'], { kid: 'key1' })).privateJwk`.
+    importKey(process.env.PRIVATE_KEY_1, { kid: 'key1' }),
+    importKey(process.env.PRIVATE_KEY_2, { kid: 'key2' }),
+    importKey(process.env.PRIVATE_KEY_3, { kid: 'key3' }),
   ],
 })
 ```

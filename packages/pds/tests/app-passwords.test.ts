@@ -1,5 +1,5 @@
-import * as jose from 'jose'
 import { describe, expect } from 'vitest'
+import { decodeJwtUnverified } from '@atproto/jwk'
 import { com } from '../src/lexicons/index.js'
 import { noAppViewTestWithSeed } from './_fixtures.js'
 
@@ -133,11 +133,13 @@ describe('app_passwords', () => {
     appAgent,
     priviAgent,
   }) => {
-    const decoded = jose.decodeJwt(appAgent.session?.accessJwt ?? '')
-    expect(decoded?.scope).toEqual('com.atproto.appPass')
+    const decoded = decodeJwtUnverified(appAgent.session?.accessJwt ?? '')
+    expect(decoded.payload.scope).toEqual('com.atproto.appPass')
 
-    const decodedPrivi = jose.decodeJwt(priviAgent.session?.accessJwt ?? '')
-    expect(decodedPrivi?.scope).toEqual('com.atproto.appPassPrivileged')
+    const decodedPrivi = decodeJwtUnverified(
+      priviAgent.session?.accessJwt ?? '',
+    )
+    expect(decodedPrivi.payload.scope).toEqual('com.atproto.appPassPrivileged')
   })
 
   it('allows actions to be performed from app', async ({

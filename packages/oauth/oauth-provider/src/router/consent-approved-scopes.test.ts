@@ -11,9 +11,9 @@ import type { DeviceId } from '../device/device-id.js'
 import { asHandler } from '../lib/http/middleware.js'
 import {
   AccessTokenMode,
-  JoseKey,
   Keyset,
   OAuthProvider,
+  importKey,
 } from '../oauth-provider.js'
 import { createApiMiddleware } from './create-api-middleware.js'
 
@@ -199,7 +199,10 @@ const it = test
     }
 
     const keyset = new Keyset([
-      await JoseKey.fromKeyLike(crypto.randomBytes(32), 'k1', 'HS256'),
+      importKey(
+        { format: 'raw-secret', key: crypto.randomBytes(32), alg: 'HS256' },
+        { kid: 'k1' },
+      ),
     ])
 
     const provider = new OAuthProvider({

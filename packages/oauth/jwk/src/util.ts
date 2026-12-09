@@ -1,8 +1,8 @@
 import { type RefinementCtx, ZodIssueCode } from 'zod'
-import { decodeBase64 } from './lib/base64.js'
+
+export type Awaitable<T> = T | PromiseLike<T>
 
 export type Simplify<T> = { [K in keyof T]: T[K] } & {}
-export type Override<T, V> = Simplify<V & Omit<T, keyof V>>
 
 export type RequiredKey<T, K extends keyof T = never> = Simplify<
   T & {
@@ -11,20 +11,6 @@ export type RequiredKey<T, K extends keyof T = never> = Simplify<
       : Exclude<T[L], undefined>
   }
 >
-
-export const isDefined = <T>(i: T | undefined): i is T => i !== undefined
-
-/* eslint-disable @typescript-eslint/no-unused-vars -- `v` is used at runtime in the returned type guards; v8 false-positive */
-export function matchesAny<T extends string | number | symbol | boolean>(
-  value: null | undefined | T | readonly T[],
-): (v: unknown) => v is T {
-  return value == null
-    ? (v): v is T => true
-    : Array.isArray(value)
-      ? (v): v is T => value.includes(v)
-      : (v): v is T => v === value
-}
-/* eslint-enable @typescript-eslint/no-unused-vars */
 
 /**
  * Decorator to cache the result of a getter on a class instance.
@@ -50,13 +36,6 @@ export const cachedGetter = <T extends object, V>(
     cache.set(this, value)
     return value
   }
-}
-
-const decoder = new TextDecoder()
-export function parseB64uJson(input: string): unknown {
-  const inputBytes = decodeBase64(input, 'base64url')
-  const json = decoder.decode(inputBytes)
-  return JSON.parse(json)
 }
 
 /**

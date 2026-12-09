@@ -326,7 +326,7 @@ export class TokenManager {
 
   public async findByAccessToken(token: SignedJwt): Promise<null | TokenInfo> {
     const { payload } = await this.signer.verifyAccessToken(token, {
-      clockTolerance: Infinity,
+      ignoreExpiration: true,
     })
 
     const tokenInfo = await this.getTokenInfo(payload.jti)

@@ -149,8 +149,12 @@ import { isPARResponseError } from './types/par-response-error.js'
 export { safeFetchWrap } from '@atproto-labs/fetch-node'
 export type * from '@atproto/jwk'
 export { Keyset } from '@atproto/jwk'
-export type * from '@atproto/jwk-jose'
-export { JoseKey } from '@atproto/jwk-jose'
+export {
+  type ImportKeyOptions,
+  type NodeKeyInput,
+  generateKey,
+  importKey,
+} from '@atproto/jwk-node'
 export type * from '@atproto/lex-resolver'
 export { LexResolver, LexResolverError } from '@atproto/lex-resolver'
 
@@ -400,6 +404,10 @@ export class OAuthProvider extends OAuthVerifier {
   }: OAuthProviderOptions) {
     super({ replayStore, ...rest })
 
+    // Fail now rather than on every token request: access and ephemeral tokens
+    // are only signed with a short algorithm (see Signer).
+    this.keyset.findPrivateKey({ usage: 'sign', short: 'require' })
+
     // @NOTE: hooks don't really need a type parser, as all zod can actually
     // check at runtime is the fact that the values are functions. The only way
     // we would benefit from zod here would be to wrap the functions with a
@@ -570,13 +578,14 @@ export class OAuthProvider extends OAuthVerifier {
       throw new InvalidDpopProofError('DPoP proof not allowed for this client')
     }
 
-    const clientAuth = await client.authenticate(clientCredentials, {
+    const result = await client.authenticate(clientCredentials, {
       authorizationServerIdentifier: this.issuer,
     })
+    const { clientAuth } = result
 
-    if (clientAuth.method === 'private_key_jwt') {
+    if ('acceptableUntil' in result) {
       // Clients MUST NOT use their client assertion key to sign DPoP proofs
-      if (dpopProof && clientAuth.jkt === dpopProof.jkt) {
+      if (dpopProof && result.jktSha256 === dpopProof.jkt) {
         throw new InvalidRequestError(
           'The DPoP proof must be signed with a different key than the client assertion',
         )
@@ -589,9 +598,9 @@ export class OAuthProvider extends OAuthVerifier {
       // >     on the applicable "exp" instant.
 
       const unique = await this.replayManager.uniqueAuth(
-        clientAuth.jti,
+        result.clientAuth.jti,
         client.id,
-        clientAuth.exp,
+        result.acceptableUntil,
       )
       if (!unique) {
         throw new InvalidGrantError(`${clientAuth.method} jti reused`)

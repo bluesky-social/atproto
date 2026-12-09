@@ -9,6 +9,7 @@ import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { DAY, SECOND } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
 import { IdResolver } from '@atproto/identity'
+import { importKey } from '@atproto/jwk-node'
 import { Client } from '@atproto/lex-client'
 import { createServer } from '@atproto/xrpc-server'
 import { safeFetchWrap } from '@atproto-labs/fetch-node'
@@ -21,7 +22,7 @@ import API, {
   sitemap,
   wellKnown,
 } from './api/index.js'
-import { AuthVerifier, createPublicKeyObject } from './auth/verifier.js'
+import { AuthVerifier } from './auth/verifier.js'
 import { authWithApiKey as bsyncAuth, createBsyncClient } from './bsync.js'
 import type { ServerConfig } from './config.js'
 import { AppContext } from './context.js'
@@ -243,7 +244,10 @@ export class BskyAppView {
     const kwsClient = config.kws ? createKwsClient(config.kws) : undefined
 
     const entrywayJwtPublicKey = config.entrywayJwtPublicKeyHex
-      ? createPublicKeyObject(config.entrywayJwtPublicKeyHex)
+      ? importKey({
+          format: 'secp256k1-public',
+          key: config.entrywayJwtPublicKeyHex,
+        })
       : undefined
     const bsgJwtSecret = config.bsgJwtSecret
       ? Buffer.from(config.bsgJwtSecret, 'utf8')

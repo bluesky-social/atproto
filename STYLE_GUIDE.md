@@ -57,6 +57,8 @@ Prettier (`pnpm run style`) and ESLint (`pnpm run lint`) enforce what can be enf
 
   Older packages predate this and omit the field — follow the convention in new code rather than propagating the old shape.
 
+- A function's caller decides whether to re-wrap what it throws, and always passes the original as `cause`. Re-wrap what the caller can classify (an auth check turns a token verification error into its protocol's 401 or 400), and let faults in our own keys, config or code propagate as 500s; don't fold unknown errors into a 4xx. Shape error hierarchies so each category a caller acts on is one `instanceof` (a shared base class, e.g. `@atproto/jwk`'s `JwtVerifyError` and `JoseInternalError`), and give each class a stable `code`.
+
 ## Lexicons
 
 - **Never write NSID string literals** in a package that uses `@atproto/lex`. Import the generated schema and use the constant it exposes:

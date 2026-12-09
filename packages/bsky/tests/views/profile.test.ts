@@ -518,17 +518,11 @@ describe('pds profile views', () => {
       const now = '2021-01-01T01:00:00.000Z'
       const nowPlus15M = '2021-01-01T01:15:00.000Z'
 
-      it.beforeAll(() => {
-        vi.useFakeTimers({ toFake: ['Date'] })
-        vi.setSystemTime(new Date(now))
-        return () => {
-          vi.useRealTimers()
-        }
-      })
-
-      it('returns inactive status', async ({ network, sc }) => {
+      it('returns inactive status', async ({ network, sc, onTestFinished }) => {
         const agent = network.bsky.getAgent()
         const { alice } = sc.dids
+        // Written on the real clock: the in-process PDS rejects an access
+        // token whose "iat" lies more than 60s in the future of its clock.
         await sc.agent.com.atproto.repo.putRecord(
           {
             repo: alice,
@@ -538,7 +532,7 @@ describe('pds profile views', () => {
               status: 'app.bsky.actor.status#live',
               embed,
               durationMinutes: 10,
-              createdAt: new Date().toISOString(),
+              createdAt: now,
             },
           },
           {
@@ -548,6 +542,10 @@ describe('pds profile views', () => {
         )
         await network.processAll()
 
+        vi.useFakeTimers({ toFake: ['Date'] })
+        onTestFinished(() => {
+          vi.useRealTimers()
+        })
         vi.setSystemTime(new Date(nowPlus15M))
 
         const { data } = await agent.api.app.bsky.actor.getProfile(

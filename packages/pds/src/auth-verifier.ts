@@ -1,9 +1,15 @@
-import { type KeyObject, createPublicKey, createSecretKey } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { secp256k1 } from '@noble/curves/secp256k1'
-import * as jose from 'jose'
 import { getVerificationMaterial } from '@atproto/common'
 import { type IdResolver, getDidKeyFromMultibase } from '@atproto/identity'
+import {
+  type JwsAlgorithm,
+  type JwsKey,
+  JwtExpiredError,
+  JwtVerifyError,
+  type VerifyOptions,
+  decodeJwtUnverified,
+} from '@atproto/jwk'
+import { importKey } from '@atproto/jwk-node'
 import {
   type AtIdentifierString,
   type DidString,
@@ -19,6 +25,7 @@ import {
   ScopePermissionsTransition,
 } from '@atproto/oauth-scopes'
 import {
+  CLOCK_SKEW_SEC,
   SpaceSignatureError,
   SpaceTokenError,
   type SpaceTokenType,
@@ -57,7 +64,6 @@ import { ACCESS_STANDARD, AuthScope, isAuthScope } from './auth-scope.js'
 import { softDeleted } from './db/index.js'
 import { appendVary } from './util/http.js'
 import { timingSafeStringEqual } from './util/timing-safe.js'
-import type { WithRequired } from './util/types.js'
 
 export type VerifiedOptions = {
   checkTakedown?: boolean
@@ -81,7 +87,8 @@ export type AuthorizedOptions<P extends Params = Params> = {
 
 export type AuthVerifierOpts = {
   publicUrl: string
-  jwtKey: KeyObject
+  /** HS256 secret, or the entryway's ES256K public key when `dids.entryway` is set */
+  jwtKey: JwsKey
   adminPass: string
   dids: {
     pds: string
@@ -98,13 +105,12 @@ export type AuthVerifierOpts = {
 const ENTRYWAY_SERVICE_JWT_MAX_LIFETIME_SEC = 5 * 60
 const ENTRYWAY_SERVICE_JWT_CLOCK_TOLERANCE_SEC = 30
 
-export type VerifyBearerJwtOptions<S extends AuthScope = AuthScope> =
-  WithRequired<
-    Omit<jose.JWTVerifyOptions, 'scopes'> & {
-      scopes: readonly S[]
-    },
-    'audience' | 'typ'
-  >
+export type VerifyBearerJwtOptions<S extends AuthScope = AuthScope> = Pick<
+  VerifyOptions,
+  'audience' | 'typ' | 'ignoreExpiration'
+> & {
+  scopes: readonly S[]
+}
 
 export type VerifyBearerJwtResult<S extends AuthScope = AuthScope> = {
   sub: DidString
@@ -115,7 +121,8 @@ export type VerifyBearerJwtResult<S extends AuthScope = AuthScope> = {
 
 export class AuthVerifier {
   private _publicUrl: string
-  private _jwtKey: KeyObject
+  private _jwtKey: JwsKey
+  private _jwtAlgorithms: readonly JwsAlgorithm[]
   private _adminPass: string
   private _entrywayServiceAuth: AuthVerifierOpts['entrywayServiceAuth']
   public dids: AuthVerifierOpts['dids']
@@ -128,6 +135,7 @@ export class AuthVerifier {
   ) {
     this._publicUrl = opts.publicUrl
     this._jwtKey = opts.jwtKey
+    this._jwtAlgorithms = opts.dids.entryway ? ['ES256K'] : ['HS256']
     this._adminPass = opts.adminPass
     this._entrywayServiceAuth = opts.entrywayServiceAuth
     this.dids = opts.dids
@@ -280,7 +288,7 @@ export class AuthVerifier {
     allowExpired?: boolean
   }): MethodAuthVerifier<RefreshOutput> {
     const verifyOptions: VerifyBearerJwtOptions<AuthScope.Refresh> = {
-      clockTolerance: options?.allowExpired ? Infinity : undefined,
+      ignoreExpiration: options?.allowExpired,
       typ: 'refresh+jwt',
       // when using entryway, proxying refresh credentials
       audience: this.dids.entryway ? this.dids.entryway : this.dids.pds,
@@ -497,11 +505,12 @@ export class AuthVerifier {
         )
       }
 
+      // The space stack accepts the token until ceil(exp) + CLOCK_SKEW_SEC
       const unique = await this.oauthVerifier.replayManager.uniqueSpaceToken(
         'delegation',
         payload.iss,
         payload.jti,
-        payload.exp,
+        payload.exp + CLOCK_SKEW_SEC,
       )
       if (!unique) {
         throw new AuthRequiredError(
@@ -732,8 +741,9 @@ export class AuthVerifier {
   }
 
   /**
-   * Wraps {@link jose.jwtVerify} into a function that also validates the token
-   * payload's type and wraps errors into {@link InvalidRequestError}.
+   * Verifies a legacy session token with {@link JwsKey.verifyJwt}, validates
+   * its payload, and wraps token faults into {@link InvalidRequestError}. Our
+   * own key's faults propagate (500).
    */
   protected async verifyBearerJwt<S extends AuthScope = AuthScope>(
     req: IncomingMessage,
@@ -744,20 +754,22 @@ export class AuthVerifier {
       throw new AuthRequiredError(undefined, 'AuthMissing')
     }
 
-    const { payload } = await jose
-      .jwtVerify(token, this._jwtKey, options)
+    const { payload } = await this._jwtKey
+      .verifyJwt(token, { ...options, algorithms: this._jwtAlgorithms })
       .catch((cause) => {
-        if (cause instanceof jose.errors.JWTExpired) {
+        if (cause instanceof JwtExpiredError) {
           throw new InvalidRequestError('Token has expired', 'ExpiredToken', {
             cause,
           })
-        } else {
+        }
+        if (cause instanceof JwtVerifyError) {
           throw new InvalidRequestError(
             'Token could not be verified',
             'InvalidToken',
             { cause },
           )
         }
+        throw cause
       })
 
     const { sub, aud, scope, lxm, cnf, jti } = payload
@@ -871,14 +883,16 @@ export class AuthVerifier {
     // @NOTE xrpc-server's verifyJwt pins neither "alg" (an empty one skips its
     // algorithm check) nor "typ", and does not bound token lifetime; the
     // entryway token contract requires all three.
-    const { alg, typ } = jose.decodeProtectedHeader(jwtStr)
+    const {
+      header: { alg, typ },
+      payload: { iat },
+    } = decodeServiceJwt(jwtStr)
     if (alg !== 'ES256K') {
       throw new AuthRequiredError(`Invalid jwt algorithm "${alg}"`, 'BadJwtAlg')
     }
     if (typ !== 'JWT') {
       throw new AuthRequiredError(`Invalid jwt type "${typ}"`, 'BadJwtType')
     }
-    const { iat } = jose.decodeJwt(jwtStr)
     if (
       typeof iat !== 'number' ||
       iat > Date.now() / 1000 + ENTRYWAY_SERVICE_JWT_CLOCK_TOLERANCE_SEC
@@ -897,7 +911,7 @@ export class AuthVerifier {
     const token = bearerTokenFromReq(req)
     if (!token) return false
     try {
-      return jose.decodeJwt(token).iss === this.dids.entryway
+      return decodeJwtUnverified(token).payload.iss === this.dids.entryway
     } catch {
       // Malformed tokens are left to the fallback verifier to reject.
       return false
@@ -969,8 +983,28 @@ const parseAuthorizationHeader = (
 const isDefinitelyServiceAuth = (req: IncomingMessage): boolean => {
   const token = bearerTokenFromReq(req)
   if (!token) return false
-  const payload = jose.decodeJwt(token)
-  return payload['lxm'] != null
+  try {
+    return decodeJwtUnverified(token).payload['lxm'] != null
+  } catch (err) {
+    // Malformed tokens are left to the fallback verifier to reject.
+    if (err instanceof JwtVerifyError) return false
+    throw err
+  }
+}
+
+/**
+ * Decodes a service JWT whose signature xrpc-server's lenient parser already
+ * verified, with the strict syntax of {@link decodeJwtUnverified}.
+ */
+const decodeServiceJwt = (jwtStr: string) => {
+  try {
+    return decodeJwtUnverified(jwtStr)
+  } catch (cause) {
+    if (cause instanceof JwtVerifyError) {
+      throw new AuthRequiredError('poorly formatted jwt', 'BadJwt', { cause })
+    }
+    throw cause
+  }
 }
 
 const isSpaceCredentialAuth = (req: IncomingMessage): boolean => {
@@ -1029,25 +1063,32 @@ const parseBasicAuth = (
   }
 }
 
-export { type KeyObject }
-
-export const createSecretKeyObject = (secret: string): KeyObject => {
-  return createSecretKey(Buffer.from(secret))
+/**
+ * The HS256 key of the legacy session tokens: the UTF-8 bytes of
+ * `PDS_JWT_SECRET`.
+ *
+ * @param opts.allowShortSecret - Accept a secret shorter than the 32 bytes
+ * RFC 7518 §3.2 requires (legacy deployments).
+ * @throws {JwkError} if the secret is too short and that is not allowed
+ */
+export function createJwtSecretKey(
+  secret: string,
+  opts?: { allowShortSecret?: boolean },
+): JwsKey {
+  return importKey(
+    { format: 'raw-secret', key: Buffer.from(secret), alg: 'HS256' },
+    opts,
+  )
 }
 
-export const createPublicKeyObject = (publicKeyHex: string): KeyObject => {
-  // accepts compressed or uncompressed keys; validates the point is on-curve
-  const point =
-    secp256k1.ProjectivePoint.fromHex(publicKeyHex).toRawBytes(false)
-  return createPublicKey({
-    format: 'jwk',
-    key: {
-      kty: 'EC',
-      crv: 'secp256k1',
-      x: Buffer.from(point.subarray(1, 33)).toString('base64url'),
-      y: Buffer.from(point.subarray(33, 65)).toString('base64url'),
-    },
-  })
+/**
+ * The entryway's ES256K public key, from a compressed or uncompressed SEC1
+ * point in hex. The point is checked to be on the curve.
+ *
+ * @throws {JwkError} if the point is invalid
+ */
+export function createEntrywayJwtPublicKey(publicKeyHex: string): JwsKey {
+  return importKey({ format: 'secp256k1-public', key: publicKeyHex })
 }
 
 function setAuthHeaders(res: ServerResponse) {

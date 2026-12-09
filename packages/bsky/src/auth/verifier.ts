@@ -9,11 +9,23 @@
   Optional variants allow anonymous requests.
 */
 import crypto, { type KeyObject } from 'node:crypto'
-import { secp256k1 } from '@noble/curves/secp256k1'
 import type express from 'express'
-import * as jose from 'jose'
 import * as ui8 from 'uint8arrays'
 import { SECP256K1_JWT_ALG, parseDidKey } from '@atproto/crypto'
+import {
+  JwkError,
+  JwkUnsupportedError,
+  JwsInvalidError,
+  type JwsKey,
+  JwsUnsupportedError,
+  JwtExpiredError,
+  JwtVerifyError,
+  type UnverifiedJwt,
+  type VerifyOptions,
+  type VerifyResult,
+  decodeJwtUnverified,
+} from '@atproto/jwk'
+import { createSecp256k1PublicKey, importKey } from '@atproto/jwk-node'
 import { type DidString, isDidString } from '@atproto/lex-schema'
 import {
   AuthRequiredError,
@@ -117,7 +129,7 @@ type AuthVerifierOpts = {
   alternateAudienceDids: DidString[]
   modServiceDid: DidString
   adminPasses: string[]
-  entrywayJwtPublicKey?: KeyObject
+  entrywayJwtPublicKey?: JwsKey
   bsgJwtSecret?: Uint8Array
   internalServiceSecrets?: Record<string, Uint8Array>
 }
@@ -127,9 +139,9 @@ export class AuthVerifier {
   public standardAudienceDids: Set<DidString>
   public modServiceDid: DidString
   private adminPasses: Set<string>
-  private entrywayJwtPublicKey?: KeyObject
-  private bsgJwtSecret?: Uint8Array
-  private internalServiceSecrets: Map<string, Uint8Array>
+  private entrywayJwtPublicKey?: JwsKey
+  private bsgJwtKey?: JwsKey
+  private internalServiceKeys: Map<string, JwsKey>
 
   constructor(
     public dataplane: DataPlaneClient,
@@ -143,9 +155,13 @@ export class AuthVerifier {
     this.modServiceDid = opts.modServiceDid
     this.adminPasses = new Set(opts.adminPasses)
     this.entrywayJwtPublicKey = opts.entrywayJwtPublicKey
-    this.bsgJwtSecret = opts.bsgJwtSecret
-    this.internalServiceSecrets = new Map(
-      Object.entries(opts.internalServiceSecrets ?? {}),
+    this.bsgJwtKey = opts.bsgJwtSecret
+      ? createHmacKey(opts.bsgJwtSecret)
+      : undefined
+    this.internalServiceKeys = new Map(
+      Object.entries(opts.internalServiceSecrets ?? {}).map(
+        ([issuer, secret]) => [issuer, createHmacKey(secret)],
+      ),
     )
   }
 
@@ -174,12 +190,20 @@ export class AuthVerifier {
           if (!token) {
             throw new AuthRequiredError('missing jwt', 'MissingJwt')
           }
-          let header: jose.ProtectedHeaderParameters
+          let decoded: UnverifiedJwt
           try {
-            header = jose.decodeProtectedHeader(token)
-          } catch {
-            throw new AuthRequiredError('Malformed token', 'InvalidToken')
+            // @NOTE Decodes the payload too: xrpc-server's service JWT parser
+            // answers a payload that is not JSON with a 500.
+            decoded = decodeJwtUnverified(token)
+          } catch (cause) {
+            if (cause instanceof JwtVerifyError) {
+              throw new AuthRequiredError('Malformed token', 'InvalidToken', {
+                cause,
+              })
+            }
+            throw cause
           }
+          const { header } = decoded
           if (header.typ === BSG_JWT_TYP) {
             verifier = 'bsg'
             // await so a rejection is caught below and logged as a failure
@@ -192,7 +216,7 @@ export class AuthVerifier {
           if (header.typ === 'at+jwt') {
             verifier = 'entrywaySession'
             // Claimed session, for logging. Only trusted once entrywaySession() succeeds.
-            ;({ did, appPassword, iat } = claimedSession(token))
+            ;({ did, appPassword, iat } = claimedSession(decoded.payload))
             // we should never use entryway session tokens in the case of flexible auth audiences (namely in the case of getFeed)
             if (opts.skipAudCheck) {
               throw new AuthRequiredError('Malformed token', 'InvalidToken')
@@ -391,19 +415,14 @@ export class AuthVerifier {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
 
-    const res = await jose
-      .jwtVerify(token, this.entrywayJwtPublicKey)
-      .catch((err) => {
-        if (err?.['code'] === 'ERR_JWT_EXPIRED') {
-          throw new AuthRequiredError('Token has expired', 'ExpiredToken')
-        }
-        throw new AuthRequiredError(
-          'Token could not be verified',
-          'InvalidToken',
-        )
-      })
+    // The key is bound to ES256K. "aud" and "scope" are checked below.
+    const { payload } = await verifyOwnKeyJwt(
+      this.entrywayJwtPublicKey,
+      token,
+      { typ: 'at+jwt', audience: null },
+    )
 
-    const { sub, aud, scope, cnf } = res.payload
+    const { sub, aud, scope, cnf } = payload
     if (typeof cnf !== 'undefined') {
       // Proof-of-Possession (PoP) tokens are not allowed here
       // https://www.rfc-editor.org/rfc/rfc7800.html
@@ -440,11 +459,11 @@ export class AuthVerifier {
     token: string,
     scope: BsgScope,
   ): Promise<StandardOutput | NullOutput> => {
-    if (!this.bsgJwtSecret) {
+    if (!this.bsgJwtKey) {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
 
-    const payload = await this.verifyHmacJwt(reqCtx, token, this.bsgJwtSecret, {
+    const payload = await this.verifyHmacJwt(reqCtx, token, this.bsgJwtKey, {
       typ: BSG_JWT_TYP,
       issuer: BSG_JWT_ISSUER,
       audience: BSG_JWT_AUDIENCE,
@@ -483,19 +502,19 @@ export class AuthVerifier {
 
     let issuer: unknown
     try {
-      issuer = jose.decodeJwt(token).iss
-    } catch {
-      throw new AuthRequiredError('Malformed token', 'InvalidToken')
+      issuer = decodeJwtUnverified(token).payload.iss
+    } catch (cause) {
+      throw new AuthRequiredError('Malformed token', 'InvalidToken', { cause })
     }
     if (typeof issuer !== 'string') {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
-    const secret = this.internalServiceSecrets.get(issuer)
-    if (!secret) {
+    const key = this.internalServiceKeys.get(issuer)
+    if (!key) {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
 
-    const payload = await this.verifyHmacJwt(reqCtx, token, secret, {
+    const payload = await this.verifyHmacJwt(reqCtx, token, key, {
       typ: INTERNAL_JWT_TYP,
       issuer,
       audience: INTERNAL_JWT_AUDIENCE,
@@ -516,26 +535,15 @@ export class AuthVerifier {
   private async verifyHmacJwt(
     reqCtx: ReqCtx,
     token: string,
-    secret: Uint8Array,
+    key: JwsKey,
     opts: { typ: string; issuer: string; audience: string },
-  ): Promise<jose.JWTPayload> {
-    const { payload } = await jose
-      .jwtVerify(token, secret, {
-        algorithms: ['HS256'],
-        typ: opts.typ,
-        issuer: opts.issuer,
-        audience: opts.audience,
-        requiredClaims: ['exp', 'lxm'],
-      })
-      .catch((err) => {
-        if (err?.['code'] === 'ERR_JWT_EXPIRED') {
-          throw new AuthRequiredError('Token has expired', 'ExpiredToken')
-        }
-        throw new AuthRequiredError(
-          'Token could not be verified',
-          'InvalidToken',
-        )
-      })
+  ) {
+    const { payload } = await verifyOwnKeyJwt(key, token, {
+      typ: opts.typ,
+      issuer: opts.issuer,
+      audience: opts.audience,
+      requiredClaims: ['exp', 'lxm'],
+    })
 
     const lxm = parseReqNsid(reqCtx.req)
     if (payload.lxm !== lxm) {
@@ -690,23 +698,21 @@ const serviceKeyId = (serviceId: string | undefined): string | undefined => {
   return undefined
 }
 
-const claimedSession = (
-  token: string | null,
-): { did?: string; appPassword?: boolean; iat?: number } => {
-  if (!token) return {}
-  try {
-    const { sub, scope, iat } = jose.decodeJwt(token)
-    return {
-      did: typeof sub === 'string' ? sub : undefined,
-      appPassword:
-        scope === 'com.atproto.appPass' ||
-        scope === 'com.atproto.appPassPrivileged',
-      iat: typeof iat === 'number' ? iat : undefined,
-    }
-  } catch {
-    return {}
-  }
-}
+const claimedSession = ({
+  sub,
+  scope,
+  iat,
+}: UnverifiedJwt['payload']): {
+  did?: string
+  appPassword?: boolean
+  iat?: number
+} => ({
+  did: typeof sub === 'string' ? sub : undefined,
+  appPassword:
+    scope === 'com.atproto.appPass' ||
+    scope === 'com.atproto.appPassPrivileged',
+  iat: typeof iat === 'number' ? iat : undefined,
+})
 
 const parseBasicAuth = (
   token: string,
@@ -724,24 +730,33 @@ const parseBasicAuth = (
   return { username, password }
 }
 
-const createSecp256k1KeyObject = (
-  publicKey: Uint8Array | string,
-): KeyObject => {
-  // accepts compressed or uncompressed keys; validates the point is on-curve
-  const point = secp256k1.ProjectivePoint.fromHex(publicKey).toRawBytes(false)
-  return crypto.createPublicKey({
-    format: 'jwk',
-    key: {
-      kty: 'EC',
-      crv: 'secp256k1',
-      x: ui8.toString(point.subarray(1, 33), 'base64url'),
-      y: ui8.toString(point.subarray(33, 65), 'base64url'),
-    },
-  })
-}
+const createHmacKey = (secret: Uint8Array): JwsKey =>
+  importKey({ format: 'raw-secret', key: secret, alg: 'HS256' })
 
-export const createPublicKeyObject = (publicKeyHex: string): KeyObject => {
-  return createSecp256k1KeyObject(publicKeyHex)
+// Tokens signed with one of our own keys: a token fault is a 401, while a
+// fault of the key itself (a JoseInternalError) propagates as a 500.
+const verifyOwnKeyJwt = async <C extends string = never>(
+  key: JwsKey,
+  token: string,
+  options: VerifyOptions<C>,
+): Promise<VerifyResult<C>> => {
+  try {
+    return await key.verifyJwt(token, options)
+  } catch (cause) {
+    if (cause instanceof JwtExpiredError) {
+      throw new AuthRequiredError('Token has expired', 'ExpiredToken', {
+        cause,
+      })
+    }
+    if (cause instanceof JwtVerifyError) {
+      throw new AuthRequiredError(
+        'Token could not be verified',
+        'InvalidToken',
+        { cause },
+      )
+    }
+    throw cause
+  }
 }
 
 const verifySig = (
@@ -749,7 +764,22 @@ const verifySig = (
   data: Uint8Array,
   sig: Uint8Array,
 ) => {
-  const key = createSecp256k1KeyObject(publicKey)
+  let key: KeyObject
+  try {
+    key = createSecp256k1PublicKey(publicKey)
+  } catch (cause) {
+    // The key comes from the issuer's DID document: a bad key is the token's
+    // fault, not ours.
+    if (cause instanceof JwkUnsupportedError) {
+      throw new JwsUnsupportedError('Unsupported secp256k1 public key', {
+        cause,
+      })
+    }
+    if (cause instanceof JwkError) {
+      throw new JwsInvalidError('Invalid secp256k1 public key', { cause })
+    }
+    throw cause
+  }
 
   return crypto.verify(
     'sha256',

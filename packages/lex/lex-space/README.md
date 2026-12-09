@@ -445,8 +445,9 @@ const space = SpaceClient.openSpace(com.example.forum, spaceUri, {
   didResolver: createDidResolver({ plcDirectoryUrl: 'http://localhost:2582' }),
 
   // For spaces that only grant access to specific apps. Signs with the keyset
-  // of a confidential OAuth client. `clientAttestationProviderFor(clientId,
-  // signer)` takes a `Keyset` or an `@atproto/crypto` keypair instead.
+  // of a confidential OAuth client, with its declared
+  // `token_endpoint_auth_signing_alg`. `clientAttestationProviderFor(clientId,
+  // signer, { alg })` takes a `Keyset` or an `@atproto/crypto` keypair instead.
   clientAttestationProvider:
     clientAttestationProviderForOAuthClient(oauthClient),
 

@@ -1,30 +1,59 @@
 import {
-  ERR_JWKS_NO_MATCHING_KEY,
-  ERR_JWK_NOT_FOUND,
-  ERR_JWT_INVALID,
   JwkError,
+  JwkNotFoundError,
+  JwsNoMatchingKeyError,
+  JwsSignatureError,
   JwtCreateError,
-  JwtVerifyError,
 } from './errors.js'
-import type { PrivateKeyUsage } from './jwk.js'
+import { type JwksEntry, type PrivateJwk, hasKid } from './jwk.js'
 import type { JwksPub } from './jwks.js'
-import { unsafeDecodeJwt } from './jwt-decode.js'
-import type { VerifyOptions, VerifyResult } from './jwt-verify.js'
+import type { JwsAlgorithm } from './jws-algorithms.js'
+import { JwsKey } from './jws-key.js'
+import {
+  type JwsAlgorithmSelection,
+  type JwsKeyPurpose,
+  negotiateJwsAlgorithm,
+} from './jws-negotiation.js'
+import {
+  type VerifyOptions,
+  type VerifyResult,
+  parseJwtForVerification,
+  verifyJwtPayload,
+} from './jwt-verify.js'
 import type { JwtHeader, JwtPayload, SignedJwt } from './jwt.js'
-import type { Key, KeyMatchOptions } from './key.js'
-import { type Override, cachedGetter, isDefined, matchesAny } from './util.js'
+import type { JwtSignHeader, Key, KeyMatchOptions } from './key.js'
+import { cachedGetter } from './util.js'
 
-export type { KeyMatchOptions }
+export type KeysetOptions = {
+  /**
+   * Orders the algorithms when signing without one given "alg". Defaults to
+   * "long-term".
+   */
+  purpose?: JwsKeyPurpose
+  /**
+   * The number of keys tried to verify a token without "kid". Defaults to 4.
+   */
+  maxCandidates?: number
+}
 
-export type JwtSignHeader = Override<
-  JwtHeader,
-  Pick<KeyMatchOptions, 'alg' | 'kid'>
->
+/**
+ * The protected header of a JWT signed by a {@link Keyset}: "alg" may be one
+ * algorithm, a list of allowed ones, or omitted (any, in the keyset's
+ * {@link KeysetOptions.purpose purpose} order).
+ */
+export type KeysetSignHeader = Readonly<{
+  alg?: string | readonly string[]
+  kid?: string
+  typ?: string
+  [param: string]: unknown
+}>
 
 export type JwtPayloadGetter<P = JwtPayload> = (
   header: JwtHeader,
   key: Key,
 ) => P | PromiseLike<P>
+
+const DEFAULT_MAX_CANDIDATES = 4
 
 const extractPrivateJwk = (key: Key) => key.privateJwk
 const extractPublicJwk = (key: Key) => key.publicJwk
@@ -32,30 +61,33 @@ const extractPublicJwk = (key: Key) => key.publicJwk
 export class Keyset implements Iterable<Key> {
   private readonly keys: readonly Key[]
 
+  readonly purpose: JwsKeyPurpose
+  readonly #maxCandidates: number
+
+  /**
+   * A keyset made from another one inherits its options, unless overridden.
+   *
+   * @throws {JwkError} if two keys have the same "kid"
+   * @throws {Error} if an option is invalid
+   */
   constructor(
     iterable: Iterable<Key | null | undefined | false>,
-    /**
-     * The preferred algorithms to use when signing a JWT using this keyset.
-     *
-     * @see {@link https://datatracker.ietf.org/doc/html/rfc7518#section-3.1}
-     */
-    public readonly preferredSigningAlgorithms: readonly string[] = iterable instanceof
-    Keyset
-      ? [...iterable.preferredSigningAlgorithms]
-      : [
-          // Prefer elliptic curve algorithms
-          'EdDSA',
-          'ES256K',
-          'ES256',
-          // https://datatracker.ietf.org/doc/html/rfc7518#section-3.5
-          'PS256',
-          'PS384',
-          'PS512',
-          'HS256',
-          'HS384',
-          'HS512',
-        ],
+    options?: KeysetOptions,
   ) {
+    const inherited = iterable instanceof Keyset ? iterable : undefined
+
+    const purpose = options?.purpose ?? inherited?.purpose ?? 'long-term'
+    if (purpose !== 'session' && purpose !== 'long-term') {
+      throw new Error('Invalid keyset "purpose"')
+    }
+
+    const maxCandidates =
+      options?.maxCandidates ??
+      (inherited ? inherited.#maxCandidates : DEFAULT_MAX_CANDIDATES)
+    if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 1) {
+      throw new Error('Keyset "maxCandidates" must be a positive integer')
+    }
+
     const keys: Key[] = []
 
     const keyIds = new Set<string>()
@@ -71,24 +103,33 @@ export class Keyset implements Iterable<Key> {
     }
 
     this.keys = Object.freeze(keys)
+    this.purpose = purpose
+    this.#maxCandidates = maxCandidates
   }
 
   get size(): number {
     return this.keys.length
   }
 
+  /**
+   * The public keys that have a "kid".
+   */
   @cachedGetter
-  get publicJwks() {
+  get publicJwks(): Readonly<{ keys: readonly JwksEntry[] }> {
     return Object.freeze({
-      keys: Object.freeze(Array.from(this, extractPublicJwk).filter(isDefined)),
+      keys: Object.freeze(
+        Array.from(this, extractPublicJwk).filter(
+          (jwk): jwk is JwksEntry => jwk != null && hasKid(jwk),
+        ),
+      ),
     })
   }
 
   @cachedGetter
-  get privateJwks() {
+  get privateJwks(): Readonly<{ keys: readonly Readonly<PrivateJwk>[] }> {
     return Object.freeze({
       keys: Object.freeze(
-        Array.from(this, extractPrivateJwk).filter(isDefined),
+        Array.from(this, extractPrivateJwk).filter((jwk) => jwk != null),
       ),
     })
   }
@@ -97,13 +138,15 @@ export class Keyset implements Iterable<Key> {
     return this.keys.some((key) => key.kid === kid)
   }
 
+  /**
+   * @throws {JwkNotFoundError} if no key matches
+   */
   get(options: KeyMatchOptions): Key {
     const key = this.find(options)
     if (key) return key
 
-    throw new JwkError(
+    throw new JwkNotFoundError(
       `Key not found ${options.kid ?? options.alg ?? options.usage ?? '<unknown>'}`,
-      ERR_JWK_NOT_FOUND,
     )
   }
 
@@ -115,7 +158,7 @@ export class Keyset implements Iterable<Key> {
     return undefined
   }
 
-  *list(options: KeyMatchOptions) {
+  *list(options: KeyMatchOptions): Generator<Key, void, undefined> {
     for (const key of this) {
       if (key.matches(options)) {
         yield key
@@ -123,51 +166,50 @@ export class Keyset implements Iterable<Key> {
     }
   }
 
+  /**
+   * Picks a signing key and algorithm with one negotiation across the matching
+   * keys: the first algorithm in the keyset's purpose order (see
+   * {@link negotiateJwsAlgorithm}) among those they support, then the first of
+   * them, in keyset order, that supports it. `alg`, a string or a list, limits
+   * the algorithms (and the keys) first.
+   *
+   * @throws {JwkNotFoundError} if no key and algorithm fit
+   */
   findPrivateKey({
     kid,
     alg,
     usage,
+    prefer,
+    short,
     ...options
-  }: KeyMatchOptions & { usage: PrivateKeyUsage }): {
+  }: KeyMatchOptions & { usage: 'sign' } & JwsAlgorithmSelection): {
     key: Key
-    alg: string
+    alg: JwsAlgorithm
   } {
-    const matchingKeys: Key[] = []
-
-    // Allow the loop bellow to return early when a single "alg" is provided
-    if (Array.isArray(alg) && alg.length === 1) alg = alg[0]
-
+    const candidates: Key[] = []
+    const available = new Set<string>()
     for (const key of this.list({ ...options, kid, alg, usage })) {
-      // Skip negotiation if a single "alg" was provided
-      if (typeof alg === 'string') return { key, alg }
-
-      matchingKeys.push(key)
+      candidates.push(key)
+      for (const keyAlg of key.algorithms) available.add(keyAlg)
     }
 
-    const isAllowedAlg = matchesAny(alg)
-    const candidates = matchingKeys.map(
-      (key) => [key, key.algorithms.filter(isAllowedAlg)] as const,
-    )
+    const selected = negotiateJwsAlgorithm({
+      purpose: this.purpose,
+      available,
+      // @NOTE a string is one algorithm, not a list of characters
+      accepted: alg == null ? undefined : typeof alg === 'string' ? [alg] : alg,
+      prefer,
+      short,
+    })
 
-    // Return the first candidates that matches the preferred algorithms
-    for (const prefAlg of this.preferredSigningAlgorithms) {
-      for (const [matchingKey, matchingAlgs] of candidates) {
-        if (matchingAlgs.includes(prefAlg)) {
-          return { key: matchingKey, alg: prefAlg }
-        }
+    if (selected !== undefined) {
+      for (const key of candidates) {
+        if (key.algorithms.includes(selected)) return { key, alg: selected }
       }
     }
 
-    // Return any candidate
-    for (const [matchingKey, matchingAlgs] of candidates) {
-      for (const alg of matchingAlgs) {
-        return { key: matchingKey, alg }
-      }
-    }
-
-    throw new JwkError(
+    throw new JwkNotFoundError(
       `No private key found for ${kid || alg || usage}`,
-      ERR_JWK_NOT_FOUND,
     )
   }
 
@@ -175,9 +217,18 @@ export class Keyset implements Iterable<Key> {
     return this.keys.values()
   }
 
+  /**
+   * Signs a JWT with the key and algorithm {@link findPrivateKey} picks.
+   * `selection` applies when `header.alg` is not one algorithm: e.g. `short`
+   * for a token carried in an HTTP header.
+   *
+   * @throws {JwtCreateError} if no key fits (caused by a
+   * {@link JwkNotFoundError}), or signing fails
+   */
   async createJwt(
-    { alg: sAlg, kid: sKid, ...header }: JwtSignHeader,
+    { alg: sAlg, kid: sKid, ...header }: KeysetSignHeader,
     payload: JwtPayload | JwtPayloadGetter,
+    selection?: JwsAlgorithmSelection,
   ): Promise<SignedJwt> {
     try {
       const { key, alg } = this.findPrivateKey({
@@ -185,48 +236,76 @@ export class Keyset implements Iterable<Key> {
         kid: sKid,
         usage: 'sign',
         allowRevoked: false, // For explicitness (default value is false)
+        prefer: selection?.prefer,
+        short: selection?.short,
       })
-      const protectedHeader = { ...header, alg, kid: key.kid }
+      const protectedHeader: JwtSignHeader = { ...header, alg, kid: key.kid }
 
       if (typeof payload === 'function') {
-        payload = await payload(protectedHeader, key)
+        payload = await payload(protectedHeader as JwtHeader, key)
       }
 
       return await key.createJwt(protectedHeader, payload)
     } catch (err) {
-      throw JwtCreateError.from(err)
+      throw err instanceof JwtCreateError
+        ? err
+        : new JwtCreateError(undefined, { cause: err })
     }
   }
 
+  /**
+   * Verifies a JWT signed by one of this keyset's {@link JwsKey}s that can
+   * verify and is active (see {@link Key.matches}), without "kid" trying at
+   * most `maxCandidates` of them. The token is parsed, and its claims
+   * validated, once.
+   *
+   * @throws {Error} if an option is invalid, e.g. `clockTolerance: Infinity`
+   * (use `ignoreExpiration`)
+   * @throws {JwtVerifyError} if the token is invalid
+   * @throws {JwkError} if the platform fails to verify with one of the keys
+   */
   async verifyJwt<C extends string = never>(
-    token: SignedJwt,
-    options?: Omit<KeyMatchOptions, 'usage' | 'kid' | 'alg'> & VerifyOptions<C>,
-  ): Promise<VerifyResult<C> & { key: Key }> {
-    const { header } = unsafeDecodeJwt(token)
-    const { kid, alg } = header
+    token: string,
+    options: VerifyOptions<C> & Pick<KeyMatchOptions, 'allowRevoked'>,
+  ): Promise<VerifyResult<C> & { key: JwsKey }> {
+    const jws = parseJwtForVerification(token, options)
+    const { kid, alg } = jws.header
 
-    const errors: unknown[] = []
+    const candidates: JwsKey[] = []
+    for (const key of this.keys) {
+      if (!(key instanceof JwsKey)) continue
+      if (
+        !key.matches({
+          kid,
+          alg,
+          usage: 'verify',
+          allowRevoked: options.allowRevoked,
+          // @NOTE finite (checked by parseJwtForVerification): "ignoreExpiration"
+          // never disables the key's own "exp"
+          clockTolerance: options.clockTolerance,
+          currentDate: options.currentDate,
+        })
+      ) {
+        continue
+      }
 
-    for (const key of this.list({ ...options, kid, alg, usage: 'verify' })) {
-      try {
-        const result = await key.verifyJwt<C>(token, options)
-        return { ...result, key }
-      } catch (err) {
-        errors.push(err)
+      candidates.push(key)
+      if (candidates.length >= this.#maxCandidates) break
+    }
+
+    if (candidates.length === 0) throw new JwsNoMatchingKeyError()
+
+    for (const key of candidates) {
+      // @NOTE A JwkError (platform failure with our own key) propagates
+      if ((await key.verifyJws(jws)) === true) {
+        return { ...verifyJwtPayload(jws, options), key }
       }
     }
 
-    switch (errors.length) {
-      case 0:
-        throw new JwtVerifyError('No key matched', ERR_JWKS_NO_MATCHING_KEY)
-      case 1:
-        throw JwtVerifyError.from(errors[0], ERR_JWT_INVALID)
-      default:
-        throw JwtVerifyError.from(errors, ERR_JWT_INVALID)
-    }
+    throw new JwsSignatureError()
   }
 
-  toJSON() {
+  toJSON(): JwksPub {
     // Make a copy to allow mutation of the result
     return structuredClone(this.publicJwks) as JwksPub
   }

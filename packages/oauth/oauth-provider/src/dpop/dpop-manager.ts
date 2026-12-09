@@ -1,10 +1,18 @@
-import { createHash } from 'node:crypto'
-import { EmbeddedJWK, calculateJwkThumbprint, errors, jwtVerify } from 'jose'
 import { z } from 'zod'
-import { ValidationError } from '@atproto/jwk'
+import {
+  JwtVerifyError,
+  base64urlEncode,
+  htuSchema,
+  verifyJwtWithEmbeddedJwk,
+} from '@atproto/jwk'
+import { digest, jwkPlatform } from '@atproto/jwk-node'
 import { InvalidDpopProofError } from '../errors/invalid-dpop-proof-error.js'
 import { UseDpopNonceError } from '../errors/use-dpop-nonce-error.js'
-import { ifURL } from '../lib/util/cast.js'
+import {
+  DPOP_MAX_JWS_LENGTH,
+  getVerifyAlgorithms,
+} from '../lib/jws-algorithms.js'
+import { formatZodError } from '../lib/util/zod-error.js'
 import { DPOP_NONCE_MAX_AGE } from '../oauth-constants.js'
 import {
   DpopNonce,
@@ -13,8 +21,6 @@ import {
   rotationIntervalSchema,
 } from './dpop-nonce.js'
 import type { DpopProof } from './dpop-proof.js'
-
-const { JOSEError } = errors
 
 export { DpopNonce, type DpopSecret }
 
@@ -48,6 +54,9 @@ export class DpopManager {
 
   /**
    * @see {@link https://datatracker.ietf.org/doc/html/rfc9449#section-4.3}
+   * @throws {InvalidDpopProofError} if the proof is invalid
+   * @throws {UseDpopNonceError} if the proof lacks a valid nonce
+   * @throws {JoseInternalError} if the platform fails (a server error)
    */
   async checkProof(
     httpMethod: string,
@@ -63,43 +72,44 @@ export class DpopManager {
     const proof = extractProof(httpHeaders)
     if (!proof) return null
 
-    const { protectedHeader, payload } = await jwtVerify(proof, EmbeddedJWK, {
-      typ: 'dpop+jwt',
-      maxTokenAge: 10, // Will ensure presence & validity of "iat" claim
-      clockTolerance: DPOP_NONCE_MAX_AGE / 1e3,
-    }).catch((err) => {
-      throw wrapInvalidDpopProofError(err, 'Failed to verify DPoP proof')
+    const { payload, jkt, acceptableUntil } = await verifyJwtWithEmbeddedJwk(
+      proof,
+      {
+        typ: 'dpop+jwt',
+        algorithms: getVerifyAlgorithms(),
+        maxTokenAge: 10,
+        clockTolerance: DPOP_NONCE_MAX_AGE / 1e3,
+        requiredClaims: ['iat', 'jti', 'htm', 'htu'],
+        maxLength: DPOP_MAX_JWS_LENGTH,
+        platform: jwkPlatform,
+      },
+    ).catch((err) => {
+      if (err instanceof JwtVerifyError) {
+        throw new InvalidDpopProofError(
+          `Failed to verify DPoP proof: ${err.message}`,
+          err,
+        )
+      }
+      throw err
     })
 
-    // @NOTE For legacy & backwards compatibility reason, we cannot use
-    // `jwtPayloadSchema` here as it will reject DPoP proofs containing a query
-    // or fragment component in the "htu" claim.
-
-    // const { ath, htm, htu, jti, nonce } = await jwtPayloadSchema
-    //   .parseAsync(payload)
-    //   .catch((err) => {
-    //     throw buildInvalidDpopProofError('Invalid DPoP proof', err)
-    //   })
-
-    // @TODO Uncomment previous lines (and remove redundant checks bellow) once
-    // we decide to drop legacy support.
     const { ath, htm, htu, jti, nonce } = payload
 
     if (nonce !== undefined && typeof nonce !== 'string') {
       throw new InvalidDpopProofError('Invalid DPoP "nonce" type')
     }
 
-    if (!jti || typeof jti !== 'string') {
-      throw new InvalidDpopProofError('DPoP "jti" missing')
-    }
-
     // Note rfc9110#section-9.1 states that the method name is case-sensitive
-    if (!htm || htm !== httpMethod) {
+    if (typeof htm !== 'string' || htm !== httpMethod) {
       throw new InvalidDpopProofError('DPoP "htm" mismatch')
     }
 
-    if (!htu || typeof htu !== 'string') {
-      throw new InvalidDpopProofError('Invalid DPoP "htu" type')
+    const htuResult = htuSchema.safeParse(htu)
+    if (!htuResult.success) {
+      throw new InvalidDpopProofError(
+        formatZodError(htuResult.error, 'Invalid DPoP "htu"'),
+        htuResult.error,
+      )
     }
 
     // > To reduce the likelihood of false negatives, servers SHOULD employ
@@ -108,7 +118,7 @@ export class DpopManager {
     // > comparing the htu claim.
     //
     // RFC9449 section 4.3. Checking DPoP Proofs - https://datatracker.ietf.org/doc/html/rfc9449#section-4.3
-    if (!htu || parseHtu(htu) !== normalizeHtuUrl(httpUrl)) {
+    if (normalizeHtuUrl(new URL(htuResult.data)) !== normalizeHtuUrl(httpUrl)) {
       throw new InvalidDpopProofError('DPoP "htu" mismatch')
     }
 
@@ -121,24 +131,23 @@ export class DpopManager {
     }
 
     if (accessToken) {
-      const accessTokenHash = createHash('sha256').update(accessToken).digest()
-      if (ath !== accessTokenHash.toString('base64url')) {
+      const accessTokenHash = digest('sha256', Buffer.from(accessToken))
+      if (ath !== base64urlEncode(accessTokenHash)) {
         throw new InvalidDpopProofError('DPoP "ath" mismatch')
       }
     } else if (ath !== undefined) {
       throw new InvalidDpopProofError('DPoP "ath" claim not allowed')
     }
 
-    // @NOTE we can assert there is a jwk because the jwtVerify used the
-    // EmbeddedJWK key getter mechanism.
-    const jwk = protectedHeader.jwk!
-    const jkt = await calculateJwkThumbprint(jwk, 'sha256').catch((err) => {
-      throw wrapInvalidDpopProofError(err, 'Failed to calculate jkt')
-    })
-
     // @NOTE We freeze the proof to prevent accidental modification (esp. from
     // hooks).
-    return Object.freeze({ jti, jkt, htm, htu })
+    return Object.freeze({
+      jti,
+      jkt,
+      htm,
+      htu: htuResult.data,
+      acceptableUntil,
+    })
   }
 }
 
@@ -174,41 +183,4 @@ function extractProof(
 function normalizeHtuUrl(url: Readonly<URL>): string {
   // NodeJS's `URL` normalizes the pathname, so we can just use that.
   return url.origin + url.pathname
-}
-
-function parseHtu(htu: string): string {
-  const url = ifURL(htu)
-  if (!url) {
-    throw new InvalidDpopProofError('DPoP "htu" is not a valid URL')
-  }
-
-  // @NOTE the checks bellow can be removed once once jwtPayloadSchema is used
-  // to validate the DPoP proof payload as it already performs these checks
-  // (though the htuSchema).
-
-  if (url.password || url.username) {
-    throw new InvalidDpopProofError('DPoP "htu" must not contain credentials')
-  }
-
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new InvalidDpopProofError('DPoP "htu" must be http or https')
-  }
-
-  // @NOTE For legacy & backwards compatibility reason, we allow a query and
-  // fragment in the DPoP proof's htu. This is not a standard behavior as the
-  // htu is not supposed to contain query or fragment.
-
-  // NodeJS's `URL` normalizes the pathname.
-  return normalizeHtuUrl(url)
-}
-
-function wrapInvalidDpopProofError(
-  err: unknown,
-  title: string,
-): InvalidDpopProofError {
-  const msg =
-    err instanceof JOSEError || err instanceof ValidationError
-      ? `${title}: ${err.message}`
-      : title
-  return new InvalidDpopProofError(msg, err)
 }

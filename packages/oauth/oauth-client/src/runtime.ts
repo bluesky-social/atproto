@@ -1,10 +1,57 @@
-import { base64url } from 'multiformats/bases/base64'
-import { type Jwk, type Key, extractJktComponents } from '@atproto/jwk'
+import {
+  JWS_ALGORITHMS,
+  type JwsAlgorithm,
+  type Key,
+  base64urlEncode,
+  isJwsAlgorithm,
+  isSymmetricJwsAlgorithm,
+  sortJwsAlgorithms,
+} from '@atproto/jwk'
+import { DpopKeyUnsatisfiableError } from './errors/dpop-key-unsatisfiable-error.js'
 import { requestLocalLock } from './lock.js'
 import type {
   RuntimeImplementation,
   RuntimeLock,
 } from './runtime-implementation.js'
+import { formatList } from './util.js'
+
+/**
+ * The algorithms allowed for new DPoP keys when the app lists none: the
+ * asymmetric session algorithms whose signatures fit in a header (the proof
+ * travels in the `DPoP` header), ES256 first. ML-DSA is only ever used when the
+ * app lists it.
+ */
+export const DEFAULT_DPOP_ALGORITHMS: readonly JwsAlgorithm[] = Object.freeze(
+  sortJwsAlgorithms(JWS_ALGORITHMS, 'session', { short: 'require' }).filter(
+    (alg) => !isSymmetricJwsAlgorithm(alg),
+  ),
+)
+
+/**
+ * Validates the `dpopAlgorithms` option, or returns the default.
+ *
+ * @throws {TypeError} if an algorithm is unknown or symmetric (a DPoP proof is
+ * verified with the public key it carries), or if none is given
+ */
+export function resolveDpopAlgorithms(
+  algs?: Iterable<string>,
+): readonly JwsAlgorithm[] {
+  if (algs === undefined) return DEFAULT_DPOP_ALGORITHMS
+
+  const result = new Set<JwsAlgorithm>()
+  for (const alg of algs) {
+    if (!isJwsAlgorithm(alg) || isSymmetricJwsAlgorithm(alg)) {
+      throw new TypeError(`"dpopAlgorithms" contains an invalid algorithm`)
+    }
+    result.add(alg)
+  }
+
+  if (!result.size) {
+    throw new TypeError(`"dpopAlgorithms" must contain at least one algorithm`)
+  }
+
+  return Object.freeze(Array.from(result))
+}
 
 export class Runtime {
   readonly hasImplementationLock: boolean
@@ -20,20 +67,58 @@ export class Runtime {
       requestLocalLock
   }
 
-  public async generateKey(algs: string[]): Promise<Key> {
-    const algsSorted = Array.from(algs).sort(compareAlgos)
-    return this.implementation.createKey(algsSorted)
+  /**
+   * Creates a DPoP key for a server accepting `serverAlgs`. The key factory
+   * receives the algorithms of `dpopAlgorithms` that both the runtime supports
+   * and the server accepts, in `dpopAlgorithms` order.
+   *
+   * @throws {DpopKeyUnsatisfiableError} if there is no such algorithm (before
+   * calling the key factory)
+   */
+  public async generateKey(
+    serverAlgs: Iterable<string>,
+    dpopAlgorithms: readonly JwsAlgorithm[] = DEFAULT_DPOP_ALGORITHMS,
+  ): Promise<Key> {
+    const accepted = new Set(serverAlgs)
+    const supported = this.implementation.getSupportedAlgorithms
+      ? new Set(this.implementation.getSupportedAlgorithms())
+      : undefined
+
+    // At most one entry per known algorithm, whatever the server lists
+    const candidates = sortJwsAlgorithms(
+      dpopAlgorithms.filter(
+        (alg) =>
+          !isSymmetricJwsAlgorithm(alg) &&
+          accepted.has(alg) &&
+          (supported === undefined || supported.has(alg)),
+      ),
+      'session',
+      // No "short": every candidate is listed in "prefer"
+      { prefer: dpopAlgorithms },
+    )
+
+    if (!candidates.length) {
+      // The client's own list is named in full (it holds known algorithms
+      // only, once each, unless the caller skipped resolveDpopAlgorithms), the
+      // server's list is cut short.
+      const allowed = Array.from(new Set(dpopAlgorithms))
+      throw new DpopKeyUnsatisfiableError(
+        `None of the DPoP algorithms allowed by this client (${formatList(allowed, JWS_ALGORITHMS.length)}) is both supported by this runtime and accepted by the server (${formatList(Array.from(accepted))})`,
+      )
+    }
+
+    return this.implementation.createKey(candidates)
   }
 
   public async sha256(text: string): Promise<string> {
     const bytes = new TextEncoder().encode(text)
     const digest = await this.implementation.digest(bytes, { name: 'sha256' })
-    return base64url.baseEncode(digest)
+    return base64urlEncode(digest)
   }
 
   public async generateNonce(length = 16): Promise<string> {
     const bytes = await this.implementation.getRandomValues(length)
-    return base64url.baseEncode(bytes)
+    return base64urlEncode(bytes)
   }
 
   public async generatePKCE(byteLength?: number) {
@@ -43,12 +128,6 @@ export class Runtime {
       challenge: await this.sha256(verifier),
       method: 'S256' as const,
     }
-  }
-
-  public async calculateJwkThumbprint(jwk: Jwk) {
-    const components = extractJktComponents(jwk)
-    const data = JSON.stringify(components)
-    return this.sha256(data)
   }
 
   /**
@@ -63,32 +142,6 @@ export class Runtime {
       throw new TypeError('Invalid code_verifier length')
     }
     const bytes = await this.implementation.getRandomValues(byteLength)
-    return base64url.baseEncode(bytes)
+    return base64urlEncode(bytes)
   }
-}
-
-/**
- * 256K > ES (256 > 384 > 512) > PS (256 > 384 > 512) > RS (256 > 384 > 512) > other (in original order)
- */
-function compareAlgos(a: string, b: string): number {
-  if (a === 'ES256K') return -1
-  if (b === 'ES256K') return 1
-
-  for (const prefix of ['ES', 'PS', 'RS']) {
-    if (a.startsWith(prefix)) {
-      if (b.startsWith(prefix)) {
-        const aLen = parseInt(a.slice(2, 5))
-        const bLen = parseInt(b.slice(2, 5))
-
-        // Prefer shorter key lengths
-        return aLen - bLen
-      }
-      return -1
-    } else if (b.startsWith(prefix)) {
-      return 1
-    }
-  }
-
-  // Don't know how to compare, keep original order
-  return 0
 }

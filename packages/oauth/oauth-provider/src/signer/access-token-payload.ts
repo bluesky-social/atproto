@@ -10,8 +10,8 @@ export const accessTokenPayloadSchema = jwtPayloadSchema
     // Following are required
     jti: tokenIdSchema,
     sub: didSchema,
-    exp: z.number().int(),
-    iat: z.number().int(),
+    exp: jwtPayloadSchema.shape.exp.unwrap(),
+    iat: jwtPayloadSchema.shape.iat.unwrap(),
     iss: z.string().min(1),
 
     // @NOTE "aud", "scope", "client_id" are not required, as are stored in the

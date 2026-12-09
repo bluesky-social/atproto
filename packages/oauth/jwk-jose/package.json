@@ -1,13 +1,9 @@
 {
   "name": "@atproto/jwk-jose",
   "version": "0.2.5",
+  "private": true,
   "license": "MIT",
-  "description": "`jose` based implementation of @atproto/jwk Key's",
-  "keywords": [
-    "atproto",
-    "jwk",
-    "jose"
-  ],
+  "description": "Removed: use @atproto/jwk-node (Node.js) or @atproto/jwk-webcrypto (browsers) instead",
   "homepage": "https://atproto.com",
   "repository": {
     "type": "git",
@@ -15,8 +11,7 @@
     "directory": "packages/oauth/jwk-jose"
   },
   "files": [
-    "./dist",
-    "./CHANGELOG.md"
+    "./dist"
   ],
   "type": "module",
   "exports": {
@@ -28,15 +23,7 @@
   "engines": {
     "node": ">=22"
   },
-  "dependencies": {
-    "@atproto/jwk": "workspace:^",
-    "jose": "^5.2.0"
-  },
-  "devDependencies": {
-    "vitest": "^5.1.1"
-  },
   "scripts": {
-    "build": "tsc --build tsconfig.build.json",
-    "test": "vitest run"
+    "build": "tsc --build tsconfig.build.json"
   }
 }

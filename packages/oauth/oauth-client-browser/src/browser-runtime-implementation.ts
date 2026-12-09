@@ -1,6 +1,10 @@
-import { WebcryptoKey } from '@atproto/jwk-webcrypto'
+import {
+  generateKey,
+  getSupportedAlgorithms as getWebcryptoAlgorithms,
+} from '@atproto/jwk-webcrypto'
 import type {
   DigestAlgorithm,
+  JwsAlgorithm,
   Key,
   RuntimeImplementation,
   RuntimeLock,
@@ -35,8 +39,14 @@ export class BrowserRuntimeImplementation implements RuntimeImplementation {
     }
   }
 
-  async createKey(algs: string[]): Promise<Key> {
-    return WebcryptoKey.generate(algs)
+  async createKey(algs: JwsAlgorithm[]): Promise<Key> {
+    // @NOTE BrowserOAuthDatabase stores the CryptoKeyPair of the key, whose
+    // private key cannot be exported
+    return generateKey(algs, { extractable: false, kid: crypto.randomUUID() })
+  }
+
+  getSupportedAlgorithms(): readonly JwsAlgorithm[] {
+    return getWebcryptoAlgorithms()
   }
 
   getRandomValues(byteLength: number): Uint8Array {

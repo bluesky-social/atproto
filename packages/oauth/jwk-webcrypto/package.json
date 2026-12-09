@@ -2,7 +2,7 @@
   "name": "@atproto/jwk-webcrypto",
   "version": "0.3.5",
   "license": "MIT",
-  "description": "Webcrypto based implementation of @atproto/jwk Key's",
+  "description": "WebCrypto backend of @atproto/jwk (browsers, Deno, Cloudflare Workers, Node.js)",
   "keywords": [
     "atproto",
     "jwk",
@@ -16,6 +16,7 @@
   },
   "files": [
     "./dist",
+    "./README.md",
     "./CHANGELOG.md"
   ],
   "type": "module",
@@ -29,11 +30,9 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@atproto/jwk": "workspace:^",
-    "@atproto/jwk-jose": "workspace:^"
+    "@atproto/jwk": "workspace:^"
   },
   "devDependencies": {
-    "jose": "^5.2.0",
     "vitest": "^5.1.1"
   },
   "scripts": {

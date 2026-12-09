@@ -20,6 +20,7 @@
   },
   "files": [
     "./dist",
+    "./README.md",
     "./CHANGELOG.md"
   ],
   "type": "module",
@@ -71,7 +72,7 @@
     "@atproto/common": "workspace:^",
     "@atproto/did": "workspace:^",
     "@atproto/jwk": "workspace:^",
-    "@atproto/jwk-jose": "workspace:^",
+    "@atproto/jwk-node": "workspace:^",
     "@atproto/lex-document": "workspace:^",
     "@atproto/lex-resolver": "workspace:^",
     "@atproto/oauth-types": "workspace:^",
@@ -89,7 +90,6 @@
     "forwarded": "^0.2.0",
     "http-errors": "^2.0.0",
     "ioredis": "^6.0.0",
-    "jose": "^5.2.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {

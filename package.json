@@ -13,7 +13,7 @@
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "^24.22.1 || ^26.12.1",
+      "version": "^24.23.0 || ^26.14.0",
       "onFail": "error"
     },
     "packageManager": {

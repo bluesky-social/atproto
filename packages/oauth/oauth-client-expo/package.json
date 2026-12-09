@@ -54,7 +54,11 @@
     "react-native-mmkv": "^4",
     "react-native-url-polyfill": "*"
   },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  },
   "scripts": {
-    "build": "tsc --build tsconfig.build.json"
+    "build": "tsc --build tsconfig.build.json",
+    "test": "vitest run"
   }
 }

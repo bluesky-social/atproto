@@ -39,9 +39,9 @@ The modern, type-safe Lexicon toolchain. Most consumers only need [`@atproto/lex
 - [`oauth-client-browser-example`](./oauth/oauth-client-browser-example): Example single-page app using atproto OAuth.
 - [`oauth-types`](./oauth/oauth-types): OAuth typing and validation.
 - [`oauth-scopes`](./oauth/oauth-scopes): Manipulation and validation of atproto OAuth scopes.
-- [`jwk`](./oauth/jwk): JSON Web Key abstractions, extended by the implementations below.
-- [`jwk-jose`](./oauth/jwk-jose): `jose`-backed implementation of `@atproto/jwk`.
-- [`jwk-webcrypto`](./oauth/jwk-webcrypto): WebCrypto-backed implementation of `@atproto/jwk`.
+- [`jwk`](./oauth/jwk): Platform-independent JWK and JWS/JWT library: keys, keysets, algorithm negotiation, claims validation and errors. Crypto comes from one of the backends below.
+- [`jwk-node`](./oauth/jwk-node): `node:crypto` backend of `@atproto/jwk`, for Node.js.
+- [`jwk-webcrypto`](./oauth/jwk-webcrypto): WebCrypto backend of `@atproto/jwk`, for browsers and other runtimes with `crypto.subtle`.
 
 ## Protocol libraries
 

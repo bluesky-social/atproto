@@ -4,7 +4,7 @@ import {
   oauthAuthorizationServerMetadataValidator,
 } from '@atproto/oauth-types'
 import { Client } from '../client/client.js'
-import { VERIFY_ALGOS } from '../lib/util/crypto.js'
+import { getVerifyAlgorithms } from '../lib/jws-algorithms.js'
 
 export type CustomMetadata = {
   authorization_details_types_supported?: string[]
@@ -107,7 +107,7 @@ export function buildMetadata(
     authorization_response_iss_parameter_supported: true,
 
     // https://datatracker.ietf.org/doc/html/rfc9101#section-4
-    request_object_signing_alg_values_supported: [...VERIFY_ALGOS, 'none'],
+    request_object_signing_alg_values_supported: [...getVerifyAlgorithms()],
     request_object_encryption_alg_values_supported: [], // None
     request_object_encryption_enc_values_supported: [], // None
 
@@ -121,7 +121,9 @@ export function buildMetadata(
 
     token_endpoint: new URL('/oauth/token', issuer).href,
     token_endpoint_auth_methods_supported: [...Client.AUTH_METHODS_SUPPORTED],
-    token_endpoint_auth_signing_alg_values_supported: [...VERIFY_ALGOS],
+    token_endpoint_auth_signing_alg_values_supported: [
+      ...getVerifyAlgorithms(),
+    ],
 
     revocation_endpoint: new URL('/oauth/revoke', issuer).href,
 
@@ -135,7 +137,7 @@ export function buildMetadata(
       customMetadata?.require_pushed_authorization_requests ?? true,
 
     // https://datatracker.ietf.org/doc/html/rfc9449#section-5.1
-    dpop_signing_alg_values_supported: [...VERIFY_ALGOS],
+    dpop_signing_alg_values_supported: [...getVerifyAlgorithms()],
 
     // https://datatracker.ietf.org/doc/html/rfc9396#section-14.4
     authorization_details_types_supported:

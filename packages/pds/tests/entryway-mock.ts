@@ -1,15 +1,13 @@
-import { createPrivateKey } from 'node:crypto'
 import { once } from 'node:events'
 import type * as http from 'node:http'
 import * as plcLib from '@did-plc/lib'
-import { secp256k1 } from '@noble/curves/secp256k1'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import * as jose from 'jose'
-import * as ui8 from 'uint8arrays'
 import { AtpAgent } from '@atproto/api'
 import { getVerificationMaterial } from '@atproto/common'
 import { type Secp256k1Keypair, randomStr } from '@atproto/crypto'
 import { IdResolver, getDidKeyFromMultibase } from '@atproto/identity'
+import { decodeJwtHeaderUnverified } from '@atproto/jwk'
+import { importKey } from '@atproto/jwk-node'
 import { Client } from '@atproto/lex'
 import type { DidString, HandleString } from '@atproto/syntax'
 import {
@@ -20,7 +18,7 @@ import {
 } from '@atproto/xrpc-server'
 import {
   bearerTokenFromReq,
-  createPublicKeyObject,
+  createEntrywayJwtPublicKey,
 } from '../src/auth-verifier.js'
 import { com, internal } from '../src/lexicons/index.js'
 
@@ -84,19 +82,11 @@ export class MockEntryway {
   }
 
   static async create(opts: MockEntrywayOpts): Promise<MockEntryway> {
-    const privateKeyRaw = await opts.jwtSigningKey.export()
-    const publicKeyRaw = secp256k1.getPublicKey(privateKeyRaw, false)
-    const jwtPrivateKey = createPrivateKey({
-      format: 'jwk',
-      key: {
-        kty: 'EC',
-        crv: 'secp256k1',
-        d: ui8.toString(privateKeyRaw, 'base64url'),
-        x: ui8.toString(publicKeyRaw.subarray(1, 33), 'base64url'),
-        y: ui8.toString(publicKeyRaw.subarray(33, 65), 'base64url'),
-      },
+    const jwtPrivateKey = importKey({
+      format: 'secp256k1-private',
+      key: await opts.jwtSigningKey.export(),
     })
-    const jwtPublicKey = createPublicKeyObject(
+    const jwtPublicKey = createEntrywayJwtPublicKey(
       opts.jwtSigningKey.publicKeyStr('hex'),
     )
 
@@ -149,13 +139,10 @@ export class MockEntryway {
     }): Promise<AccessAuthResult> => {
       try {
         const token = bearerToken(req)
-        const { protectedHeader, payload } = await jose.jwtVerify(
-          token,
-          jwtPublicKey,
-        )
-        if (protectedHeader.typ !== 'at+jwt') {
-          throw new AuthRequiredError('expected typ: at+jwt')
-        }
+        const { payload } = await jwtPublicKey.verifyJwt(token, {
+          typ: 'at+jwt',
+          audience: null,
+        })
         if (!payload.sub) {
           throw new AuthRequiredError('missing sub in token')
         }
@@ -174,7 +161,7 @@ export class MockEntryway {
     }): Promise<ServiceAuthResult> => {
       try {
         const token = bearerToken(req)
-        const { typ } = jose.decodeProtectedHeader(token)
+        const { typ } = decodeJwtHeaderUnverified(token)
         if (typ === 'at+jwt') {
           throw new AuthRequiredError(
             'expected service auth: typ must not be at+jwt',
@@ -201,7 +188,7 @@ export class MockEntryway {
       req: http.IncomingMessage
     }): Promise<AccessAuthResult | ServiceAuthResult> => {
       const token = bearerToken(req)
-      const { typ } = jose.decodeProtectedHeader(token)
+      const { typ } = decodeJwtHeaderUnverified(token)
       if (typ === 'at+jwt') {
         return accessAuth({ req })
       }
@@ -256,27 +243,29 @@ export class MockEntryway {
 
         // Sign access + refresh JWTs
         const now = Math.floor(Date.now() / 1000)
-        const accessJwt = await new jose.SignJWT({
-          scope: 'com.atproto.access',
-        })
-          .setProtectedHeader({ alg: 'ES256K', typ: 'at+jwt' })
-          .setSubject(plcCreate.did)
-          .setAudience(opts.pdsDid)
-          .setIssuedAt(now)
-          .setExpirationTime(now + 60 * 60)
-          .setJti(randomStr(16, 'base32'))
-          .sign(jwtPrivateKey)
+        const accessJwt = await jwtPrivateKey.createJwt(
+          { alg: 'ES256K', typ: 'at+jwt' },
+          {
+            scope: 'com.atproto.access',
+            sub: plcCreate.did,
+            aud: opts.pdsDid,
+            iat: now,
+            exp: now + 60 * 60,
+            jti: randomStr(16, 'base32'),
+          },
+        )
 
-        const refreshJwt = await new jose.SignJWT({
-          scope: 'com.atproto.refresh',
-        })
-          .setProtectedHeader({ alg: 'ES256K', typ: 'at+jwt' })
-          .setSubject(plcCreate.did)
-          .setAudience(opts.pdsDid)
-          .setIssuedAt(now)
-          .setExpirationTime(now + 90 * 24 * 60 * 60)
-          .setJti(randomStr(16, 'base32'))
-          .sign(jwtPrivateKey)
+        const refreshJwt = await jwtPrivateKey.createJwt(
+          { alg: 'ES256K', typ: 'at+jwt' },
+          {
+            scope: 'com.atproto.refresh',
+            sub: plcCreate.did,
+            aud: opts.pdsDid,
+            iat: now,
+            exp: now + 90 * 24 * 60 * 60,
+            jti: randomStr(16, 'base32'),
+          },
+        )
 
         return {
           encoding: 'application/json' as const,

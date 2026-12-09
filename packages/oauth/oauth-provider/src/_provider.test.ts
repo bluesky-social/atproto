@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import type { Jwks } from '@atproto/jwk'
 import type {
   OAuthAuthorizationRequestParameters,
   OAuthAuthorizationRequestQuery,
@@ -8,12 +9,12 @@ import { Client } from './client/client.js'
 import type { DeviceId } from './device/device-id.js'
 import {
   AccessTokenMode,
-  JoseKey,
   Keyset,
   OAuthProvider,
   type OAuthProviderOptions,
   type RateLimiterFactory,
   type RateLimitsOptions,
+  importKey,
 } from './oauth-provider.js'
 
 export const ISSUER = 'https://pds.example'
@@ -47,9 +48,10 @@ export const parameters: OAuthAuthorizationRequestParameters = {
   state: 'xyz',
 }
 
+// A signed request object ({"alg":"ES256"}, {"iss":"x"}), with a dummy signature
 export const requestObject: OAuthAuthorizationRequestQuery = {
   client_id: CLIENT_ID,
-  request: 'eyJhbGciOiJub25lIn0.eyJpc3MiOiJ4In0.',
+  request: `eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJ4In0.${'A'.repeat(86)}`,
 }
 
 /**
@@ -59,9 +61,18 @@ export const requestObject: OAuthAuthorizationRequestQuery = {
 export async function setupProvider({
   metadata,
   policies,
+  keyset = new Keyset([
+    importKey(
+      { format: 'raw-secret', key: crypto.randomBytes(32), alg: 'HS256' },
+      { kid: 'k1' },
+    ),
+  ]),
+  client: { metadata: clientMetadataOverrides, jwks } = {},
 }: {
   metadata?: OAuthProviderOptions['metadata']
   policies?: RateLimitsOptions['policies']
+  keyset?: Keyset
+  client?: { metadata?: Record<string, unknown>; jwks?: Jwks }
 } = {}) {
   const requests = new Map<string, unknown>()
   const consumed: string[] = []
@@ -135,19 +146,19 @@ export async function setupProvider({
   const provider = new OAuthProvider({
     store: store as unknown as AccountStore,
     issuer: ISSUER,
-    keyset: new Keyset([
-      await JoseKey.fromKeyLike(crypto.randomBytes(32), 'k1', 'HS256'),
-    ]),
+    keyset,
     safeFetch: globalThis.fetch,
     accessTokenMode: AccessTokenMode.stateless,
     metadata,
     rateLimits: { factory, policies },
   })
 
-  const client = new Client(CLIENT_ID, clientMetadata as never, undefined, {
-    isFirstParty: false,
-    isTrusted: false,
-  })
+  const client = new Client(
+    CLIENT_ID,
+    { ...clientMetadata, ...clientMetadataOverrides } as never,
+    jwks,
+    { isFirstParty: false, isTrusted: false },
+  )
 
   // Client resolution is stubbed: fetching client metadata is not under test.
   provider.clientManager.getClient = async () => client
@@ -168,6 +179,7 @@ export async function setupProvider({
 
   return {
     provider,
+    client,
     requests,
     pushAuthorizationRequest,
     authorizationRequestsConsumed,

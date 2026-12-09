@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 import {
-  type Jwk,
+  JoseError,
   JwkError,
+  JwkNotFoundError,
+  JwsNoMatchingKeyError,
+  JwtClaimError,
   JwtCreateError,
   type JwtPayloadGetter,
+  type Key,
   Keyset,
-  unsafeDecodeJwt,
+  decodeJwtUnverified,
 } from '@atproto/jwk'
 import { DummyKey, dummyJwk } from './_dummy-key.js'
 
@@ -13,32 +17,31 @@ import { DummyKey, dummyJwk } from './_dummy-key.js'
 // JWTs with them. DummyKey stands in for real keys.
 
 const ISSUER = 'https://issuer.example'
+const AUDIENCE = 'https://audience.example'
 const NOW_S = Math.floor(Date.now() / 1e3)
 
 const es256 = (kid?: string, extra: Record<string, unknown> = {}) =>
-  new DummyKey(dummyJwk({ kid, ...extra }))
-const es384 = (kid?: string) => es256(kid, { crv: 'P-384' })
+  new DummyKey(dummyJwk('P-256', { kid, ...extra }))
+const es384 = (kid?: string) => new DummyKey(dummyJwk('P-384', { kid }))
 const publicEs256 = (kid?: string) => es256(kid, { d: undefined })
 const hs256 = (kid?: string) =>
-  new DummyKey({ kty: 'oct', k: 'k', alg: 'HS256', kid } as Jwk)
+  new DummyKey(dummyJwk('oct', { kid, alg: 'HS256' }))
 
-const kids = (keys: Iterable<DummyKey>) => Array.from(keys, (k) => k.kid)
+const kids = (keys: Iterable<Key>) => Array.from(keys, (k) => k.kid)
 
 describe('building a keyset', () => {
   it('skips empty entries of the iterable', () => {
     expect(new Keyset([es256('a'), undefined, null, false]).size).toBe(1)
   })
 
-  it('keeps the preferred algorithms of a Keyset it is built from', () => {
-    const keyset = new Keyset([es256('a')], ['ES384', 'ES256'])
-    expect(new Keyset(keyset).preferredSigningAlgorithms).toEqual([
-      'ES384',
-      'ES256',
-    ])
+  it('keeps the purpose of a Keyset it is built from', () => {
+    const keyset = new Keyset([es256('a')], { purpose: 'session' })
+    expect(new Keyset(keyset).purpose).toBe('session')
   })
 
   it('rejects duplicate kids', () => {
-    expect(() => new Keyset([es256('a'), es256('a')])).toThrow(
+    expect(() => new Keyset([es256('a'), es384('a')])).toThrow(JwkError)
+    expect(() => new Keyset([es256('a'), es384('a')])).toThrow(
       'Duplicate key: a',
     )
   })
@@ -46,7 +49,7 @@ describe('building a keyset', () => {
 
 describe('publishing a keyset', () => {
   it('serializes as its public JWKS, through a copy', () => {
-    const keyset = new Keyset([es256('a'), es256('b')])
+    const keyset = new Keyset([es256('a'), es384('b')])
     const jwks = keyset.toJSON()
     expect(jwks).toEqual(keyset.publicJwks)
     expect(JSON.parse(JSON.stringify(keyset))).toEqual(jwks)
@@ -94,34 +97,39 @@ describe('picking a signing key', () => {
     expect(found.alg).toBe('ES384')
   })
 
-  it('honors preferredSigningAlgorithms', () => {
-    const found = new Keyset(keyset, ['ES384', 'ES256']).findPrivateKey({
+  it('honors the caller\'s order, given as "prefer"', () => {
+    const found = keyset.findPrivateKey({
       usage: 'sign',
       alg: ['ES384', 'ES256'],
+      prefer: ['ES384', 'ES256'],
     })
     expect(found.key.kid).toBe('k384')
+    expect(found.alg).toBe('ES384')
   })
 
   it('throws when no key supports the given algorithms', () => {
     expect(() =>
       keyset.findPrivateKey({ usage: 'sign', alg: ['RS256'] }),
-    ).toThrow(JwkError)
+    ).toThrow(JwkNotFoundError)
   })
 })
 
 describe('signing and verifying', () => {
+  const verifyOptions = { typ: 'at+jwt', audience: null }
+  const claims = () => ({ iss: ISSUER, exp: NOW_S + 60 })
+
   it('sets the algorithm and kid of the JWT, and passes them to the payload getter', async () => {
     const keyset = new Keyset([es256('k')])
-    const getPayload = vi.fn<JwtPayloadGetter>(async () => ({ iss: ISSUER }))
+    const getPayload = vi.fn<JwtPayloadGetter>(async () => claims())
 
     const jwt = await keyset.createJwt(
       { alg: undefined, typ: 'at+jwt' },
       getPayload,
     )
 
-    const { header, payload } = unsafeDecodeJwt(jwt)
+    const { header, payload } = decodeJwtUnverified(jwt)
     expect(header).toEqual({ typ: 'at+jwt', alg: 'ES256', kid: 'k' })
-    expect(payload).toEqual({ iss: ISSUER })
+    expect(payload).toEqual(claims())
     expect(getPayload).toHaveBeenCalledOnce()
     const [protectedHeader, key] = getPayload.mock.calls[0]
     expect(protectedHeader).toEqual(header)
@@ -132,61 +140,83 @@ describe('signing and verifying', () => {
     const keyset = new Keyset([es256('key-1'), es256('key-2')])
     const jwt = await keyset.createJwt(
       { typ: 'atproto-client-attestation+jwt', kid: 'key-2' },
-      { iss: ISSUER },
+      claims(),
     )
 
-    expect(unsafeDecodeJwt(jwt).header).toEqual({
+    expect(decodeJwtUnverified(jwt).header).toEqual({
       typ: 'atproto-client-attestation+jwt',
       alg: 'ES256',
       kid: 'key-2',
     })
-    await expect(keyset.verifyJwt(jwt)).resolves.toHaveProperty(
-      'key.kid',
-      'key-2',
-    )
+    await expect(
+      keyset.verifyJwt(jwt, {
+        typ: 'atproto-client-attestation+jwt',
+        audience: null,
+      }),
+    ).resolves.toHaveProperty('key.kid', 'key-2')
   })
 
   it('signs with a secret HS256 key', async () => {
     const keyset = new Keyset([hs256()])
     const jwt = await keyset.createJwt(
       { alg: undefined, typ: 'at+jwt' },
-      { iss: ISSUER },
+      claims(),
     )
-    expect(unsafeDecodeJwt(jwt).header.alg).toBe('HS256')
-    await expect(keyset.verifyJwt(jwt)).resolves.toBeDefined()
+    expect(decodeJwtUnverified(jwt).header.alg).toBe('HS256')
+    await expect(keyset.verifyJwt(jwt, verifyOptions)).resolves.toBeDefined()
   })
 
-  it('passes the verify options on to the key', async () => {
-    using verifyJwt = vi.spyOn(DummyKey.prototype, 'verifyJwt')
+  it('checks the signature with each candidate key, and the claims once', async () => {
+    using verifyJws = vi.spyOn(DummyKey.prototype, 'verifyJws')
     const keyset = new Keyset([es256('k')])
     const jwt = await keyset.createJwt(
       { alg: 'ES256', typ: 'at+jwt' },
-      { iss: ISSUER },
+      { iss: ISSUER, aud: AUDIENCE, iat: NOW_S },
     )
 
     const options = {
       typ: 'at+jwt',
       issuer: [ISSUER],
-      audience: 'https://audience.example',
+      audience: AUDIENCE,
       maxTokenAge: 900,
     }
-    const { key } = await keyset.verifyJwt(jwt, options)
+    const { key, payload } = await keyset.verifyJwt(jwt, options)
     expect(key.kid).toBe('k')
-    expect(verifyJwt).toHaveBeenCalledWith(jwt, options)
+    expect(payload).toEqual({ iss: ISSUER, aud: AUDIENCE, iat: NOW_S })
+    expect(verifyJws).toHaveBeenCalledOnce()
+
+    await expect(
+      keyset.verifyJwt(jwt, { ...options, issuer: 'https://other.example' }),
+    ).rejects.toSatisfy((err) => {
+      assert(err instanceof JwtClaimError)
+      expect(err.claim).toBe('iss')
+      return true
+    })
   })
 
-  it('verifies with an expired key when clockTolerance is Infinity', async () => {
+  it('never verifies with an expired key, even when ignoring the expiration of tokens', async () => {
     const signer = new Keyset([es256('k')])
     const verifier = new Keyset([es256('k', { exp: NOW_S - 60 })])
     const jwt = await signer.createJwt(
       { alg: 'ES256', typ: 'at+jwt' },
-      { iss: ISSUER },
+      { iss: ISSUER, exp: NOW_S - 120 },
     )
 
-    await expect(verifier.verifyJwt(jwt)).rejects.toThrow('No key matched')
     await expect(
-      verifier.verifyJwt(jwt, { clockTolerance: Infinity }),
+      verifier.verifyJwt(jwt, { ...verifyOptions, ignoreExpiration: true }),
+    ).rejects.toBeInstanceOf(JwsNoMatchingKeyError)
+    await expect(
+      signer.verifyJwt(jwt, { ...verifyOptions, ignoreExpiration: true }),
     ).resolves.toHaveProperty('key.kid', 'k')
+
+    // An infinite tolerance would skip the key's "exp": a caller bug
+    await expect(
+      verifier.verifyJwt(jwt, { ...verifyOptions, clockTolerance: Infinity }),
+    ).rejects.toSatisfy((err) => {
+      expect(err).toBeInstanceOf(Error)
+      expect(err).not.toBeInstanceOf(JoseError)
+      return true
+    })
   })
 
   it('verifies with a public key, which cannot sign', async () => {
@@ -194,32 +224,33 @@ describe('signing and verifying', () => {
     const verifier = new Keyset([publicEs256()])
     const jwt = await signer.createJwt(
       { alg: 'ES256', typ: 'at+jwt' },
-      { iss: ISSUER },
+      claims(),
     )
 
-    await expect(verifier.verifyJwt(jwt)).resolves.toHaveProperty(
-      'payload.iss',
-      ISSUER,
-    )
     await expect(
-      verifier.createJwt({ alg: undefined, typ: 'at+jwt' }, { iss: ISSUER }),
+      verifier.verifyJwt(jwt, verifyOptions),
+    ).resolves.toHaveProperty('payload.iss', ISSUER)
+    await expect(
+      verifier.createJwt({ alg: undefined, typ: 'at+jwt' }, claims()),
     ).rejects.toBeInstanceOf(JwtCreateError)
   })
 })
 
 describe('JWKs of a key', () => {
   it('include a bare JWK, as put in DPoP proofs', () => {
-    expect(es256('k', { key_ops: ['sign'] }).bareJwk).toStrictEqual({
-      kty: 'EC',
+    const jwk = dummyJwk('P-256', { kid: 'k', key_ops: ['sign'] })
+    const { x, y } = jwk as { x: string; y: string }
+    expect(new DummyKey(jwk).bareJwk).toStrictEqual({
       crv: 'P-256',
-      x: 'x',
-      y: 'y',
+      kty: 'EC',
+      x,
+      y,
     })
     expect(hs256().bareJwk).toBeUndefined()
   })
 
   it('include the private JWK, for private keys only', () => {
-    expect(es256('k').privateJwk).toEqual(dummyJwk({ kid: 'k' }))
+    expect(es256('k').privateJwk).toEqual(dummyJwk('P-256', { kid: 'k' }))
     expect(publicEs256('k').privateJwk).toBeUndefined()
   })
 

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { base64urlByteLength, base64urlFirstByte } from './base64url.js'
+import { JWS_ALGORITHM_INFO } from './jws-algorithms.js'
 import { isLastOccurrence } from './util.js'
 
 export const SIG_KEY_USAGE = Object.freeze(['sign', 'verify'] as const)
@@ -70,6 +72,62 @@ export function isKeyUsage(usage: unknown): usage is KeyUsage {
 }
 
 /**
+ * The canonical base64url encoding (RFC 7515 §2) of exactly `length` bytes, so
+ * that a key has one encoding, and one thumbprint (RFC 7638 §7). Without a
+ * `length`, of at least one byte.
+ *
+ * @see {@link https://datatracker.ietf.org/doc/html/rfc7518#section-6.2.1.2 RFC 7518 §6.2.1.2}
+ */
+function binaryMemberSchema(length?: number) {
+  return z.string().refine(
+    (value) => {
+      const actual = base64urlByteLength(value)
+      return (
+        actual !== null && (length == null ? actual > 0 : actual === length)
+      )
+    },
+    {
+      message:
+        length == null
+          ? 'Expected non-empty canonical base64url'
+          : `Expected the canonical base64url encoding of ${length} bytes`,
+    },
+  )
+}
+
+/**
+ * A 2048 to 4096 bit RSA modulus, as an unsigned integer with no leading zero
+ * byte (RFC 7518 §6.3.1.1).
+ */
+const rsaModulusSchema = z.string().refine(
+  (value) => {
+    const length = base64urlByteLength(value)
+    if (length === null || length < 256 || length > 512) return false
+    const first = base64urlFirstByte(value)
+    return length === 256 ? first >= 0x80 : first !== 0
+  },
+  {
+    message:
+      'Expected a 2048 to 4096 bit modulus as canonical base64url, with no leading zero byte',
+  },
+)
+
+/** RSA private key members: at most as long as a 4096 bit modulus. */
+const rsaPrivateMemberSchema = z.string().refine(
+  (value) => {
+    const length = base64urlByteLength(value)
+    return length !== null && length > 0 && length <= 512
+  },
+  { message: 'Expected non-empty canonical base64url' },
+)
+
+/**
+ * RFC 7519 §2 NumericDate: any finite number, including non-integers. No range
+ * is applied, as only key selection reads them.
+ */
+const numericDateSchema = z.number().finite()
+
+/**
  * @see {@link https://datatracker.ietf.org/doc/html/rfc7517#section-4 JSON Web Key (JWK) Format}
  * @see {@link https://www.iana.org/assignments/jose/jose.xhtml#web-key-parameters IANA "JSON Web Key Parameters" registry}
  */
@@ -98,12 +156,12 @@ const jwkBaseSchema = z.object({
 
   // Federation Historical Keys Response
   // https://openid.net/specs/openid-federation-1_0.html#name-federation-historical-keys-res
-  iat: z.number().int().optional(), // Issued At (timestamp)
-  exp: z.number().int().optional(), // Expiration Time (timestamp)
-  nbf: z.number().int().optional(), // Not Before (timestamp)
+  iat: numericDateSchema.optional(), // Issued At (timestamp)
+  exp: numericDateSchema.optional(), // Expiration Time (timestamp)
+  nbf: numericDateSchema.optional(), // Not Before (timestamp)
   revoked: z //  properties of the revocation
     .object({
-      revoked_at: z.number().int(),
+      revoked_at: numericDateSchema,
       reason: z.string().optional(),
     })
     .optional(),
@@ -111,82 +169,210 @@ const jwkBaseSchema = z.object({
 
 export type JwkBase = z.infer<typeof jwkBaseSchema>
 
-const jwkRsaKeySchema = jwkBaseSchema.extend({
-  kty: z.literal('RSA'),
-  alg: z
-    .enum(['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512'])
-    .optional(),
+const RSA_PRIVATE_MEMBER_NAMES = Object.freeze([
+  'd',
+  'p',
+  'q',
+  'dp',
+  'dq',
+  'qi',
+] as const)
 
-  n: z.string().min(1), // Modulus
-  e: z.string().min(1), // Exponent
+const jwkRsaKeySchema = jwkBaseSchema
+  .extend({
+    kty: z.literal('RSA'),
+    alg: z
+      .enum(['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512'])
+      .optional(),
 
-  d: z.string().min(1).optional(), // Private Exponent
-  p: z.string().min(1).optional(), // First Prime Factor
-  q: z.string().min(1).optional(), // Second Prime Factor
-  dp: z.string().min(1).optional(), // First Factor CRT Exponent
-  dq: z.string().min(1).optional(), // Second Factor CRT Exponent
-  qi: z.string().min(1).optional(), // First CRT Coefficient
-  oth: z
-    .array(
-      z.object({
-        r: z.string().optional(),
-        d: z.string().optional(),
-        t: z.string().optional(),
-      }),
-    )
-    .min(1)
-    .optional(), // Other Primes Info
-})
+    n: rsaModulusSchema, // Modulus
+    // @NOTE 65537 is the only public exponent allowed (RFC 7518 §6.3.1.2
+    // requires its minimal encoding)
+    e: z.literal('AQAB'), // Exponent
 
-const jwkEcKeySchema = jwkBaseSchema.extend({
-  kty: z.literal('EC'),
-  alg: z.enum(['ES256', 'ES384', 'ES512']).optional(),
-  crv: z.enum(['P-256', 'P-384', 'P-521']),
+    d: rsaPrivateMemberSchema.optional(), // Private Exponent
+    p: rsaPrivateMemberSchema.optional(), // First Prime Factor
+    q: rsaPrivateMemberSchema.optional(), // Second Prime Factor
+    dp: rsaPrivateMemberSchema.optional(), // First Factor CRT Exponent
+    dq: rsaPrivateMemberSchema.optional(), // Second Factor CRT Exponent
+    qi: rsaPrivateMemberSchema.optional(), // First CRT Coefficient
+    // Multi-prime keys are not supported. Declared so that such a key is
+    // rejected rather than stripped of its other primes.
+    oth: z.undefined({
+      invalid_type_error: 'Multi-prime RSA keys ("oth") are not supported',
+    }), // Other Primes Info
+  })
+  .superRefine((jwk, ctx) => {
+    // https://datatracker.ietf.org/doc/html/rfc7518#section-6.3.2
+    const count = RSA_PRIVATE_MEMBER_NAMES.filter((n) => jwk[n] != null).length
+    if (count !== 0 && count !== RSA_PRIVATE_MEMBER_NAMES.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'RSA private keys require "d", "p", "q", "dp", "dq" and "qi"',
+      })
+    }
+  })
 
-  x: z.string().min(1),
-  y: z.string().min(1),
+function jwkEcKeySchema<C extends string, A extends string>(
+  crv: C,
+  alg: A,
+  size: number,
+) {
+  return jwkBaseSchema.extend({
+    kty: z.literal('EC'),
+    alg: z.literal(alg).optional(),
+    crv: z.literal(crv),
 
-  d: z.string().min(1).optional(), // ECC Private Key
-})
+    x: binaryMemberSchema(size),
+    y: binaryMemberSchema(size),
 
-const jwkEcSecp256k1KeySchema = jwkBaseSchema.extend({
-  kty: z.literal('EC'),
-  alg: z.enum(['ES256K']).optional(),
-  crv: z.enum(['secp256k1']),
-
-  x: z.string().min(1),
-  y: z.string().min(1),
-
-  d: z.string().min(1).optional(), // ECC Private Key
-})
+    d: binaryMemberSchema(size).optional(), // ECC Private Key
+  })
+}
 
 const jwkOkpKeySchema = jwkBaseSchema.extend({
   kty: z.literal('OKP'),
-  alg: z.enum(['EdDSA']).optional(),
-  crv: z.enum(['Ed25519', 'Ed448']),
+  // https://datatracker.ietf.org/doc/html/rfc9864
+  alg: z.enum(['Ed25519', 'EdDSA']).optional(),
+  crv: z.literal('Ed25519'),
 
-  x: z.string().min(1),
-  d: z.string().min(1).optional(), // ECC Private Key
+  x: binaryMemberSchema(32),
+  d: binaryMemberSchema(32).optional(), // ECC Private Key
 })
+
+/**
+ * @see {@link https://www.rfc-editor.org/rfc/rfc9964 RFC 9964}
+ */
+function jwkAkpKeySchema<A extends 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87'>(
+  alg: A,
+) {
+  return jwkBaseSchema.extend({
+    kty: z.literal('AKP'), // Algorithm Key Pair
+    alg: z.literal(alg), // Required, as the key type does not imply it
+
+    pub: binaryMemberSchema(JWS_ALGORITHM_INFO[alg].publicKeyLength), // Public Key
+    priv: binaryMemberSchema(32).optional(), // Private Key (the seed)
+  })
+}
 
 const jwkSymKeySchema = jwkBaseSchema.extend({
   kty: z.literal('oct'), // Octet Sequence (used to represent symmetric keys)
   alg: z.enum(['HS256', 'HS384', 'HS512']).optional(),
 
-  k: z.string(), // Key Value (base64url encoded)
+  // @NOTE The RFC 7518 §3.2 minimum length is enforced by the key importers,
+  // which can opt out of it, not here.
+  k: binaryMemberSchema(), // Key Value
 })
+
+const jwkEcP256KeySchema = jwkEcKeySchema('P-256', 'ES256', 32)
+const jwkEcP384KeySchema = jwkEcKeySchema('P-384', 'ES384', 48)
+const jwkEcP521KeySchema = jwkEcKeySchema('P-521', 'ES512', 66)
+const jwkEcSecp256k1KeySchema = jwkEcKeySchema('secp256k1', 'ES256K', 32)
+const jwkMlDsa44KeySchema = jwkAkpKeySchema('ML-DSA-44')
+const jwkMlDsa65KeySchema = jwkAkpKeySchema('ML-DSA-65')
+const jwkMlDsa87KeySchema = jwkAkpKeySchema('ML-DSA-87')
+
+type JwkVariantSchema =
+  | typeof jwkRsaKeySchema
+  | typeof jwkEcP256KeySchema
+  | typeof jwkEcP384KeySchema
+  | typeof jwkEcP521KeySchema
+  | typeof jwkEcSecp256k1KeySchema
+  | typeof jwkOkpKeySchema
+  | typeof jwkSymKeySchema
+  | typeof jwkMlDsa44KeySchema
+  | typeof jwkMlDsa65KeySchema
+  | typeof jwkMlDsa87KeySchema
+
+type JwkVariant = z.output<JwkVariantSchema>
+
+/**
+ * The schema for a JWK's "kty" (and "crv" or "alg"), or the member that
+ * selects none.
+ */
+function jwkVariantSchemaFor({
+  kty,
+  crv,
+  alg,
+}: Record<string, unknown>): JwkVariantSchema | 'kty' | 'crv' | 'alg' {
+  switch (kty) {
+    case 'RSA':
+      return jwkRsaKeySchema
+    case 'EC':
+      switch (crv) {
+        case 'P-256':
+          return jwkEcP256KeySchema
+        case 'P-384':
+          return jwkEcP384KeySchema
+        case 'P-521':
+          return jwkEcP521KeySchema
+        case 'secp256k1':
+          return jwkEcSecp256k1KeySchema
+        default:
+          return 'crv'
+      }
+    case 'OKP':
+      return jwkOkpKeySchema
+    case 'oct':
+      return jwkSymKeySchema
+    case 'AKP':
+      switch (alg) {
+        case 'ML-DSA-44':
+          return jwkMlDsa44KeySchema
+        case 'ML-DSA-65':
+          return jwkMlDsa65KeySchema
+        case 'ML-DSA-87':
+          return jwkMlDsa87KeySchema
+        default:
+          return 'alg'
+      }
+    default:
+      return 'kty'
+  }
+}
+
+/**
+ * Parses a JWK with the one schema its "kty" (and "crv" or "alg") selects,
+ * rather than trying each in turn: the cost of rejecting an entry of an
+ * untrusted JWK Set stays that of one schema, and its errors are that schema's.
+ */
+const jwkVariantSchema: z.ZodType<JwkVariant, z.ZodTypeDef, unknown> = z
+  .unknown()
+  .transform((value, ctx): JwkVariant => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Expected a JWK object',
+        fatal: true,
+      })
+      return z.NEVER
+    }
+
+    const schema = jwkVariantSchemaFor(value as Record<string, unknown>)
+    if (typeof schema === 'string') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Unsupported "${schema}"`,
+        path: [schema],
+        fatal: true,
+      })
+      return z.NEVER
+    }
+
+    const result = schema.safeParse(value)
+    if (!result.success) {
+      for (const issue of result.error.issues) {
+        ctx.addIssue({ ...issue, fatal: true })
+      }
+      return z.NEVER
+    }
+    return result.data
+  })
 
 /**
  * Zod parser for known JWK types
  */
-export const jwkSchema = z
-  .union([
-    jwkRsaKeySchema,
-    jwkEcKeySchema,
-    jwkEcSecp256k1KeySchema,
-    jwkOkpKeySchema,
-    jwkSymKeySchema,
-  ])
+export const jwkSchema = jwkVariantSchema
   // @TODO These rules should be applied to jwkBaseSchema, but Zod 3 doesn't
   // support extending refined schemas. Move these to the base schema when we
   // upgrade to Zod 4.
@@ -230,14 +416,24 @@ export const jwkSchema = z
 
 export type Jwk = z.output<typeof jwkSchema>
 
-/** @deprecated use {@link jwkSchema} instead */
-export const jwkValidator = jwkSchema
-
-export const jwkPubSchema = jwkSchema
-  .refine(hasKid, {
-    message: '"kid" is required',
-    path: ['kid'],
+/**
+ * A public key of any type, from untrusted input: any private member rejects
+ * it, even one its key type does not use (e.g. "k" or "priv" on an EC key),
+ * which would otherwise be stripped and the leak hidden. "kid" is optional, as
+ * DPoP and bare keys have none.
+ */
+export const publicJwkSchema = z
+  .unknown()
+  .superRefine((value, ctx) => {
+    if (value !== null && typeof value === 'object' && isPrivateJwk(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'private key not allowed',
+        fatal: true,
+      })
+    }
   })
+  .pipe(jwkSchema)
   // @NOTE for legacy reasons, we don't impose the presence of either "use" or "key_ops"
   .refine(isPublicJwk, {
     message: 'private key not allowed',
@@ -247,7 +443,17 @@ export const jwkPubSchema = jwkSchema
     path: ['key_ops'],
   })
 
-export type PublicJwk = z.output<typeof jwkPubSchema>
+export type PublicJwk = z.output<typeof publicJwkSchema>
+
+/**
+ * A public key in a JWK Set, where keys are selected by "kid".
+ */
+export const jwksEntrySchema = publicJwkSchema.refine(hasKid, {
+  message: '"kid" is required',
+  path: ['kid'],
+})
+
+export type JwksEntry = z.output<typeof jwksEntrySchema>
 
 export const jwkPrivateSchema = jwkSchema
   // @NOTE we don't impose the presence of "kid"
@@ -256,6 +462,16 @@ export const jwkPrivateSchema = jwkSchema
   })
 
 export type PrivateJwk = z.output<typeof jwkPrivateSchema>
+
+/**
+ * The members of a public key that its thumbprint covers (RFC 7638 §3.2, RFC
+ * 9964 §6), and nothing else.
+ */
+export type BareJwk =
+  | Pick<Extract<Jwk, { kty: 'EC' }>, 'crv' | 'kty' | 'x' | 'y'>
+  | Pick<Extract<Jwk, { kty: 'OKP' }>, 'crv' | 'kty' | 'x'>
+  | Pick<Extract<Jwk, { kty: 'RSA' }>, 'e' | 'kty' | 'n'>
+  | Pick<Extract<Jwk, { kty: 'AKP' }>, 'alg' | 'kty' | 'pub'>
 
 export function hasKid<J extends object>(
   jwk: J,
@@ -322,10 +538,9 @@ export function isPrivateJwk<J extends object>(
 
 export function isPublicJwk<J extends object>(
   jwk: J,
-): jwk is Extract<
-  Exclude<J, { k: NonNullable<unknown> }>,
-  { d?: NonNullable<unknown> }
-> & { [K in PrivateJwkParameterName]?: never } {
+): jwk is Exclude<J, WithPrivateMember> & {
+  [K in PrivateJwkParameterName]?: never
+} {
   return !isPrivateJwk(jwk)
 }
 

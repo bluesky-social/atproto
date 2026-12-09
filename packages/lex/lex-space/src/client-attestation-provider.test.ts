@@ -1,7 +1,7 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, test } from 'vitest'
 import { P256Keypair } from '@atproto/crypto'
-import { Keyset, type SignedJwt } from '@atproto/jwk'
-import { JoseKey } from '@atproto/jwk-jose'
+import { type JwsAlgorithm, Keyset, type SignedJwt } from '@atproto/jwk'
+import { generateKey, getSupportedAlgorithms } from '@atproto/jwk-webcrypto'
 import type { OAuthClient } from '@atproto/oauth-client'
 import { verifySpaceToken } from '@atproto/space'
 import {
@@ -21,7 +21,7 @@ const verifyWith = (keyset: Keyset, jwt: string) =>
 
 describe(clientAttestationProviderFor, () => {
   it('signs with an OAuth client keyset', async () => {
-    const keyset = new Keyset([await JoseKey.generate(['ES256'], 'key-1')])
+    const keyset = new Keyset([await generateKey(['ES256'], { kid: 'key-1' })])
     const provide = clientAttestationProviderFor(CLIENT_ID, keyset)
 
     const { protectedHeader } = await verifyWith(
@@ -33,8 +33,8 @@ describe(clientAttestationProviderFor, () => {
 
   it('passes kid and expiresInSec to the signer', async () => {
     const keyset = new Keyset([
-      await JoseKey.generate(['ES256'], 'key-1'),
-      await JoseKey.generate(['ES256'], 'key-2'),
+      await generateKey(['ES256'], { kid: 'key-1' }),
+      await generateKey(['ES256'], { kid: 'key-2' }),
     ])
     const provide = clientAttestationProviderFor(CLIENT_ID, keyset, {
       kid: 'key-2',
@@ -44,6 +44,22 @@ describe(clientAttestationProviderFor, () => {
     const { key, payload } = await verifyWith(keyset, await provide(SPACE_HOST))
     expect(key.kid).toBe('key-2')
     expect(payload.exp! - payload.iat!).toBe(30)
+  })
+
+  it('signs with the alg option', async () => {
+    const keyset = new Keyset([
+      await generateKey(['ES256'], { kid: 'key-1' }),
+      await generateKey(['ES384'], { kid: 'key-2' }),
+    ])
+    const provide = clientAttestationProviderFor(CLIENT_ID, keyset, {
+      alg: 'ES384',
+    })
+
+    const { protectedHeader } = await verifyWith(
+      keyset,
+      await provide(SPACE_HOST),
+    )
+    expect(protectedHeader).toMatchObject({ alg: 'ES384', kid: 'key-2' })
   })
 
   it('signs with a keypair', async () => {
@@ -59,6 +75,27 @@ describe(clientAttestationProviderFor, () => {
     )
     expect(header).toMatchObject({ alg: key.jwtAlg, kid: 'key-1' })
   })
+
+  it('signs with a keypair given its own alg', async () => {
+    const key = await P256Keypair.create()
+    const provide = clientAttestationProviderFor(CLIENT_ID, key, {
+      alg: key.jwtAlg,
+    })
+
+    const { header } = await verifySpaceToken(
+      'clientAttestation',
+      await provide(SPACE_HOST),
+      { getSigningKey: () => key.did(), aud: SPACE_HOST },
+    )
+    expect(header.alg).toBe(key.jwtAlg)
+  })
+
+  it('throws for an alg the keypair does not sign with', async () => {
+    const key = await P256Keypair.create()
+    expect(() =>
+      clientAttestationProviderFor(CLIENT_ID, key, { alg: 'ES256K' }),
+    ).toThrow(new TypeError('The keypair signs with ES256, not ES256K'))
+  })
 })
 
 describe(clientAttestationProviderForOAuthClient, () => {
@@ -69,7 +106,7 @@ describe(clientAttestationProviderForOAuthClient, () => {
   })
 
   it("signs with the client's keyset, as its client_id", async () => {
-    const keyset = new Keyset([await JoseKey.generate(['ES256'], 'key-1')])
+    const keyset = new Keyset([await generateKey(['ES256'], { kid: 'key-1' })])
     const provide = clientAttestationProviderForOAuthClient({
       clientMetadata: { client_id: CLIENT_ID },
       keyset,
@@ -77,6 +114,66 @@ describe(clientAttestationProviderForOAuthClient, () => {
 
     const { payload } = await verifyWith(keyset, await provide(SPACE_HOST))
     expect(payload.sub).toBe(CLIENT_ID)
+  })
+
+  // The keyset prefers the other key's alg: only the declared alg picks the
+  // declared key
+  test.for<{ declared: JwsAlgorithm; other: JwsAlgorithm }>([
+    { declared: 'ES256', other: 'ML-DSA-44' },
+    { declared: 'ES384', other: 'ES256' },
+  ])(
+    'signs with the declared $declared when the keyset also holds $other',
+    async ({ declared, other }, { skip }) => {
+      if (!getSupportedAlgorithms().includes(other)) skip()
+
+      const keyset = new Keyset([
+        await generateKey([other], { kid: 'other-key' }),
+        await generateKey([declared], { kid: 'declared-key' }),
+      ])
+      const provide = clientAttestationProviderForOAuthClient({
+        clientMetadata: {
+          client_id: CLIENT_ID,
+          token_endpoint_auth_signing_alg: declared,
+        },
+        keyset,
+      })
+
+      const { protectedHeader } = await verifyWith(
+        keyset,
+        await provide(SPACE_HOST),
+      )
+      expect(protectedHeader).toMatchObject({
+        alg: declared,
+        kid: 'declared-key',
+      })
+
+      const unpinned = clientAttestationProviderFor(CLIENT_ID, keyset)
+      const { key } = await verifyWith(keyset, await unpinned(SPACE_HOST))
+      expect(key.kid).toBe('other-key')
+    },
+  )
+
+  it('signs with the alg option over the declared alg', async () => {
+    const keyset = new Keyset([
+      await generateKey(['ES256'], { kid: 'key-1' }),
+      await generateKey(['ES384'], { kid: 'key-2' }),
+    ])
+    const provide = clientAttestationProviderForOAuthClient(
+      {
+        clientMetadata: {
+          client_id: CLIENT_ID,
+          token_endpoint_auth_signing_alg: 'ES256',
+        },
+        keyset,
+      },
+      { alg: 'ES384' },
+    )
+
+    const { protectedHeader } = await verifyWith(
+      keyset,
+      await provide(SPACE_HOST),
+    )
+    expect(protectedHeader).toMatchObject({ alg: 'ES384', kid: 'key-2' })
   })
 
   it('throws for a client without keys', () => {

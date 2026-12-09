@@ -1,5 +1,5 @@
-import * as jose from 'jose'
 import { describe, expect } from 'vitest'
+import { decodeJwtUnverified } from '@atproto/jwk'
 import { com } from '../src/lexicons/index.js'
 import { noAppViewTest } from './_fixtures.js'
 
@@ -27,7 +27,7 @@ describe('com.atproto.server.getServiceAuth', () => {
       aud: pdsDid,
       lxm: 'com.atproto.server.describeServer',
     })
-    const decoded = jose.decodeJwt(res.data.token)
+    const decoded = decodeJwtUnverified(res.data.token).payload
     expect(decoded.aud).toBe(pdsDid)
     expect(decoded.iss).toBe(aliceDid)
     expect(decoded.lxm).toBe('com.atproto.server.describeServer')
@@ -43,7 +43,7 @@ describe('com.atproto.server.getServiceAuth', () => {
       aud,
       lxm: 'com.atproto.server.describeServer',
     })
-    const decoded = jose.decodeJwt(res.data.token)
+    const decoded = decodeJwtUnverified(res.data.token).payload
     expect(decoded.aud).toBe(aud)
     expect(decoded.iss).toBe(aliceDid)
     expect(decoded.lxm).toBe('com.atproto.server.describeServer')

@@ -2,10 +2,7 @@
   "extends": ["../../../tsconfig/isomorphic.tsconfig.json"],
   "include": ["./src"],
   "exclude": ["**/*.test.ts"],
-  "references": [
-    { "path": "../jwk-jose/tsconfig.build.json" },
-    { "path": "../jwk/tsconfig.build.json" },
-  ],
+  "references": [{ "path": "../jwk/tsconfig.build.json" }],
   "compilerOptions": {
     "rootDir": "./src",
     "outDir": "./dist",

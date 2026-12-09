@@ -1,6 +1,11 @@
 export * from '@atproto-labs/handle-resolver-node'
-export * from '@atproto/jwk-webcrypto'
 export * from '@atproto/oauth-client'
-export * from '@atproto/jwk-jose'
+export {
+  type ImportKeyOptions,
+  type NodeKeyInput,
+  generateKey,
+  getSupportedAlgorithms,
+  importKey,
+} from '@atproto/jwk-node'
 
 export * from './node-oauth-client.js'
