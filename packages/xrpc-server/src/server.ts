@@ -108,7 +108,13 @@ export class Server {
       this.addLexicons(lexicons)
     }
     this.router.use(this.routes)
-    this.router.use(this.catchall)
+    // A route rather than a middleware, so that express (and its
+    // instrumentation) records "/xrpc/:nsid" as the route of the requests the
+    // catchall serves. Registered after `this.routes`, so that methods added
+    // after construction still take precedence.
+    this.router.all('/xrpc/:nsid', this.catchall)
+    this.router.use(invalidXrpcParamHandler)
+    this.router.use(invalidXrpcPathHandler)
     this.router.use(createErrorMiddleware(opts))
     this.router.once('mount', (app: Application) => {
       this.enableStreamingOnListen(app)
@@ -371,9 +377,6 @@ export class Server {
   }
 
   catchall: CatchallHandler = async (req, res, next) => {
-    // catchall handler only applies to XRPC routes
-    if (!req.url.startsWith('/xrpc/')) return next()
-
     // Validate the NSID
     const nsid = extractUrlNsid(req.url)
     if (!nsid) {
@@ -442,6 +445,10 @@ export class Server {
     )
   }
 
+  // @NOTE The XrpcServerInstrumentation of @atproto-labs/opentelemetry-node
+  // patches this method by name, and wraps two of its arguments by position:
+  // `inputVerifier` (3rd) and `handler` (5th). Update it along with any change
+  // to this signature.
   protected createHandlerInternal<
     A extends Auth,
     P extends Params,
@@ -796,6 +803,36 @@ export class Server {
     return HttpRateLimiter.from<HandlerContext<A, P, I>>(rateLimiters, {
       bypass,
     })
+  }
+}
+
+/**
+ * Rejects the "/xrpc/" paths the catchall route can't match (e.g. "/xrpc/" or
+ * "/xrpc/a/b") with the same error the catchall returns for a malformed NSID.
+ * Requests the catchall passed on (valid NSID) are left untouched.
+ */
+const invalidXrpcPathHandler: RequestHandler = (req, res, next) => {
+  if (req.url.startsWith('/xrpc/') && !extractUrlNsid(req.url)) {
+    next(new InvalidRequestError('invalid xrpc path'))
+  } else {
+    next()
+  }
+}
+
+/**
+ * Rejects the "/xrpc/" paths whose NSID express can't decode as the catchall
+ * route's parameter (e.g. "/xrpc/%E0%A4%A"), which it reports as an error
+ * rather than as a route that didn't match.
+ */
+const invalidXrpcParamHandler: ErrorRequestHandler = (err, req, res, next) => {
+  if (
+    err instanceof URIError &&
+    (err as URIError & { status?: unknown }).status === 400 &&
+    req.url.startsWith('/xrpc/')
+  ) {
+    next(new InvalidRequestError('invalid xrpc path'))
+  } else {
+    next(err)
   }
 }
 
