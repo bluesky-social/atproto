@@ -9,6 +9,7 @@ import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import { SpaceReader } from '../../../../actor-store/space/reader.js'
 import { ACCESS_FULL, AuthScope } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
+import { events } from '../../../../events.js'
 import { com } from '../../../../lexicons/index.js'
 import { assertRepoAvailability } from '../sync/util.js'
 import {
@@ -56,8 +57,19 @@ export default function (server: Server, ctx: AppContext) {
           )
         }
 
+        let recordCount = 0
+        async function* records() {
+          for await (const record of readRecords(reader, space)) {
+            recordCount++
+            yield record
+          }
+        }
+        const headers = commitMacHeaders(commit, mac)
         const starStream = byteIterableToStream(
-          writeRepoStar(commit, readRecords(reader, space)),
+          writeRepoStar(commit, records()),
+        )
+        starStream.once('end', () =>
+          events.spaceRepoSynced('getRepo', recordCount),
         )
         const closeDb = () => actorDb.close()
         starStream.on('error', closeDb)
@@ -66,7 +78,7 @@ export default function (server: Server, ctx: AppContext) {
         return {
           encoding: 'application/vnd.dasl.star',
           body: starStream,
-          headers: commitMacHeaders(commit, mac),
+          headers,
         }
       } catch (err) {
         await actorDb.close()

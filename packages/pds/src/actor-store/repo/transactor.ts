@@ -10,6 +10,7 @@ import {
 import type { AtUri } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import type { BackgroundQueue } from '../../background.js'
+import { events } from '../../events.js'
 import { createWriteToOp, writeToOp } from '../../repo/index.js'
 import {
   BadCommitSwapError,
@@ -98,6 +99,9 @@ export class RepoTransactor extends RepoReader {
     await this.indexWrites(writes, commit.rev)
     // process blobs
     await this.blob.processWriteBlobs(commit.rev, writes)
+
+    const opCount = writes.length
+    this.db.onCommit(() => events.repoOpsWritten('global', opCount))
 
     return commit
   }
