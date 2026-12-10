@@ -97,9 +97,13 @@ describe('repo traffic metrics', () => {
     ])
   })
 
-  it('tracks subscribers entering and leaving', () => {
-    events.subscribeReposSubscriber(1)
-    events.subscribeReposSubscriber(-1)
+  it('tracks a subscriber until its registration is disposed', () => {
+    {
+      using _subscriber = events.subscribeReposSubscriber()
+      expect(add.mock.calls).toEqual([
+        ['subscribe_repos.subscribers', 1, undefined],
+      ])
+    }
     expect(add.mock.calls).toEqual([
       ['subscribe_repos.subscribers', 1, undefined],
       ['subscribe_repos.subscribers', -1, undefined],

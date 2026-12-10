@@ -101,8 +101,11 @@ class EventReporter {
     if (ops !== undefined) this.#subscribeReposOps.add(ops)
   }
 
-  subscribeReposSubscriber(delta: 1 | -1) {
-    this.#subscribeReposSubscribers.add(delta)
+  subscribeReposSubscriber(): Disposable {
+    this.#subscribeReposSubscribers.add(1)
+    return {
+      [Symbol.dispose]: () => this.#subscribeReposSubscribers.add(-1),
+    }
   }
 
   spaceRepoSynced(

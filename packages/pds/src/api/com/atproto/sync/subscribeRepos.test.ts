@@ -33,18 +33,34 @@ function context(): AppContext {
   } as unknown as AppContext
 }
 
+// Records when the handler registers a subscriber and when it releases it.
+function trackSubscribers() {
+  const log: Array<'open' | 'close'> = []
+  const spy = vi
+    .spyOn(events, 'subscribeReposSubscriber')
+    .mockImplementation(() => {
+      log.push('open')
+      return {
+        [Symbol.dispose]: () => {
+          log.push('close')
+        },
+      }
+    })
+  return { log, [Symbol.dispose]: () => spy.mockRestore() }
+}
+
 it('balances subscriber counts when cursor validation fails', async () => {
-  using subscribers = vi.spyOn(events, 'subscribeReposSubscriber')
+  using subscribers = trackSubscribers()
   const stream = handler(context())({
     params: { cursor: 2 },
     signal: new AbortController().signal,
   })
   await expect(stream.next()).rejects.toThrow('Cursor in the future.')
-  expect(subscribers.mock.calls).toEqual([[1], [-1]])
+  expect(subscribers.log).toEqual(['open', 'close'])
 })
 
 it('counts each delivery and releases subscribers when the consumer closes', async () => {
-  using subscribers = vi.spyOn(events, 'subscribeReposSubscriber')
+  using subscribers = trackSubscribers()
   using emitted = vi.spyOn(events, 'subscribeReposEmitted')
   using outbox = vi
     .spyOn(Outbox.prototype, 'events')
@@ -60,13 +76,13 @@ it('counts each delivery and releases subscribers when the consumer closes', asy
   for (let i = 0; i < 2; i++) {
     const stream = run({ params: {}, signal: new AbortController().signal })
     expect((await stream.next()).done).toBe(false)
-    expect(subscribers.mock.calls.at(-1)).toEqual([1])
+    expect(subscribers.log.at(-1)).toEqual('open')
     await stream.return(undefined)
   }
   expect(emitted.mock.calls).toEqual([
     ['commit', 2],
     ['commit', 2],
   ])
-  expect(subscribers.mock.calls).toEqual([[1], [-1], [1], [-1]])
+  expect(subscribers.log).toEqual(['open', 'close', 'open', 'close'])
   expect(outbox).toHaveBeenCalledTimes(2)
 })
