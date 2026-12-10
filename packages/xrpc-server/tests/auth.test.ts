@@ -3,7 +3,7 @@ import { secp256k1 } from '@noble/curves/secp256k1'
 import * as jose from 'jose'
 import { describe, expect, test } from 'vitest'
 import { MINUTE } from '@atproto/common'
-import { Secp256k1Keypair } from '@atproto/crypto'
+import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XRPCError, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
@@ -290,6 +290,56 @@ describe('Auth', () => {
       })
       expect(usedKeypair1).toBe(true)
       expect(usedKeypair2).toBe(true)
+    })
+
+    it('refreshes key when the cached key is of another type.', async () => {
+      const staleKeypair = await P256Keypair.create()
+      const rotatedKeypair = await Secp256k1Keypair.create()
+      const jwt = await xrpcServer.createServiceJwt({
+        aud: 'did:example:aud',
+        iss: 'did:example:iss',
+        keypair: rotatedKeypair,
+        lxm: null,
+      })
+      const calls: [string, boolean][] = []
+      const tryVerify = xrpcServer.verifyJwt(
+        jwt,
+        'did:example:aud',
+        null,
+        async (did, forceRefresh) => {
+          calls.push([did, forceRefresh])
+          return forceRefresh ? rotatedKeypair.did() : staleKeypair.did()
+        },
+      )
+      await expect(tryVerify).resolves.toMatchObject({
+        aud: 'did:example:aud',
+        iss: 'did:example:iss',
+      })
+      expect(calls).toEqual([
+        ['did:example:iss', false],
+        ['did:example:iss', true],
+      ])
+    })
+
+    it('fails on a key of another type, with the error as the cause.', async () => {
+      const keypair = await Secp256k1Keypair.create()
+      const otherTypeKeypair = await P256Keypair.create()
+      const jwt = await xrpcServer.createServiceJwt({
+        aud: 'did:example:aud',
+        iss: 'did:example:iss',
+        keypair,
+        lxm: null,
+      })
+      const tryVerify = xrpcServer.verifyJwt(
+        jwt,
+        'did:example:aud',
+        null,
+        async () => otherTypeKeypair.did(),
+      )
+      await expect(tryVerify).rejects.toMatchObject({
+        message: 'could not verify jwt signature',
+        cause: { message: 'Expected key alg ES256K, got ES256' },
+      })
     })
 
     it('interoperates with jwts signed by other libraries.', async () => {
