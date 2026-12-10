@@ -73,6 +73,13 @@ describe('BSG token', () => {
     ).resolves.toEqual({ credentials: { type: 'none', iss: null } })
   })
 
+  it('answers AuthMissing to an anonymous token on a write method', async () => {
+    const token = await createToken({ secret })
+    await expect(
+      verifier.standardWriteService()(reqCtx(token)),
+    ).rejects.toMatchObject({ statusCode: 401, error: 'AuthMissing' })
+  })
+
   it('uses sub as the viewer', async () => {
     const token = await createToken({ secret, claims: { sub: userDid } })
     const output = await verifier.standardRead()(reqCtx(token))
