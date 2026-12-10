@@ -714,7 +714,7 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         url: 'https://EXAMPLE.com:443/blog/section?view=reader#section',
       },
     ])(
-      'normalizes compose URL eligibility without requiring website confirmation: $url',
+      'normalizes compose URL eligibility without requiring webpage associations: $url',
       async ({ canonicalUri, url }) => {
         await using fixture = await setup()
         const { status, body } = await fixture.query(

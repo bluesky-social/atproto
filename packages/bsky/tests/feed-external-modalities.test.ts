@@ -76,6 +76,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
   const viewerInteractions = new Map<AtUriString, AtUriString>()
   const exactLookups: { uri: string; cid: string }[] = []
   const latestLookups: string[] = []
+  const webpageLookups: string[][] = []
   const feedUris: AtUriString[] = []
   const put = (uri: AtUriString, record: TypedLexMap, version = cid) => {
     versions.set(versionKey(uri, version), record)
@@ -246,6 +247,12 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
           muted: threadRoots.map(() => false),
         }),
         getBlockExistence: ({ pairs }) => ({ blocks: pairs.map(() => ({})) }),
+        getWebpageAssociations: ({ urls }) => {
+          webpageLookups.push(urls)
+          return {
+            associations: urls.map((url) => ({ url, found: false })),
+          }
+        },
         getRecordsByRef: ({ refs }) => {
           exactLookups.push(...refs.map(({ uri, cid }) => ({ uri, cid })))
           return {
@@ -393,6 +400,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     seedPreviews,
     exactLookups,
     latestLookups,
+    webpageLookups,
     feedUris,
     posts: async (uris: AtUriString[], authenticated = false) => {
       const body = await request(
@@ -436,6 +444,22 @@ const authoredCard = {
 }
 
 describe('feed external modality views over HTTP', () => {
+  it('batches webpage association lookups only for roots that require them', async () => {
+    await using fixture = await setup()
+    const liveUrl = 'https://stream.example.com/author'
+    const nestedUrl = `${articleUrl}/section`
+    const uris = [
+      fixture.post('article', [ref(docUri)], articleUrl),
+      fixture.post('duplicate', [ref(docUri)], articleUrl),
+      fixture.post('nested', [ref(docUri)], nestedUrl, true),
+      fixture.post('gallery', [ref(galleryUri)], galleryUrl),
+      fixture.post('live', [ref(liveUri)], liveUrl),
+    ]
+    const { posts } = await fixture.posts(uris)
+    expect(posts).toHaveLength(uris.length)
+    expect(fixture.webpageLookups).toEqual([[articleUrl, nestedUrl, liveUrl]])
+  })
+
   it('hydrates article metadata, the publisher theme, counts and three real subscriber previews', async () => {
     await using fixture = await setup()
     const { subscribers } = fixture.seedPreviews()

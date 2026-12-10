@@ -53,7 +53,7 @@ const canonicalUrlMatchesAssumed = (
   canonicalAssumedUrl.startsWith(`${canonicalRecordUrl}/`)
 
 /**
- * Check normalized URL eligibility, not independent website confirmation.
+ * Check normalized URL eligibility; this does not check webpage associations.
  * Document URLs append their path to the publication URL or web-URL site.
  * Matching requires the same origin and a path-segment prefix; query and
  * fragment differences do not affect eligibility. Callers validate the

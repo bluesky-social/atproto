@@ -1874,6 +1874,29 @@ message GetAtmosphereBacklinkCountsResponse {
   repeated AtmosphereBacklinkCounts results = 1;
 }
 
+//
+// Webpage associations
+//
+
+// Results preserve request order and duplicates, with normalized URLs.
+message GetWebpageAssociationsRequest {
+  repeated string urls = 1;
+}
+
+message GetWebpageAssociationsResponse {
+  repeated WebpageAssociations associations = 1;
+}
+
+// The last successful observation is returned even when due for refresh.
+message WebpageAssociations {
+  string url = 1;
+  // False means no saved observation, not a successful empty declaration list.
+  bool found = 2;
+  string final_url = 3;
+  repeated string uris = 4;
+  google.protobuf.Timestamp observed_at = 5;
+}
+
 service Service {
   //
   // Read Path
@@ -1908,6 +1931,9 @@ service Service {
   rpc GetAtmosphereBacklinks(GetAtmosphereBacklinksRequest) returns (GetAtmosphereBacklinksResponse);
   rpc GetAtmosphereBacklinksByActor(GetAtmosphereBacklinksByActorRequest) returns (GetAtmosphereBacklinksByActorResponse);
   rpc GetAtmosphereBacklinkCounts(GetAtmosphereBacklinkCountsRequest) returns (GetAtmosphereBacklinkCountsResponse);
+
+  // Webpage associations
+  rpc GetWebpageAssociations(GetWebpageAssociationsRequest) returns (GetWebpageAssociationsResponse);
 
   // Follows
   rpc GetActorFollowsActors(GetActorFollowsActorsRequest) returns (GetActorFollowsActorsResponse);

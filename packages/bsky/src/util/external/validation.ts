@@ -47,7 +47,10 @@ type ValidationCheck = (
 type ValidationPolicy = Record<
   ExternalEmbedValidationSurface,
   readonly ValidationCheck[]
->
+> & {
+  /** Display requires Atlantis webpage associations naming the record. */
+  requiresWebpageAssociations?: true
+}
 
 const passed: ExternalEmbedValidationResult = { status: 'pass' }
 
@@ -57,6 +60,7 @@ const validationRegistry: ReadonlyMap<NsidString, ValidationPolicy> = new Map([
     {
       compose: [checkSiteStandardRecords, checkSiteStandardUrl],
       display: [checkSiteStandardRecords, checkSiteStandardUrl],
+      requiresWebpageAssociations: true,
     },
   ],
   [
@@ -64,6 +68,7 @@ const validationRegistry: ReadonlyMap<NsidString, ValidationPolicy> = new Map([
     {
       compose: [checkSiteStandardRecords, checkSiteStandardUrl],
       display: [checkSiteStandardRecords, checkSiteStandardUrl],
+      requiresWebpageAssociations: true,
     },
   ],
   [
@@ -78,13 +83,25 @@ const validationRegistry: ReadonlyMap<NsidString, ValidationPolicy> = new Map([
     {
       compose: [checkAllowedDomain, checkPlaceStreamLivestreamUrl],
       display: [checkAllowedDomain, checkPlaceStreamLivestreamUrl],
+      requiresWebpageAssociations: true,
     },
   ],
 ])
 
+/** Whether displaying `ref` requires webpage associations from Atlantis. */
+export function requiresWebpageAssociations(ref: ItemRef): boolean {
+  const parsed = parseAtUriString(ref.uri)
+  return (
+    parsed.success &&
+    !!parsed.value.collection &&
+    validationRegistry.get(parsed.value.collection)
+      ?.requiresWebpageAssociations === true
+  )
+}
+
 /**
  * Evaluate the registered checks for a selected record and caller-supplied URL.
- * Checks are synchronous over hydrated data; a pass is not website confirmation.
+ * Checks are synchronous over hydrated data; a pass does not check webpage associations.
  */
 export function validateExternalEmbed({
   surface,
