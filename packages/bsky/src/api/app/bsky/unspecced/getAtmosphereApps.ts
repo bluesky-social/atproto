@@ -19,6 +19,10 @@ const configSchema = l.object({ apps: l.optional(l.unknown()) })
 const appDidSchema = l.optional(l.nullable(l.string({ format: 'did' })))
 type AppCard = app.bsky.unspecced.getAtmosphereApps.AppCard
 type AppEntry = { card: AppCard; did?: DidString; featured: boolean }
+const titleCollator = new Intl.Collator('en', {
+  sensitivity: 'base',
+  numeric: true,
+})
 
 export default function (server: Server, ctx: AppContext) {
   const fetchApps = createFetchApps()
@@ -52,13 +56,18 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.unspecced.getAtmosphereApps.$lxm,
       })
       const allApps = await fetchApps(workerUrl, signal)
-      let apps = allApps
+      let apps: AppEntry[]
       if (params.category === 'featured') {
+        // Featured apps keep the worker's curated order.
         apps = allApps
           .filter(({ featured }) => featured)
           .slice(0, MAX_FEATURED_APPS)
-      } else if (params.category !== undefined) {
-        apps = allApps.filter(({ card }) => card.category === params.category)
+      } else {
+        apps = (
+          params.category === undefined
+            ? allApps
+            : allApps.filter(({ card }) => card.category === params.category)
+        ).toSorted(compareTitles)
       }
       const dids = [...new Set(mapDefined(apps, ({ did }) => did))]
       const state = dids.length
@@ -126,6 +135,16 @@ function createFetchApps() {
       )
     }
   }
+}
+
+// Alphabetical by title; untitled apps sort last. Ties keep worker order.
+function compareTitles(a: AppEntry, b: AppEntry): number {
+  if (a.card.title === undefined || b.card.title === undefined) {
+    return (
+      Number(a.card.title === undefined) - Number(b.card.title === undefined)
+    )
+  }
+  return titleCollator.compare(a.card.title, b.card.title)
 }
 
 const APP_CARD_FIELDS = [
