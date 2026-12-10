@@ -17,6 +17,7 @@ import {
 } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import { toJson } from '../../db/index.js'
+import { events } from '../../events.js'
 import { BadRecordSwapError, type PreparedWrite } from '../../repo/types.js'
 import type { Policy } from '../../space-policy/policy.js'
 import type { BlobTransactor } from '../blob/transactor.js'
@@ -308,6 +309,9 @@ export class SpaceTransactor extends SpaceReader {
         await this.blob.verifyBlobAndMakePermanent(blob)
       }
     }
+
+    const opCount = writes.length
+    this.db.onCommit(() => events.repoOpsWritten('space', opCount))
 
     return { rev, setHash }
   }
