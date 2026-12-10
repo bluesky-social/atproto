@@ -9,24 +9,29 @@ If you are interested in self-hosting a PDS, you probably want this repository i
 
 ## Blob downloads
 
-With S3 blob storage, `com.atproto.sync.getBlob` responds by default with a
-non-cacheable 307 redirect to a presigned download URL valid for one minute.
-Disk blob storage streams the response directly. Downloads retain their MIME
-type and use `Content-Disposition: attachment`. `HEAD` requests are never
+With S3 blob storage, `com.atproto.sync.getBlob` can respond with a
+non-cacheable 307 redirect to a presigned download URL valid for one minute,
+instead of streaming the blob through the PDS. This is disabled by default: set
+`PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS=true` to enable it. Disk blob storage
+always streams the response directly. Downloads retain their MIME type and use
+`Content-Disposition: attachment`. `HEAD` requests are never
 redirected, since a presigned URL only accepts the method it was signed for:
 the PDS answers them from the blob's stored size and MIME type.
 
 Presigned URLs use the configured S3 region, endpoint, and path style. For
 Cloudflare R2, set `PDS_BLOBSTORE_S3_REGION=auto` and
 `PDS_BLOBSTORE_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`,
-along with the bucket and access credentials. The endpoint must be reachable
-by clients. Browser applications fetching redirected blobs also need the
-bucket's CORS rules to allow their origins and GET requests.
+along with the bucket and access credentials. Before enabling presigned
+downloads, make sure that:
 
-If clients cannot reach the S3 endpoint, for example a MinIO container on a
-private network or a VPC-only endpoint, set
-`PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS=false` to stream S3 blobs through the PDS
-instead. The Bluesky AppView only follows redirects to public `https:` URLs.
+- The bucket does not allow public access, so that blobs are only served
+  through presigned URLs, which are issued after the availability checks.
+- The endpoint is reachable by clients. Leave presigned downloads disabled for
+  a MinIO container on a private network or a VPC-only endpoint. The Bluesky
+  AppView only follows redirects to public `https:` URLs.
+- The bucket's CORS rules allow the origins of browser applications, `GET`
+  requests, and any request header (`Access-Control-Allow-Headers: *`), since
+  clients keep their headers when following the redirect.
 
 Account and blob availability are checked before issuing each redirect.
 Already-issued URLs may remain usable until they expire, unless the object

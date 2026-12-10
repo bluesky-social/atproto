@@ -163,7 +163,7 @@ describe(S3BlobStore, () => {
             $metadata: { httpStatusCode: 200 },
           }))
         await using store = new S3BlobStore('did:example:alice', {
-          ...createConfig({}),
+          ...createConfig({ presignedDownloads: true }),
           region,
           endpoint,
           forcePathStyle,
@@ -216,7 +216,7 @@ describe(S3BlobStore, () => {
           expect(req.method).toBe('HEAD')
           res.writeHead(200).end()
         })
-      await using store = createBlobStore({})
+      await using store = createBlobStore({ presignedDownloads: true })
       const location = await store.getDownloadUrl(testCid, 'text/html')
       assert(location)
       const url = new URL(location)
@@ -228,17 +228,20 @@ describe(S3BlobStore, () => {
       expect(handler).toHaveBeenCalledOnce()
     })
 
-    it('issues no URL when presigned downloads are disabled', async ({
-      server,
-      createBlobStore,
-    }) => {
-      using handler = vi.spyOn(server, 'handler')
-      await using store = createBlobStore({ presignedDownloads: false })
-      await expect(
-        store.getDownloadUrl(testCid, 'image/jpeg'),
-      ).resolves.toBeUndefined()
-      expect(handler).not.toHaveBeenCalled()
-    })
+    it.for([
+      { name: 'by default', presignedDownloads: undefined },
+      { name: 'when disabled', presignedDownloads: false },
+    ])(
+      'issues no URL $name',
+      async ({ presignedDownloads }, { server, createBlobStore }) => {
+        using handler = vi.spyOn(server, 'handler')
+        await using store = createBlobStore({ presignedDownloads })
+        await expect(
+          store.getDownloadUrl(testCid, 'image/jpeg'),
+        ).resolves.toBeUndefined()
+        expect(handler).not.toHaveBeenCalled()
+      },
+    )
 
     it('rejects missing objects before issuing a URL', async ({
       server,
@@ -249,7 +252,7 @@ describe(S3BlobStore, () => {
         .mockImplementation((req, res) => {
           res.writeHead(404).end()
         })
-      await using store = createBlobStore({})
+      await using store = createBlobStore({ presignedDownloads: true })
       await expect(
         store.getDownloadUrl(testCid, 'image/jpeg'),
       ).rejects.toSatisfy((err) => err instanceof BlobNotFoundError)
@@ -262,7 +265,7 @@ describe(S3BlobStore, () => {
         .mockImplementation((req, res) => {
           res.writeHead(403).end()
         })
-      await using store = createBlobStore({})
+      await using store = createBlobStore({ presignedDownloads: true })
       await expect(
         store.getDownloadUrl(testCid, 'image/jpeg'),
       ).rejects.toSatisfy((err) => !(err instanceof BlobNotFoundError))

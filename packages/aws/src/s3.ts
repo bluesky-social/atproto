@@ -73,10 +73,10 @@ export type S3Config = {
   maxSockets?: number
   /**
    * Whether {@link S3BlobStore.getDownloadUrl} issues presigned download URLs.
-   * Disable this when clients cannot reach the S3 endpoint, so that downloads
-   * are streamed through the caller instead.
+   * Only enable this when clients can reach the S3 endpoint. Otherwise,
+   * downloads are streamed through the caller.
    *
-   * Defaults to `true`.
+   * Defaults to `false`.
    */
   presignedDownloads?: boolean
 } & Omit<S3ClientConfig, 'apiVersion' | 'requestHandler'>
@@ -138,7 +138,7 @@ export class S3BlobStore implements BlobStore {
   ) {
     this.bucket = cfg.bucket
     this.uploadTimeoutMs = cfg.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
-    this.presignedDownloads = cfg.presignedDownloads ?? true
+    this.presignedDownloads = cfg.presignedDownloads ?? false
     this.client = client ?? createS3Client(cfg)
     this.clientOwned = client === undefined
   }

@@ -193,6 +193,7 @@ describe('file uploads', () => {
         region: 'auto',
         forcePathStyle: true,
         credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+        presignedDownloads: true,
       })
       using _blobstore = vi
         .spyOn(ctx.actorStore.resources, 'blobstore')
