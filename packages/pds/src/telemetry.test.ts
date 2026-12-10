@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  getHttpClientAddressAllowlist,
-  getXrpcMetricsOptions,
-} from './telemetry.js'
+import { getHttpClientAddressAllowlist, getKnownProxies } from './telemetry.js'
 
 // Importing the telemetry module runs setup()
 vi.mock('@atproto-labs/opentelemetry-node', async (importOriginal) => ({
@@ -10,23 +7,25 @@ vi.mock('@atproto-labs/opentelemetry-node', async (importOriginal) => ({
   setup: vi.fn(),
 }))
 
-describe(getXrpcMetricsOptions, () => {
+describe(getKnownProxies, () => {
   it('knows the proxies of the configured services', () => {
     expect(
-      getXrpcMetricsOptions({
-        PDS_BSKY_APP_VIEW_DID: 'did:web:api.bsky.app',
-        PDS_MOD_SERVICE_DID: 'did:plc:mod',
-        PDS_REPORT_SERVICE_DID: 'did:plc:mod',
-        PDS_ENTRYWAY_DID: 'did:web:bsky.social',
-        PDS_OTEL_XRPC_KNOWN_PROXIES: 'did:web:api.bsky.chat#bsky_chat, ',
-      }),
-    ).toEqual({
-      knownProxies: new Set([
+      new Set(
+        getKnownProxies({
+          PDS_BSKY_APP_VIEW_DID: 'did:web:api.bsky.app',
+          PDS_MOD_SERVICE_DID: 'did:plc:mod',
+          PDS_REPORT_SERVICE_DID: 'did:plc:mod',
+          PDS_ENTRYWAY_DID: 'did:web:bsky.social',
+          PDS_OTEL_XRPC_KNOWN_PROXIES: 'did:web:api.bsky.chat#bsky_chat, ',
+        }),
+      ),
+    ).toEqual(
+      new Set([
         'did:web:api.bsky.chat#bsky_chat',
         'did:web:api.bsky.app#bsky_appview',
         'did:plc:mod#atproto_labeler',
       ]),
-    })
+    )
   })
 })
 
