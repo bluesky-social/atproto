@@ -158,6 +158,7 @@ export default defineConfig({
       'packages/syntax',
       'packages/tap',
       'packages/ws-client',
+      'packages/xrpc',
       'packages/xrpc-server',
     ],
   },

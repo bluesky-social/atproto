@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-namespace */
 
-import { assert, describe, expect, test, vi } from 'vitest'
+import { assert, describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { XrpcAuthenticationError, buildAgent, xrpcSafe } from '@atproto/lex-rpc'
 import { l } from '@atproto/lex-schema'
 import { LexRouter, LexServerAuthError } from '@atproto/lex-server'
@@ -428,4 +428,141 @@ describe(PasswordSession, () => {
     await PasswordSession.delete(sessionData)
     await PasswordSession.delete(sessionData)
   })
+
+  describe('fetchHandler', () => {
+    const ENTRYWAY = 'https://entryway.test'
+    const PDS = 'https://pds.test'
+
+    const didDoc = (pds: string) => ({
+      id: 'did:plc:alice',
+      service: [
+        {
+          id: '#atproto_pds',
+          type: 'AtprotoPersonalDataServer',
+          serviceEndpoint: pds,
+        },
+      ],
+    })
+
+    const sessionData = (): SessionData => ({
+      service: ENTRYWAY,
+      did: 'did:plc:alice',
+      handle: 'alice.test',
+      accessJwt: 'a1',
+      refreshJwt: 'r1',
+      didDoc: didDoc(PDS),
+    })
+
+    /**
+     * A `fetch` answering every request with `handler`, which also receives
+     * the requests sent to `refreshSession` (answered with a new session on
+     * `pds`).
+     */
+    function stubFetch(
+      handler: (request: Request) => Response,
+      { pds = PDS } = {},
+    ) {
+      return vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const request = new Request(input, init)
+        if (
+          request.url === `${ENTRYWAY}/xrpc/com.atproto.server.refreshSession`
+        ) {
+          return Response.json({
+            ...sessionData(),
+            accessJwt: 'a2',
+            refreshJwt: 'r2',
+            didDoc: didDoc(pds),
+            emailConfirmed: false,
+          })
+        }
+        return handler(request)
+      })
+    }
+
+    const lastRequest = (fetch: ReturnType<typeof stubFetch>) =>
+      new Request(...fetch.mock.lastCall!)
+
+    it('only accepts a path', () => {
+      expectTypeOf<PasswordSession['fetchHandler']>()
+        .parameter(0)
+        .toEqualTypeOf<`/${string}`>()
+    })
+
+    it('only sends the access token to the PDS origin', async () => {
+      const fetch = stubFetch(() => Response.json({}))
+      const session = new PasswordSession(sessionData(), {
+        ...defaultOptions,
+        fetch,
+      })
+
+      // @ts-expect-error callers are not supposed to use absolute URLs
+      await session.fetchHandler(`${PDS}/xrpc/io.example.test`, {})
+      expect(lastRequest(fetch).url).toEqual(`${PDS}/xrpc/io.example.test`)
+      expect(lastRequest(fetch).headers.get('authorization')).toEqual(
+        'Bearer a1',
+      )
+
+      // @ts-expect-error callers are not supposed to use absolute URLs
+      await session.fetchHandler('https://cdn.test/blob', {})
+      expect(lastRequest(fetch).url).toEqual('https://cdn.test/blob')
+      expect(lastRequest(fetch).headers.has('authorization')).toEqual(false)
+    })
+
+    test.each([
+      { note: 'another origin', url: 'https://cdn.test/blob', refresh: false },
+      { note: 'an invalid URL', url: '', refresh: false },
+      { note: 'the PDS origin', url: `${PDS}/blob`, refresh: true },
+    ])(
+      'handles auth failures from responses redirected to $note',
+      async ({ url, refresh }) => {
+        const fetch = stubFetch((request) =>
+          request.headers.get('authorization') === 'Bearer a2'
+            ? Response.json({})
+            : redirectedResponse(url, new Response(null, { status: 401 })),
+        )
+        const onUpdated = vi.fn()
+        const session = new PasswordSession(sessionData(), {
+          ...defaultOptions,
+          fetch,
+          onUpdated,
+        })
+
+        const response = await session.fetchHandler('/xrpc/io.example.test', {})
+
+        expect(response.status).toEqual(refresh ? 200 : 401)
+        expect(onUpdated).toHaveBeenCalledTimes(refresh ? 1 : 0)
+      },
+    )
+
+    it('does not send the refreshed token to a previous PDS', async () => {
+      const NEW_PDS = 'https://new-pds.test'
+      const fetch = stubFetch(() => new Response(null, { status: 401 }), {
+        pds: NEW_PDS,
+      })
+      const onUpdated = vi.fn()
+      const session = new PasswordSession(sessionData(), {
+        ...defaultOptions,
+        fetch,
+        onUpdated,
+      })
+
+      // @ts-expect-error callers are not supposed to use absolute URLs
+      await session.fetchHandler(`${PDS}/xrpc/io.example.test`, {})
+
+      expect(onUpdated).toHaveBeenCalledOnce()
+      expect(lastRequest(fetch).url).toEqual(`${PDS}/xrpc/io.example.test`)
+      expect(lastRequest(fetch).headers.has('authorization')).toEqual(false)
+    })
+  })
 })
+
+/**
+ * Makes `response` look like one returned by `fetch()` after following
+ * redirects to `url`.
+ */
+function redirectedResponse(url: string, response: Response): Response {
+  return Object.defineProperties(response, {
+    redirected: { value: true },
+    url: { value: url },
+  })
+}

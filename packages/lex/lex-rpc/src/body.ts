@@ -34,6 +34,12 @@ export function isAsyncIterable<T>(
   )
 }
 
+export function isReadableStream(value: unknown): value is ReadableStream {
+  // @NOTE ReadableStream is not defined in every environment (e.g.
+  // React Native)
+  return typeof ReadableStream === 'function' && value instanceof ReadableStream
+}
+
 export function asUint8ArrayArrayBuffer(
   bytes: Uint8Array,
 ): Uint8Array<ArrayBuffer> {
@@ -51,6 +57,11 @@ export function toReadableStream(
   data: AsyncIterable<Uint8Array>,
 ): ReadableStream<Uint8Array> {
   // Use the native ReadableStream.from() if available.
+
+  /* v8 ignore next -- @preserve */
+  if (typeof ReadableStream !== 'function') {
+    throw new Error('ReadableStream is not supported in this environment')
+  }
 
   /* v8 ignore next -- @preserve */
   if ('from' in ReadableStream && typeof ReadableStream.from === 'function') {

@@ -1,5 +1,5 @@
 import type { Agent, XrpcFailure } from '@atproto/lex-rpc'
-import { buildAgent, xrpc, xrpcSafe } from '@atproto/lex-rpc'
+import { buildAgent, isReadableStream, xrpc, xrpcSafe } from '@atproto/lex-rpc'
 import { LexAuthFactorError } from './error.js'
 import { com } from './lexicons/index.js'
 import { extractPdsEndpoint, extractXrpcErrorCode } from './util.js'
@@ -151,7 +151,8 @@ export class PasswordSession implements Agent, AsyncDisposable {
    * Internal {@link Agent} used for session management towards the
    * authentication service only.
    */
-  #serviceAgent: Agent
+  readonly #serviceAgent: Agent
+  readonly #fetch: typeof globalThis.fetch
 
   #sessionData: null | SessionData
   #sessionPromise: Promise<SessionData>
@@ -160,9 +161,10 @@ export class PasswordSession implements Agent, AsyncDisposable {
     sessionData: SessionData,
     protected readonly options: PasswordSessionOptions = {},
   ) {
+    this.#fetch = options.fetch ?? globalThis.fetch
     this.#serviceAgent = buildAgent({
       service: sessionData.service,
-      fetch: options.fetch,
+      fetch: this.#fetch,
     })
 
     this.#sessionData = sessionData
@@ -217,12 +219,14 @@ export class PasswordSession implements Agent, AsyncDisposable {
    * - Detects expired tokens and triggers refresh
    * - Retries requests after successful token refresh
    *
-   * @param path - The request path (will be resolved against the PDS URL)
+   * @param path - The request path, resolved against the PDS URL. Should an
+   * absolute URL be passed anyway, credentials are only added for the PDS
+   * origin.
    * @param init - Standard fetch RequestInit options (headers, body, etc.)
    * @returns The fetch Response from the PDS
    * @throws {TypeError} If an 'authorization' header is already set in init
    */
-  async fetchHandler(path: string, init: RequestInit): Promise<Response> {
+  async fetchHandler(path: `/${string}`, init: RequestInit): Promise<Response> {
     const headers = new Headers(init.headers)
     if (headers.has('authorization')) {
       throw new TypeError("Unexpected 'authorization' header set")
@@ -231,18 +235,27 @@ export class PasswordSession implements Agent, AsyncDisposable {
     const sessionPromise = this.#sessionPromise
     const sessionData = await sessionPromise
 
-    const fetch = this.options.fetch ?? globalThis.fetch
+    const fetch = this.#fetch
+    const initialServiceOrigin = getServiceUrl(sessionData).origin
+    const initialUrl = new URL(path, initialServiceOrigin)
+
+    // The caller provided an absolute URL that does not match the PDS base URL.
+    // In this case, we do not add the authorization header and simply forward
+    // the request.
+    if (initialUrl.origin !== initialServiceOrigin) {
+      return fetch(initialUrl, { ...init, headers })
+    }
 
     headers.set('authorization', `Bearer ${sessionData.accessJwt}`)
-    const initialRes = await fetch(fetchUrl(sessionData, path), {
-      ...init,
-      headers,
-    })
+    const initialRes = await fetch(initialUrl, { ...init, headers })
 
+    // A response from another origin (reached by following a redirect, without
+    // the credentials) says nothing about the validity of the access token.
     const refreshNeeded =
-      initialRes.status === 401 ||
-      (initialRes.status === 400 &&
-        (await extractXrpcErrorCode(initialRes)) === 'ExpiredToken')
+      isResponseFromOrigin(initialRes, initialServiceOrigin) &&
+      (initialRes.status === 401 ||
+        (initialRes.status === 400 &&
+          (await extractXrpcErrorCode(initialRes)) === 'ExpiredToken'))
 
     if (!refreshNeeded) {
       return initialRes
@@ -273,12 +286,7 @@ export class PasswordSession implements Agent, AsyncDisposable {
     // would be to tee() the input stream but that would bufferize the entire
     // stream in memory which can lead to memory starvation. Instead, we will
     // return the original response and let the calling code handle retries.
-    // @NOTE ReadableStream is not defined in every environment (e.g. React
-    // Native), in which case referencing it would throw a ReferenceError.
-    if (
-      typeof ReadableStream === 'function' &&
-      init?.body instanceof ReadableStream
-    ) {
+    if (isReadableStream(init?.body)) {
       return initialRes
     }
 
@@ -290,7 +298,16 @@ export class PasswordSession implements Agent, AsyncDisposable {
 
     // Finally, retry the request with the new access token
     headers.set('authorization', `Bearer ${newSessionData.accessJwt}`)
-    return fetch(fetchUrl(newSessionData, path), { ...init, headers })
+    const newServiceOrigin = getServiceUrl(newSessionData).origin
+    const newUrl = new URL(path, newServiceOrigin)
+
+    // If the input url is absolute and does not point to the new PDS origin we
+    // don't send the authorization header.
+    if (newUrl.origin !== newServiceOrigin) {
+      headers.delete('authorization')
+    }
+
+    return fetch(newUrl, { ...init, headers })
   }
 
   /**
@@ -628,9 +645,22 @@ export class PasswordSession implements Agent, AsyncDisposable {
   }
 }
 
-function fetchUrl(sessionData: SessionData, path: string): URL {
+function getServiceUrl(sessionData: SessionData): URL {
   const pdsUrl = extractPdsEndpoint(sessionData.didDoc)
-  return new URL(path, pdsUrl ?? sessionData.service)
+  return new URL(pdsUrl ?? sessionData.service)
+}
+
+/**
+ * Whether the response was served by {@link origin}, as opposed to another
+ * origin reached by following a redirect.
+ */
+function isResponseFromOrigin(response: Response, origin: string): boolean {
+  if (!response.redirected) return true
+  try {
+    return new URL(response.url).origin === origin
+  } catch {
+    return false
+  }
 }
 
 function parseLoginUrl(input: string | URL): LoginOptions {

@@ -192,7 +192,7 @@ export const timedFetch = <C = FetchContext>(
 export function bindFetch<C = FetchContext>(
   fetch: Fetch<C> = globalThis.fetch,
   context: C = globalThis as C,
-) {
+): Fetch<any> {
   return toRequestTransformer(async (request) => {
     try {
       return await fetch.call(context, request)

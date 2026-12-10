@@ -1,8 +1,24 @@
-import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
+import {
+  assert,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest'
 import { getPdsEndpoint, isValidDidDoc } from '@atproto/common-web'
-import { DID, type XrpcCall, xrpcError, xrpcFetch } from './_xrpc-fetch.test.js'
-import { AtpAgent } from './atp-agent.js'
+import {
+  DID,
+  type XrpcCall,
+  redirectedResponse,
+  xrpcError,
+  xrpcFetch,
+} from './_xrpc-fetch.test.js'
+import { AtpAgent, type CredentialSession } from './atp-agent.js'
 import { BSKY_LABELER_DID } from './const.js'
+import type { SessionManager } from './session-manager.js'
 import type { AtpSessionData, AtpSessionEvent } from './types.js'
 
 const SERVICE = 'https://entryway.test'
@@ -423,6 +439,121 @@ describe(AtpAgent, () => {
       )
     })
   })
+
+  describe('fetchHandler', () => {
+    it('only accepts a path', () => {
+      expectTypeOf<AtpAgent['fetchHandler']>()
+        .parameter(0)
+        .toEqualTypeOf<`/${string}`>()
+      expectTypeOf<SessionManager['fetchHandler']>()
+        .parameter(0)
+        .toEqualTypeOf<`/${string}`>()
+      expectTypeOf<CredentialSession['fetchHandler']>()
+        .parameter(0)
+        .toEqualTypeOf<`/${string}`>()
+    })
+
+    it('accepts session managers that only take a path', () => {
+      // e.g. OAuthSession from @atproto/oauth-client
+      expectTypeOf<{
+        fetchHandler(path: `/${string}`, init?: RequestInit): Promise<Response>
+      }>().toExtend<SessionManager>()
+    })
+
+    it('only sends the access token to the PDS origin', async () => {
+      using fetch = xrpcFetch({
+        'com.atproto.server.createAccount': () => sessionBody('a1', 'r1'),
+      })
+      const agent = new AtpAgent({ service: SERVICE, fetch })
+      await agent.createAccount({
+        handle: HANDLE,
+        email: EMAIL,
+        password: 'pw',
+      })
+
+      // @ts-expect-error callers are not supposed to use absolute URLs
+      await agent.sessionManager.fetchHandler(`${PDS}/xrpc/io.example.test`, {
+        method: 'GET',
+      })
+      expect(lastRequest(fetch).url).toEqual(`${PDS}/xrpc/io.example.test`)
+      expect(lastHeaders(fetch).get('authorization')).toEqual('Bearer a1')
+
+      // @ts-expect-error callers are not supposed to use absolute URLs
+      await agent.sessionManager.fetchHandler('https://cdn.test/blob', {
+        method: 'GET',
+      })
+      expect(lastRequest(fetch).url).toEqual('https://cdn.test/blob')
+      expect(lastHeaders(fetch).has('authorization')).toEqual(false)
+    })
+
+    test.each([
+      { note: 'another origin', url: 'https://cdn.test/blob', refresh: false },
+      { note: 'an invalid URL', url: '', refresh: false },
+      { note: 'the PDS origin', url: `${PDS}/blob`, refresh: true },
+    ])(
+      'handles auth failures from responses redirected to $note',
+      async ({ url, refresh }) => {
+        const refreshSession = vi.fn(() => sessionBody('a2', 'r2'))
+        using fetch = xrpcFetch({
+          'com.atproto.server.createAccount': () => sessionBody('a1', 'r1'),
+          'com.atproto.server.refreshSession': refreshSession,
+          'io.example.test': (call) =>
+            bearer(call) === 'a2'
+              ? { ok: true }
+              : redirectedResponse(url, xrpcError(401, 'AuthMissing')),
+        })
+        const agent = new AtpAgent({ service: SERVICE, fetch })
+        await agent.createAccount({
+          handle: HANDLE,
+          email: EMAIL,
+          password: 'pw',
+        })
+
+        const response = await agent.sessionManager.fetchHandler(
+          '/xrpc/io.example.test',
+          { method: 'GET' },
+        )
+
+        expect(response.status).toEqual(refresh ? 200 : 401)
+        expect(refreshSession).toHaveBeenCalledTimes(refresh ? 1 : 0)
+        expect(agent.session?.accessJwt).toEqual(refresh ? 'a2' : 'a1')
+      },
+    )
+
+    it('does not send the refreshed token to a previous PDS', async () => {
+      const NEW_PDS = 'https://new-pds.test'
+      using fetch = xrpcFetch({
+        'com.atproto.server.createAccount': () => sessionBody('a1', 'r1'),
+        'com.atproto.server.refreshSession': () => ({
+          ...sessionBody('a2', 'r2'),
+          didDoc: {
+            ...didDoc,
+            service: [{ ...didDoc.service[0], serviceEndpoint: NEW_PDS }],
+          },
+        }),
+        'io.example.test': (call) =>
+          bearer(call) === 'a1'
+            ? xrpcError(400, 'ExpiredToken')
+            : xrpcError(401, 'AuthMissing'),
+      })
+      const agent = new AtpAgent({ service: SERVICE, fetch })
+      await agent.createAccount({
+        handle: HANDLE,
+        email: EMAIL,
+        password: 'pw',
+      })
+
+      // @ts-expect-error callers are not supposed to use absolute URLs
+      await agent.sessionManager.fetchHandler(`${PDS}/xrpc/io.example.test`, {
+        method: 'GET',
+      })
+
+      expect(agent.session?.accessJwt).toEqual('a2')
+      expect(agent.pdsUrl?.origin).toEqual(NEW_PDS)
+      expect(lastRequest(fetch).url).toEqual(`${PDS}/xrpc/io.example.test`)
+      expect(lastHeaders(fetch).has('authorization')).toEqual(false)
+    })
+  })
 })
 
 const describeServerFetch = () =>
@@ -433,8 +564,11 @@ const describeServerFetch = () =>
     }),
   })
 
+const lastRequest = (fetch: ReturnType<typeof xrpcFetch>) =>
+  new Request(...fetch.mock.lastCall!)
+
 const lastHeaders = (fetch: ReturnType<typeof xrpcFetch>) =>
-  new Request(...fetch.mock.lastCall!).headers
+  lastRequest(fetch).headers
 
 const createPost = async (agent: AtpAgent) => {
   return agent.com.atproto.repo.createRecord({

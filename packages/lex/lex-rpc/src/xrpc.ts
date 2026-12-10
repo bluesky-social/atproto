@@ -21,6 +21,7 @@ import {
   asUint8ArrayArrayBuffer,
   isAsyncIterable,
   isBlobLike,
+  isReadableStream,
   toReadableStream,
 } from './body.js'
 import type { XrpcFailure } from './errors.js'
@@ -249,7 +250,8 @@ export async function xrpcSafe<const M extends Query | Procedure>(
   ns: Main<M>,
   options: XrpcOptions<M> = {} as XrpcOptions<M>,
 ): Promise<XrpcResult<M>> {
-  return xrpcRequest(agentOpts, ns, options, XrpcResponse.fromFetchResponse)
+  const method = getMain(ns)
+  return xrpcRequest(agentOpts, method, options, XrpcResponse.fromFetchResponse)
 }
 
 /**
@@ -368,7 +370,7 @@ export async function xrpcStreamSafe<const M extends Query | Procedure>(
 
   return xrpcRequest(
     agentOpts,
-    ns,
+    method,
     options,
     // @NOTE The method was asserted to be streamable above, which the
     // (deferred) IfXrpcStreamable<M, M> parameter type cannot reflect.
@@ -382,7 +384,7 @@ export async function xrpcStreamSafe<const M extends Query | Procedure>(
 
 async function xrpcRequest<M extends Query | Procedure, R>(
   agentOpts: Agent | AgentOptions,
-  ns: Main<M>,
+  method: M,
   options: XrpcOptions<M>,
   fromFetchResponse: (
     method: M,
@@ -390,12 +392,16 @@ async function xrpcRequest<M extends Query | Procedure, R>(
     options: XrpcResponseOptions,
   ) => Promise<R>,
 ): Promise<R | XrpcFailure<M>> {
-  const method: M = getMain(ns)
+  let agent: Agent
+  try {
+    agent = buildAgent(agentOpts)
+  } catch (cause) {
+    return asXrpcFailure(method, cause)
+  }
 
   for (let counter = 1; ; counter++) {
     throwIfAborted(options.signal)
     try {
-      const agent = buildAgent(agentOpts)
       const url = await xrpcRequestUrl(method, options)
       const request = await xrpcRequestInit(method, options)
       const response = await agent.fetchHandler(url, request).catch((err) => {
@@ -407,13 +413,7 @@ async function xrpcRequest<M extends Query | Procedure, R>(
       const failure = asXrpcFailure(method, cause)
 
       // Cannot retry a request with a consumable body
-      if (
-        // @NOTE ReadableStream is not defined in every environment (e.g.
-        // React Native)
-        (typeof ReadableStream === 'function' &&
-          options.body instanceof ReadableStream) ||
-        isAsyncIterable(options.body)
-      ) {
+      if (isReadableStream(options.body) || isAsyncIterable(options.body)) {
         return failure
       }
 
@@ -562,12 +562,7 @@ function xrpcProcedureInput(
       if (body === null) break
       if (ArrayBuffer.isView(body)) {
         return buildPayload(input, asUint8ArrayArrayBuffer(body), encodingHint)
-      } else if (
-        body instanceof ArrayBuffer ||
-        // @NOTE ReadableStream is not defined in every environment (e.g.
-        // React Native)
-        (typeof ReadableStream === 'function' && body instanceof ReadableStream)
-      ) {
+      } else if (body instanceof ArrayBuffer || isReadableStream(body)) {
         return buildPayload(input, body, encodingHint)
       } else if (isAsyncIterable(body)) {
         // @NOTE While fetch() does not allow SharedArrayBuffer-backed
