@@ -65,7 +65,12 @@ type AppviewOptions = {
 async function startAppview(options: AppviewOptions) {
   await using stack = new AsyncDisposableStack()
   const serveBlob: RequestListener = (_req, res) => {
-    res.writeHead(200, { 'content-type': 'image/jpeg' }).end(BLOB)
+    res
+      .writeHead(200, {
+        'content-type': 'image/jpeg',
+        'content-length': BLOB.length,
+      })
+      .end(BLOB)
   }
   const target = stack.use(await startServer(serveBlob))
   const pds = stack.use(
@@ -155,8 +160,30 @@ describe(createMiddleware, () => {
         'x-xss-protection': '0',
       })
       expect(await res.body.text()).toBe('')
-      expect(appview.pds.requests).toHaveLength(1)
+      expect(appview.pds.requests.map((req) => req.method)).toEqual([method])
       expect(appview.target.connections).toBe(0)
+    },
+  )
+
+  // The PDS answers a HEAD without redirecting to a URL presigned for GET.
+  test.each([
+    { note: 'when disabled', redirectDownstream: false },
+    { note: 'when enabled', redirectDownstream: true },
+  ])(
+    'asks the PDS with HEAD for a HEAD request, $note',
+    async ({ redirectDownstream }) => {
+      await using appview = await startAppview({ redirectDownstream })
+      const res = await request(appview.url, { method: 'HEAD' })
+
+      expect(res.statusCode).toBe(200)
+      expect(res.headers).toMatchObject({
+        'content-type': 'image/jpeg',
+        'content-length': String(BLOB.length),
+        'content-security-policy': `default-src 'none'; sandbox`,
+        'x-content-type-options': 'nosniff',
+      })
+      expect(await res.body.text()).toBe('')
+      expect(appview.pds.requests.map((req) => req.method)).toEqual(['HEAD'])
     },
   )
 

@@ -39,7 +39,8 @@ export function createMiddleware(ctx: AppContext): Middleware {
   const maxSize = 100 * 1024 * 1024 // 100 MB
 
   return async (req, res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+    const { method } = req
+    if (method !== 'GET' && method !== 'HEAD') return next()
     if (!req.url?.startsWith('/blob/')) return next()
     const { length, 2: didParam, 3: cidParam } = req.url.split('/')
     if (length !== 4 || !didParam || !cidParam) return next()
@@ -51,6 +52,9 @@ export function createMiddleware(ctx: AppContext): Middleware {
       const streamOptions: StreamBlobOptions = {
         did: didParam,
         cid: cidParam,
+        // The PDS answers a HEAD without the blob, and without redirecting to
+        // a URL that only accepts a GET (such as a URL presigned for GET).
+        method,
         signal: responseSignal(res),
         // Because we will be verifying the CID, we need to ensure that the
         // upstream response can be de-compressed. We do this by negotiating the
@@ -63,6 +67,15 @@ export function createMiddleware(ctx: AppContext): Middleware {
       }
 
       const factory: StreamBlobFactory = (upstream, { cid, did, url }) => {
+        if (method === 'HEAD') {
+          // There is no body to check the CID against: pass on what the PDS
+          // says about the blob, its content-length included.
+          setSecurityHeaders(res)
+          proxyResponseHeaders(upstream, res)
+          res.end()
+          return discardBody()
+        }
+
         const encoding = upstream.headers['content-encoding']
         const verifier = createCidVerifier(cid, encoding, maxSize)
 
@@ -165,6 +178,8 @@ export type StreamBlobOptions = {
   cid: string
   did: string
   acceptEncoding?: string
+  /** Defaults to GET. The response to a HEAD has no body for the factory. */
+  method?: 'GET' | 'HEAD'
   signal?: AbortSignal
   /**
    * Resolve to the URL the PDS redirects to, without following it or calling
@@ -212,7 +227,7 @@ export async function streamBlob(
   return ctx.blobDispatcher
     .stream(
       {
-        method: 'GET',
+        method: options.method ?? 'GET',
         origin: url.origin,
         path: url.pathname + url.search,
         headers,
@@ -230,7 +245,7 @@ export async function streamBlob(
         ) {
           redirect = parseRedirectLocation(upstream.headers.location, url)
           // Discard the body, so that the connection can be reused.
-          if (redirect) return new Writable({ write: (_, __, cb) => cb() })
+          if (redirect) return discardBody()
 
           // Never log the location (not even as the error's cause): a
           // presigned URL grants access on its own.
@@ -281,6 +296,10 @@ export async function streamBlob(
 
       throw err
     })
+}
+
+function discardBody() {
+  return new Writable({ write: (_, __, cb) => cb() })
 }
 
 // @NOTE The statuses undici's redirect interceptor follows.
