@@ -25,6 +25,7 @@ import {
 } from '../../../../pipeline.js'
 import { recordUriOf } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
+import { resHeaders } from '../../../util.js'
 import { isAtmosphereContentVisible } from './atmosphere-visibility.js'
 
 const MAX_CONFIG_BYTES = 512 * 1024
@@ -96,7 +97,11 @@ export default function (server: Server, ctx: AppContext) {
           fetchExploreTabSkeleton,
         },
       )
-      return { encoding: 'application/json', body: result }
+      return {
+        encoding: 'application/json',
+        body: result,
+        headers: resHeaders({ labelers: hydrateCtx.labelers }),
+      }
     },
   })
 }

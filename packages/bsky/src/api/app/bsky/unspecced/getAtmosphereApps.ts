@@ -10,6 +10,7 @@ import {
 import { safeFetchWrap } from '@atproto-labs/fetch-node'
 import type { AppContext } from '../../../../context.js'
 import { app } from '../../../../lexicons/index.js'
+import { resHeaders } from '../../../util.js'
 
 const MAX_CONFIG_BYTES = 512 * 1024
 const MAX_INPUT_ENTRIES = 100
@@ -80,6 +81,7 @@ export default function (server: Server, ctx: AppContext) {
             }
           }),
         },
+        headers: resHeaders({ labelers: hydrateCtx.labelers }),
       }
     },
   })
