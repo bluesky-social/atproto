@@ -17,12 +17,14 @@ import {
   RATE_LIMIT_BYPASS_HEADER,
   createBlobDispatcher,
 } from './blob-dispatcher.js'
-import { createMiddleware } from './blob-resolver.js'
+import { createMiddleware, matchesHostname } from './blob-resolver.js'
 
 const DID = 'did:plc:abcdefghijklmnopqrstuvwx'
 const BLOB = Buffer.from('blob')
 const CID = cidForRawHash(createHash('sha256').update(BLOB).digest())
 const BYPASS_KEY = 'bypass-key'
+/** The hostname of the PDS `startAppview()` starts. */
+const PDS_HOSTNAME = '127.0.0.1'
 
 async function startServer(handler: RequestListener) {
   await using stack = new AsyncDisposableStack()
@@ -52,7 +54,8 @@ async function startServer(handler: RequestListener) {
 }
 
 type AppviewOptions = {
-  redirectDownstream: boolean
+  /** `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` */
+  redirectHostnames: string[]
   takenDown?: boolean
   /** How the PDS answers `getBlob`, given the origin of the redirect target. */
   pds?: (target: string) => { status: number; location?: string }
@@ -94,8 +97,8 @@ async function startAppview(options: AppviewOptions) {
     proxyMaxRetries: 0,
     proxyPreferCompressed: false,
     blobRateLimitBypassKey: BYPASS_KEY,
-    blobRateLimitBypassHostname: '127.0.0.1',
-    blobRedirectDownstream: options.redirectDownstream,
+    blobRateLimitBypassHostname: PDS_HOSTNAME,
+    blobRedirectDownstreamHostnames: options.redirectHostnames,
   } as ServerConfig
   const blobDispatcher = createBlobDispatcher(cfg)
   stack.defer(() => blobDispatcher.close())
@@ -129,9 +132,15 @@ const presigned = (target: string) =>
   `${target.replace('http:', 'https:')}/presigned?X-Amz-Signature=abc`
 
 describe(createMiddleware, () => {
-  it('follows the redirect of the PDS when disabled', async () => {
+  test.each([
+    { note: 'when no PDS is listed', redirectHostnames: [] },
+    {
+      note: 'of a PDS that is not listed',
+      redirectHostnames: ['pds.example.com', '.example.com'],
+    },
+  ])('follows the redirect $note', async ({ redirectHostnames }) => {
     await using appview = await startAppview({
-      redirectDownstream: false,
+      redirectHostnames,
       pds: (target) => ({ status: 307, location: `${target}/presigned` }),
     })
     const res = await request(appview.url)
@@ -145,7 +154,7 @@ describe(createMiddleware, () => {
     'passes a redirect of the PDS on to a %s request',
     async (method) => {
       await using appview = await startAppview({
-        redirectDownstream: true,
+        redirectHostnames: [PDS_HOSTNAME],
         pds: (target) => ({ status: 307, location: presigned(target) }),
       })
       const res = await request(appview.url, { method })
@@ -167,12 +176,12 @@ describe(createMiddleware, () => {
 
   // The PDS answers a HEAD without redirecting to a URL presigned for GET.
   test.each([
-    { note: 'when disabled', redirectDownstream: false },
-    { note: 'when enabled', redirectDownstream: true },
+    { note: 'when no PDS is listed', redirectHostnames: [] },
+    { note: 'when the PDS is listed', redirectHostnames: [PDS_HOSTNAME] },
   ])(
     'asks the PDS with HEAD for a HEAD request, $note',
-    async ({ redirectDownstream }) => {
-      await using appview = await startAppview({ redirectDownstream })
+    async ({ redirectHostnames }) => {
+      await using appview = await startAppview({ redirectHostnames })
       const res = await request(appview.url, { method: 'HEAD' })
 
       expect(res.statusCode).toBe(200)
@@ -189,7 +198,7 @@ describe(createMiddleware, () => {
 
   it('reuses the connection to the PDS after passing a redirect on', async () => {
     await using appview = await startAppview({
-      redirectDownstream: true,
+      redirectHostnames: [PDS_HOSTNAME],
       pds: (target) => ({ status: 307, location: presigned(target) }),
     })
     for (let i = 0; i < 2; i++) {
@@ -203,7 +212,9 @@ describe(createMiddleware, () => {
   })
 
   it('streams the blob the PDS serves when enabled', async () => {
-    await using appview = await startAppview({ redirectDownstream: true })
+    await using appview = await startAppview({
+      redirectHostnames: [PDS_HOSTNAME],
+    })
     const res = await request(appview.url)
 
     expect(res.statusCode).toBe(200)
@@ -234,7 +245,10 @@ describe(createMiddleware, () => {
       pds: () => ({ status: 307, location: 'https://[invalid' }),
     },
   ])('answers 502 to a redirect $note', async ({ pds }) => {
-    await using appview = await startAppview({ redirectDownstream: true, pds })
+    await using appview = await startAppview({
+      redirectHostnames: [PDS_HOSTNAME],
+      pds,
+    })
     const res = await request(appview.url)
 
     expect(res.statusCode).toBe(502)
@@ -244,7 +258,7 @@ describe(createMiddleware, () => {
 
   it('refuses a blob the appview took down without asking the PDS', async () => {
     await using appview = await startAppview({
-      redirectDownstream: true,
+      redirectHostnames: [PDS_HOSTNAME],
       takenDown: true,
       pds: (target) => ({ status: 307, location: presigned(target) }),
     })
@@ -256,18 +270,16 @@ describe(createMiddleware, () => {
   })
 
   test.each([
-    { note: 'following a redirect', redirectDownstream: false },
-    { note: 'passing a redirect on', redirectDownstream: true },
+    { note: 'following a redirect', passedOn: false },
+    { note: 'passing a redirect on', passedOn: true },
   ])(
     'sends the rate limit bypass header to the PDS only, $note',
-    async ({ redirectDownstream }) => {
+    async ({ passedOn }) => {
       await using appview = await startAppview({
-        redirectDownstream,
+        redirectHostnames: passedOn ? [PDS_HOSTNAME] : [],
         pds: (target) => ({
           status: 307,
-          location: redirectDownstream
-            ? presigned(target)
-            : `${target}/presigned`,
+          location: passedOn ? presigned(target) : `${target}/presigned`,
         }),
       })
       const res = await request(appview.url)
@@ -278,10 +290,53 @@ describe(createMiddleware, () => {
           (req) => req.headers[RATE_LIMIT_BYPASS_HEADER],
         ),
       ).toEqual([BYPASS_KEY])
-      expect(appview.target.requests).toHaveLength(redirectDownstream ? 0 : 1)
+      expect(appview.target.requests).toHaveLength(passedOn ? 0 : 1)
       for (const req of appview.target.requests) {
         expect(req.headers).not.toHaveProperty(RATE_LIMIT_BYPASS_HEADER)
       }
     },
   )
+})
+
+describe(matchesHostname, () => {
+  test.each([
+    { note: 'the hostname itself', pattern: 'pds.example.com', expected: true },
+    {
+      note: 'a subdomain, without a leading dot',
+      hostname: 'a.pds.example.com',
+      pattern: 'pds.example.com',
+      expected: false,
+    },
+    {
+      note: 'a lookalike hostname',
+      hostname: 'evilpds.example.com',
+      pattern: 'pds.example.com',
+      expected: false,
+    },
+    {
+      note: 'a subdomain, with a leading dot',
+      pattern: '.example.com',
+      expected: true,
+    },
+    {
+      note: 'a deeper subdomain',
+      hostname: 'a.pds.example.com',
+      pattern: '.example.com',
+      expected: true,
+    },
+    {
+      note: 'the domain of a leading dot pattern',
+      hostname: 'example.com',
+      pattern: '.example.com',
+      expected: false,
+    },
+    {
+      note: 'a lookalike domain',
+      hostname: 'pds.badexample.com',
+      pattern: '.example.com',
+      expected: false,
+    },
+  ])('$note', ({ hostname = 'pds.example.com', pattern, expected }) => {
+    expect(matchesHostname(hostname, pattern)).toBe(expected)
+  })
 })

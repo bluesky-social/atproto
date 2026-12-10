@@ -38,6 +38,15 @@ export function createMiddleware(ctx: AppContext): Middleware {
   // @TODO this should be from configuration
   const maxSize = 100 * 1024 * 1024 // 100 MB
 
+  // @NOTE Passing the redirect of any PDS on would make `/blob/` an open
+  // redirect: anyone can run a PDS for their own DID that redirects `getBlob`
+  // to a URL of their choosing, and `/blob/<their did>/<any cid>` (on the
+  // appview's domain) would then redirect there. So only the PDSes the
+  // operator lists, and trusts, have their redirect passed on.
+  const { blobRedirectDownstreamHostnames: redirectHostnames } = ctx.cfg
+  const returnRedirect = (url: URL) =>
+    redirectHostnames.some((pattern) => matchesHostname(url.hostname, pattern))
+
   return async (req, res, next) => {
     const { method } = req
     if (method !== 'GET' && method !== 'HEAD') return next()
@@ -63,7 +72,7 @@ export function createMiddleware(ctx: AppContext): Middleware {
           req.headers['accept-encoding'],
           ctx.cfg.proxyPreferCompressed,
         ),
-        returnRedirect: ctx.cfg.blobRedirectDownstream,
+        returnRedirect,
       }
 
       const factory: StreamBlobFactory = (upstream, { cid, did, url }) => {
@@ -182,11 +191,11 @@ export type StreamBlobOptions = {
   method?: 'GET' | 'HEAD'
   signal?: AbortSignal
   /**
-   * Resolve to the URL the PDS redirects to, without following it or calling
-   * the factory. Such a URL must be https with no userinfo, or the request
-   * fails with a 502.
+   * Given the `getBlob` URL of the PDS, whether to resolve to the URL it
+   * redirects to, without following it or calling the factory. Such a URL
+   * must be https with no userinfo, or the request fails with a 502.
    */
-  returnRedirect?: boolean
+  returnRedirect?: (url: URL) => boolean
 }
 
 export type StreamBlobFactory = (
@@ -210,6 +219,7 @@ export async function streamBlob(
   url.searchParams.set('cid', cid.toString())
 
   const headers = getBlobHeaders(ctx.cfg, url)
+  const returnRedirect = options.returnRedirect?.(url) ?? false
 
   headers.set(
     'accept-encoding',
@@ -234,15 +244,12 @@ export async function streamBlob(
         signal: options.signal,
         // 0 skips the dispatcher's redirect interceptor, so that a redirect
         // reaches the callback below (undici's types omit this option).
-        ...(options.returnRedirect && { maxRedirections: 0 }),
+        ...(returnRedirect && { maxRedirections: 0 }),
       },
       (upstream) => {
         headersReceived = true
 
-        if (
-          options.returnRedirect &&
-          REDIRECT_STATUS_CODES.has(upstream.statusCode)
-        ) {
+        if (returnRedirect && REDIRECT_STATUS_CODES.has(upstream.statusCode)) {
           redirect = parseRedirectLocation(upstream.headers.location, url)
           // Discard the body, so that the connection can be reused.
           if (redirect) return discardBody()
@@ -430,17 +437,25 @@ function getBlobHeaders(
 
   headers.set('user-agent', BSKY_USER_AGENT)
 
-  if (bypassKey && bypassHostname) {
-    const matchesUrl = bypassHostname.startsWith('.')
-      ? url.hostname.endsWith(bypassHostname)
-      : url.hostname === bypassHostname
-
-    if (matchesUrl) {
-      headers.set(RATE_LIMIT_BYPASS_HEADER, bypassKey)
-    }
+  if (
+    bypassKey &&
+    bypassHostname &&
+    matchesHostname(url.hostname, bypassHostname)
+  ) {
+    headers.set(RATE_LIMIT_BYPASS_HEADER, bypassKey)
   }
 
   return headers
+}
+
+/**
+ * Whether `hostname` is `pattern`, or, for a pattern with a leading dot (such
+ * as ".example.com"), one of its subdomains (but not "example.com" itself).
+ */
+export function matchesHostname(hostname: string, pattern: string): boolean {
+  return pattern.startsWith('.')
+    ? hostname.endsWith(pattern)
+    : hostname === pattern
 }
 
 /**
