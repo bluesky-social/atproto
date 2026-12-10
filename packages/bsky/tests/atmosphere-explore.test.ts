@@ -492,6 +492,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       const body = await response.json()
       return {
         status: response.status,
+        headers: response.headers,
         body: body as app.bsky.unspecced.getAtmosphereExploreTab.$OutputBody,
       }
     },
@@ -547,6 +548,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       })
       return {
         status: response.status,
+        headers: response.headers,
         body: (await response.json()) as app.bsky.unspecced.getAtmosphereApps.$OutputBody,
       }
     },
@@ -580,6 +582,7 @@ describe('Atmosphere Explore access gate', () => {
       using hydrate = vi.spyOn(fixture.hydrator, 'createContext')
       expect(await fixture.query(authenticated)).toEqual({
         status: 403,
+        headers: expect.any(Headers),
         body: {
           error: 'Forbidden',
           message: 'Atmosphere Explore is not enabled',
@@ -911,8 +914,9 @@ describe('Atmosphere Explore', () => {
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      const { status, body } = await fixture.queryApps()
+      const { status, headers, body } = await fixture.queryApps()
       expect(status).toBe(200)
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
       expect(body.apps.map(({ id }) => id)).toEqual(apps.map(({ id }) => id))
       expect(body.apps.every(({ profile }) => profile)).toBe(true)
       expect(external).not.toHaveBeenCalled()
@@ -1222,8 +1226,9 @@ describe('Atmosphere Explore', () => {
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      const { status, body } = await fixture.query(true)
+      const { status, headers, body } = await fixture.query(true)
       expect(status).toBe(200)
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
       expect(profiles).toHaveBeenCalledTimes(1)
       expect(profiles.mock.calls[0][0]).toEqual(names.map(appDid))
       expect(profiles.mock.calls[0][1]).toBe(external.mock.calls[0][1])
@@ -1874,6 +1879,7 @@ describe('Atmosphere Explore', () => {
     using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
     expect(await fixture.query()).toEqual({
       status: 200,
+      headers: expect.any(Headers),
       body: {
         articles: { items: [] },
         publications: { items: [] },
@@ -1971,6 +1977,7 @@ describe('Atmosphere Explore', () => {
         using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
         expect(await fixture.query()).toEqual({
           status: 200,
+          headers: expect.any(Headers),
           body: {
             articles: { items: [] },
             publications: { items: [] },
