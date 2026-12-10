@@ -27,8 +27,8 @@
 
 # External embed validation utilities
 
-- Record-to-URL association validators in `util/external/validation.ts` and the per-type helpers are pure and synchronous over hydrated records and caller-supplied domain lists: no I/O, mutation, or view construction. The registry selects required checks per compose/display surface; unregistered collections are unsupported, not implicitly trusted by a domain allowlist. Apply them when binding a record to an external embed URL, never to standalone modality views. Validate the selected root before rendering; legacy enrichment and modality `data` must not depend on each other's renderability.
-- Feed and compose share the configured domain allowlist for non-Standard.site embeds. Allowlisting supplements collection-specific association checks; it never replaces them.
+- Record-to-URL association validators in `util/external/validation.ts` and the per-lexicon helpers in `util/external/lexicons/` are pure and synchronous over hydrated records and caller-supplied domain lists: no I/O, mutation, or view construction. The registry selects required checks per compose/display surface; unregistered collections are unsupported, not implicitly trusted by a domain allowlist. Apply them when binding a record to an external embed URL, never to standalone modality views. Validate the selected root before rendering; legacy enrichment and modality `data` must not depend on each other's renderability.
+- Feed and compose share the configured domain allowlist for non-Standard.site embeds. Low-level helpers are named for their lexicons (`site.standard.*`, `social.grain.*`, `place.stream.*`); views translate them into modalities such as article, gallery and livestream. Allowlisting supplements collection-specific association checks; it never replaces them.
 - Standard.site URL eligibility uses normalized origin and path-segment prefixes for documents and publications on both compose and display. Query/fragment differences do not affect eligibility; this is not independent website confirmation.
 
 # `app.bsky.embed.getEmbedExternalView`

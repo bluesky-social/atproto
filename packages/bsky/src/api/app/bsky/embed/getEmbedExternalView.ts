@@ -17,7 +17,7 @@ import {
   noRules,
 } from '../../../../pipeline.js'
 import { collectAssociations } from '../../../../util/external/associations.js'
-import { getStandardSiteRecordsForUri } from '../../../../util/external/standard-site.js'
+import { getSiteStandardRecordsForUri } from '../../../../util/external/lexicons/site-standard.js'
 import { validateExternalEmbed } from '../../../../util/external/validation.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
@@ -104,7 +104,7 @@ const presentation = (
 
   let view: Output['view']
   if (isStandardSiteUri(canonicalUri)) {
-    const standardSiteRecords = getStandardSiteRecordsForUri(
+    const standardSiteRecords = getSiteStandardRecordsForUri(
       canonicalUri,
       hydration.externalRecords,
     )

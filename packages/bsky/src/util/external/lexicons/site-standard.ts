@@ -1,14 +1,16 @@
 import type { AtUriString, InferInput, RecordSchema } from '@atproto/lex-schema'
 import { parseAtUriString } from '@atproto/syntax'
-import type {
-  AssociatedSiteStandardRecord,
-  ExternalRecord,
-  ExternalRecords,
-  SiteStandardDocument,
-  SiteStandardPublication,
-} from '../../hydration/external.js'
-import type { RecordInfo } from '../../hydration/util.js'
-import { site } from '../../lexicons/index.js'
+import {
+  type AssociatedSiteStandardRecord,
+  type ExternalRecord,
+  type ExternalRecords,
+  type SiteStandardDocument,
+  type SiteStandardPublication,
+  getSiteStandardRecordsFromRefs,
+} from '../../../hydration/external.js'
+import type { HydrationState } from '../../../hydration/hydrator.js'
+import type { ItemRef, RecordInfo } from '../../../hydration/util.js'
+import { site } from '../../../lexicons/index.js'
 
 /**
  * Parse `url` as HTTP(S) and reduce it to a canonical
@@ -57,7 +59,7 @@ const canonicalUrlMatchesAssumed = (
  * fragment differences do not affect eligibility. Callers validate the
  * document/publication relationship separately.
  */
-export const validateStandardSiteForUrl = (
+export const validateSiteStandardUrl = (
   document:
     | {
         ref: { uri: string }
@@ -97,7 +99,7 @@ export const validateStandardSiteForUrl = (
   return true
 }
 
-export type StandardSiteRecordSelection = {
+export type SiteStandardRecordSelection = {
   document?: AssociatedSiteStandardRecord<SiteStandardDocument>
   publication?: AssociatedSiteStandardRecord<SiteStandardPublication>
 }
@@ -119,10 +121,10 @@ const matchStoredRecord = <TSchema extends RecordSchema>(
  * missing or invalid referenced publication leaves that slot empty while the
  * document stays selected.
  */
-export const getStandardSiteRecordsForUri = (
+export const getSiteStandardRecordsForUri = (
   canonicalUri: AtUriString,
   records: ExternalRecords | undefined,
-): StandardSiteRecordSelection => {
+): SiteStandardRecordSelection => {
   const parsed = parseAtUriString(canonicalUri)
   if (!parsed.success) return {}
   const info = records?.get(canonicalUri)
@@ -166,29 +168,51 @@ const publicationUriOf = (value: string): AtUriString | undefined => {
 }
 
 /**
- * Whether the selected records form a valid association that backs
- * `assumedUrl`. A document naming a publication AT-URI needs exactly that
- * publication; a supplied publication must be the one the document names.
- * Standalone publications and documents with a web-URL `site` are valid on
- * their own. URL comparison is `validateStandardSiteForUrl`; renderability
- * (e.g. empty titles) is not considered.
+ * Select the latest or exact CID-pinned Standard.site records for `ref`.
+ * Pinned roots never fall back to latest; a document's publication is latest.
  */
-export const validateStandardSiteRecordsForUrl = (
+export function selectSiteStandardRecords(
+  ref: ItemRef,
+  state: Pick<HydrationState, 'externalRecords' | 'externalRecordsByRef'>,
+): SiteStandardRecordSelection {
+  return ref.cid === undefined
+    ? getSiteStandardRecordsForUri(ref.uri, state.externalRecords)
+    : getSiteStandardRecordsFromRefs(
+        [{ uri: ref.uri, cid: ref.cid }],
+        state.externalRecordsByRef,
+        state.externalRecords,
+      )
+}
+
+/**
+ * Whether the selection is a standalone publication, a web-URL document, or a
+ * document paired with exactly the publication AT-URI named by its `site`.
+ */
+export function isSiteStandardSelectionValid({
+  document,
+  publication,
+}: SiteStandardRecordSelection): boolean {
+  if (!document) return publication !== undefined
+  const documentSite = document.info.record.site
+  return parseAtUriString(documentSite).success
+    ? documentSite === publication?.ref.uri
+    : publication === undefined
+}
+
+/**
+ * Whether a valid selection backs `assumedUrl`. URL comparison is
+ * `validateSiteStandardUrl`; renderability (e.g. empty titles) is not considered.
+ */
+export function validateSiteStandardRecordsUrl(
   document: AssociatedSiteStandardRecord<SiteStandardDocument> | undefined,
   publication:
     AssociatedSiteStandardRecord<SiteStandardPublication> | undefined,
   assumedUrl: string,
-): boolean => {
-  if (!document && !publication) return false
-  if (document) {
-    const documentSite = document.info.record.site
-    if (publication) {
-      if (documentSite !== publication.ref.uri) return false
-    } else if (publicationUriOf(documentSite)) {
-      return false
-    }
-  }
-  return validateStandardSiteForUrl(document, publication, assumedUrl)
+): boolean {
+  return (
+    isSiteStandardSelectionValid({ document, publication }) &&
+    validateSiteStandardUrl(document, publication, assumedUrl)
+  )
 }
 
 const WORDS_PER_MINUTE = 200
@@ -199,7 +223,7 @@ const WORDS_PER_MINUTE = 200
  * `WORDS_PER_MINUTE` heuristic; swap in a more accurate library here if
  * needed (e.g. `reading-time`).
  */
-export const estimateReadingTimeMinutes = (
+export const estimateSiteStandardReadingTimeMinutes = (
   text: string,
 ): number | undefined => {
   const words = text.trim().split(/\s+/).filter(Boolean).length

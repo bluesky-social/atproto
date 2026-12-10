@@ -43,7 +43,7 @@ import {
 import type { ImageUriBuilder } from '../image/uri.js'
 import { app, site } from '../lexicons/index.js'
 import type { Notification } from '../proto/bsky_pb.js'
-import { estimateReadingTimeMinutes } from '../util/external/standard-site.js'
+import { estimateSiteStandardReadingTimeMinutes } from '../util/external/lexicons/site-standard.js'
 import { validateExternalEmbedRecord } from '../util/external/validation.js'
 import {
   postUriToPostgateUri,
@@ -2488,7 +2488,7 @@ export class Views {
   /**
    * Compose-path entry point: caller already knows which document and
    * publication backed the request and has them in hand (e.g. from
-   * `getStandardSiteRecordsForUri`). Skips the by-ref lookup
+   * `getSiteStandardRecordsForUri`). Skips the by-ref lookup
    * that `externalEmbedFromStandardSite` does. Used by
    * `getEmbedExternalView`.
    *
@@ -2554,7 +2554,7 @@ export class Views {
       overlay.updatedAt = document.info.record.updatedAt
     }
     const readingTime = document?.info.record.textContent
-      ? estimateReadingTimeMinutes(document.info.record.textContent)
+      ? estimateSiteStandardReadingTimeMinutes(document.info.record.textContent)
       : undefined
     if (readingTime !== undefined) overlay.readingTime = readingTime
 

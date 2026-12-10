@@ -4,16 +4,11 @@ import {
   isDidString,
 } from '@atproto/lex-schema'
 import { AtUri } from '@atproto/syntax'
-import { type place, social } from '../../lexicons/index.js'
+import { social } from '../../lexicons/index.js'
+import { buildSocialGrainGalleryUrl } from './lexicons/social-grain.js'
 
 const RECORD_URL_BUILDERS: ReadonlyMap<string, (uri: AtUri) => UriString> =
-  new Map([
-    [
-      social.grain.gallery.$type,
-      ({ host, rkey }) =>
-        `https://grain.social/profile/${host}/gallery/${rkey}` as UriString,
-    ],
-  ])
+  new Map([[social.grain.gallery.$type, buildSocialGrainGalleryUrl]])
 
 /**
  * Web URL for a record on the app that owns its collection, or `undefined`
@@ -26,21 +21,4 @@ export function buildExternalRecordUrl(
   const parsed = new AtUri(uri)
   if (!isDidString(parsed.host) || !parsed.rkey) return
   return RECORD_URL_BUILDERS.get(parsed.collection)?.(parsed)
-}
-
-/** Prefer the viewer-facing canonical URL over the stream replication hint. */
-export function getLivestreamUrl(
-  record: Pick<place.stream.livestream.Main, 'canonicalUrl' | 'url'>,
-): UriString | undefined {
-  for (const value of [record.canonicalUrl, record.url]) {
-    if (!value) continue
-    try {
-      const url = new URL(value)
-      if (url.protocol === 'http:' || url.protocol === 'https:') {
-        return url.href as UriString
-      }
-    } catch {
-      continue
-    }
-  }
 }

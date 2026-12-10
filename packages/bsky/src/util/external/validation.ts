@@ -3,17 +3,21 @@ import { parseAtUriString } from '@atproto/syntax'
 import {
   type ExternalRecord,
   genericRecordKey,
-  getSiteStandardRecordsFromRefs,
 } from '../../hydration/external.js'
 import type { HydrationState } from '../../hydration/hydrator.js'
 import type { ItemRef } from '../../hydration/util.js'
 import { type app, place, site, social } from '../../lexicons/index.js'
 import { isExternalRecordUrlSafe } from './index.js'
 import {
-  getStandardSiteRecordsForUri,
-  validateStandardSiteRecordsForUrl,
-} from './standard-site.js'
-import { validateLivestreamForUrl } from './streamplace.js'
+  isPlaceStreamLivestreamForUrl,
+  validatePlaceStreamLivestreamUrl,
+} from './lexicons/place-stream.js'
+import {
+  isSiteStandardSelectionValid,
+  selectSiteStandardRecords,
+  validateSiteStandardRecordsUrl,
+} from './lexicons/site-standard.js'
+import { validateSocialGrainGalleryUrl } from './lexicons/social-grain.js'
 
 export type ExternalEmbedValidationError =
   app.bsky.embed.getEmbedExternalView.ValidationError
@@ -51,29 +55,29 @@ const validationRegistry: ReadonlyMap<NsidString, ValidationPolicy> = new Map([
   [
     site.standard.document.$type,
     {
-      compose: [checkStandardSiteRecords, checkStandardSiteUrl],
-      display: [checkStandardSiteRecords, checkStandardSiteUrl],
+      compose: [checkSiteStandardRecords, checkSiteStandardUrl],
+      display: [checkSiteStandardRecords, checkSiteStandardUrl],
     },
   ],
   [
     site.standard.publication.$type,
     {
-      compose: [checkStandardSiteRecords, checkStandardSiteUrl],
-      display: [checkStandardSiteRecords, checkStandardSiteUrl],
+      compose: [checkSiteStandardRecords, checkSiteStandardUrl],
+      display: [checkSiteStandardRecords, checkSiteStandardUrl],
     },
   ],
   [
     social.grain.gallery.$type,
     {
-      compose: [checkAllowedDomain, checkGrainUrl],
-      display: [checkAllowedDomain, checkGrainUrl],
+      compose: [checkAllowedDomain, checkSocialGrainGalleryUrl],
+      display: [checkAllowedDomain, checkSocialGrainGalleryUrl],
     },
   ],
   [
     place.stream.livestream.$type,
     {
-      compose: [checkAllowedDomain, checkLivestreamUrl],
-      display: [checkAllowedDomain, checkLivestreamUrl],
+      compose: [checkAllowedDomain, checkPlaceStreamLivestreamUrl],
+      display: [checkAllowedDomain, checkPlaceStreamLivestreamUrl],
     },
   ],
 ])
@@ -135,39 +139,25 @@ function failed(
   return { status: 'fail', errors: [{ code, message }] }
 }
 
-function standardSiteRecords({ ref, state }: ValidationContext) {
-  return ref.cid === undefined
-    ? getStandardSiteRecordsForUri(ref.uri, state.externalRecords)
-    : getSiteStandardRecordsFromRefs(
-        [{ uri: ref.uri, cid: ref.cid }],
-        state.externalRecordsByRef,
-        state.externalRecords,
+function checkSiteStandardRecords({
+  ref,
+  state,
+}: ValidationContext): ExternalEmbedValidationResult {
+  return isSiteStandardSelectionValid(selectSiteStandardRecords(ref, state))
+    ? passed
+    : failed(
+        'RecordUnavailable',
+        'The record or its referenced publication is unavailable or invalid.',
       )
 }
 
-function checkStandardSiteRecords(
-  context: ValidationContext,
-): ExternalEmbedValidationResult {
-  const { document, publication } = standardSiteRecords(context)
-  if (
-    (!document && !publication) ||
-    (document &&
-      document.info.record.site.startsWith('at://') &&
-      document.info.record.site !== publication?.ref.uri)
-  ) {
-    return failed(
-      'RecordUnavailable',
-      'The record or its referenced publication is unavailable or invalid.',
-    )
-  }
-  return passed
-}
-
-function checkStandardSiteUrl(
-  context: ValidationContext,
-): ExternalEmbedValidationResult {
-  const { document, publication } = standardSiteRecords(context)
-  return validateStandardSiteRecordsForUrl(document, publication, context.url)
+function checkSiteStandardUrl({
+  ref,
+  state,
+  url,
+}: ValidationContext): ExternalEmbedValidationResult {
+  const { document, publication } = selectSiteStandardRecords(ref, state)
+  return validateSiteStandardRecordsUrl(document, publication, url)
     ? passed
     : failed(
         'UrlMismatch',
@@ -187,47 +177,29 @@ function checkAllowedDomain({
       )
 }
 
-function checkGrainUrl({
+function checkSocialGrainGalleryUrl({
   ref,
   url,
 }: ValidationContext): ExternalEmbedValidationResult {
-  const mismatch = () =>
-    failed(
-      'UrlMismatch',
-      'The supplied URL does not identify this Grain gallery.',
-    )
-  if (!isExternalRecordUrlSafe(url, ['grain.social'])) return mismatch()
-  const parsed = parseAtUriString(ref.uri)
-  const match = new URL(url).pathname.match(
-    /^\/profile\/([^/]+)\/gallery\/([^/]+)\/?$/,
-  )
-  if (!parsed.success || !match || match[2] !== parsed.value.rkey) {
-    return mismatch()
-  }
-  let profile: string
-  try {
-    profile = decodeURIComponent(match[1])
-  } catch {
-    return mismatch()
-  }
-  // @NOTE Handles are not resolved here; DID profile segments must match the repo.
-  return !profile.startsWith('did:') || profile === parsed.value.authority
+  return validateSocialGrainGalleryUrl(ref.uri, url)
     ? passed
-    : mismatch()
+    : failed(
+        'UrlMismatch',
+        'The supplied URL does not identify this Grain gallery.',
+      )
 }
 
-function checkLivestreamUrl({
+function checkPlaceStreamLivestreamUrl({
   root,
   url,
 }: ValidationContext): ExternalEmbedValidationResult {
-  // @NOTE An invalid optional thumbnail must not decide URL eligibility.
-  if (!place.stream.livestream.$matches(root.record, { strict: false })) {
+  if (!isPlaceStreamLivestreamForUrl(root.record)) {
     return failed(
       'RecordUnavailable',
       'The selected livestream record is invalid.',
     )
   }
-  return validateLivestreamForUrl(root.record, url)
+  return validatePlaceStreamLivestreamUrl(root.record, url)
     ? passed
     : failed(
         'UrlMismatch',
