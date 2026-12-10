@@ -1,4 +1,4 @@
-import { assert, describe, expect } from 'vitest'
+import { assert, describe, expect, vi } from 'vitest'
 import {
   type $Typed,
   ComAtprotoAdminDefs,
@@ -34,6 +34,34 @@ const it = noAppViewTestWithSeed(basicSeed).extend(
 )
 
 describe('moderation', () => {
+  it('skips invite history on open-registration account lookups', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.pds.getAgent()
+    const manager = network.pds.ctx.accountManager
+    using single = vi.spyOn(manager, 'getAccountInvitesCodes')
+    using bulk = vi.spyOn(manager, 'getAccountsInvitesCodes')
+    using inviter = vi.spyOn(manager, 'getInvitedByForAccounts')
+    const did = sc.dids.alice
+    const headers = network.pds.adminAuthHeaders()
+    const account = await agent.com.atproto.admin.getAccountInfo(
+      { did },
+      { headers },
+    )
+    const batch = await agent.com.atproto.admin.getAccountInfos(
+      { dids: [did] },
+      { headers },
+    )
+    expect(batch.data.infos).toEqual([account.data])
+    expect(account.data.did).toBe(did)
+    expect(account.data).not.toHaveProperty('invites')
+    expect(account.data).not.toHaveProperty('invitedBy')
+    expect(single).not.toHaveBeenCalled()
+    expect(bulk).not.toHaveBeenCalled()
+    expect(inviter).not.toHaveBeenCalled()
+  })
+
   it('takes down accounts', async ({
     network,
     sc,

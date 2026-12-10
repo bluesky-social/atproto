@@ -79,6 +79,8 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const byDid = keyBy(res, 'did')
     const relationships = targetDids.map((did) => {
       const row = byDid.get(did)
+      // List blocks and list mutes don't apply to accounts the subscriber follows.
+      const followed = !!row?.following
       return {
         // a null scope column means no mute row exists at all
         muted:
@@ -87,11 +89,11 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           !row.muteOnlyQuoteposts,
         mutedOnlyReposts: row?.muteOnlyReposts ?? false,
         mutedOnlyQuoteposts: row?.muteOnlyQuoteposts ?? false,
-        mutedByList: row?.mutedByList ?? '',
+        mutedByList: (!followed && row?.mutedByList) || '',
         blockedBy: row?.blockedBy ?? '',
         blocking: row?.blocking ?? '',
-        blockedByList: row?.blockedByList ?? '',
-        blockingByList: row?.blockingByList ?? '',
+        blockedByList: (!row?.followedBy && row?.blockedByList) || '',
+        blockingByList: (!followed && row?.blockingByList) || '',
         following: row?.following ?? '',
         followedBy: row?.followedBy ?? '',
       }
@@ -110,6 +112,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const values = valuesList<{ source: string; target: string }>(
       pairs.map((p) => sql`${p.a}, ${p.b}`),
     )
+    // List blocks don't apply to accounts the subscriber follows.
     const res = await db.db
       .selectFrom(values.as<'pair'>(sql`pair (source, target)`))
       .select([
@@ -139,6 +142,17 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
             )
             .whereRef('list_block.creator', '=', sourceRef)
             .whereRef('list_item.subjectDid', '=', targetRef)
+            .where((eb) =>
+              eb.not(
+                eb.exists(
+                  eb
+                    .selectFrom('follow')
+                    .whereRef('follow.creator', '=', sourceRef)
+                    .whereRef('follow.subjectDid', '=', targetRef)
+                    .select('follow.uri'),
+                ),
+              ),
+            )
             .select('list_item.listUri')
             .as('blockingByList'),
         (eb) =>
@@ -151,6 +165,17 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
             )
             .whereRef('list_block.creator', '=', targetRef)
             .whereRef('list_item.subjectDid', '=', sourceRef)
+            .where((eb) =>
+              eb.not(
+                eb.exists(
+                  eb
+                    .selectFrom('follow')
+                    .whereRef('follow.creator', '=', targetRef)
+                    .whereRef('follow.subjectDid', '=', sourceRef)
+                    .select('follow.uri'),
+                ),
+              ),
+            )
             .select('list_item.listUri')
             .as('blockedByList'),
       ])

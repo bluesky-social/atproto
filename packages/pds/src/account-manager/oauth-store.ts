@@ -877,7 +877,7 @@ export class OAuthStore
     // @NOTE Order matters here: first "unlink" the account by removing it
     // from the account manager database ("source of truth"), then notify the
     // sequencer, and finally cleanup files from the file system.
-    await this.accountManager.deleteAccount(did)
+    await this.accountManager.deleteAccount(did, { checkTakedown: true })
     try {
       await this.sequencer.sequenceAccountDeletion(did)
     } finally {

@@ -52,7 +52,6 @@ exports[`admin get multiple subjects with all relevant details > gets multiple s
       "email": "alice@test.com",
       "handle": "alice.test",
       "indexedAt": "1970-01-01T00:00:00.000Z",
-      "invites": [],
       "invitesDisabled": false,
       "labels": [
         {
@@ -317,7 +316,6 @@ exports[`admin get multiple subjects with all relevant details > gets multiple s
       "email": "alice@test.com",
       "handle": "alice.test",
       "indexedAt": "1970-01-01T00:00:00.000Z",
-      "invites": [],
       "invitesDisabled": false,
       "labels": [
         {
