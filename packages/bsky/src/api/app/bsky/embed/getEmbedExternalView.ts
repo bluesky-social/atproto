@@ -18,7 +18,7 @@ import {
 } from '../../../../pipeline.js'
 import { collectAssociations } from '../../../../util/external/associations.js'
 import { getStandardSiteRecordsForUri } from '../../../../util/external/standard-site.js'
-import { validateExternalEmbedRecord } from '../../../../util/external/validation.js'
+import { validateExternalEmbed } from '../../../../util/external/validation.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
 
@@ -74,7 +74,13 @@ const presentation = (
   const { canonicalUri } = skeleton
   if (!canonicalUri) return {}
 
-  if (!hydration.externalRecords?.get(canonicalUri)) return {}
+  const validation = validateExternalEmbed({
+    surface: 'compose',
+    ref: { uri: canonicalUri },
+    url: params.url,
+    state: hydration,
+    safeDomains: ctx.cfg.externalRecordsSafeDomains,
+  })
 
   const { associatedRefs, associatedRecords } = collectAssociations(
     canonicalUri,
@@ -82,23 +88,15 @@ const presentation = (
     ctx.views,
   )
 
-  // @NOTE URL consistency is not website confirmation and must remain
-  // independent of renderability.
-  const verified = validateExternalEmbedRecord({
-    ref: { uri: canonicalUri },
-    url: params.url,
-    state: hydration,
-    safeDomains: ctx.cfg.externalRecordsSafeDomains,
-    allowDocumentSubpaths: params.hydrateCtx.features.checkGate(
-      params.hydrateCtx.features.Gate.AtmosphereRecordCompatibilityEnable,
-      { did: params.hydrateCtx.viewer },
-    ),
-  })
-
-  if (!verified) {
+  if (validation.status === 'fail') {
     return {
-      unverifiedAssociatedRefs: associatedRefs,
-      unverifiedAssociatedRecords: associatedRecords,
+      unverifiedAssociatedRefs: associatedRefs.length
+        ? associatedRefs
+        : undefined,
+      unverifiedAssociatedRecords: associatedRecords.length
+        ? associatedRecords
+        : undefined,
+      validationErrors: validation.errors,
     }
   }
 

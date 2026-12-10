@@ -2409,10 +2409,6 @@ export class Views {
         url: embed.external.uri,
         state,
         safeDomains: this.opts.externalRecordsSafeDomains,
-        allowDocumentSubpaths: state.ctx?.features.checkGate(
-          state.ctx.features.Gate.AtmosphereRecordCompatibilityEnable,
-          { did: state.ctx.viewer },
-        ),
       })
     const ssView = verified
       ? this.externalEmbedFromStandardSite({

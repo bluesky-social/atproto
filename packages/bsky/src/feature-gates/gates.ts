@@ -14,7 +14,6 @@ export enum Gate {
   TypeaheadServiceEnable = 'search:typeahead_service:enable',
   KnownLikersFeedEnable = 'known_likers:feed:enable',
   AtmosphereScreenEndpointsEnable = 'atmosphere_screen_endpoints:enable',
-  AtmosphereRecordCompatibilityEnable = 'atmosphere_record_compatibility:enable',
 
   // temp
   AATest = 'aa-test-appview',
@@ -28,6 +27,4 @@ export enum Gate {
 export const IGNORE_METRICS_FOR_GATES: Set<Gate> = new Set([
   // Checked on every actor typeahead request, i.e. every keystroke.
   Gate.TypeaheadServiceEnable,
-  // @NOTE Evaluated per external embed while rendering feeds.
-  Gate.AtmosphereRecordCompatibilityEnable,
 ])

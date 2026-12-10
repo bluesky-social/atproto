@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
 import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, test, vi } from 'vitest'
+import { describe, expect, it, test } from 'vitest'
 import {
   type AtUriString,
   type TypedLexMap,
@@ -14,7 +14,6 @@ import { createServer } from '@atproto/xrpc-server'
 import registerAuthorFeed from '../src/api/app/bsky/feed/getAuthorFeed.js'
 import registerPosts from '../src/api/app/bsky/feed/getPosts.js'
 import type { AppContext } from '../src/context.js'
-import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
 import { Hydrator } from '../src/hydration/hydrator.js'
 import { ImageUriBuilder } from '../src/image/uri.js'
@@ -66,10 +65,7 @@ const document = (title = 'Article') =>
     textContent: 'word '.repeat(201),
   })
 
-async function setup(
-  domains = ['stream.example.com', 'grain.social'],
-  compatibility?: boolean,
-) {
+async function setup(domains = ['stream.example.com', 'grain.social']) {
   await using stack = new AsyncDisposableStack()
   const records = new Map<AtUriString, TypedLexMap>()
   const versions = new Map<string, TypedLexMap>()
@@ -317,16 +313,6 @@ async function setup(
     }),
   )
   const featureGatesClient = new FeatureGatesClient({})
-  if (compatibility !== undefined) {
-    stack.use(vi.spyOn(featureGatesClient, 'scope')).mockReturnValue({
-      Gate,
-      checkGate: (gate, context) =>
-        compatibility &&
-        gate === Gate.AtmosphereRecordCompatibilityEnable &&
-        context?.did === viewer,
-      checkGates: () => new Map(),
-    })
-  }
   const hydrator = new Hydrator(dataplane, [labeler], {
     debugFieldAllowedDids: new Set(),
     featureGatesClient,
@@ -696,20 +682,35 @@ describe('feed external modality views over HTTP', () => {
     expect(fixture.latestLookups).not.toContain(docUri)
   })
 
-  describe.each([undefined, false, true])(
-    'saved document compatibility enabled: %s',
-    (enabled) => {
+  describe.each([
+    {
+      recordUri: docUri,
+      baseUrl: articleUrl,
+      title: 'Article',
+      description: 'Article description',
+      schema: app.bsky.embed.external.viewArticle,
+    },
+    {
+      recordUri: pubUri,
+      baseUrl: publicationUrl,
+      title: 'Publication',
+      description: 'Publication description',
+      schema: app.bsky.embed.external.viewArticlePublication,
+    },
+  ] as const)(
+    '$recordUri URL prefixes',
+    ({ recordUri, baseUrl, title, description, schema }) => {
       test.each([
         { route: 'posts', nested: false },
         { route: 'posts', nested: true },
         { route: 'author feed', nested: false },
         { route: 'author feed', nested: true },
       ])(
-        'gates custom-domain subpaths on $route (record-with-media: $nested)',
+        'accepts custom-domain subpaths on $route (record-with-media: $nested)',
         async ({ route, nested }) => {
-          await using fixture = await setup(undefined, enabled)
-          const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
-          const uri = fixture.post('subpath', [ref(docUri)], url, nested)
+          await using fixture = await setup()
+          const url: UriString = `${baseUrl}/l-quote/2.1_197-2.1_226#2.1_197`
+          const uri = fixture.post('subpath', [ref(recordUri)], url, nested)
           fixture.feedUris.push(uri)
           const posts =
             route === 'posts'
@@ -717,40 +718,31 @@ describe('feed external modality views over HTTP', () => {
               : (await fixture.feed(true)).feed.map((item) => item.post)
           expect(posts).toHaveLength(1)
           const embed = externalView(posts[0])
-          if (!enabled) {
-            expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
-            expect(embed.data).toBeUndefined()
-            return
-          }
-          expect(embed.external).toMatchObject({
-            uri: url,
-            title: 'Article',
-            description: 'Article description',
-          })
-          const data = app.bsky.embed.external.viewArticle.$validate(embed.data)
-          expect(data.title).toBe('Article')
-          expect(data.associatedRefs?.[0]).toMatchObject(ref(docUri))
-          expect(fixture.exactLookups).toContainEqual(ref(docUri))
-          expect(fixture.latestLookups).not.toContain(docUri)
+          expect(embed.external).toMatchObject({ uri: url, title, description })
+          const data = schema.$validate(embed.data)
+          expect(data.title).toBe(title)
+          expect(data.associatedRefs?.[0]).toMatchObject(ref(recordUri))
+          expect(fixture.exactLookups).toContainEqual(ref(recordUri))
+          expect(fixture.latestLookups).not.toContain(recordUri)
         },
       )
     },
   )
 
-  it('does not enable saved subpath enrichment for an untargeted anonymous viewer', async () => {
-    await using fixture = await setup(undefined, true)
+  it('enriches saved subpaths for anonymous viewers', async () => {
+    await using fixture = await setup()
     const url = `${articleUrl}/l-quote/123`
     const uri = fixture.post('anonymous-subpath', [ref(docUri)], url)
     const { posts } = await fixture.posts([uri])
     const embed = externalView(posts[0])
-    expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
-    expect(embed.data).toBeUndefined()
+    expect(embed.external).toMatchObject({ uri: url, title: 'Article' })
+    expect(app.bsky.embed.external.viewArticle.$matches(embed.data)).toBe(true)
   })
 
   test.each([
     [docUri, `${articleUrl}-other/extra`],
     [docUri, 'https://example.com.evil.test/blog/article/extra'],
-    [pubUri, articleUrl],
+    [pubUri, `${publicationUrl}-other/article`],
     [galleryUri, 'https://evil.example/gallery'],
     [galleryUri, 'https://stream.example.com/gallery'],
     [galleryUri, 'https://grain.social/profile/alice.test/gallery/other'],
@@ -769,7 +761,7 @@ describe('feed external modality views over HTTP', () => {
   ] as const)(
     'keeps the authored card when %s does not back %s',
     async (recordUri, url) => {
-      await using fixture = await setup(undefined, true)
+      await using fixture = await setup()
       const uri = fixture.post('mismatched-url', [ref(recordUri)], url)
       const { posts } = await fixture.posts([uri], true)
       const embed = externalView(posts[0])

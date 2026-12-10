@@ -12,7 +12,7 @@ import { site } from '../../lexicons/index.js'
 
 /**
  * Parse `url` as HTTP(S) and reduce it to a canonical
- * `protocol://host/path` string for equality comparison: lowercases host,
+ * `protocol://host/path` string for URL matching: lowercases host,
  * strips a trailing slash from the path, and drops query/fragment. Returns
  * `null` when the input isn't a valid HTTP(S) URL.
  */
@@ -42,96 +42,20 @@ const joinPath = (base: string, path: string): string => {
   return `${baseTrimmed}/${pathTrimmed}`
 }
 
-/**
- * Apex domains whose authors own the full subpath space under their
- * record-claimed URL. Each entry matches itself and any subdomain; e.g.
- * `pckt.blog` matches `pckt.blog` and `waow-tech.pckt.blog`.
- *
- * On these domains, an `assumedUrl` whose pathname extends the canonical
- * record URL with extra segments is treated as valid. Adding to this list
- * is a trust call — only platforms where each record's URL space is
- * authoritatively owned by its author belong here.
- */
-const SUBPATH_FRIENDLY_DOMAINS = ['pckt.blog', 'leaflet.pub', 'offprint.app']
-
-const isSubpathFriendlyHost = (host: string): boolean => {
-  const lower = host.toLowerCase()
-  return SUBPATH_FRIENDLY_DOMAINS.some(
-    (domain) => lower === domain || lower.endsWith(`.${domain}`),
-  )
-}
-
-/**
- * Return whether `recordUrl` and `assumedUrl` should validate as the same
- * canonical content. Strictly equal canonical forms always match. On
- * subpath-friendly hosts (see `SUBPATH_FRIENDLY_DOMAINS`), or when explicitly
- * enabled by the caller, a path extending `recordUrl` is also accepted.
- *
- * Both inputs are pre-canonicalized strings (`canonicalizeHttpUrl` output)
- * with no trailing slash and no query/fragment.
- */
+/** Match canonical URLs on the same origin at a path-segment boundary. */
 const canonicalUrlMatchesAssumed = (
   canonicalRecordUrl: string,
   canonicalAssumedUrl: string,
-  allowDocumentSubpaths: boolean,
-): boolean => {
-  if (canonicalRecordUrl === canonicalAssumedUrl) return true
-  // @NOTE Canonical protocol/host plus '/' enforces the same origin and a
-  // path-segment boundary: /foo/bar can match /foo, but /foo-bar cannot.
-  if (!canonicalAssumedUrl.startsWith(`${canonicalRecordUrl}/`)) return false
-  if (allowDocumentSubpaths) return true
-  let host: string
-  try {
-    host = new URL(canonicalAssumedUrl).host
-  } catch {
-    return false
-  }
-  return isSubpathFriendlyHost(host)
-}
+): boolean =>
+  canonicalRecordUrl === canonicalAssumedUrl ||
+  canonicalAssumedUrl.startsWith(`${canonicalRecordUrl}/`)
 
 /**
- * Check that the supplied SS records' URLs are consistent with `assumedUrl`.
- * This does not independently confirm a website-to-record association. The
- * record-side URL is built by concatenating the publication URL (or the
- * loose-doc site) with the document's `path` field, then both sides are
- * canonicalized for equality: lowercase host, query/fragment dropped,
- * trailing slash stripped.
- *
- * Path concatenation is `base + '/' + path` semantics — a leading `/` on
- * `path` does NOT swallow the base's pathname (the way
- * `new URL(path, base)` would). So
- * `'https://atproto.com/blog' + '/indexing-standard-site'` resolves to
- * `https://atproto.com/blog/indexing-standard-site` regardless of which
- * side carries the slash.
- *
- * Structural validation of the doc/pub pair (matching `site` ↔ pub URI,
- * no orphan docs that claim a missing publication) happens upstream: in
- * `getSiteStandardRecordsFromRefs`'s pinned-root/dependency selection
- * (`hydration/external.ts`), or by `validateStandardSiteRecordsForUrl` over
- * `getStandardSiteRecordsForUri`'s selection (which alone leaves an orphan
- * document selected with an absent publication). By the time this
- * function runs the pair is already known to be structurally consistent,
- * so we only check whether the records back the URL.
- *
- * For document validation, `SUBPATH_FRIENDLY_DOMAINS` (and their
- * subdomains) accept an assumed URL whose path extends the canonical
- * record URL with additional segments — these are platforms where each
- * record's author owns the full subpath space under their claimed URL.
- * The record compatibility gate permits document subpaths on all domains.
- * Publication-only validation always requires exact match: there's no
- * coherent "subpath" of a publication's home page.
- *
- * Cases:
- * - Document + publication: `publication.url + document.path` must
- *   canonicalize to `assumedUrl` (or be a subpath-friendly prefix of it).
- * - Loose document (web-URL `site`): `document.site + document.path`
- *   must canonicalize to `assumedUrl` (or be a subpath-friendly prefix).
- *   (Doc with at-uri `site` but no publication can't reach this function
- *   — callers reject it.)
- * - Publication only: `publication.url` must canonicalize exactly to
- *   `assumedUrl`.
- * - Neither: vacuously valid; the caller short-circuits before we get
- *   here.
+ * Check normalized URL eligibility, not independent website confirmation.
+ * Document URLs append their path to the publication URL or web-URL site.
+ * Matching requires the same origin and a path-segment prefix; query and
+ * fragment differences do not affect eligibility. Callers validate the
+ * document/publication relationship separately.
  */
 export const validateStandardSiteForUrl = (
   document:
@@ -143,7 +67,6 @@ export const validateStandardSiteForUrl = (
   publication:
     { ref: { uri: string }; info: { record: { url: string } } } | undefined,
   assumedUrl: string,
-  { allowDocumentSubpaths = false }: { allowDocumentSubpaths?: boolean } = {},
 ): boolean => {
   const canonicalAssumed = canonicalizeHttpUrl(assumedUrl)
   if (canonicalAssumed === null) return false
@@ -153,12 +76,7 @@ export const validateStandardSiteForUrl = (
       joinPath(publication.info.record.url, document.info.record.path ?? ''),
     )
     return (
-      joined !== null &&
-      canonicalUrlMatchesAssumed(
-        joined,
-        canonicalAssumed,
-        allowDocumentSubpaths,
-      )
+      joined !== null && canonicalUrlMatchesAssumed(joined, canonicalAssumed)
     )
   }
   if (document) {
@@ -166,19 +84,15 @@ export const validateStandardSiteForUrl = (
       joinPath(document.info.record.site, document.info.record.path ?? ''),
     )
     return (
-      joined !== null &&
-      canonicalUrlMatchesAssumed(
-        joined,
-        canonicalAssumed,
-        allowDocumentSubpaths,
-      )
+      joined !== null && canonicalUrlMatchesAssumed(joined, canonicalAssumed)
     )
   }
   if (publication) {
-    // Publication-only matches are exact: `assumedUrl` represents the
-    // publication's home page, not an article underneath it. Subpath
-    // extensions belong to document validation.
-    return canonicalizeHttpUrl(publication.info.record.url) === canonicalAssumed
+    const canonical = canonicalizeHttpUrl(publication.info.record.url)
+    return (
+      canonical !== null &&
+      canonicalUrlMatchesAssumed(canonical, canonicalAssumed)
+    )
   }
   return true
 }
@@ -264,7 +178,6 @@ export const validateStandardSiteRecordsForUrl = (
   publication:
     AssociatedSiteStandardRecord<SiteStandardPublication> | undefined,
   assumedUrl: string,
-  options: { allowDocumentSubpaths?: boolean } = {},
 ): boolean => {
   if (!document && !publication) return false
   if (document) {
@@ -275,7 +188,7 @@ export const validateStandardSiteRecordsForUrl = (
       return false
     }
   }
-  return validateStandardSiteForUrl(document, publication, assumedUrl, options)
+  return validateStandardSiteForUrl(document, publication, assumedUrl)
 }
 
 const WORDS_PER_MINUTE = 200

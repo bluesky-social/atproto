@@ -644,8 +644,8 @@
       "cid": "bafyreiepstd4a7mqporspzs5hdfy6azgqcp27z45haiiwjcyvxd2pnhkoi"
     },
     "app.bsky.embed.getEmbedExternalView": {
-      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/embed/getEmbedExternalView.json",
-      "cid": "bafyreifgysv4fwfmyl44dn5hq23sxvvjsxx3q2ngjy6ci4cauo77zgebhu"
+      "uri": "file://../../lexicons-overrides/app/bsky/embed/getEmbedExternalView.json",
+      "cid": "bafyreicg7epm4yfvhnxynhh4pamgz2fusvwycdylcedh2jgp3wv4k2u3ya"
     },
     "app.bsky.embed.images": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/embed/images.json",

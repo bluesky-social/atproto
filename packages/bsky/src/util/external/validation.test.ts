@@ -12,7 +12,10 @@ import {
 } from '../../hydration/external.js'
 import { HydrationMap } from '../../hydration/util.js'
 import { place, site, social } from '../../lexicons/index.js'
-import { validateExternalEmbedRecord } from './validation.js'
+import {
+  validateExternalEmbed,
+  validateExternalEmbedRecord,
+} from './validation.js'
 
 const author = 'did:plc:author'
 const docUri = atUri(author, site.standard.document.$type, 'article')
@@ -58,6 +61,38 @@ function stateOf() {
     ]),
   }
 }
+
+describe(validateExternalEmbed, () => {
+  test.each(['compose', 'display'] as const)(
+    'accepts publication subpaths on %s',
+    (surface) => {
+      expect(
+        validateExternalEmbed({
+          surface,
+          ref: pubRef,
+          url: `${pubUrl}/section?reader=1#part`,
+          state: stateOf(),
+        }),
+      ).toEqual({ status: 'pass' })
+    },
+  )
+
+  it('does not use a missing pin’s latest version to avoid a validation error', () => {
+    const state = stateOf()
+    state.externalRecordsByRef.delete(genericRecordKey(docRef))
+    expect(
+      validateExternalEmbed({
+        surface: 'compose',
+        ref: docRef,
+        url: docUrl,
+        state,
+      }),
+    ).toEqual({
+      status: 'fail',
+      errors: [{ code: 'RecordUnavailable', message: expect.any(String) }],
+    })
+  })
+})
 
 describe(validateExternalEmbedRecord, () => {
   it.each([
