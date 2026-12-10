@@ -12,6 +12,7 @@ import {
   atUri,
   lexStringify,
 } from '@atproto/lex'
+import { FeatureGatesClient } from '../feature-gates/index.js'
 import { app, place, site, social } from '../lexicons/index.js'
 import { hydrationLogger } from '../logger.js'
 import { Service } from '../proto/bsky_connect.js'
@@ -113,7 +114,7 @@ function createFixture() {
   const ctx = new HydrateCtx({
     labelers: { dids: [], redact: new Set() },
     viewer: null,
-    features: {} as never,
+    features: new FeatureGatesClient({}).scope({}),
   })
 
   const records = new Map<AtUriString, { body: object; takenDown?: boolean }>()
@@ -4263,7 +4264,7 @@ describe('Hydrator.hydrateProfilesDetailed profile links', () => {
     const ctx = new HydrateCtx({
       labelers: { dids: [labelerDid], redact: new Set() },
       viewer: null,
-      features: {} as never,
+      features: new FeatureGatesClient({}).scope({}),
     })
     // Fresh maps on each call: hydration merges and nulls entries in place.
     const spies = [

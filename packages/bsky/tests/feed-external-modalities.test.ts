@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer as createHttpServer } from 'node:http'
 import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, test } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import {
   type AtUriString,
   type TypedLexMap,
@@ -14,6 +14,7 @@ import { createServer } from '@atproto/xrpc-server'
 import registerAuthorFeed from '../src/api/app/bsky/feed/getAuthorFeed.js'
 import registerPosts from '../src/api/app/bsky/feed/getPosts.js'
 import type { AppContext } from '../src/context.js'
+import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
 import { Hydrator } from '../src/hydration/hydrator.js'
 import { ImageUriBuilder } from '../src/image/uri.js'
@@ -407,6 +408,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     latestLookups,
     webpageLookups,
     webpageAssociations,
+    featureGatesClient,
     feedUris,
     posts: async (uris: AtUriString[], authenticated = false) => {
       const body = await request(
@@ -464,6 +466,25 @@ describe('feed external modality views over HTTP', () => {
     const { posts } = await fixture.posts(uris)
     expect(posts).toHaveLength(uris.length)
     expect(fixture.webpageLookups).toEqual([[articleUrl, nestedUrl, liveUrl]])
+  })
+
+  it('skips webpage association lookups when the kill switch is on', async () => {
+    await using fixture = await setup()
+    using _scope = vi
+      .spyOn(fixture.featureGatesClient, 'scope')
+      .mockReturnValue({
+        Gate,
+        checkGate: (gate) => gate === Gate.WebpageAssociationsDisable,
+        checkGates: () => new Map(),
+      })
+    // A saved mismatch would otherwise suppress enrichment.
+    fixture.webpageAssociations.set(articleUrl, [])
+    const uri = fixture.post('article', [ref(docUri)], articleUrl)
+    const { posts } = await fixture.posts([uri])
+    expect(fixture.webpageLookups).toEqual([])
+    expect(
+      app.bsky.embed.external.viewArticle.$matches(externalView(posts[0]).data),
+    ).toBe(true)
   })
 
   test.each([

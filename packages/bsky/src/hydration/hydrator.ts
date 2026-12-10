@@ -833,6 +833,19 @@ export class Hydrator {
       ...knownLikerDids,
     ])
 
+    const webpageAssociationUrls = options.skipExternalHydration
+      ? []
+      : webpageAssociationUrlsFromPosts(
+          requiresWebpageAssociations,
+          postsLayer0,
+          postsLayer1,
+          postsLayer2,
+        )
+    // @NOTE Kill switch: skipped lookups leave webpage associations unknown.
+    const fetchWebpageAssociations =
+      webpageAssociationUrls.length > 0 &&
+      !ctx.features.checkGate(ctx.features.Gate.WebpageAssociationsDisable)
+
     const [
       postAggs,
       postViewCounts,
@@ -885,16 +898,9 @@ export class Hydrator {
               recordLikes: state.externalRecordLikes,
             },
           ),
-      options.skipExternalHydration
-        ? undefined
-        : this.external.getWebpageAssociations(
-            webpageAssociationUrlsFromPosts(
-              requiresWebpageAssociations,
-              postsLayer0,
-              postsLayer1,
-              postsLayer2,
-            ),
-          ),
+      fetchWebpageAssociations
+        ? this.external.getWebpageAssociations(webpageAssociationUrls)
+        : undefined,
     ])
     if (!ctx.includeTakedowns) {
       actionTakedownLabels(allPostUris, posts, labels)
