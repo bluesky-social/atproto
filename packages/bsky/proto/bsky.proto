@@ -1874,6 +1874,33 @@ message GetAtmosphereBacklinkCountsResponse {
   repeated AtmosphereBacklinkCounts results = 1;
 }
 
+message GetKnownAtmosphereInteractorsRequest {
+  string viewer_did = 1;
+  // Source collection NSID, one that marco holds as a relation, e.g.
+  // site.standard.graph.recommend.
+  string collection = 2;
+  // At most 100.
+  repeated string target_uris = 3;
+  // Most DIDs returned per target, 1 to 50.
+  int32 limit = 4;
+}
+
+message KnownAtmosphereInteractors {
+  string target_uri = 1;
+  // Accounts the viewer follows with a record in the collection linking to
+  // the target, taken-down and deleted accounts included.
+  int64 count = 2;
+  // Some of those accounts, without taken-down or deleted ones, in no
+  // meaningful order.
+  repeated string dids = 3;
+}
+
+message GetKnownAtmosphereInteractorsResponse {
+  // One entry per requested target, in request order. A target that isn't a
+  // DID-authority record URI in the relation's subject collection has none.
+  repeated KnownAtmosphereInteractors results = 1;
+}
+
 service Service {
   //
   // Read Path
@@ -1908,6 +1935,7 @@ service Service {
   rpc GetAtmosphereBacklinks(GetAtmosphereBacklinksRequest) returns (GetAtmosphereBacklinksResponse);
   rpc GetAtmosphereBacklinksByActor(GetAtmosphereBacklinksByActorRequest) returns (GetAtmosphereBacklinksByActorResponse);
   rpc GetAtmosphereBacklinkCounts(GetAtmosphereBacklinkCountsRequest) returns (GetAtmosphereBacklinkCountsResponse);
+  rpc GetKnownAtmosphereInteractors(GetKnownAtmosphereInteractorsRequest) returns (GetKnownAtmosphereInteractorsResponse);
 
   // Follows
   rpc GetActorFollowsActors(GetActorFollowsActorsRequest) returns (GetActorFollowsActorsResponse);

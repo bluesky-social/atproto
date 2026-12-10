@@ -75,10 +75,33 @@ const it = baseIt.extend<{
   }
 }>({
   fixture: async ({}, use) => {
+    const known: ExternalKnownInteractors = new HydrationMap(
+      [document, gallery, publication].map((uri) => [
+        uri,
+        { count: 8, actors: [newest, older, oldest] },
+      ]),
+    )
     const hydrator = new Hydrator(
       createPromiseClient(
         Service,
-        createRouterTransport(() => {}),
+        createRouterTransport((router) => {
+          router.service(Service, {
+            getKnownAtmosphereInteractors: ({ targetUris }) => ({
+              results: targetUris.flatMap((targetUri) => {
+                const result = known.get(targetUri as AtUriString)
+                return result
+                  ? [
+                      {
+                        targetUri,
+                        count: BigInt(result.count),
+                        dids: result.actors,
+                      },
+                    ]
+                  : []
+              }),
+            }),
+          })
+        }),
       ),
       [],
       {} as HydratorConfig,
@@ -118,12 +141,6 @@ const it = baseIt.extend<{
         ),
       ],
     ])
-    const known: ExternalKnownInteractors = new HydrationMap(
-      [document, gallery, publication].map((uri) => [
-        uri,
-        { count: 8, actors: [newest, older, oldest] },
-      ]),
-    )
     const actors: Actors = new HydrationMap(
       [owner, viewer, newest, older, oldest].map((did) => [
         did,
@@ -145,16 +162,21 @@ const it = baseIt.extend<{
         async (uris) =>
           new HydrationMap(uris.map((uri) => [uri, records.get(uri) ?? null])),
       )
-    using _known = vi
-      .spyOn(hydrator.external, 'getKnownInteractors')
-      .mockImplementation(
-        async (uris) =>
-          new HydrationMap(uris.map((uri) => [uri, known.get(uri) ?? null])),
-      )
+    using _known = vi.spyOn(hydrator.external, 'getKnownInteractors')
     using _counts = vi
       .spyOn(hydrator.external, 'getAtmosphereBacklinkCounts')
       .mockImplementation(
-        async (uris) => new HydrationMap(uris.map((uri) => [uri, {}])),
+        async (uris) =>
+          new HydrationMap(
+            uris.map((uri) => [
+              uri,
+              {
+                [site.standard.graph.recommend.$type]: 20,
+                [social.grain.favorite.$type]: 20,
+                [site.standard.graph.subscription.$type]: 20,
+              },
+            ]),
+          ),
       )
     using _backlinks = vi
       .spyOn(hydrator.external, 'getAtmosphereBacklinks')
@@ -233,6 +255,49 @@ describe('external known interactors', () => {
       expect(photos).not.toHaveProperty('likers')
       app.bsky.embed.external.viewArticle.$validate(article)
       app.bsky.embed.external.viewGallery.$validate(photos)
+    },
+  )
+
+  it.for([
+    { count: 4, expected: 4 },
+    { count: 0, expected: 0 },
+    { count: undefined, expected: 8 },
+  ])(
+    'clamps known counts to available global counts ($count)',
+    async ({ count, expected }, { fixture: { hydrator, ctx } }) => {
+      vi.mocked(
+        hydrator.external.getAtmosphereBacklinkCounts,
+      ).mockResolvedValue(
+        new HydrationMap(
+          [document, gallery, publication].map((uri) => [
+            uri,
+            count === undefined
+              ? null
+              : {
+                  [site.standard.graph.recommend.$type]: count,
+                  [social.grain.favorite.$type]: count,
+                  [site.standard.graph.subscription.$type]: count,
+                },
+          ]),
+        ),
+      )
+      const state = await hydrator.hydrateEmbedExternalViewFromUris(
+        [document, gallery],
+        ctx,
+        { hydration: 'basic', knownInteractors: true },
+      )
+      const article = modalityView(document, state)
+      assert(app.bsky.embed.external.viewArticle.$isTypeOf(article))
+      expect(article.viewer?.knownLikerCount).toBe(expected)
+      expect(article.publisher?.viewer?.knownSubscriberCount).toBe(expected)
+      expect(modalityView(gallery, state).viewer).toMatchObject({
+        knownLikerCount: expected,
+      })
+      expect(modalityView(publication, state).viewer).toMatchObject({
+        knownSubscriberCount: expected,
+      })
+      // @NOTE Clamping is presentational; cached counts remain independent.
+      expect(state.externalKnownInteractors?.get(document)?.count).toBe(8)
     },
   )
 
@@ -327,7 +392,7 @@ describe('external known interactors', () => {
   })
 
   it.for([
-    { lookup: 'unavailable', outcome: 'completed' },
+    { lookup: 'unavailable', outcome: 'partial' },
     { lookup: 'failed', outcome: 'partial' },
     { lookup: 'incomplete', outcome: 'partial' },
   ] as const)(

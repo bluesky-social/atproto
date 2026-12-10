@@ -601,7 +601,7 @@ export class Views {
     )
   }
 
-  /** Personalized social proof for an external record, in interaction order. */
+  /** Personalized social proof for an external record, with unordered previews. */
   externalKnownInteractors(
     uri: AtUriString,
     state: HydrationState,

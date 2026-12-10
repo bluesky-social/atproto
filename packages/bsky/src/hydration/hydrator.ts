@@ -1676,8 +1676,7 @@ export class Hydrator {
               collection,
             )
             if (!results) {
-              // TODO: Restore once the dataplane lookup is implemented.
-              // hydrationMetrics.partial = true
+              hydrationMetrics.partial = true
               continue
             }
             for (const uri of batch) {
