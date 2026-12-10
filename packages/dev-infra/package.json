@@ -35,11 +35,11 @@
     "pg": "^8.10.0"
   },
   "peerDependencies": {
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "devDependencies": {
     "@types/pg": "^8.15.5",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "test": "vitest run"
