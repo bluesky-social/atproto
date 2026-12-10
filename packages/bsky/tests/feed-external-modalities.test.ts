@@ -77,6 +77,8 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
   const exactLookups: { uri: string; cid: string }[] = []
   const latestLookups: string[] = []
   const webpageLookups: string[][] = []
+  /** Saved declarations by URL; unlisted URLs have no observation. */
+  const webpageAssociations = new Map<string, string[]>()
   const feedUris: AtUriString[] = []
   const put = (uri: AtUriString, record: TypedLexMap, version = cid) => {
     versions.set(versionKey(uri, version), record)
@@ -250,7 +252,10 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
         getWebpageAssociations: ({ urls }) => {
           webpageLookups.push(urls)
           return {
-            associations: urls.map((url) => ({ url, found: false })),
+            associations: urls.map((url) => {
+              const uris = webpageAssociations.get(url)
+              return { url, found: uris !== undefined, uris }
+            }),
           }
         },
         getRecordsByRef: ({ refs }) => {
@@ -401,6 +406,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     exactLookups,
     latestLookups,
     webpageLookups,
+    webpageAssociations,
     feedUris,
     posts: async (uris: AtUriString[], authenticated = false) => {
       const body = await request(
@@ -459,6 +465,35 @@ describe('feed external modality views over HTTP', () => {
     expect(posts).toHaveLength(uris.length)
     expect(fixture.webpageLookups).toEqual([[articleUrl, nestedUrl, liveUrl]])
   })
+
+  test.each([
+    { note: 'no saved observation', uris: undefined, enriched: true },
+    { note: 'a declaration of the record', uris: [docUri], enriched: true },
+    { note: 'a successful empty observation', uris: [], enriched: false },
+    {
+      note: 'a declaration of another record',
+      uris: [atUri(publisher, site.standard.document.$type, 'real')],
+      enriched: false,
+    },
+  ])(
+    'renders article enrichment for $note: $enriched',
+    async ({ uris, enriched }) => {
+      await using fixture = await setup()
+      if (uris) fixture.webpageAssociations.set(articleUrl, uris)
+      const uri = fixture.post('article', [ref(docUri)], articleUrl)
+      const { posts } = await fixture.posts([uri])
+      const embed = externalView(posts[0])
+      if (enriched) {
+        expect(embed.external).toMatchObject({ title: 'Article' })
+        expect(app.bsky.embed.external.viewArticle.$matches(embed.data)).toBe(
+          true,
+        )
+      } else {
+        expect(embed.external).toMatchObject(authoredCard)
+        expect(embed.data).toBeUndefined()
+      }
+    },
+  )
 
   it('hydrates article metadata, the publisher theme, counts and three real subscriber previews', async () => {
     await using fixture = await setup()

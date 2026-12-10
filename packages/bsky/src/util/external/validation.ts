@@ -30,7 +30,10 @@ export type ExternalEmbedValidationResult =
 export type ExternalEmbedValidationInput = {
   ref: ItemRef
   url: string
-  state: Pick<HydrationState, 'externalRecords' | 'externalRecordsByRef'>
+  state: Pick<
+    HydrationState,
+    'externalRecords' | 'externalRecordsByRef' | 'webpageAssociations'
+  >
   safeDomains?: readonly string[]
 }
 
@@ -47,10 +50,7 @@ type ValidationCheck = (
 type ValidationPolicy = Record<
   ExternalEmbedValidationSurface,
   readonly ValidationCheck[]
-> & {
-  /** Display requires Atlantis webpage associations naming the record. */
-  requiresWebpageAssociations?: true
-}
+>
 
 const passed: ExternalEmbedValidationResult = { status: 'pass' }
 
@@ -59,16 +59,22 @@ const validationRegistry: ReadonlyMap<NsidString, ValidationPolicy> = new Map([
     site.standard.document.$type,
     {
       compose: [checkSiteStandardRecords, checkSiteStandardUrl],
-      display: [checkSiteStandardRecords, checkSiteStandardUrl],
-      requiresWebpageAssociations: true,
+      display: [
+        checkSiteStandardRecords,
+        checkSiteStandardUrl,
+        checkWebpageAssociations,
+      ],
     },
   ],
   [
     site.standard.publication.$type,
     {
       compose: [checkSiteStandardRecords, checkSiteStandardUrl],
-      display: [checkSiteStandardRecords, checkSiteStandardUrl],
-      requiresWebpageAssociations: true,
+      display: [
+        checkSiteStandardRecords,
+        checkSiteStandardUrl,
+        checkWebpageAssociations,
+      ],
     },
   ],
   [
@@ -82,8 +88,11 @@ const validationRegistry: ReadonlyMap<NsidString, ValidationPolicy> = new Map([
     place.stream.livestream.$type,
     {
       compose: [checkAllowedDomain, checkPlaceStreamLivestreamUrl],
-      display: [checkAllowedDomain, checkPlaceStreamLivestreamUrl],
-      requiresWebpageAssociations: true,
+      display: [
+        checkAllowedDomain,
+        checkPlaceStreamLivestreamUrl,
+        checkWebpageAssociations,
+      ],
     },
   ],
 ])
@@ -94,14 +103,16 @@ export function requiresWebpageAssociations(ref: ItemRef): boolean {
   return (
     parsed.success &&
     !!parsed.value.collection &&
-    validationRegistry.get(parsed.value.collection)
-      ?.requiresWebpageAssociations === true
+    !!validationRegistry
+      .get(parsed.value.collection)
+      ?.display.includes(checkWebpageAssociations)
   )
 }
 
 /**
  * Evaluate the registered checks for a selected record and caller-supplied URL.
- * Checks are synchronous over hydrated data; a pass does not check webpage associations.
+ * Checks are synchronous over hydrated data, including prefetched webpage
+ * associations; `unknown` means required webpage associations are not yet saved.
  */
 export function validateExternalEmbed({
   surface,
@@ -221,5 +232,25 @@ function checkPlaceStreamLivestreamUrl({
     : failed(
         'UrlMismatch',
         'The supplied URL does not match the livestream’s viewer URL.',
+      )
+}
+
+/**
+ * Optimistic: no saved observation is unknown. A successful observation that
+ * does not declare the record, including an empty list, fails.
+ */
+function checkWebpageAssociations({
+  ref,
+  url,
+  state,
+}: ValidationContext): ExternalEmbedValidationResult {
+  const association = state.webpageAssociations?.get(url)
+  if (!association?.found) return { status: 'unknown' }
+  // @NOTE Exact match: handle-form or otherwise rewritten URIs do not match.
+  return association.uris.includes(ref.uri)
+    ? passed
+    : failed(
+        'WebpageAssociationMismatch',
+        'The webpage does not declare this record.',
       )
 }
