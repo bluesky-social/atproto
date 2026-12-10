@@ -8,7 +8,11 @@ import {
   prepareMemberListWrites,
   preparePolicyRecordWrites,
 } from '../../../../space-policy/publish.js'
-import { throwInvalidArchive, toSpaceRef } from './util.js'
+import {
+  fireNotifyRepoUpdate,
+  throwInvalidArchive,
+  toSpaceRef,
+} from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.space.importRepo, {
@@ -57,17 +61,29 @@ export default function (server: Server, ctx: AppContext) {
         ({ collection }) => !PUBLISHED_COLLECTIONS.includes(collection),
       )
 
-      await ctx.actorStore.transact(did, async (actorTxn) => {
-        await actorTxn.space.importRepo(ref, imported)
-        if (ref.spaceDid !== did) return
+      const written = await ctx.actorStore.transact(did, async (actorTxn) => {
+        const importCommit = await actorTxn.space.importRepo(ref, imported)
+        if (ref.spaceDid !== did) return importCommit
 
         const policy = await actorTxn.space.getActiveSpacePolicy(ref.toString())
         const writes = [
           ...(await preparePolicyRecordWrites(actorTxn.space, ref, policy)),
           ...(await prepareMemberListWrites(actorTxn.space, ref, policy)),
         ]
-        await actorTxn.space.applyWrites(ref, writes)
+        return (await actorTxn.space.applyWrites(ref, writes)) ?? importCommit
       })
+
+      // The import leaves the repo at a new rev and set hash, which the space
+      // host only learns of, and passes on to its syncers, when notified. An
+      // account that is still deactivated here is migrating: the writer set
+      // comes over with importSpaceMeta, so the import isn't announced.
+      if (await ctx.accountManager.isAccountActivated(did)) {
+        await fireNotifyRepoUpdate(ctx, {
+          space: ref,
+          writerDid: did,
+          commit: written,
+        })
+      }
     },
   })
 }
