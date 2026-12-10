@@ -328,7 +328,11 @@ export class S3BlobStore implements BlobStore {
       ...params,
       ResponseContentType: mimeType,
       ResponseContentDisposition: `attachment; filename="${cid}"`,
-      ResponseCacheControl: 'no-store',
+      // @NOTE The URL changes on every request, so a freshness lifetime would be
+      // pointless. Unlike "no-store", "private" lets clients store the blob,
+      // while keeping it out of shared caches (e.g. a CDN in front of the
+      // AppView, which forwards this header).
+      ResponseCacheControl: 'private',
     })
     // @NOTE An optional checksum request can reduce S3-provider compatibility.
     // The PDS does not consume the download to validate its checksum.

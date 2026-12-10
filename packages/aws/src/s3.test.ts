@@ -196,7 +196,7 @@ describe(S3BlobStore, () => {
         expect(url.searchParams.get('response-content-disposition')).toBe(
           `attachment; filename="${testCid}"`,
         )
-        expect(url.searchParams.get('response-cache-control')).toBe('no-store')
+        expect(url.searchParams.get('response-cache-control')).toBe('private')
         expect(url.searchParams.has('x-amz-checksum-mode')).toBe(false)
         expect(head).toHaveBeenCalledWith({
           Bucket: 'test-bucket',
