@@ -14,7 +14,8 @@ export const handleSchema = z.string().transform((value, ctx): HandleString => {
     ensureValidHandle(value)
     return normalizeHandle(value)
   } catch (err) {
-    ctx.addIssue({
+    ctx.issues.push({
+      input: value,
       code: z.ZodIssueCode.custom,
       message: err instanceof Error ? err.message : 'Invalid handle',
     })

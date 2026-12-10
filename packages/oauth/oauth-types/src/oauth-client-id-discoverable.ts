@@ -12,24 +12,27 @@ export const oauthClientIdDiscoverableSchema = z
     const url = new URL(value)
 
     if (url.username || url.password) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID must not contain credentials',
       })
       return false
     }
 
     if (url.hash) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID must not contain a fragment',
       })
       return false
     }
 
     if (url.pathname === '/') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message:
           'ClientID must contain a path component (e.g. "/client-metadata.json")',
       })
@@ -37,16 +40,18 @@ export const oauthClientIdDiscoverableSchema = z
     }
 
     if (url.pathname.endsWith('/')) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID path must not end with a trailing slash',
       })
       return false
     }
 
     if (isHostnameIP(url.hostname)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID hostname must not be an IP address',
       })
       return false
@@ -56,8 +61,9 @@ export const oauthClientIdDiscoverableSchema = z
     // avoid normalization, then compare it to the normalized path to ensure
     // that the URL does not contain path traversal or other unexpected characters
     if (extractUrlPath(value) !== url.pathname) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: `ClientID must be in canonical form ("${url.href}", got "${value}")`,
       })
       return false
@@ -82,24 +88,27 @@ export const conventionalOAuthClientIdSchema =
       const url = new URL(value)
 
       if (url.port) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+        ctx.issues.push({
+          input: value,
+          code: 'custom',
           message: 'ClientID must not contain a port',
         })
         return false
       }
 
       if (url.search) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+        ctx.issues.push({
+          input: value,
+          code: 'custom',
           message: 'ClientID must not contain a query string',
         })
         return false
       }
 
       if (url.pathname !== '/oauth-client-metadata.json') {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+        ctx.issues.push({
+          input: value,
+          code: 'custom',
           message: 'ClientID must be "/oauth-client-metadata.json"',
         })
         return false

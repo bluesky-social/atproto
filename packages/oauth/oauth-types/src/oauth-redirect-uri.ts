@@ -25,8 +25,9 @@ import {
 export const loopbackRedirectURISchema = loopbackUriSchema.superRefine(
   (value, ctx): value is Exclude<LoopbackUri, `http://localhost${string}`> => {
     if (value.startsWith('http://localhost')) {
-      ctx.addIssue({
-        code: ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message:
           'Use of "localhost" hostname is not allowed (RFC 8252), use a loopback IP such as "127.0.0.1" instead',
       })
@@ -49,18 +50,37 @@ export const oauthRedirectUriSchema = z
     (value, ctx): value is HttpsUri | LoopbackRedirectURI | PrivateUseUri => {
       if (value.startsWith('https:')) {
         const result = httpsUriSchema.safeParse(value)
-        if (!result.success) result.error.issues.forEach(ctx.addIssue, ctx)
+        if (!result.success) {
+          ctx.issues.push(
+            ...result.error.issues.map(
+              (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
+            ),
+          )
+        }
         return result.success
       } else if (value.startsWith('http:')) {
         const result = loopbackRedirectURISchema.safeParse(value)
-        if (!result.success) result.error.issues.forEach(ctx.addIssue, ctx)
+        if (!result.success) {
+          ctx.issues.push(
+            ...result.error.issues.map(
+              (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
+            ),
+          )
+        }
         return result.success
       } else if (/^[^.:]+(?:\.[^.:]+)+:/.test(value)) {
         const result = privateUseUriSchema.safeParse(value)
-        if (!result.success) result.error.issues.forEach(ctx.addIssue, ctx)
+        if (!result.success) {
+          ctx.issues.push(
+            ...result.error.issues.map(
+              (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
+            ),
+          )
+        }
         return result.success
       } else {
-        ctx.addIssue({
+        ctx.issues.push({
+          input: value,
           code: ZodIssueCode.custom,
           message:
             'URL must use the "https:" or "http:" protocol, or a private-use URI scheme (RFC 8252)',
@@ -70,4 +90,4 @@ export const oauthRedirectUriSchema = z
     },
   )
 
-export type OAuthRedirectUri = TypeOf<typeof oauthRedirectUriSchema>
+export type OAuthRedirectUri = z.output<typeof oauthRedirectUriSchema>

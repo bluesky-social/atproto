@@ -239,7 +239,11 @@ export const lexSpace = z.object({
   type: z.literal('space'),
   description: z.string().optional(),
   key: z.string().optional(),
-  title: z.string().min(1).max(64).optional(),
+  title: z
+    .string()
+    .min(1, 'String must contain at least 1 character(s)')
+    .max(64)
+    .optional(),
   'title:lang': lexLang.optional(),
   collections: z.array(z.string()),
 })
@@ -353,7 +357,8 @@ export type LexUserType =
 // see #915 for details
 export const lexUserType = z.unknown().superRefine((val, ctx) => {
   if (!val || typeof val !== 'object') {
-    ctx.addIssue({
+    ctx.issues.push({
+      input: val,
       code: z.ZodIssueCode.custom,
       message: 'Must be an object',
       fatal: true,
@@ -365,7 +370,8 @@ export const lexUserType = z.unknown().superRefine((val, ctx) => {
   const type = obj['type']
 
   if (type === undefined) {
-    ctx.addIssue({
+    ctx.issues.push({
+      input: val,
       code: z.ZodIssueCode.custom,
       message: 'Must have a type',
       fatal: true,
@@ -374,7 +380,8 @@ export const lexUserType = z.unknown().superRefine((val, ctx) => {
   }
 
   if (typeof type !== 'string') {
-    ctx.addIssue({
+    ctx.issues.push({
+      input: val,
       code: z.ZodIssueCode.custom,
       message: 'Type property must be a string',
       fatal: true,
@@ -420,7 +427,8 @@ export const lexUserType = z.unknown().superRefine((val, ctx) => {
   })()
 
   if (!typeSchema) {
-    ctx.addIssue({
+    ctx.issues.push({
+      input: val,
       code: z.ZodIssueCode.custom,
       message: `Invalid type: ${type} must be one of: record, permission-set, space, query, procedure, subscription, blob, array, token, object, boolean, integer, string, bytes, cid-link, unknown`,
       fatal: true,
@@ -430,9 +438,11 @@ export const lexUserType = z.unknown().superRefine((val, ctx) => {
 
   const result = typeSchema.safeParse(val)
   if (!result.success) {
-    for (const issue of result.error.issues) {
-      ctx.addIssue(issue)
-    }
+    ctx.issues.push(
+      ...result.error.issues.map(
+        (issue) => ({ ...issue, input: val }) as z.core.$ZodRawIssue,
+      ),
+    )
   }
 }) as z.ZodType<LexUserType>
 
