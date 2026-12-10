@@ -86,6 +86,13 @@ export interface ServerConfigValues {
   videoThumbnailUrlPattern?: string
   blobRateLimitBypassKey?: string
   blobRateLimitBypassHostname?: string
+  /**
+   * Answer `/blob/` with a 307 to where the PDS redirects `getBlob` (such as
+   * a presigned S3 URL) instead of following it and streaming the blob. Enable
+   * this only once every consumer of `/blob/` follows redirects and checks the
+   * blob's CID itself.
+   */
+  blobRedirectDownstream?: boolean
   // identity
   didPlcUrl: string
   handleResolveNameservers?: string[]
@@ -281,6 +288,8 @@ export class ServerConfig {
       !blobRateLimitBypassKey || blobRateLimitBypassHostname,
       'must specify a hostname when using a blob rate limit bypass key',
     )
+    const blobRedirectDownstream =
+      process.env.BSKY_BLOB_REDIRECT_DOWNSTREAM === 'true'
     const adminPasswords = envList(
       process.env.BSKY_ADMIN_PASSWORDS || process.env.BSKY_ADMIN_PASSWORD,
     )
@@ -501,6 +510,7 @@ export class ServerConfig {
       externalRecordsSafeDomains,
       blobRateLimitBypassKey,
       blobRateLimitBypassHostname,
+      blobRedirectDownstream,
       adminPasswords,
       modServiceDid,
       eventProxyTrackingEndpoint,
@@ -730,6 +740,10 @@ export class ServerConfig {
 
   get blobRateLimitBypassHostname() {
     return this.cfg.blobRateLimitBypassHostname
+  }
+
+  get blobRedirectDownstream(): boolean {
+    return this.cfg.blobRedirectDownstream ?? false
   }
 
   get didPlcUrl() {
