@@ -75,6 +75,7 @@ const subscriptionUri = atUri(
   'subscription',
 )
 const favoriteUri = atUri(favoriter, social.grain.favorite.$type, 'favorite')
+const blockUri = atUri(viewer, app.bsky.graph.block.$type, 'block')
 
 const docUrl = 'https://example.com/blog/story'
 const webDocUrl = 'https://web.example.com/posts/hello'
@@ -194,6 +195,8 @@ async function setup(domains: string[] = safeDomains) {
   const viewerSubscriptions = new Map<AtUriString, AtUriString>()
   const viewerLikes = new Map<AtUriString, AtUriString>()
   const takenDown = new Set<string>()
+  /** DIDs the viewer blocks. */
+  const blocking = new Set<string>()
   // Record batches including any of these URIs fail.
   const failing = new Set<string>()
   const labels: com.atproto.label.defs.Label[] = []
@@ -259,7 +262,9 @@ async function setup(domains: string[] = safeDomains) {
           actors: dids.map(() => ({ exists: true, handle: 'author.test' })),
         }),
         getRelationships: ({ targetDids }) => ({
-          relationships: targetDids.map(() => ({})),
+          relationships: targetDids.map((did) =>
+            blocking.has(did) ? { blocking: blockUri } : {},
+          ),
         }),
         getLabels: () => ({
           labels: labels.map((label) => Buffer.from(lexStringify(label))),
@@ -333,6 +338,7 @@ async function setup(domains: string[] = safeDomains) {
     },
     cids,
     takenDown,
+    blocking,
     failing,
     labels,
     spies,
@@ -1508,6 +1514,45 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         canonicalUri: galleryUri,
       })
       expect(body).toEqual(unavailableResponse)
+    })
+
+    test.each([
+      ['verified', docUrl],
+      ['unverified', 'https://example.com/blog/different'],
+    ])(
+      'does not distinguish a %s record by a blocked author from an unavailable record',
+      async (_, url) => {
+        await using fixture = await setup()
+        const query = () => fixture.query({ url, canonicalUri: docUri }, true)
+        expect((await query()).body).not.toEqual(unavailableResponse)
+        fixture.blocking.add(author)
+        expect((await query()).body).toEqual(unavailableResponse)
+      },
+    )
+
+    it('does not distinguish a blocked publication from a missing one', async () => {
+      await using fixture = await setup()
+      const other = 'did:plc:other'
+      const otherPubUri = atUri(other, site.standard.publication.$type, 'pub')
+      fixture.records.set(otherPubUri, fixture.records.get(pubUri)!)
+      fixture.records.set(docUri, {
+        ...fixture.records.get(docUri)!,
+        site: otherPubUri,
+      })
+      const query = async () =>
+        (await fixture.query({ url: docUrl, canonicalUri: docUri }, true)).body
+      expect((await query()).view).toBeDefined()
+
+      fixture.blocking.add(other)
+      const blocked = await query()
+      fixture.blocking.delete(other)
+      fixture.records.delete(otherPubUri)
+      const missing = await query()
+      expect(blocked).toEqual(missing)
+      expect(blocked.validationErrors).toEqual(
+        unavailableResponse.validationErrors,
+      )
+      expect(blocked.view).toBeUndefined()
     })
 
     it('does not expose the takedown label on an unavailable record', async () => {
