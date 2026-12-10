@@ -11,10 +11,8 @@ import {
 } from '../conventions.js'
 import type { ModuleShim } from './internal-types.js'
 import { XrpcMetricsRecorder } from './metrics.js'
-import { startXrpcUpstreamCall } from './request-state.js'
 import { getXrpcRoute } from './routes.js'
 import type { XrpcInstrumentationConfig } from './types.js'
-import { subscribeUndiciUpstreamCalls } from './undici.js'
 import { extractUrlXrpcMethodName } from './url.js'
 import { runSafely } from './utils.js'
 import { createXrpcServerModuleDefinition } from './xrpc-server.js'
@@ -35,14 +33,12 @@ type Hook<A extends unknown[]> = ((...args: A) => void) & {
  * - the "http.route" of the HTTP server metrics of XRPC requests set to the
  *   method they were routed to (see {@link getXrpcRoute});
  * - the XRPC server metrics (`xrpc.server.*`), for which it also patches
- *   `@atproto/xrpc-server` (inputs and outputs of its methods) and tracks
- *   upstream calls (made through undici and node:http).
+ *   `@atproto/xrpc-server` (inputs and outputs of its methods).
  */
 export class XrpcInstrumentation extends HttpInstrumentation {
-  // @NOTE "declare": set from the base class constructor (see setConfig() and
-  // enable()), so must not be reset once it returns.
+  // @NOTE "declare": set from the base class constructor (see setConfig()), so
+  // must not be reset once it returns.
   declare private recorder: XrpcMetricsRecorder
-  declare private unsubscribeUpstream?: () => void
 
   constructor(config: XrpcInstrumentationConfig = {}) {
     super(config)
@@ -64,7 +60,6 @@ export class XrpcInstrumentation extends HttpInstrumentation {
     const applyCustomAttributesOnSpan = configuredHook(
       config.applyCustomAttributesOnSpan,
     )
-    const requestHook = configuredHook(config.requestHook)
     const responseHook = configuredHook(config.responseHook)
 
     super.setConfig({
@@ -80,11 +75,6 @@ export class XrpcInstrumentation extends HttpInstrumentation {
         applyCustomAttributesOnSpan,
         nameXrpcSpan,
       ),
-      // Tracks the upstream calls (made through node:http) of the XRPC
-      // request they are made for.
-      requestHook: this.composeHook(requestHook, (span, request) => {
-        if (isClientRequest(request)) this.trackUpstreamCall(request)
-      }),
       // Sets the XRPC route recorded on the HTTP server metrics, and records
       // the XRPC server metrics.
       responseHook: this.composeHook(responseHook, (span, response) => {
@@ -108,17 +98,6 @@ export class XrpcInstrumentation extends HttpInstrumentation {
     ]
   }
 
-  override enable() {
-    super.enable()
-    this.unsubscribeUpstream ??= subscribeUndiciUpstreamCalls(this._diag)
-  }
-
-  override disable() {
-    super.disable()
-    this.unsubscribeUpstream?.()
-    this.unsubscribeUpstream = undefined
-  }
-
   protected override _updateMetricInstruments() {
     super._updateMetricInstruments()
     this.recorder.updateInstruments(this.meter)
@@ -135,9 +114,7 @@ export class XrpcInstrumentation extends HttpInstrumentation {
     // @NOTE Preflights are answered by the CORS middleware, not by XRPC
     const { recorder } = this
     const state =
-      method !== 'OPTIONS'
-        ? recorder.startRequest(response, rpcMetadata)
-        : undefined
+      method !== 'OPTIONS' ? recorder.startRequest(response) : undefined
 
     // @NOTE The only "close" listener we add to the response. The http
     // instrumentation adds its own right after calling the response hook, and
@@ -148,23 +125,6 @@ export class XrpcInstrumentation extends HttpInstrumentation {
       runSafely(this._diag, () => {
         rpcMetadata.route = getXrpcRoute(response.req)
         if (state) recorder.endRequest(state)
-      })
-    })
-  }
-
-  /**
-   * @note Only a "close" listener: "response" or "data" listeners would change
-   * how the response is consumed.
-   */
-  private trackUpstreamCall(request: ClientRequest) {
-    const end = startXrpcUpstreamCall()
-    if (!end) return
-    request.once('close', () => {
-      runSafely(this._diag, () => {
-        // @NOTE Node.js sets "res" (undocumented) on the request when the
-        // response starts
-        const { res } = request as { res?: IncomingMessage | null }
-        end(!res?.complete)
       })
     })
   }

@@ -57,19 +57,20 @@ make up. Spans are still named after the requested NSID.
 ### XRPC server metrics
 
 The `XrpcInstrumentation` (one of the instrumentations `setup()` always
-registers) records how long XRPC requests take to start their response, and
-how much of that the service spends waiting for other services. `xrpcMetrics`
-configures how they report the services requests target, and
-`xrpcMetrics: false` drops them.
+registers) records how long XRPC requests take to start their response, by
+whether they ask to be proxied to another service. How a service answers a
+request (e.g. by calling other services) is left to traces. `xrpcMetrics`
+configures the proxies reported on them, and `xrpcMetrics: false` drops these
+metrics.
 
 ```ts
 await setup(() => ({
   name: pkg.name,
   version: pkg.version,
   xrpcMetrics: {
-    // DIDs whose atproto-proxy service ids are reported as is. Others are
-    // reported as "other".
-    serviceDids: ['did:web:api.bsky.app'],
+    // The known `atproto-proxy` header values. Requests proxied anywhere else
+    // are reported as "unknown".
+    knownProxies: ['did:web:api.bsky.app#bsky_appview'],
   },
   // Optional: keep these `server.address` values on the HTTP client metric
   // and report any other as `_OTHER`. A leading dot matches subdomains.
@@ -77,54 +78,38 @@ await setup(() => ({
 }))
 ```
 
-| Metric                         | Type          | Attributes                                                                      |
-| ------------------------------ | ------------- | ------------------------------------------------------------------------------- |
-| `xrpc.server.time_to_headers`  | histogram (s) | `xrpc.mode`, `xrpc.service`, `xrpc.input`, `xrpc.output`, `error.type` (5xx)    |
-| `xrpc.server.self_time`        | histogram (s) | `xrpc.mode`, `xrpc.input`, `xrpc.output`                                        |
-| `xrpc.server.response.aborted` | counter       | `xrpc.mode`, `xrpc.service`, `xrpc.output`, `xrpc.abort.phase`, `xrpc.abort.by` |
+| Metric                         | Type          | Attributes                                                                       |
+| ------------------------------ | ------------- | -------------------------------------------------------------------------------- |
+| `xrpc.server.time_to_headers`  | histogram (s) | `xrpc.proxied`, `xrpc.proxy`, `xrpc.input`, `xrpc.output`, `error.type` (5xx)    |
+| `xrpc.server.response.aborted` | counter       | `xrpc.proxied`, `xrpc.proxy`, `xrpc.output`, `xrpc.abort.phase`, `xrpc.abort.by` |
 
 - `time_to_headers` runs from the start of the request to its response
   headers, or to its closing when it had none (e.g. the client gave up first).
   A response that waits on a slow upstream service until that service times
   out is counted with the time it took to fail: with a 30s upstream timeout,
   those land in the `+Inf` bucket.
-- `self_time` is `time_to_headers` minus the time during which at least one
-  call to another service (through undici, `fetch()` or `node:http`) was in
-  flight. Calls started after the headers don't count. Event loop delays make
-  it a lower bound. Calls made over HTTP/2 (e.g. Connect or gRPC clients) are
-  not tracked: their time counts as the service's own.
-- `xrpc.mode` is, by precedence: `proxy` (served by the `@atproto/xrpc-server`
-  catchall, i.e. its `/xrpc/:nsid` route, for a request with an
-  `atproto-proxy` header), `forward` (a method that forwarded the request, see
-  `markXrpcForwarded()`), `local_upstream` (called another service before
-  responding) or `local`.
-- `xrpc.service` is only set for `proxy` and `forward`. It comes from the
-  `atproto-proxy` header (`did:...#<id>`), through `serviceIds` (by default
-  `bsky_appview` → `appview`, `bsky_chat` → `chat`, `atproto_labeler` →
-  `labeler`, `bsky_fg` → `feedgen`, `bsky_notif` → `notif`). It is `default`
-  without the header, and `other` for any other id or DID. The DID itself is
-  never reported.
+- `xrpc.proxied` is `true` for requests with an `atproto-proxy` header
+  (whether the `@atproto/xrpc-server` catchall or a method serves them).
+- `xrpc.proxy` is only set on proxied requests: their `atproto-proxy` header
+  (`did:...#<id>`) if it is one of `knownProxies`, or `unknown`. Clients can
+  send any value, so no other is ever reported.
+- XRPC spans have the same `xrpc.proxied`, `xrpc.proxy` as sent (whatever its
+  value), and the requested method (`xrpc.method`).
 - `xrpc.input` (`none`, `buffered`, `stream`) and `xrpc.output` (`empty`,
   `buffered`, `stream`, `redirect`, `error`) describe how the request and the
   response bodies are handled.
 - `xrpc.abort.phase` (`before_headers`, `during_body`) and `xrpc.abort.by`
-  (`client`, `server`) describe a response closed before being fully sent.
-  It is the server's when a stream the body was piped from, or an upstream
-  call, failed after the headers while the client was still connected.
+  (`client`, `server`) describe a response closed before being fully sent. It
+  is the server's when the server destroyed it with an error (e.g. the stream
+  its body was piped from, such as an upstream response, failed) before the
+  client left.
 - Each `xrpc.server.*` metric is limited to 1000 attribute sets per process.
-
-Services can tell the metrics more about a request from instrumentations of
-their own: `markXrpcForwarded(req)` marks a request as forwarded,
-`suppressXrpcUpstreamTracking(ctx)` excludes the calls made in a context (e.g.
-background tasks) from the request's upstream time, and
-`startXrpcUpstreamCall()` counts another kind of wait as upstream time. Use
-`createFileModuleDefinition()` to instrument a file of the service itself.
 
 #### Supported versions
 
 - `@atproto/xrpc-server` `>=0.10.15 <1`, for the inputs and outputs of its
-  methods. Proxied requests (`xrpc.mode="proxy"`) are recognized from the
-  version that serves its catchall as the `/xrpc/:nsid` route.
+  methods, and from the version that serves its catchall as the `/xrpc/:nsid`
+  route, for those of the requests it serves.
 
 Instrumentations you supply must be built on the same
 `@opentelemetry/instrumentation` as this package, or ESM imports of the modules

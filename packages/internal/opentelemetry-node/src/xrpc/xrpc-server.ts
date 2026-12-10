@@ -1,4 +1,3 @@
-import type { EventEmitter } from 'node:events'
 import type { DiagLogger } from '@opentelemetry/api'
 import {
   InstrumentationNodeModuleDefinition,
@@ -34,11 +33,10 @@ export const XRPC_SERVER_SUPPORTED_VERSIONS = ['>=0.10.15 <1']
 
 /**
  * Patches `@atproto/xrpc-server`, when the service uses it, to set the
- * `xrpc.input` and `xrpc.output` of the XRPC server metrics, and to watch the
- * output streams of its methods for server-side failures.
+ * `xrpc.input` and `xrpc.output` of the XRPC server metrics.
  *
  * @note The wrappers do nothing for requests that have no XRPC request state,
- * i.e. that the http instrumentation didn't see.
+ * i.e. that the http instrumentation didn't see (e.g. CORS preflights).
  */
 export function createXrpcServerModuleDefinition(
   shim: ModuleShim,
@@ -161,9 +159,7 @@ function wrapHandler(
     }
 
     runSafely(diag, () => {
-      const [kind, stream] = classifyOutput(output, guards)
-      state.output = kind
-      if (stream) state.monitorOutputStream(stream)
+      state.output = classifyOutput(output, guards)
     })
     return output
   }
@@ -175,30 +171,21 @@ function classifyInput(input: unknown): XrpcInput {
   return isStream(body) ? 'stream' : 'buffered'
 }
 
-/**
- * Classifies a handler's output the way `createHandlerInternal()` sends it.
- * The stream the response is piped from (if any) comes second.
- */
-function classifyOutput(
-  output: unknown,
-  guards: OutputGuards,
-): [XrpcOutput, EventEmitter?] {
-  if (!output) return ['empty']
-  if (guards.isHandlerPipeThroughStream(output)) {
-    const { stream } = output as { stream: unknown }
-    return ['stream', isStream(stream) ? stream : undefined]
-  }
-  if (guards.isHandlerPipeThroughBuffer(output)) return ['buffered']
+/** Classifies a handler's output the way `createHandlerInternal()` sends it. */
+function classifyOutput(output: unknown, guards: OutputGuards): XrpcOutput {
+  if (!output) return 'empty'
+  if (guards.isHandlerPipeThroughStream(output)) return 'stream'
+  if (guards.isHandlerPipeThroughBuffer(output)) return 'buffered'
   if (guards.isHandlerSuccess(output)) {
     const { body } = output as { body: unknown }
-    return isStream(body) ? ['stream', body] : ['buffered']
+    return isStream(body) ? 'stream' : 'buffered'
   }
   // An ErrorResult
-  return ['error']
+  return 'error'
 }
 
 // @NOTE Duck-typed: the stream may come from another realm or package
-function isStream(value: unknown): value is EventEmitter {
+function isStream(value: unknown): boolean {
   return (
     value != null &&
     typeof value === 'object' &&

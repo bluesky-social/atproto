@@ -1,4 +1,3 @@
-import diagnosticsChannel from 'node:diagnostics_channel'
 import { once } from 'node:events'
 import type * as Http from 'node:http'
 import { createRequire } from 'node:module'
@@ -18,7 +17,12 @@ import {
   TracerProvider,
 } from '@opentelemetry/sdk-trace'
 import { assert, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ATTR_HTTP_ROUTE, ATTR_XRPC_METHOD } from '../conventions.js'
+import {
+  ATTR_HTTP_ROUTE,
+  ATTR_XRPC_METHOD,
+  ATTR_XRPC_PROXIED,
+  ATTR_XRPC_PROXY,
+} from '../conventions.js'
 import { XrpcInstrumentation } from './instrumentation.js'
 import {
   PREFLIGHT_XRPC_ROUTE,
@@ -63,7 +67,10 @@ describe('XrpcInstrumentation on an http server', () => {
     )
     stack.defer(() => context.disable())
 
-    const instrumentation = new XrpcInstrumentation({ enabled: false })
+    const instrumentation = new XrpcInstrumentation({
+      enabled: false,
+      xrpcMetrics: { knownProxies: ['did:web:api.test#bsky_appview'] },
+    })
     instrumentation.setMeterProvider(new MeterProvider({ readers: [reader] }))
 
     // @NOTE Patching "node:http" directly rather than through enable(): the
@@ -122,6 +129,13 @@ describe('XrpcInstrumentation on an http server', () => {
     }
     // A CORS preflight
     await fetch(`${origin}/xrpc/com.example.knownMethod`, { method: 'OPTIONS' })
+    // Proxied requests (HEAD, to tell their spans apart)
+    for (const proxy of ['did:web:api.test#bsky_appview', 'did:web:x.test#a']) {
+      await fetch(`${origin}/xrpc/com.example.knownMethod`, {
+        method: 'HEAD',
+        headers: { 'atproto-proxy': proxy },
+      })
+    }
     // Let the "close" listeners run
     await new Promise((resolve) => setTimeout(resolve, 10))
   })
@@ -143,6 +157,26 @@ describe('XrpcInstrumentation on an http server', () => {
     ])
   })
 
+  it('sets the same proxy attributes as the XRPC server metrics', () => {
+    const attributes = spanExporter
+      .getFinishedSpans()
+      .filter((s) => s.kind === SpanKind.SERVER && s.name.startsWith('HEAD '))
+      .map((s) => [
+        s.attributes[ATTR_XRPC_PROXIED],
+        s.attributes[ATTR_XRPC_PROXY],
+      ])
+      .sort()
+    expect(attributes).toEqual([
+      [true, 'did:web:api.test#bsky_appview'],
+      [true, 'did:web:x.test#a'],
+    ])
+
+    const local = spanExporter
+      .getFinishedSpans()
+      .find((s) => s.name === 'GET /xrpc/com.example.madeUp1')
+    expect(local?.attributes).toMatchObject({ [ATTR_XRPC_PROXIED]: false })
+  })
+
   it('reports the method a request was routed to on metrics', async () => {
     const { resourceMetrics } = await reader.collect()
     const routes = resourceMetrics.scopeMetrics
@@ -155,27 +189,12 @@ describe('XrpcInstrumentation on an http server', () => {
       // Non-XRPC requests keep whatever route express set
       '/',
       '/xrpc/com.example.knownMethod',
+      '/xrpc/com.example.knownMethod', // HEAD
       '/xrpc/com.example.otherMethod',
       PREFLIGHT_XRPC_ROUTE,
       // The methods served by the catchall
       UNKNOWN_XRPC_ROUTE,
     ])
-  })
-})
-
-describe('XrpcInstrumentation.enable', () => {
-  const create = diagnosticsChannel.channel('undici:request:create')
-
-  it('tracks undici calls while enabled', () => {
-    const instrumentation = new XrpcInstrumentation()
-    expect(create.hasSubscribers).toBe(true)
-
-    instrumentation.disable()
-    expect(create.hasSubscribers).toBe(false)
-
-    instrumentation.enable()
-    expect(create.hasSubscribers).toBe(true)
-    instrumentation.disable()
   })
 })
 

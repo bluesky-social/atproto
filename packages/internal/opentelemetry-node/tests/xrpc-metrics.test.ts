@@ -2,9 +2,9 @@ import { once } from 'node:events'
 import type * as Http from 'node:http'
 import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
-import { Readable } from 'node:stream'
+import { Readable, pipeline } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type Attributes, context, diag } from '@opentelemetry/api'
+import { type Attributes, context } from '@opentelemetry/api'
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
 import type { InstrumentationBase } from '@opentelemetry/instrumentation'
 import {
@@ -17,12 +17,9 @@ import { expect, test, vi } from 'vitest'
 import * as xrpcServer from '@atproto/xrpc-server'
 import {
   METRIC_XRPC_SERVER_RESPONSE_ABORTED,
-  METRIC_XRPC_SERVER_SELF_TIME,
   METRIC_XRPC_SERVER_TIME_TO_HEADERS,
 } from '../src/conventions.js'
 import { XrpcInstrumentation } from '../src/xrpc/instrumentation.js'
-import { markXrpcForwarded } from '../src/xrpc/request-state.js'
-import { subscribeUndiciUpstreamCalls } from '../src/xrpc/undici.js'
 
 const APPVIEW_DID = 'did:web:appview.test'
 const APPVIEW_PROXY = `${APPVIEW_DID}#bsky_appview`
@@ -65,13 +62,9 @@ const LEXICONS: Parameters<typeof xrpcServer.createServer>[0] = [
   query('io.example.invalid', 'application/json'),
   procedure('io.example.procedure', 'application/json'),
   procedure('io.example.upload', '*/*'),
-  query('io.example.upstream', 'application/json'),
-  query('io.example.httpUpstream', 'application/json'),
-  query('io.example.forward', 'application/json'),
   query('io.example.slow', 'application/json'),
   query('io.example.trickle', 'application/octet-stream'),
   query('io.example.broken', 'application/octet-stream'),
-  query('io.example.lateUpstream', 'application/octet-stream'),
 ]
 
 class TestMetricReader extends MetricReader {
@@ -132,7 +125,6 @@ async function collect(reader: MetricReader) {
       r.count,
     ]),
     timeToHeaders: histogram(METRIC_XRPC_SERVER_TIME_TO_HEADERS),
-    selfTime: histogram(METRIC_XRPC_SERVER_SELF_TIME),
     aborted: (
       (
         metrics.find(
@@ -155,40 +147,23 @@ const it = test
 
     const instrumentation = new XrpcInstrumentation({
       enabled: false,
-      xrpcMetrics: { serviceDids: [APPVIEW_DID] },
+      xrpcMetrics: { knownProxies: [APPVIEW_PROXY] },
     })
     stack.defer(patchModule(instrumentation, 'http', http))
     stack.defer(
       patchModule(instrumentation, '@atproto/xrpc-server', xrpcServer),
     )
-    // What enable() subscribes to
-    stack.defer(subscribeUndiciUpstreamCalls(diag))
 
     const cleanup = stack.move()
     onCleanup(() => cleanup.disposeAsync())
     return instrumentation
   })
-  .extend('upstreamUrl', { scope: 'file' }, async ({}, { onCleanup }) => {
-    await using stack = new AsyncDisposableStack()
-    // Responds after the number of milliseconds in the path
-    const server = stack.use(
-      http.createServer((req, res) => {
-        const delay = Number(req.url?.slice(1))
-        setTimeout(() => res.end('ok'), delay)
-      }),
-    )
-    stack.defer(() => server.closeAllConnections())
-    const url = await listen(server)
-    const cleanup = stack.move()
-    onCleanup(() => cleanup.disposeAsync())
-    return url
-  })
   .extend(
     'origin',
     { scope: 'file' },
-    async ({ instrumentation: _, upstreamUrl }, { onCleanup }) => {
+    async ({ instrumentation: _ }, { onCleanup }) => {
       await using stack = new AsyncDisposableStack()
-      const server = createXrpcServer(upstreamUrl)
+      const server = createXrpcServer()
       const httpServer = stack.use(
         http.createServer((req, res) => {
           // Like the PDS's CORS middleware, which answers preflights itself
@@ -220,12 +195,18 @@ const it = test
     }
   })
 
-function createXrpcServer(upstreamUrl: string) {
+function createXrpcServer() {
   const server = xrpcServer.createServer(LEXICONS, {
+    // Stands for the PDS's catchall, which proxies requests
     catchall: async (req, res) => {
       if (req.url.includes('redirect')) return res.redirect(302, '/elsewhere')
       for await (const _ of req);
-      res.json({ proxied: true })
+      res.writeHead(200)
+      // Like a response from an upstream service that fails midway: the
+      // failure destroys the response (as undici's stream() does), and is not
+      // rethrown (xrpc-server doesn't handle the catchall's rejections).
+      if (req.url.includes('broken')) pipeline(brokenStream(), res, () => {})
+      else res.end('proxied')
     },
   })
 
@@ -253,28 +234,6 @@ function createXrpcServer(upstreamUrl: string) {
   server.method('io.example.upload', async ({ input }) => {
     for await (const _ of (input as { body: Readable }).body);
   })
-  server.method('io.example.upstream', async () => {
-    // Overlapping calls count once, and local work after them counts as self
-    await Promise.all([
-      fetch(`${upstreamUrl}/200`).then((r) => r.text()),
-      fetch(`${upstreamUrl}/150`).then((r) => r.text()),
-    ])
-    await sleep(100)
-    return json()
-  })
-  server.method('io.example.httpUpstream', async () => {
-    await new Promise<void>((resolve, reject) => {
-      http
-        .get(`${upstreamUrl}/200`, (res) => res.resume().on('end', resolve))
-        .on('error', reject)
-    })
-    return json()
-  })
-  server.method('io.example.forward', async ({ req }) => {
-    markXrpcForwarded(req)
-    await fetch(`${upstreamUrl}/200`).then((r) => r.text())
-    return json()
-  })
   server.method('io.example.slow', async ({ signal }) => {
     await sleep(500, undefined, { signal })
     return json()
@@ -288,25 +247,16 @@ function createXrpcServer(upstreamUrl: string) {
       }),
     ),
   )
-  server.method('io.example.broken', () => {
-    const body = new Readable({ read() {} })
-    body.push('a')
-    setTimeout(() => body.destroy(new Error('upstream failed')), 50)
-    return octets(body)
-  })
-  server.method('io.example.lateUpstream', () =>
-    octets(
-      Readable.from(
-        (async function* () {
-          yield Buffer.from('headers are sent with this first chunk')
-          await fetch(`${upstreamUrl}/200`).then((r) => r.text())
-          yield Buffer.from('done')
-        })(),
-      ),
-    ),
-  )
-
+  server.method('io.example.broken', () => octets(brokenStream()))
   return server
+}
+
+/** A stream that fails after its first chunk */
+function brokenStream(): Readable {
+  const body = new Readable({ read() {} })
+  body.push('a')
+  setTimeout(() => body.destroy(new Error('upstream failed')), 50)
+  return body
 }
 
 it.for([
@@ -361,38 +311,39 @@ it.for([
     const res = await fetch(`${origin}/xrpc/${nsid}`, init)
     await res.arrayBuffer()
 
-    const { timeToHeaders, selfTime, aborted } = await metrics.recorded()
-    const { 'error.type': errorType, ...selfAttributes } = attributes
+    const { timeToHeaders, aborted } = await metrics.recorded()
+    const { 'error.type': errorType, ...xrpcAttributes } = attributes
     expect(timeToHeaders).toEqual([
       {
-        attributes: prefixed({ mode: 'local', ...selfAttributes }, errorType),
+        attributes: prefixed({ proxied: false, ...xrpcAttributes }, errorType),
         count: 1,
         sum: expect.any(Number),
       },
-    ])
-    expect(selfTime).toMatchObject([
-      { attributes: prefixed({ mode: 'local', ...selfAttributes }), count: 1 },
     ])
     expect(aborted).toEqual([])
   },
 )
 
 it.for([
-  { note: 'an allowlisted service', proxy: APPVIEW_PROXY, service: 'appview' },
+  { note: 'a known service', proxy: APPVIEW_PROXY, expected: APPVIEW_PROXY },
   {
     note: 'an unknown service id',
     proxy: `${APPVIEW_DID}#made_up`,
-    service: 'other',
+    expected: 'unknown',
   },
   {
-    note: 'a third-party service',
-    proxy: 'did:web:feeds.example.com#bsky_fg',
-    service: 'other',
+    note: 'a service with an unknown DID',
+    proxy: 'did:web:feeds.example.com#bsky_appview',
+    expected: 'unknown',
   },
-  { note: 'a malformed proxy header', proxy: APPVIEW_DID, service: 'other' },
+  {
+    note: 'a malformed proxy header',
+    proxy: APPVIEW_DID,
+    expected: 'unknown',
+  },
 ])(
   'records requests served by the catchall as proxy, to $note',
-  async ({ proxy, service }, { origin, metrics }) => {
+  async ({ proxy, expected }, { origin, metrics }) => {
     const res = await fetch(`${origin}/xrpc/io.example.proxied`, {
       headers: { 'atproto-proxy': proxy },
     })
@@ -402,8 +353,8 @@ it.for([
     expect(timeToHeaders).toMatchObject([
       {
         attributes: prefixed({
-          mode: 'proxy',
-          service,
+          proxied: true,
+          proxy: expected,
           input: 'none',
           output: 'stream',
         }),
@@ -412,19 +363,42 @@ it.for([
   },
 )
 
-it('records requests served by the catchall without a proxy header as local', async ({
+it('records requests without a proxy header as local, wherever they are served', async ({
   origin,
   metrics,
 }) => {
-  // e.g. a client making up a method
   const res = await fetch(`${origin}/xrpc/io.example.proxied`)
   await res.arrayBuffer()
 
   const { timeToHeaders } = await metrics.recorded()
-  // Neither a service nor the catchall's input and output
   expect(timeToHeaders).toEqual([
     {
-      attributes: prefixed({ mode: 'local' }),
+      attributes: prefixed({ proxied: false, input: 'none', output: 'stream' }),
+      count: 1,
+      sum: expect.any(Number),
+    },
+  ])
+})
+
+it('records requests with a proxy header as proxy, wherever they are served', async ({
+  origin,
+  metrics,
+}) => {
+  // e.g. a PDS method that forwards the request itself
+  const res = await fetch(`${origin}/xrpc/io.example.json`, {
+    headers: { 'atproto-proxy': APPVIEW_PROXY },
+  })
+  await res.arrayBuffer()
+
+  const { timeToHeaders } = await metrics.recorded()
+  expect(timeToHeaders).toEqual([
+    {
+      attributes: prefixed({
+        proxied: true,
+        proxy: APPVIEW_PROXY,
+        input: 'none',
+        output: 'buffered',
+      }),
       count: 1,
       sum: expect.any(Number),
     },
@@ -446,8 +420,7 @@ it('records the input of proxied procedures as streamed', async ({
   expect(timeToHeaders).toMatchObject([
     {
       attributes: prefixed({
-        mode: 'proxy',
-        service: 'appview',
+        proxied: true,
         input: 'stream',
         output: 'stream',
       }),
@@ -465,83 +438,8 @@ it('records proxied redirects', async ({ origin, metrics }) => {
 
   const { timeToHeaders } = await metrics.recorded()
   expect(timeToHeaders).toMatchObject([
-    { attributes: { 'xrpc.mode': 'proxy', 'xrpc.output': 'redirect' } },
+    { attributes: { 'xrpc.proxied': true, 'xrpc.output': 'redirect' } },
   ])
-})
-
-it('records forwarded requests, with the service they target', async ({
-  origin,
-  metrics,
-}) => {
-  const res = await fetch(`${origin}/xrpc/io.example.forward`, {
-    headers: { 'atproto-proxy': APPVIEW_PROXY },
-  })
-  await res.arrayBuffer()
-
-  const { timeToHeaders } = await metrics.recorded()
-  expect(timeToHeaders).toMatchObject([
-    {
-      attributes: prefixed({
-        mode: 'forward',
-        service: 'appview',
-        input: 'none',
-        output: 'buffered',
-      }),
-    },
-  ])
-})
-
-it('records the time waiting for upstream calls (through undici) apart', async ({
-  origin,
-  metrics,
-}) => {
-  const res = await fetch(`${origin}/xrpc/io.example.upstream`, {
-    // Not reported outside of proxy and forward modes
-    headers: { 'atproto-proxy': APPVIEW_PROXY },
-  })
-  await res.arrayBuffer()
-
-  const { timeToHeaders, selfTime } = await metrics.recorded()
-  const attributes = prefixed({
-    mode: 'local_upstream',
-    input: 'none',
-    output: 'buffered',
-  })
-  expect(timeToHeaders).toMatchObject([{ attributes }])
-  expect(selfTime).toMatchObject([{ attributes }])
-  // 200ms waiting for two overlapping calls, then 100ms of local work
-  expect(timeToHeaders[0].sum).toBeGreaterThanOrEqual(0.3)
-  expect(selfTime[0].sum).toBeGreaterThanOrEqual(0.1)
-  expect(selfTime[0].sum).toBeLessThan(0.2)
-})
-
-it('records the time waiting for upstream calls (through node:http) apart', async ({
-  origin,
-  metrics,
-}) => {
-  const res = await fetch(`${origin}/xrpc/io.example.httpUpstream`)
-  await res.arrayBuffer()
-
-  const { timeToHeaders, selfTime } = await metrics.recorded()
-  expect(timeToHeaders).toMatchObject([
-    { attributes: { 'xrpc.mode': 'local_upstream' } },
-  ])
-  expect(timeToHeaders[0].sum).toBeGreaterThanOrEqual(0.2)
-  expect(selfTime[0].sum).toBeLessThan(0.1)
-})
-
-it('ignores upstream calls made after the headers', async ({
-  origin,
-  metrics,
-}) => {
-  const res = await fetch(`${origin}/xrpc/io.example.lateUpstream`)
-  await res.arrayBuffer()
-
-  const { timeToHeaders, selfTime } = await metrics.recorded()
-  expect(timeToHeaders).toMatchObject([
-    { attributes: { 'xrpc.mode': 'local', 'xrpc.output': 'stream' } },
-  ])
-  expect(selfTime[0].sum).toBe(timeToHeaders[0].sum)
 })
 
 it('records clients aborting before the headers', async ({
@@ -558,7 +456,7 @@ it('records clients aborting before the headers', async ({
   // Until the response closed, with no output yet
   expect(timeToHeaders).toEqual([
     {
-      attributes: prefixed({ mode: 'local', input: 'none' }),
+      attributes: prefixed({ proxied: false, input: 'none' }),
       count: 1,
       sum: expect.closeTo(0.1, 1),
     },
@@ -566,7 +464,7 @@ it('records clients aborting before the headers', async ({
   expect(aborted).toEqual([
     {
       attributes: prefixed({
-        mode: 'local',
+        proxied: false,
         'abort.phase': 'before_headers',
         'abort.by': 'client',
       }),
@@ -588,7 +486,7 @@ it('records clients aborting during the body', async ({ origin, metrics }) => {
   expect(aborted).toEqual([
     {
       attributes: prefixed({
-        mode: 'local',
+        proxied: false,
         output: 'stream',
         'abort.phase': 'during_body',
         'abort.by': 'client',
@@ -609,7 +507,31 @@ it('records the server failing during the body', async ({
   expect(aborted).toEqual([
     {
       attributes: prefixed({
-        mode: 'local',
+        proxied: false,
+        output: 'stream',
+        'abort.phase': 'during_body',
+        'abort.by': 'server',
+      }),
+      value: 1,
+    },
+  ])
+})
+
+it('records upstream services failing during the body of proxied responses', async ({
+  origin,
+  metrics,
+}) => {
+  const res = await fetch(`${origin}/xrpc/io.example.brokenProxy`, {
+    headers: { 'atproto-proxy': APPVIEW_PROXY },
+  })
+  await expect(res.arrayBuffer()).rejects.toThrow()
+
+  const { aborted } = await metrics.recorded()
+  expect(aborted).toEqual([
+    {
+      attributes: prefixed({
+        proxied: true,
+        proxy: APPVIEW_PROXY,
         output: 'stream',
         'abort.phase': 'during_body',
         'abort.by': 'server',
@@ -662,7 +584,7 @@ it('ignores CORS preflights', async ({ origin, metrics }) => {
  * Prefixes attribute keys with "xrpc.", adding an "error.type" if given.
  */
 function prefixed(
-  attributes: Record<string, string>,
+  attributes: Record<string, string | boolean>,
   errorType?: string,
 ): Attributes {
   return {

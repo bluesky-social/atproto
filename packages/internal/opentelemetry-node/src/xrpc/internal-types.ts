@@ -32,9 +32,6 @@ export type InputVerifier = (
 
 export type Handler = (ctx: { req: IncomingMessage }) => unknown
 
-/** What undici publishes on its "undici:request:*" diagnostics channels */
-export type UndiciRequestMessage = { request: object }
-
 /** What a module definition needs from the instrumentation using it */
 export type ModuleShim = {
   wrap<T extends object, K extends keyof T>(

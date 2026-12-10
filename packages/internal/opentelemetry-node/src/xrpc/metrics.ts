@@ -1,8 +1,4 @@
-import type {
-  IncomingHttpHeaders,
-  IncomingMessage,
-  ServerResponse,
-} from 'node:http'
+import type { ServerResponse } from 'node:http'
 import {
   type Attributes,
   type Counter,
@@ -15,51 +11,39 @@ import {
   ATTR_XRPC_ABORT_BY,
   ATTR_XRPC_ABORT_PHASE,
   ATTR_XRPC_INPUT,
-  ATTR_XRPC_MODE,
   ATTR_XRPC_OUTPUT,
-  ATTR_XRPC_SERVICE,
+  ATTR_XRPC_PROXIED,
+  ATTR_XRPC_PROXY,
   METRIC_XRPC_SERVER_RESPONSE_ABORTED,
-  METRIC_XRPC_SERVER_SELF_TIME,
   METRIC_XRPC_SERVER_TIME_TO_HEADERS,
-  XRPC_SERVICE_DEFAULT,
-  XRPC_SERVICE_OTHER,
+  XRPC_PROXY_UNKNOWN,
   type XrpcInput,
-  type XrpcMode,
   type XrpcOutput,
 } from '../conventions.js'
-import { XrpcRequestState, attachXrpcRequestState } from './request-state.js'
+import { XrpcRequestState } from './request-state.js'
 import { XRPC_CATCHALL_ROUTE } from './routes.js'
-import { DEFAULT_XRPC_SERVICE_IDS, type XrpcMetricsOptions } from './types.js'
+import type { XrpcMetricsOptions } from './types.js'
 
 const TIME_TO_HEADERS_BUCKETS = [
   0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30,
 ]
-const SELF_TIME_BUCKETS = [0.01, 0.05, 0.25, 1, 2.5, 5, 10, 30]
 
 /**
- * Records the XRPC server metrics: {@link METRIC_XRPC_SERVER_TIME_TO_HEADERS},
- * {@link METRIC_XRPC_SERVER_SELF_TIME} and
- * {@link METRIC_XRPC_SERVER_RESPONSE_ABORTED}.
+ * Records the XRPC server metrics: {@link METRIC_XRPC_SERVER_TIME_TO_HEADERS}
+ * and {@link METRIC_XRPC_SERVER_RESPONSE_ABORTED}.
  *
  * @note The XrpcInstrumentation drives it: {@link startRequest} when a request
  * starts, and {@link endRequest} when its response closes. Its xrpc-server
- * patch and upstream tracking fill in the request's state in between.
+ * patch fills in the request's input and output in between.
  */
 export class XrpcMetricsRecorder {
-  private readonly serviceDids?: ReadonlySet<string>
-  private readonly serviceIds: ReadonlyMap<string, string>
+  private readonly knownProxies: ReadonlySet<string>
 
   private timeToHeaders?: Histogram
-  private selfTime?: Histogram
   private aborted?: Counter
 
   constructor(options: XrpcMetricsOptions = {}) {
-    this.serviceDids = options.serviceDids
-      ? new Set(options.serviceDids)
-      : undefined
-    this.serviceIds = new Map(
-      Object.entries(options.serviceIds ?? DEFAULT_XRPC_SERVICE_IDS),
-    )
+    this.knownProxies = new Set(options.knownProxies)
   }
 
   updateInstruments(meter: Meter) {
@@ -73,13 +57,6 @@ export class XrpcMetricsRecorder {
         advice: { explicitBucketBoundaries: TIME_TO_HEADERS_BUCKETS },
       },
     )
-    this.selfTime = meter.createHistogram(METRIC_XRPC_SERVER_SELF_TIME, {
-      description:
-        'Time from the start of XRPC requests to their response headers, minus the time spent waiting for other services.',
-      unit: 's',
-      valueType: ValueType.DOUBLE,
-      advice: { explicitBucketBoundaries: SELF_TIME_BUCKETS },
-    })
     this.aborted = meter.createCounter(METRIC_XRPC_SERVER_RESPONSE_ABORTED, {
       description: 'XRPC responses closed before being fully sent.',
       valueType: ValueType.INT,
@@ -93,19 +70,15 @@ export class XrpcMetricsRecorder {
    * @note Must run before the request is handled, and before anything else
    * wraps `res.writeHead()` (e.g. the on-headers package).
    */
-  startRequest(res: ServerResponse, rpcMetadata: object): XrpcRequestState {
-    const state = new XrpcRequestState(
-      res,
-      this.classifyService(res.req.headers),
-    )
-    attachXrpcRequestState(state, rpcMetadata, res, res.req)
+  startRequest(res: ServerResponse): XrpcRequestState {
+    const state = new XrpcRequestState(res)
 
     // @NOTE Node.js has no event for the headers being sent. They are sent
     // through writeHead(), which ServerResponse calls itself when the headers
     // are sent implicitly.
     const { writeHead } = res
     res.writeHead = function (this: ServerResponse) {
-      if (state.headersAt === undefined) state.onHeaders(performance.now())
+      state.headersAt ??= performance.now()
       // eslint-disable-next-line prefer-rest-params
       return writeHead.apply(this, arguments as any)
     } as ServerResponse['writeHead']
@@ -115,18 +88,16 @@ export class XrpcMetricsRecorder {
 
   /** Records the metrics of a request whose response just closed. */
   endRequest(state: XrpcRequestState) {
-    const closedAt = performance.now()
     const { res, headersAt } = state
-    const end = headersAt ?? closedAt
+    const end = headersAt ?? performance.now()
 
-    const mode = getMode(state)
-    const service =
-      mode === 'proxy' || mode === 'forward' ? state.service : undefined
-    const input = getInput(state, mode)
-    const output = getOutput(state, mode)
+    const proxy = this.getKnownProxy(res.req.headers['atproto-proxy'])
+    const proxied = proxy !== undefined
+    const input = getInput(state)
+    const output = getOutput(state)
 
-    const timeToHeaders: Attributes = { [ATTR_XRPC_MODE]: mode }
-    if (service) timeToHeaders[ATTR_XRPC_SERVICE] = service
+    const timeToHeaders: Attributes = { [ATTR_XRPC_PROXIED]: proxied }
+    if (proxy) timeToHeaders[ATTR_XRPC_PROXY] = proxy
     if (input) timeToHeaders[ATTR_XRPC_INPUT] = input
     if (output) timeToHeaders[ATTR_XRPC_OUTPUT] = output
     if (headersAt !== undefined && res.statusCode >= 500) {
@@ -134,89 +105,57 @@ export class XrpcMetricsRecorder {
     }
     this.timeToHeaders?.record((end - state.startedAt) / 1e3, timeToHeaders)
 
-    const selfTime: Attributes = { [ATTR_XRPC_MODE]: mode }
-    if (input) selfTime[ATTR_XRPC_INPUT] = input
-    if (output) selfTime[ATTR_XRPC_OUTPUT] = output
-    // @NOTE The upstream time is clipped to the headers, so self time can't
-    // be negative, but float rounding could still make it slightly so.
-    const upstreamTime =
-      headersAt !== undefined
-        ? state.upstreamTimeAtHeaders
-        : state.upstreamTimeAt(closedAt)
-    this.selfTime?.record(
-      Math.max(0, end - state.startedAt - upstreamTime) / 1e3,
-      selfTime,
-    )
-
     if (!res.writableFinished) {
       const aborted: Attributes = {
-        [ATTR_XRPC_MODE]: mode,
+        [ATTR_XRPC_PROXIED]: proxied,
         [ATTR_XRPC_ABORT_PHASE]:
           headersAt === undefined ? 'before_headers' : 'during_body',
-        [ATTR_XRPC_ABORT_BY]: state.failedAfterHeaders ? 'server' : 'client',
+        // @NOTE A response destroyed with an error was cut short by the server
+        // (e.g. the stream its body was piped from failed). One the client
+        // closed first has none: later failures can't destroy it again.
+        [ATTR_XRPC_ABORT_BY]: res.errored ? 'server' : 'client',
       }
-      if (service) aborted[ATTR_XRPC_SERVICE] = service
+      if (proxy) aborted[ATTR_XRPC_PROXY] = proxy
       if (output) aborted[ATTR_XRPC_OUTPUT] = output
       this.aborted?.add(1, aborted)
     }
   }
 
   /**
-   * The `xrpc.service` of a request: the service id of its `atproto-proxy`
-   * header (`did:...#<id>`), mapped through {@link XrpcMetricsOptions}.
+   * The `xrpc.proxy` of a request on metrics, from its `atproto-proxy` header,
+   * or `undefined` if it is not proxied (no header): the header if it is one
+   * of {@link XrpcMetricsOptions.knownProxies}, or `unknown`.
    *
-   * @note The DID never becomes an attribute: any client can make one up.
+   * @note Any other value isn't reported: clients can make them up.
    */
-  classifyService(headers: IncomingHttpHeaders): string {
-    const header = headers['atproto-proxy']
+  getKnownProxy(header: unknown): string | undefined {
     // @NOTE The PDS treats an empty header as a missing one
-    if (!header) return XRPC_SERVICE_DEFAULT
-    if (typeof header !== 'string') return XRPC_SERVICE_OTHER
-
-    const hashIndex = header.indexOf('#')
-    if (hashIndex <= 0) return XRPC_SERVICE_OTHER
-    if (this.serviceDids && !this.serviceDids.has(header.slice(0, hashIndex))) {
-      return XRPC_SERVICE_OTHER
+    if (!header) return undefined
+    if (typeof header === 'string' && this.knownProxies.has(header)) {
+      return header
     }
-
-    return (
-      this.serviceIds.get(header.slice(hashIndex + 1)) ?? XRPC_SERVICE_OTHER
-    )
+    return XRPC_PROXY_UNKNOWN
   }
 }
 
-function getMode(state: XrpcRequestState): XrpcMode {
+/** Whether the `@atproto/xrpc-server` catchall served the request. */
+function isCatchall(state: XrpcRequestState): boolean {
   // @NOTE The route is set by express itself (not its instrumentation) when it
   // enters the route, and left as is afterwards.
-  const { route, headers } = state.res.req as IncomingMessage & {
-    route?: { path?: unknown }
-  }
-  // @NOTE Only requests that ask to be proxied: the catchall also serves (and
-  // rejects) requests to any unknown method, e.g. from scanners. The PDS treats
-  // an empty header as a missing one.
-  if (route?.path === XRPC_CATCHALL_ROUTE && headers['atproto-proxy']) {
-    return 'proxy'
-  }
-  if (state.forwarded) return 'forward'
-  if (state.calledUpstream) return 'local_upstream'
-  return 'local'
+  const { route } = state.res.req as { route?: { path?: unknown } }
+  return route?.path === XRPC_CATCHALL_ROUTE
 }
 
-function getInput(
-  state: XrpcRequestState,
-  mode: XrpcMode,
-): XrpcInput | undefined {
+function getInput(state: XrpcRequestState): XrpcInput | undefined {
   if (state.input) return state.input
   // The catchall forwards the request body as it arrives
-  if (mode === 'proxy')
+  if (isCatchall(state)) {
     return state.res.req.method === 'POST' ? 'stream' : 'none'
+  }
   return undefined
 }
 
-function getOutput(
-  state: XrpcRequestState,
-  mode: XrpcMode,
-): XrpcOutput | undefined {
+function getOutput(state: XrpcRequestState): XrpcOutput | undefined {
   const { res, headersAt } = state
   if (headersAt === undefined) return state.output
 
@@ -225,5 +164,5 @@ function getOutput(
   // @NOTE 304 (Not Modified) is a 3xx, but not a redirect
   if (status >= 300 && status !== 304) return 'redirect'
   // The catchall streams the upstream response
-  return state.output ?? (mode === 'proxy' ? 'stream' : undefined)
+  return state.output ?? (isCatchall(state) ? 'stream' : undefined)
 }

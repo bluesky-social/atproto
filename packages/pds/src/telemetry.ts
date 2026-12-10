@@ -6,30 +6,34 @@ import {
   setup,
 } from '@atproto-labs/opentelemetry-node'
 import { BetterSqlite3Instrumentation } from '@atproto-labs/opentelemetry-node/better-sqlite3-plugin'
-import { PdsInstrumentation } from './instrumentation.js'
 
 await setup(() => ({
   name: pkg.name,
   version: pkg.version,
-  xrpcMetrics: getXrpcMetricsOptions(),
+  xrpcMetrics: {
+    knownProxies: new Set(getKnownProxies()),
+  },
   httpClientAddressAllowlist: getHttpClientAddressAllowlist(),
   instrumentations: [
     new AwsInstrumentation(),
     new IORedisInstrumentation(),
     new BetterSqlite3Instrumentation(),
-    new PdsInstrumentation(),
   ],
 }))
 
-export function getXrpcMetricsOptions(env = process.env): XrpcMetricsOptions {
-  const serviceDids = new Set([
-    ...parseList(env.PDS_BSKY_APP_VIEW_DID),
-    ...parseList(env.PDS_MOD_SERVICE_DID),
-    ...parseList(env.PDS_REPORT_SERVICE_DID),
-    ...parseList(env.PDS_ENTRYWAY_DID),
-    ...parseList(env.PDS_OTEL_XRPC_SERVICE_DIDS),
-  ])
-  return { serviceDids }
+export function* getKnownProxies(
+  env = process.env,
+): Generator<string, void, unknown> {
+  yield* parseList(env.PDS_OTEL_XRPC_KNOWN_PROXIES)
+  // The configured services, with the service ids the PDS proxies to them with
+  // (see defaultService() in pipethrough.ts)
+  for (const [did, serviceId] of [
+    [env.PDS_BSKY_APP_VIEW_DID, 'bsky_appview'],
+    [env.PDS_MOD_SERVICE_DID, 'atproto_labeler'],
+    [env.PDS_REPORT_SERVICE_DID, 'atproto_labeler'],
+  ]) {
+    if (did) yield `${did}#${serviceId}`
+  }
 }
 
 export function getHttpClientAddressAllowlist(env = process.env): Set<string> {

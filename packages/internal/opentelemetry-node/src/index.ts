@@ -29,7 +29,6 @@ import { buildViews } from './views.js'
 
 export type { Attributes, Instrumentation }
 export { InstrumentationMismatchError }
-export { createFileModuleDefinition } from './file-module-definition.js'
 export * from './xrpc/index.js'
 
 export type SetupOptions = BuildInstrumentationsOptions & {

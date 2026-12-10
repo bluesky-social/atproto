@@ -11,20 +11,20 @@ vi.mock('@atproto-labs/opentelemetry-node', async (importOriginal) => ({
 }))
 
 describe(getXrpcMetricsOptions, () => {
-  it('allows the DIDs of the configured services', () => {
+  it('knows the proxies of the configured services', () => {
     expect(
       getXrpcMetricsOptions({
         PDS_BSKY_APP_VIEW_DID: 'did:web:api.bsky.app',
         PDS_MOD_SERVICE_DID: 'did:plc:mod',
+        PDS_REPORT_SERVICE_DID: 'did:plc:mod',
         PDS_ENTRYWAY_DID: 'did:web:bsky.social',
-        PDS_OTEL_XRPC_SERVICE_DIDS: 'did:web:api.bsky.chat, ',
+        PDS_OTEL_XRPC_KNOWN_PROXIES: 'did:web:api.bsky.chat#bsky_chat, ',
       }),
     ).toEqual({
-      serviceDids: new Set([
-        'did:web:api.bsky.app',
-        'did:plc:mod',
-        'did:web:bsky.social',
-        'did:web:api.bsky.chat',
+      knownProxies: new Set([
+        'did:web:api.bsky.chat#bsky_chat',
+        'did:web:api.bsky.app#bsky_appview',
+        'did:plc:mod#atproto_labeler',
       ]),
     })
   })

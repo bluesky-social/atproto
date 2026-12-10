@@ -2,44 +2,27 @@ export * from '@opentelemetry/semantic-conventions'
 
 // @NOTE atproto-specific attribute keys, kept alongside the upstream re-export
 // so consumers have a single import site for all resource/span attribute
-// constants.
+// constants. Like the OTel ones, each means the same on every signal it is
+// used on.
 export const ATTR_XRPC_METHOD = 'xrpc.method'
+/** Whether a request asked to be proxied (has an `atproto-proxy` header). */
 export const ATTR_XRPC_PROXIED = 'xrpc.proxied'
+/**
+ * The `atproto-proxy` header of a proxied request (`did:...#<id>`). Spans have
+ * it as sent. Metrics only have the known ones, and {@link XRPC_PROXY_UNKNOWN}
+ * in place of any other: clients choose its value.
+ */
 export const ATTR_XRPC_PROXY = 'xrpc.proxy'
 
-// @NOTE Attributes of the XRPC server metrics (see XrpcMetricsOptions). Their
-// values are enumerated below, so that they stay low-cardinality.
-export const ATTR_XRPC_MODE = 'xrpc.mode'
-export const ATTR_XRPC_SERVICE = 'xrpc.service'
+// @NOTE Attributes of the XRPC server metrics. Their values are enumerated
+// below, so that they stay low-cardinality.
 export const ATTR_XRPC_INPUT = 'xrpc.input'
 export const ATTR_XRPC_OUTPUT = 'xrpc.output'
 export const ATTR_XRPC_ABORT_PHASE = 'xrpc.abort.phase'
 export const ATTR_XRPC_ABORT_BY = 'xrpc.abort.by'
 
-/**
- * How a request was served, by precedence:
- * - `proxy`: by the XRPC catchall, for a request with an `atproto-proxy`
- *   header (asking it to be forwarded to another service);
- * - `forward`: by a method handler that forwarded it to another service;
- * - `local_upstream`: by a method handler that called another service before
- *   responding;
- * - `local`: by a method handler, without calling other services.
- */
-export const XRPC_MODE_VALUES = [
-  'proxy',
-  'forward',
-  'local_upstream',
-  'local',
-] as const
-export type XrpcMode = (typeof XRPC_MODE_VALUES)[number]
-
-/**
- * The service a `proxy` or `forward` request targets, from its
- * `atproto-proxy` header: `default` without the header, `other` for an
- * unknown service.
- */
-export const XRPC_SERVICE_DEFAULT = 'default'
-export const XRPC_SERVICE_OTHER = 'other'
+/** The `xrpc.proxy` on metrics of a request proxied to an unknown service. */
+export const XRPC_PROXY_UNKNOWN = 'unknown'
 
 export const XRPC_INPUT_VALUES = ['none', 'buffered', 'stream'] as const
 export type XrpcInput = (typeof XRPC_INPUT_VALUES)[number]
@@ -64,11 +47,6 @@ export type XrpcAbortBy = (typeof XRPC_ABORT_BY_VALUES)[number]
 
 /** Time from the start of an XRPC request to its response headers (s). */
 export const METRIC_XRPC_SERVER_TIME_TO_HEADERS = 'xrpc.server.time_to_headers'
-/**
- * {@link METRIC_XRPC_SERVER_TIME_TO_HEADERS}, minus the time spent waiting for
- * other services (s).
- */
-export const METRIC_XRPC_SERVER_SELF_TIME = 'xrpc.server.self_time'
 /** XRPC responses that were closed before being fully sent. */
 export const METRIC_XRPC_SERVER_RESPONSE_ABORTED =
   'xrpc.server.response.aborted'

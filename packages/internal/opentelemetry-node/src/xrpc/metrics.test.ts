@@ -1,62 +1,49 @@
 import { describe, expect, test } from 'vitest'
 import { XrpcMetricsRecorder } from './metrics.js'
 
-describe('XrpcMetricsRecorder.classifyService', () => {
-  const APPVIEW = 'did:web:api.bsky.app'
+describe('XrpcMetricsRecorder.getKnownProxy', () => {
+  const APPVIEW = 'did:web:api.bsky.app#bsky_appview'
 
-  describe('with service DIDs', () => {
-    const metrics = new XrpcMetricsRecorder({ serviceDids: [APPVIEW] })
+  describe('with known proxies', () => {
+    const metrics = new XrpcMetricsRecorder({ knownProxies: [APPVIEW] })
 
     test.each([
-      { note: 'no header', header: undefined, expected: 'default' },
-      { note: 'empty header', header: '', expected: 'default' },
       {
-        note: 'allowlisted DID, known id',
-        header: `${APPVIEW}#bsky_appview`,
-        expected: 'appview',
+        note: 'no header (not proxied)',
+        header: undefined,
+        expected: undefined,
+      },
+      { note: 'empty header (not proxied)', header: '', expected: undefined },
+      { note: 'known proxy', header: APPVIEW, expected: APPVIEW },
+      {
+        note: 'known DID, unknown service id',
+        header: 'did:web:api.bsky.app#made_up',
+        expected: 'unknown',
       },
       {
-        note: 'allowlisted DID, unknown id',
-        header: `${APPVIEW}#made_up`,
-        expected: 'other',
+        note: 'unknown DID, known service id',
+        header: 'did:web:feeds.example.com#bsky_appview',
+        expected: 'unknown',
       },
       {
-        note: 'third-party DID, known id',
-        header: 'did:web:feeds.example.com#bsky_fg',
-        expected: 'other',
+        note: 'no service id',
+        header: 'did:web:api.bsky.app',
+        expected: 'unknown',
       },
-      { note: 'no service id', header: APPVIEW, expected: 'other' },
-      { note: 'no DID', header: '#bsky_appview', expected: 'other' },
       {
         note: 'repeated header',
-        header: [`${APPVIEW}#bsky_appview`, `${APPVIEW}#bsky_appview`],
-        expected: 'other',
+        header: [APPVIEW, APPVIEW],
+        expected: 'unknown',
       },
     ])('$note', ({ header, expected }) => {
-      expect(metrics.classifyService({ 'atproto-proxy': header })).toBe(
-        expected,
-      )
+      expect(metrics.getKnownProxy(header)).toBe(expected)
     })
   })
 
-  test('without service DIDs, any DID is mapped', () => {
+  test('without known proxies, every proxy is unknown', () => {
     const metrics = new XrpcMetricsRecorder({})
-    expect(
-      metrics.classifyService({
-        'atproto-proxy': 'did:web:feeds.example.com#bsky_fg',
-      }),
-    ).toBe('feedgen')
-  })
-
-  test('with service ids, they replace the default ones', () => {
-    const metrics = new XrpcMetricsRecorder({ serviceIds: { my_id: 'mine' } })
-    expect(
-      metrics.classifyService({ 'atproto-proxy': 'did:web:x.test#my_id' }),
-    ).toBe('mine')
-    expect(
-      metrics.classifyService({
-        'atproto-proxy': 'did:web:x.test#bsky_appview',
-      }),
-    ).toBe('other')
+    expect(metrics.getKnownProxy('did:web:api.bsky.app#bsky_appview')).toBe(
+      'unknown',
+    )
   })
 })

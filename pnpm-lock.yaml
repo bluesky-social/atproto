@@ -2296,9 +2296,6 @@ importers:
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
-      '@opentelemetry/instrumentation':
-        specifier: ^0.301.2
-        version: 0.301.2(@opentelemetry/api@1.10.0)(supports-color@8.1.1)
       '@opentelemetry/instrumentation-aws-sdk':
         specifier: ^0.80.0
         version: 0.80.0(@opentelemetry/api@1.10.0)(supports-color@8.1.1)
