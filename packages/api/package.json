@@ -37,13 +37,13 @@
     "@atproto/xrpc": "workspace:^",
     "await-lock": "^3.0.0",
     "multiformats": "^13.0.0",
-    "tlds": "^1.234.0",
+    "tlds": "^1.261.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@atproto/lex-cli": "workspace:^",
     "@atproto/lex-installer": "workspace:^",
-    "prettier": "^3.9.6",
+    "prettier": "^3.10.2",
     "vitest": "^5.1.1"
   },
   "scripts": {
