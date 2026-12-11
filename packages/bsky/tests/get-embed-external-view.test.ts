@@ -70,6 +70,7 @@ const subscriptionUri = atUri(
   'subscription',
 )
 const favoriteUri = atUri(favoriter, social.grain.favorite.$type, 'favorite')
+const blockUri = atUri(viewer, app.bsky.graph.block.$type, 'block')
 
 const docUrl = 'https://example.com/blog/story'
 const webDocUrl = 'https://web.example.com/posts/hello'
@@ -199,6 +200,8 @@ async function setup(domains: string[] = safeDomains, compatibility?: boolean) {
   const viewerSubscriptions = new Map<AtUriString, AtUriString>()
   const viewerLikes = new Map<AtUriString, AtUriString>()
   const takenDown = new Set<string>()
+  /** DIDs the viewer blocks. */
+  const blocking = new Set<string>()
   // Record batches including any of these URIs fail.
   const failing = new Set<string>()
   const labels: com.atproto.label.defs.Label[] = []
@@ -264,7 +267,9 @@ async function setup(domains: string[] = safeDomains, compatibility?: boolean) {
           actors: dids.map(() => ({ exists: true, handle: 'author.test' })),
         }),
         getRelationships: ({ targetDids }) => ({
-          relationships: targetDids.map(() => ({})),
+          relationships: targetDids.map((did) =>
+            blocking.has(did) ? { blocking: blockUri } : {},
+          ),
         }),
         getLabels: () => ({
           labels: labels.map((label) => Buffer.from(lexStringify(label))),
@@ -338,6 +343,7 @@ async function setup(domains: string[] = safeDomains, compatibility?: boolean) {
     },
     cids,
     takenDown,
+    blocking,
     failing,
     labels,
     spies,
@@ -1425,6 +1431,41 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         canonicalUri: galleryUri,
       })
       expect(body).toEqual({})
+    })
+
+    test.each([
+      ['verified', docUrl],
+      ['unverified', 'https://example.com/blog/different'],
+    ])(
+      'returns {} for a %s canonical record by an author the viewer blocks',
+      async (_, url) => {
+        await using fixture = await setup()
+        fixture.blocking.add(author)
+        const { body } = await fixture.query(
+          { url, canonicalUri: docUri },
+          true,
+        )
+        expect(body).toEqual({})
+      },
+    )
+
+    it("omits views of a document whose publication's author the viewer blocks", async () => {
+      await using fixture = await setup()
+      const other = 'did:plc:other'
+      const otherPubUri = atUri(other, site.standard.publication.$type, 'pub')
+      fixture.records.set(otherPubUri, fixture.records.get(pubUri)!)
+      fixture.records.set(docUri, {
+        ...fixture.records.get(docUri)!,
+        site: otherPubUri,
+      })
+      fixture.blocking.add(other)
+      const { body } = await fixture.query(
+        { url: docUrl, canonicalUri: docUri },
+        true,
+      )
+      expect(body.view).toBeUndefined()
+      expect(body.data).toBeUndefined()
+      expect(uriList(body.associatedRefs)).toEqual([docUri])
     })
 
     it('returns {} when the canonical record has a takedown label', async () => {

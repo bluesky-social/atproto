@@ -19,6 +19,7 @@ import {
 import { collectAssociations } from '../../../../util/external/associations.js'
 import { getStandardSiteRecordsForUri } from '../../../../util/external/standard-site.js'
 import { validateExternalEmbedRecord } from '../../../../util/external/validation.js'
+import { isRecordAvailable } from '../../../../views/external.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
 
@@ -74,7 +75,10 @@ const presentation = (
   const { canonicalUri } = skeleton
   if (!canonicalUri) return {}
 
-  if (!hydration.externalRecords?.get(canonicalUri)) return {}
+  // Every output, unverified ones included, exposes the root, so moderation
+  // and blocks apply as they do on the record-view endpoints.
+  const root = hydration.externalRecords?.get(canonicalUri)
+  if (!isRecordAvailable(root, canonicalUri, hydration, ctx.views)) return {}
 
   const { associatedRefs, associatedRecords } = collectAssociations(
     canonicalUri,
@@ -106,16 +110,27 @@ const presentation = (
 
   let view: Output['view']
   if (isStandardSiteUri(canonicalUri)) {
-    const standardSiteRecords = getStandardSiteRecordsForUri(
+    const { document, publication } = getStandardSiteRecordsForUri(
       canonicalUri,
       hydration.externalRecords,
     )
-    const standardSiteView = ctx.views.externalEmbedFromStandardSiteRecords({
-      document: standardSiteRecords.document,
-      publication: standardSiteRecords.publication,
-      state: hydration,
-      assumedUrl: params.url,
-    })
+    // Like `data`, a document whose publication is unavailable (e.g. blocked
+    // when authored by another account) renders no view at all.
+    const standardSiteView =
+      !publication ||
+      isRecordAvailable(
+        publication.info,
+        publication.ref.uri,
+        hydration,
+        ctx.views,
+      )
+        ? ctx.views.externalEmbedFromStandardSiteRecords({
+            document,
+            publication,
+            state: hydration,
+            assumedUrl: params.url,
+          })
+        : undefined
     if (standardSiteView) {
       view = app.bsky.embed.external.view.$build({
         external: {
