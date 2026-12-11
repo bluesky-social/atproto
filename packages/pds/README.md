@@ -29,9 +29,12 @@ downloads, make sure that:
 - The endpoint is reachable by clients. Leave presigned downloads disabled for
   a MinIO container on a private network or a VPC-only endpoint. The Bluesky
   AppView only follows redirects to public `https:` URLs.
-- The bucket's CORS rules allow the origins of browser applications, `GET`
-  requests, and any request header (`Access-Control-Allow-Headers: *`), since
-  clients keep their headers when following the redirect.
+- The bucket's CORS rules allow any origin (`AllowedOrigins: *`), `GET`
+  requests, and any request header (`AllowedHeaders: *`). After the
+  cross-origin redirect, browsers send `Origin: null`, which only `*` matches,
+  and resend every request header of the client but `Authorization`. The
+  presigned URL is the authorization and these requests carry no cookies, so
+  `*` grants nothing the URL does not.
 
 Account and blob availability are checked before issuing each redirect.
 Already-issued URLs may remain usable until they expire, unless the object

@@ -53,7 +53,7 @@ function createFixture(options: FixtureOptions = {}) {
   }))
   const stream = vi.fn()
   const ctx = {
-    cfg: { proxyPreferCompressed: false },
+    cfg: { proxyPreferCompressed: false, blobRedirectDownstreamHostnames: [] },
     dataplane: { getIdentityByDid, getBlobTakedown, getActors },
     blobDispatcher: { stream },
   } as unknown as AppContext

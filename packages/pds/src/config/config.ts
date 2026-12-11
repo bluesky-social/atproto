@@ -81,7 +81,7 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
       // @NOTE Disabled by default as this requires the S3 bucket to be properly
       // configured:
       // 1) no public access
-      // 2) "Access-Control-Allow-Headers: *"
+      // 2) CORS allowing any origin and any request header (see README)
       presignedDownloads: env.blobstoreS3PresignedDownloads ?? false,
     }
     if (env.blobstoreS3AccessKeyId || env.blobstoreS3SecretAccessKey) {

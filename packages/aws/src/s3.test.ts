@@ -229,6 +229,45 @@ describe(S3BlobStore, () => {
     })
 
     it.for([
+      { name: 'a parameter', mimeType: 'text/plain; charset=utf-8' },
+      { name: 'a quoted parameter', mimeType: 'text/plain; x="a b"' },
+    ])(
+      'keeps a content type with $name',
+      async ({ mimeType }, { server, createBlobStore }) => {
+        using _ = vi
+          .spyOn(server, 'handler')
+          .mockImplementation((req, res) => res.writeHead(200).end())
+        await using store = createBlobStore({ presignedDownloads: true })
+        const location = await store.getDownloadUrl(testCid, mimeType)
+        assert(location)
+        const url = new URL(location)
+        expect(url.searchParams.get('response-content-type')).toBe(mimeType)
+      },
+    )
+
+    it.for([
+      { name: 'a line break', mimeType: 'text/html\r\nx-injected: 1' },
+      { name: 'a NUL character', mimeType: 'text/html\0' },
+      { name: 'a non-ASCII character', mimeType: 'image/jpég' },
+      { name: 'surrounding whitespace', mimeType: ' image/jpeg' },
+      { name: 'no value', mimeType: '' },
+    ])(
+      'falls back to application/octet-stream for a content type with $name',
+      async ({ mimeType }, { server, createBlobStore }) => {
+        using _ = vi
+          .spyOn(server, 'handler')
+          .mockImplementation((req, res) => res.writeHead(200).end())
+        await using store = createBlobStore({ presignedDownloads: true })
+        const location = await store.getDownloadUrl(testCid, mimeType)
+        assert(location)
+        const url = new URL(location)
+        expect(url.searchParams.get('response-content-type')).toBe(
+          'application/octet-stream',
+        )
+      },
+    )
+
+    it.for([
       { name: 'by default', presignedDownloads: undefined },
       { name: 'when disabled', presignedDownloads: false },
     ])(

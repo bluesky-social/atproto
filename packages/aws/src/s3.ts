@@ -83,6 +83,14 @@ export type S3Config = {
 
 const DEFAULT_UPLOAD_TIMEOUT_MS = 10 * SECOND
 
+/**
+ * A non-empty HTTP field value of printable ASCII characters, without control
+ * characters or surrounding whitespace.
+ *
+ * @see {@link https://www.rfc-editor.org/rfc/rfc9110#section-5.5}
+ */
+const FIELD_VALUE = /^[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])?$/
+
 function createS3Client(cfg: S3Config): S3 {
   const {
     bucket,
@@ -326,7 +334,11 @@ export class S3BlobStore implements BlobStore {
     }
     const command = new GetObjectCommand({
       ...params,
-      ResponseContentType: mimeType,
+      // @NOTE The S3 provider returns this as the Content-Type header, so it
+      // must be a valid field value.
+      ResponseContentType: FIELD_VALUE.test(mimeType)
+        ? mimeType
+        : 'application/octet-stream',
       ResponseContentDisposition: `attachment; filename="${cid}"`,
       // @NOTE The URL changes on every request, so a freshness lifetime would be
       // pointless. Unlike "no-store", "private" lets clients store the blob,
