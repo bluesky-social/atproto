@@ -7,10 +7,11 @@ import { forSnapshot } from '../_util.js'
 
 const it = networkTestWithSeed(async (sc) => {
   await basicSeed(sc)
-  const { carol, dan } = sc.dids
-  // add follows to ensure mutes work even w follows
+  const { bob, carol, dan } = sc.dids
+  // a listed account following the subscriber doesn't lift the list's mute
   await sc.follow(carol, dan)
-  await sc.follow(dan, carol)
+  // the subscriber's own follows do, so dan follows no one on the list
+  await sc.unfollow(dan, bob)
 })
 
 describe('bsky views with mutes from mute lists', () => {
@@ -241,10 +242,6 @@ describe('bsky views with mutes from mute lists', () => {
   it('flags muted accounts in get suggestions', async ({ network, sc }) => {
     const agent = network.bsky.getAgent()
     const { bob, carol, dan } = sc.dids
-    // unfollow so they _would_ show up in suggestions if not for mute
-    await sc.unfollow(dan, carol)
-    await network.processAll()
-
     const res = await agent.api.app.bsky.actor.getSuggestions(
       {
         limit: 100,
@@ -543,17 +540,15 @@ describe('bsky views with mutes from mute lists', () => {
     )
     await network.processAll()
 
-    const res = await agent.api.app.bsky.feed.getTimeline(
-      { limit: 100 },
+    const res = await agent.api.app.bsky.actor.getProfiles(
+      { actors: [bob, carol] },
       {
-        headers: await network.serviceHeaders(dan, ids.AppBskyFeedGetTimeline),
+        headers: await network.serviceHeaders(dan, ids.AppBskyActorGetProfiles),
       },
     )
-    expect(
-      res.data.feed.some((post) =>
-        [bob, carol].includes(post.post.author.did as DidString),
-      ),
-    ).toBeTruthy()
+    for (const profile of res.data.profiles) {
+      expect(profile.viewer?.mutedByList).toBeUndefined()
+    }
   })
 
   it('does not apply deleted blocklists (whose items are still around)', async ({
@@ -573,16 +568,14 @@ describe('bsky views with mutes from mute lists', () => {
     )
     await network.processAll()
 
-    const res = await agent.api.app.bsky.feed.getTimeline(
-      { limit: 100 },
+    const res = await agent.api.app.bsky.actor.getProfiles(
+      { actors: [bob, carol] },
       {
-        headers: await network.serviceHeaders(dan, ids.AppBskyFeedGetTimeline),
+        headers: await network.serviceHeaders(dan, ids.AppBskyActorGetProfiles),
       },
     )
-    expect(
-      res.data.feed.some((post) =>
-        [bob, carol].includes(post.post.author.did as DidString),
-      ),
-    ).toBeTruthy()
+    for (const profile of res.data.profiles) {
+      expect(profile.viewer?.mutedByList).toBeUndefined()
+    }
   })
 })

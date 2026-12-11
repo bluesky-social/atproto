@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 import { type ServerEnvironment, envToCfg, readEnv } from './index.js'
 
 describe('spaces migration config', () => {
@@ -142,5 +142,35 @@ describe('trusted proxies config', () => {
     expect(readEnv().trustedProxies).toEqual(['loopback', '172.16.0.0/16'])
     vi.stubEnv('PDS_TRUSTED_PROXIES', '')
     expect(readEnv().trustedProxies).toBeUndefined()
+  })
+})
+
+describe('s3 blobstore config', () => {
+  const baseEnv: ServerEnvironment = { blobstoreS3Bucket: 'blobs' }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('disables presigned downloads by default', () => {
+    const { blobstore } = envToCfg(baseEnv)
+    assert(blobstore.provider === 's3')
+    expect(blobstore.presignedDownloads).toBe(false)
+  })
+
+  it('enables presigned downloads when configured', () => {
+    const { blobstore } = envToCfg({
+      ...baseEnv,
+      blobstoreS3PresignedDownloads: true,
+    })
+    assert(blobstore.provider === 's3')
+    expect(blobstore.presignedDownloads).toBe(true)
+  })
+
+  it('is read from PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS', () => {
+    vi.stubEnv('PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS', 'true')
+    expect(readEnv().blobstoreS3PresignedDownloads).toBe(true)
+    vi.stubEnv('PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS', '')
+    expect(readEnv().blobstoreS3PresignedDownloads).toBeUndefined()
   })
 })

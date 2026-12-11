@@ -9,6 +9,15 @@ import { mergeHeaders } from './headers.js'
  * configuration. The handler can also be responsible for adding any necessary
  * headers, such as authorization tokens.
  *
+ * Redirects must be handled as WHATWG `fetch()` does, according to
+ * `init.redirect` ("follow" when unset). In particular, when following a
+ * redirect to another origin, the `Authorization` header (along with
+ * `Proxy-Authorization` and `Cookie`) must not be forwarded to that origin.
+ * This is the behavior of handlers that delegate to a spec compliant `fetch()`
+ * implementation. Credentials added by the handler must only ever be sent to
+ * the origin they are intended for.
+ *
+ * @see {@link https://fetch.spec.whatwg.org/#http-redirect-fetch}
  * @param path - The URL path (pathname + query parameters) without the origin
  * @param init - Standard fetch RequestInit options
  * @returns A Promise resolving to the HTTP Response
@@ -163,6 +172,9 @@ export type AgentConfig = {
   /**
    * Optional headers to include with every request made by this agent, unless
    * overridden by the request-specific headers provided to the fetch handler.
+   * Credentials (`Authorization`, `Proxy-Authorization` and `Cookie`) are only
+   * sent to the {@link AgentConfig.service} origin, and subscriptions to
+   * another origin are rejected.
    */
   headers?: HeadersInit
 
@@ -295,21 +307,30 @@ export function buildAgent(options: Agent | AgentOptions): Agent {
     throw new TypeError('fetch() is not available in this environment')
   }
 
+  const serviceOrigin = new URL(service).origin
+
   return {
     get did() {
       return did
     },
 
     async fetchHandler(path, init) {
-      const headers =
-        defaultHeaders != null && init.headers != null
-          ? mergeHeaders(defaultHeaders, init.headers)
-          : defaultHeaders || init.headers
+      const url = new URL(path, serviceOrigin)
 
-      return fetch(
-        new URL(path, service),
-        headers !== init.headers ? { ...init, headers } : init,
-      )
+      // @NOTE The type of "path" does not prevent it from being an absolute
+      // (or protocol relative) URL. The credentials from the config are meant
+      // for the service only, so they are not sent to another origin.
+      const defaults =
+        defaultHeaders != null && url.origin !== serviceOrigin
+          ? withoutCredentials(defaultHeaders)
+          : defaultHeaders
+
+      const headers =
+        defaults != null && init.headers != null
+          ? mergeHeaders(defaults, init.headers)
+          : defaults || init.headers
+
+      return fetch(url, headers !== init.headers ? { ...init, headers } : init)
     },
 
     websocketHandler: websocket
@@ -319,17 +340,43 @@ export function buildAgent(options: Agent | AgentOptions): Agent {
               ? mergeHeaders(defaultHeaders, options.headers)
               : defaultHeaders || options.headers
 
-          return websocket(async () => toWebSocketUrl(await path(), service), {
-            ...options,
-            headers,
-          })
+          return websocket(
+            async () => toWebSocketUrl(await path(), serviceOrigin),
+            {
+              ...options,
+              headers,
+            },
+          )
         }
       : undefined,
   }
 }
 
-function toWebSocketUrl(path: `/${string}`, service: string | URL): URL {
-  const url = new URL(path, service)
+/**
+ * The headers that `fetch()` drops when following a redirect to another origin.
+ *
+ * @see {@link https://fetch.spec.whatwg.org/#http-redirect-fetch}
+ */
+const CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization', 'cookie']
+
+function withoutCredentials(init: HeadersInit): Headers {
+  const headers = new Headers(init)
+  for (const name of CREDENTIAL_HEADERS) headers.delete(name)
+  return headers
+}
+
+function toWebSocketUrl(path: `/${string}`, origin: string): URL {
+  const url = new URL(path, origin)
+
+  // @NOTE The type of "path" does not prevent it from being an absolute (or
+  // protocol relative) URL. The headers of the connection (which can contain
+  // credentials) are meant for the service only.
+  if (url.origin !== origin) {
+    throw new TypeError(
+      `The origin of the XRPC subscription URL "${url.origin}" does not match the service origin "${origin}"`,
+    )
+  }
+
   switch (url.protocol) {
     case 'https:':
       url.protocol = 'wss:'

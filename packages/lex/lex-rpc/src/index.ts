@@ -6,6 +6,7 @@ import './polyfill.js'
 // '@atproto/ws-client'.
 
 export * from './agent.js'
+export { isReadableStream } from './body.js'
 export * from './errors.js'
 export * from './headers.js'
 export * from './record-key.js'

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, test, vi } from 'vitest'
 import type { Key } from '@atproto/jwk'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import { dpopFetchWrapper } from './fetch-dpop.js'
@@ -123,5 +123,54 @@ describe(dpopFetchWrapper, () => {
     })
 
     await expect(par()).rejects.toBeInstanceOf(TypeError)
+  })
+})
+
+describe('the DPoP proof algorithm', () => {
+  const sign = async (algorithms: string[], supportedAlgs?: string[]) => {
+    const createJwt = vi.fn(async () => 'jwt')
+    const dpopFetch = dpopFetchWrapper<void>({
+      key: { algorithms, bareJwk: { kty: 'EC' }, createJwt } as unknown as Key,
+      supportedAlgs,
+      nonces: new SimpleStoreMemory({ max: 10 }),
+      fetch: async () => Response.json({}),
+    })
+    await dpopFetch(PAR_URL, { method: 'POST' })
+    const [[header]] = createJwt.mock.calls as unknown as [[{ alg: string }]]
+    return header.alg
+  }
+
+  it('is the first of the server algorithms that the key supports', async () => {
+    await expect(sign(['ES256', 'ES384'], ['ES384', 'ES256'])).resolves.toBe(
+      'ES384',
+    )
+  })
+
+  it('is a signing algorithm, even if the server lists another one', async () => {
+    const algorithms = ['ECDH-ES', 'ES256']
+    await expect(sign(algorithms, ['ECDH-ES', 'ES256'])).resolves.toBe('ES256')
+  })
+
+  it('is a signing algorithm of the key, when the server lists none', async () => {
+    // As for an EC key without "alg", which also supports key agreement
+    const algorithms = ['ECDH-ES', 'ECDH-ES+A128KW', 'ES256']
+    await expect(sign(algorithms)).resolves.toBe('ES256')
+  })
+
+  test.each([
+    {
+      note: 'the server algorithms',
+      algorithms: ['ES256'],
+      supported: ['RS256'],
+    },
+    {
+      note: 'a signing algorithm',
+      algorithms: ['ECDH-ES', 'HS256'],
+      supported: undefined,
+    },
+  ])('fails when the key lacks $note', async ({ algorithms, supported }) => {
+    await expect(sign(algorithms, supported)).rejects.toThrow(
+      'Key does not match any alg supported by the server',
+    )
   })
 })

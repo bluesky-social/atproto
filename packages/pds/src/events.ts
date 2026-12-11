@@ -40,6 +40,83 @@ const logger: Logger = logs.getLogger('@atproto/pds')
  * trace-correlated too.
  */
 class EventReporter {
+  #repoOpsWritten = meter.createCounter<{ kind: 'global' | 'space' }>(
+    'repo.ops.written',
+    {
+      description: 'Repo operations committed locally, excluding repo imports',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #subscribeReposEvents = meter.createCounter<{ type: string }>(
+    'subscribe_repos.events',
+    {
+      description:
+        'Events yielded per subscribeRepos subscriber, including replay and info messages',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #subscribeReposOps = meter.createCounter('subscribe_repos.ops', {
+    description:
+      'Repo operations yielded per subscribeRepos subscriber, including replay',
+    valueType: ValueType.INT,
+  })
+
+  #subscribeReposSubscribers = meter.createUpDownCounter(
+    'subscribe_repos.subscribers',
+    {
+      description: 'Active subscribeRepos streams',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #spaceRepoSyncs = meter.createCounter<{ method: 'getRepo' | 'listRepoOps' }>(
+    'space.repo.syncs',
+    {
+      description:
+        'Space repo syncs served (first listRepoOps pages and completed getRepo archives)',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #spaceRepoOpsSynced = meter.createCounter<{
+    method: 'getRepo' | 'listRepoOps'
+  }>('space.repo.ops.synced', {
+    description:
+      'Space repo ops served by listRepoOps, or records in completed getRepo archives',
+    valueType: ValueType.INT,
+  })
+
+  // Metric only: these traffic events are too frequent for per-event logs.
+  repoOpsWritten(kind: 'global' | 'space', count: number) {
+    this.#repoOpsWritten.add(count, { kind })
+  }
+
+  subscribeReposEmitted(
+    type: 'commit' | 'sync' | 'identity' | 'account' | 'info',
+    ops?: number,
+  ) {
+    this.#subscribeReposEvents.add(1, { type })
+    if (ops !== undefined) this.#subscribeReposOps.add(ops)
+  }
+
+  subscribeReposSubscriber(): Disposable {
+    this.#subscribeReposSubscribers.add(1)
+    return {
+      [Symbol.dispose]: () => this.#subscribeReposSubscribers.add(-1),
+    }
+  }
+
+  spaceRepoSynced(
+    method: 'getRepo' | 'listRepoOps',
+    ops: number,
+    startsSync = true,
+  ) {
+    if (startsSync) this.#spaceRepoSyncs.add(1, { method })
+    this.#spaceRepoOpsSynced.add(ops, { method })
+  }
+
   #accountCreatedCounter = meter.createCounter<{
     source: com.atproto.server.createAccount.$lxm | 'oauth'
     deactivated: boolean

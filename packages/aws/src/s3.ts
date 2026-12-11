@@ -1,13 +1,20 @@
 import { Readable } from 'node:stream'
-import { NoSuchKey, S3, type S3ClientConfig } from '@aws-sdk/client-s3'
+import {
+  GetObjectCommand,
+  NoSuchKey,
+  NotFound,
+  S3,
+  type S3ClientConfig,
+} from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
-import type { CID } from 'multiformats/cid'
-import { SECOND, aggregateErrors, chunkArray } from '@atproto/common'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import { SECOND, aggregateErrors, chunkArray } from '@atproto/common-web'
 import { randomStr } from '@atproto/crypto'
 import {
   BlobNotFoundError,
   type BlobStore,
   type BlobStoreCreator,
+  type Cid,
 } from '@atproto/repo'
 
 export type S3Config = {
@@ -64,9 +71,25 @@ export type S3Config = {
    * Defaults to `Infinity`.
    */
   maxSockets?: number
+  /**
+   * Whether {@link S3BlobStore.getDownloadUrl} issues presigned download URLs.
+   * Only enable this when clients can reach the S3 endpoint. Otherwise,
+   * downloads are streamed through the caller.
+   *
+   * Defaults to `false`.
+   */
+  presignedDownloads?: boolean
 } & Omit<S3ClientConfig, 'apiVersion' | 'requestHandler'>
 
 const DEFAULT_UPLOAD_TIMEOUT_MS = 10 * SECOND
+
+/**
+ * A non-empty HTTP field value of printable ASCII characters, without control
+ * characters or surrounding whitespace.
+ *
+ * @see {@link https://www.rfc-editor.org/rfc/rfc9110#section-5.5}
+ */
+const FIELD_VALUE = /^[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])?$/
 
 function createS3Client(cfg: S3Config): S3 {
   const {
@@ -83,6 +106,7 @@ function createS3Client(cfg: S3Config): S3 {
     ),
     connectionTimeoutMs = 5 * SECOND,
     maxSockets = Infinity,
+    presignedDownloads,
     ...rest
   } = cfg
   return new S3({
@@ -108,6 +132,7 @@ export class S3BlobStore implements BlobStore {
   private readonly client: S3
   private readonly bucket: string
   private readonly uploadTimeoutMs: number
+  private readonly presignedDownloads: boolean
 
   /**
    * @param client Shared by every store returned from
@@ -121,6 +146,7 @@ export class S3BlobStore implements BlobStore {
   ) {
     this.bucket = cfg.bucket
     this.uploadTimeoutMs = cfg.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
+    this.presignedDownloads = cfg.presignedDownloads ?? false
     this.client = client ?? createS3Client(cfg)
     this.clientOwned = client === undefined
   }
@@ -151,11 +177,11 @@ export class S3BlobStore implements BlobStore {
     return `tmp/${this.did}/${key}`
   }
 
-  private getStoredPath(cid: CID): string {
+  private getStoredPath(cid: Cid): string {
     return `blocks/${this.did}/${cid.toString()}`
   }
 
-  private getQuarantinedPath(cid: CID): string {
+  private getQuarantinedPath(cid: Cid): string {
     return `quarantine/${this.did}/${cid.toString()}`
   }
 
@@ -218,7 +244,7 @@ export class S3BlobStore implements BlobStore {
     return key
   }
 
-  async makePermanent(key: string, cid: CID): Promise<void> {
+  async makePermanent(key: string, cid: Cid): Promise<void> {
     try {
       // @NOTE we normally call this method when we know the file is temporary.
       // Because of this, we optimistically move the file, allowing to make
@@ -244,27 +270,27 @@ export class S3BlobStore implements BlobStore {
   }
 
   async putPermanent(
-    cid: CID,
+    cid: Cid,
     bytes: Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   ): Promise<void> {
     await this.uploadBytes(this.getStoredPath(cid), bytes)
   }
 
-  async quarantine(cid: CID): Promise<void> {
+  async quarantine(cid: Cid): Promise<void> {
     await this.move({
       from: this.getStoredPath(cid),
       to: this.getQuarantinedPath(cid),
     })
   }
 
-  async unquarantine(cid: CID): Promise<void> {
+  async unquarantine(cid: Cid): Promise<void> {
     await this.move({
       from: this.getQuarantinedPath(cid),
       to: this.getStoredPath(cid),
     })
   }
 
-  private async getObject(cid: CID) {
+  private async getObject(cid: Cid) {
     const res = await this.client.getObject({
       Bucket: this.bucket,
       Key: this.getStoredPath(cid),
@@ -278,20 +304,75 @@ export class S3BlobStore implements BlobStore {
     }
   }
 
-  async getBytes(cid: CID): Promise<Uint8Array> {
+  async getBytes(cid: Cid): Promise<Uint8Array> {
     const res = await this.getObject(cid)
     return res.transformToByteArray()
   }
 
-  async getStream(cid: CID): Promise<AsyncIterable<Uint8Array>> {
+  async getStream(cid: Cid): Promise<AsyncIterable<Uint8Array>> {
     return this.getObject(cid)
   }
 
-  async delete(cid: CID): Promise<void> {
+  /**
+   * Creates a one-minute presigned GET URL with attachment response headers.
+   * Resolves `undefined`, without contacting S3, when
+   * {@link S3Config.presignedDownloads} is disabled.
+   */
+  async getDownloadUrl(
+    cid: Cid,
+    mimeType: string,
+  ): Promise<string | undefined> {
+    if (!this.presignedDownloads) return undefined
+    const params = { Bucket: this.bucket, Key: this.getStoredPath(cid) }
+    try {
+      await this.client.headObject(params)
+    } catch (cause) {
+      if (cause instanceof NotFound || cause instanceof NoSuchKey) {
+        throw new BlobNotFoundError(undefined, { cause })
+      }
+      throw cause
+    }
+    const command = new GetObjectCommand({
+      ...params,
+      // @NOTE The S3 provider returns this as the Content-Type header, so it
+      // must be a valid field value.
+      ResponseContentType: FIELD_VALUE.test(mimeType)
+        ? mimeType
+        : 'application/octet-stream',
+      ResponseContentDisposition: `attachment; filename="${cid}"`,
+      // @NOTE The URL changes on every request, so a freshness lifetime would be
+      // pointless. Unlike "no-store", "private" lets clients store the blob,
+      // while keeping it out of shared caches (e.g. a CDN in front of the
+      // AppView, which forwards this header).
+      ResponseCacheControl: 'private',
+    })
+    // @NOTE Optional checksum parameters can reduce S3-provider compatibility,
+    // and these serve no purpose: the PDS does not consume the download to
+    // validate its checksum, and a GET has no body to check. In the build
+    // step, the SDK sets "x-amz-checksum-mode" and, unless an
+    // "x-amz-checksum-*" header is already present, a CRC32 of the empty body
+    // ("x-amz-checksum-crc32"). The presigner hoists both into the URL. Low
+    // priority removes them after the SDK has added them.
+    command.middlewareStack.add(
+      (next) => async (args) => {
+        const request = args.request as { headers: Record<string, string> }
+        for (const name of Object.keys(request.headers)) {
+          if (name.toLowerCase().startsWith('x-amz-checksum-')) {
+            delete request.headers[name]
+          }
+        }
+        return next(args)
+      },
+      { step: 'build', priority: 'low', name: 'omitDownloadChecksums' },
+    )
+    return getSignedUrl(this.client, command, { expiresIn: 60 })
+  }
+
+  async delete(cid: Cid): Promise<void> {
     await this.deleteKey(this.getStoredPath(cid))
   }
 
-  async deleteMany(cids: CID[]): Promise<void> {
+  async deleteMany(cids: Cid[]): Promise<void> {
     const errors: unknown[] = []
     for (const chunk of chunkArray(cids, 500)) {
       try {
@@ -304,7 +385,7 @@ export class S3BlobStore implements BlobStore {
     if (errors.length) throw aggregateErrors(errors)
   }
 
-  async hasStored(cid: CID): Promise<boolean> {
+  async hasStored(cid: Cid): Promise<boolean> {
     return this.hasKey(this.getStoredPath(cid))
   }
 

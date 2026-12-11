@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import { withoutGlobal } from './_globals.test.ts'
 import {
   isAsyncIterable,
   isBlobLike,
+  isReadableStream,
   toReadableStream,
   toReadableStreamPonyfill,
 } from './body.js'
@@ -101,7 +103,42 @@ describe(isAsyncIterable, () => {
   })
 })
 
+describe(isReadableStream, () => {
+  it('returns true for a ReadableStream', () => {
+    expect(isReadableStream(new ReadableStream())).toBe(true)
+  })
+
+  it('returns false for other values', () => {
+    expect(isReadableStream(new Blob([]))).toBe(false)
+    expect(isReadableStream(new Uint8Array([1]))).toBe(false)
+    expect(isReadableStream((async function* () {})())).toBe(false)
+    expect(isReadableStream(null)).toBe(false)
+    expect(isReadableStream(undefined)).toBe(false)
+  })
+
+  it('returns false when the environment has no ReadableStream', () => {
+    const stream = new ReadableStream()
+    using _ = withoutGlobal('ReadableStream')
+    expect(isReadableStream(stream)).toBe(false)
+  })
+
+  it('narrows to ReadableStream', () => {
+    expectTypeOf(isReadableStream).guards.toEqualTypeOf<ReadableStream>()
+  })
+})
+
 describe(toReadableStream, () => {
+  it('throws when the environment has no ReadableStream', () => {
+    async function* gen() {
+      yield new Uint8Array([1])
+    }
+
+    using _ = withoutGlobal('ReadableStream')
+    expect(() => toReadableStream(gen())).toThrow(
+      'ReadableStream is not supported in this environment',
+    )
+  })
+
   it('converts async iterable to ReadableStream', async () => {
     async function* gen() {
       yield new Uint8Array([1, 2])

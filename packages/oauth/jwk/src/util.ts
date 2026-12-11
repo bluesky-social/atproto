@@ -1,5 +1,5 @@
-import { base64url } from 'multiformats/bases/base64'
 import { type RefinementCtx, ZodIssueCode } from 'zod'
+import { decodeBase64 } from './lib/base64.js'
 
 export type Simplify<T> = { [K in keyof T]: T[K] } & {}
 export type Override<T, V> = Simplify<V & Omit<T, keyof V>>
@@ -13,17 +13,6 @@ export type RequiredKey<T, K extends keyof T = never> = Simplify<
 >
 
 export const isDefined = <T>(i: T | undefined): i is T => i !== undefined
-
-export const preferredOrderCmp =
-  <T>(order: readonly T[]) =>
-  (a: T, b: T) => {
-    const aIdx = order.indexOf(a)
-    const bIdx = order.indexOf(b)
-    if (aIdx === bIdx) return 0
-    if (aIdx === -1) return 1
-    if (bIdx === -1) return -1
-    return aIdx - bIdx
-  }
 
 /* eslint-disable @typescript-eslint/no-unused-vars -- `v` is used at runtime in the returned type guards; v8 false-positive */
 export function matchesAny<T extends string | number | symbol | boolean>(
@@ -42,22 +31,30 @@ export function matchesAny<T extends string | number | symbol | boolean>(
  */
 export const cachedGetter = <T extends object, V>(
   target: (this: T) => V,
-  _context: ClassGetterDecoratorContext<T, V>,
+  context: ClassGetterDecoratorContext<T, V>,
 ) => {
+  const { name } = context
+  if (context.private) {
+    throw new Error(
+      `Cannot apply cachedGetter to private property ${String(name)}`,
+    )
+  }
+
+  const cache = new WeakMap<T, V>()
+
   return function (this: T) {
+    if (cache.has(this)) {
+      return cache.get(this)!
+    }
     const value = target.call(this)
-    Object.defineProperty(this, target.name, {
-      get: () => value,
-      enumerable: true,
-      configurable: true,
-    })
+    cache.set(this, value)
     return value
   }
 }
 
 const decoder = new TextDecoder()
 export function parseB64uJson(input: string): unknown {
-  const inputBytes = base64url.baseDecode(input)
+  const inputBytes = decodeBase64(input, 'base64url')
   const json = decoder.decode(inputBytes)
   return JSON.parse(json)
 }

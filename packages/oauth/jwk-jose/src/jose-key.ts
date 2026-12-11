@@ -44,19 +44,23 @@ export {
   type VerifyOptions,
 }
 
-export class JoseKey<J extends Jwk = Jwk> extends Key<J> {
+export class JoseKey extends Key {
   /**
    * Some runtimes (e.g. Bun) require an `alg` second argument to be set when
    * invoking `importJWK`. In order to be compatible with these runtimes, we
    * provide the following method to ensure the `alg` is always set. We also
    * take the opportunity to ensure that the `alg` is compatible with this key.
+   *
+   * Verification uses the public key (or the secret of a symmetric key), as
+   * some runtimes (e.g. WebCrypto) cannot verify with a private key.
    */
-  protected async getKeyObj(alg: string) {
+  protected async getKeyObj(alg: string, usage: 'sign' | 'verify' = 'sign') {
     if (!this.algorithms.includes(alg)) {
       throw new JwkError(`Key cannot be used with algorithm "${alg}"`)
     }
+    const jwk = usage === 'verify' ? (this.bareJwk ?? this.jwk) : this.jwk
     try {
-      return await importJWK(this.jwk as JWK, alg)
+      return await importJWK(jwk as JWK, alg)
     } catch (cause) {
       throw new JwkError('Failed to import JWK', undefined, { cause })
     }
@@ -108,7 +112,7 @@ export class JoseKey<J extends Jwk = Jwk> extends Key<J> {
     try {
       const result = await jwtVerify(
         token,
-        async ({ alg }) => this.getKeyObj(alg),
+        async ({ alg }) => this.getKeyObj(alg, 'verify'),
         { ...options, algorithms: this.algorithms } as JWTVerifyOptions,
       )
 
@@ -257,6 +261,6 @@ export class JoseKey<J extends Jwk = Jwk> extends Key<J> {
       delete jwk.use
     }
 
-    return new JoseKey<Jwk>(jwkSchema.parse({ ...jwk, kid }))
+    return new JoseKey(jwkSchema.parse({ ...jwk, kid }))
   }
 }

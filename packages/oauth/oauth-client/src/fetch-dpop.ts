@@ -242,16 +242,22 @@ async function isUseDpopNonceError(
 }
 
 function negotiateAlg(key: Key, supportedAlgs: string[] | undefined): string {
-  if (supportedAlgs) {
-    // Use order of supportedAlgs as preference
-    const alg = supportedAlgs.find((a) => key.algorithms.includes(a))
-    if (alg) return alg
-  } else {
-    const [alg] = key.algorithms
-    if (alg) return alg
-  }
+  // The key may also support key agreement (e.g. ECDH-ES), but a DPoP proof is
+  // signed with an asymmetric algorithm (RFC 9449, section 4.2), whatever the
+  // server lists. The order of supportedAlgs is the order of preference.
+  const alg = (supportedAlgs ?? key.algorithms).find(
+    (a) => isAsymmetricSigningAlg(a) && key.algorithms.includes(a),
+  )
+  if (alg) return alg
 
   throw new Error('Key does not match any alg supported by the server')
+}
+
+// The JWS algorithms of RFC 7518 (section 3.1) and RFC 8037 that use a key pair
+function isAsymmetricSigningAlg(alg: string): boolean {
+  return /^(?:ES(?:256K?|384|512)|PS(?:256|384|512)|RS(?:256|384|512)|EdDSA)$/.test(
+    alg,
+  )
 }
 
 async function subtleSha256(input: string): Promise<string> {

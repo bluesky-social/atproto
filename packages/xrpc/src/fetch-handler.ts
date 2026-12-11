@@ -8,7 +8,7 @@ export type FetchHandler = (
    * origin. The origin (protocol, hostname, and port) must be added by this
    * {@link FetchHandler}, typically based on authentication or other factors.
    */
-  url: string,
+  path: `/${string}`,
   init: RequestInit,
 ) => Promise<Response>
 
@@ -26,6 +26,10 @@ export type BuildFetchHandlerOptions = {
    * Headers to be added to every request. If a function is provided, it will be
    * called on each request to get the headers. This is useful for dynamic
    * headers, such as authentication tokens that may expire.
+   *
+   * @note These headers are added regardless of the request's origin. If the
+   * fetch handler is called with an absolute URL (bypassing its type), they
+   * are sent to that URL, along with any credentials (e.g. `Authorization`).
    */
   headers?: {
     [_ in string]?: Gettable<null | string>
@@ -48,7 +52,7 @@ export interface FetchHandlerObject {
      * origin. The origin (protocol, hostname, and port) must be added by this
      * {@link FetchHandler}, typically based on authentication or other factors.
      */
-    url: string,
+    path: `/${string}`,
     init: RequestInit,
   ) => Promise<Response>
 }
@@ -83,6 +87,11 @@ export function buildFetchHandler(
     const base = typeof service === 'function' ? service() : service
     const fullUrl = new URL(url, base)
 
+    // @NOTE The type of "url" does not prevent it from being an absolute (or
+    // protocol relative) URL, in which case "fullUrl" can point to another
+    // origin than the service's. The default headers, which can contain
+    // credentials (e.g. "Authorization"), are added anyway and would be sent to
+    // that origin. Callers must only provide a path.
     const headers = combineHeaders(init.headers, defaultHeadersEntries)
 
     return fetch(fullUrl, { ...init, headers })

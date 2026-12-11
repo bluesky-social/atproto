@@ -1,4 +1,5 @@
-import { type Duplex, Transform, type Writable } from 'node:stream'
+import type { ServerResponse } from 'node:http'
+import { type Duplex, Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import createError, { isHttpError } from 'http-errors'
 import type { Dispatcher } from 'undici'
@@ -30,14 +31,31 @@ import {
   proxyResponseHeaders,
   responseSignal,
 } from '../util/http.js'
+import { RATE_LIMIT_BYPASS_HEADER } from './blob-dispatcher.js'
 import { BSKY_USER_AGENT } from './util.js'
 
 export function createMiddleware(ctx: AppContext): Middleware {
   // @TODO this should be from configuration
   const maxSize = 100 * 1024 * 1024 // 100 MB
 
+  // @NOTE Only the PDSes the operator lists have their redirect passed on, and
+  // listing one assumes two things of it:
+  // 1. It is trusted. Passing the redirect of any PDS on would make `/blob/`
+  //    an open redirect: anyone can run a PDS for their own DID that redirects
+  //    `getBlob` to a URL of their choosing, and `/blob/<their did>/<any cid>`
+  //    (on the appview's domain) would then redirect there.
+  // 2. It answers a HEAD to `getBlob` without redirecting it. A HEAD to
+  //    `/blob/` is sent to a listed PDS as a HEAD (see streamBlob()), so a
+  //    listed PDS that answers a HEAD 404 or 405 makes `/blob/` answer every
+  //    HEAD for its blobs 404.
+  // Any other PDS has its redirects followed, and is asked with GET.
+  const { blobRedirectDownstreamHostnames: redirectHostnames } = ctx.cfg
+  const returnRedirect = (url: URL) =>
+    redirectHostnames.some((pattern) => matchesHostname(url.hostname, pattern))
+
   return async (req, res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+    const { method } = req
+    if (method !== 'GET' && method !== 'HEAD') return next()
     if (!req.url?.startsWith('/blob/')) return next()
     const { length, 2: didParam, 3: cidParam } = req.url.split('/')
     if (length !== 4 || !didParam || !cidParam) return next()
@@ -49,6 +67,7 @@ export function createMiddleware(ctx: AppContext): Middleware {
       const streamOptions: StreamBlobOptions = {
         did: didParam,
         cid: cidParam,
+        method,
         signal: responseSignal(res),
         // Because we will be verifying the CID, we need to ensure that the
         // upstream response can be de-compressed. We do this by negotiating the
@@ -57,9 +76,22 @@ export function createMiddleware(ctx: AppContext): Middleware {
           req.headers['accept-encoding'],
           ctx.cfg.proxyPreferCompressed,
         ),
+        returnRedirect,
       }
 
-      await streamBlob(ctx, streamOptions, (upstream, { cid, did, url }) => {
+      const factory: StreamBlobFactory = (
+        upstream,
+        { cid, did, url, method },
+      ) => {
+        if (method === 'HEAD') {
+          // There is no body to check the CID against: pass on what the PDS
+          // says about the blob, its content-length included.
+          setSecurityHeaders(res)
+          proxyResponseHeaders(upstream, res)
+          res.end()
+          return discardBody()
+        }
+
         const encoding = upstream.headers['content-encoding']
         const verifier = createCidVerifier(cid, encoding, maxSize)
 
@@ -97,15 +129,7 @@ export function createMiddleware(ctx: AppContext): Middleware {
         const graceTimer = setTimeout(() => {
           verifier.off('error', onError)
 
-          // Make sure that the content served from the bsky api domain cannot
-          // be used to perform XSS attacks (by serving HTML pages)
-          res.setHeader(
-            'Content-Security-Policy',
-            `default-src 'none'; sandbox`,
-          )
-          res.setHeader('X-Content-Type-Options', 'nosniff')
-          res.setHeader('X-Frame-Options', 'DENY')
-          res.setHeader('X-XSS-Protection', '0')
+          setSecurityHeaders(res)
 
           // @TODO Add a cache-control header ?
           // @TODO Add content-disposition header (to force download) ?
@@ -136,7 +160,20 @@ export function createMiddleware(ctx: AppContext): Middleware {
 
         // Write the upstream response into the verifier.
         return verifier
-      })
+      }
+
+      const redirect = await streamBlob(ctx, streamOptions, factory)
+      if (redirect) {
+        // Passing the redirect on is safe: the PDS checked the account and the
+        // blob before redirecting, and streamBlob() the appview's takedown.
+        setSecurityHeaders(res)
+        // A presigned URL expires, so neither a cache nor the client may keep
+        // the redirect: no-store, and 307 rather than a permanent status.
+        res.setHeader('Cache-Control', 'no-store')
+        res.setHeader('Location', redirect.href)
+        res.statusCode = 307
+        res.end()
+      }
     } catch (err) {
       if (res.headersSent || res.destroyed) {
         res.destroy()
@@ -157,7 +194,21 @@ export type StreamBlobOptions = {
   cid: string
   did: string
   acceptEncoding?: string
+  /**
+   * The method of the client, GET by default. A HEAD is only sent as a HEAD to
+   * a PDS whose redirect is returned (see {@link returnRedirect}), and as a GET
+   * to any other: the factory gets the method that was sent.
+   */
+  method?: 'GET' | 'HEAD'
   signal?: AbortSignal
+  /**
+   * Given the `getBlob` URL of the PDS, whether to resolve to the URL it
+   * redirects to, without following it or calling the factory. Such a URL
+   * must be https with no userinfo, or the request fails with a 502. Return
+   * true only for a PDS that answers a HEAD to `getBlob` without redirecting
+   * it, as a HEAD is sent to such a PDS as a HEAD (see {@link method}).
+   */
+  returnRedirect?: (url: URL) => boolean
 }
 
 export type StreamBlobFactory = (
@@ -166,6 +217,8 @@ export type StreamBlobFactory = (
     url: URL
     did: AtprotoDid
     cid: Cid
+    /** The method sent to the PDS. The response to a HEAD has no body. */
+    method: 'GET' | 'HEAD'
   },
 ) => Writable
 
@@ -173,7 +226,7 @@ export async function streamBlob(
   ctx: AppContext,
   options: StreamBlobOptions,
   factory: StreamBlobFactory,
-) {
+): Promise<URL | undefined> {
   const source = await resolveBlobSource(ctx, options.did, options.cid)
   const { did, cid } = source
   const url = new URL(`/xrpc/com.atproto.sync.getBlob`, source.origin)
@@ -181,6 +234,20 @@ export async function streamBlob(
   url.searchParams.set('cid', cid.toString())
 
   const headers = getBlobHeaders(ctx.cfg, url)
+  const returnRedirect = options.returnRedirect?.(url) ?? false
+  // @NOTE A PDS may redirect a GET to a URL that only accepts a GET (such as a
+  // URL presigned for GET), which would answer a HEAD client 403 if the
+  // redirect of a GET were returned for a HEAD. So a HEAD is sent as a HEAD to
+  // a PDS whose redirect is returned, which `returnRedirect` assumes answers
+  // it without redirecting. Any other PDS is asked with GET, as some
+  // implementations answer a HEAD 404 or 405 (not every router routes a HEAD
+  // to GET handlers).
+  // If this ever causes bandwidth issues (a HEAD to `/blob/` for a PDS that is
+  // not listed downloads the whole blob, up to 100 MB), another strategy is to
+  // send a HEAD to every PDS, and fall back to GET when it answers 405 or 501.
+  // A PDS that answers a HEAD 404 would then get every HEAD answered 404, as
+  // that is also the answer to a missing blob.
+  const method = returnRedirect ? (options.method ?? 'GET') : 'GET'
 
   headers.set(
     'accept-encoding',
@@ -193,18 +260,42 @@ export async function streamBlob(
   )
 
   let headersReceived = false
+  let redirect: URL | undefined
 
   return ctx.blobDispatcher
     .stream(
       {
-        method: 'GET',
+        method,
         origin: url.origin,
         path: url.pathname + url.search,
         headers,
         signal: options.signal,
+        // 0 skips the dispatcher's redirect interceptor, so that a redirect
+        // reaches the callback below (undici's types omit this option).
+        ...(returnRedirect && { maxRedirections: 0 }),
       },
       (upstream) => {
         headersReceived = true
+
+        if (returnRedirect && REDIRECT_STATUS_CODES.has(upstream.statusCode)) {
+          redirect = parseRedirectLocation(upstream.headers.location, url)
+          // Discard the body, so that the connection can be reused.
+          if (redirect) return discardBody()
+
+          // Never log the location (not even as the error's cause): a
+          // presigned URL grants access on its own.
+          log.warn(
+            {
+              did,
+              cid: cid.toString(),
+              pds: url.origin,
+              status: upstream.statusCode,
+            },
+            'blob resolution got an invalid redirect upstream',
+          )
+
+          throw createError(502, 'Upstream Error')
+        }
 
         if (upstream.statusCode !== 200) {
           log.warn(
@@ -222,9 +313,10 @@ export async function streamBlob(
             : createError(502, 'Upstream Error', { cause: upstream }) // !200 && !4xx => 502
         }
 
-        return factory(upstream, { url, did, cid })
+        return factory(upstream, { url, did, cid, method })
       },
     )
+    .then(() => redirect)
     .catch((err) => {
       // Is this a connection error, or a stream error ?
       if (!headersReceived) {
@@ -239,6 +331,37 @@ export async function streamBlob(
 
       throw err
     })
+}
+
+function discardBody() {
+  return new Writable({ write: (_, __, cb) => cb() })
+}
+
+// @NOTE The statuses undici's redirect interceptor follows.
+const REDIRECT_STATUS_CODES = new Set([300, 301, 302, 303, 307, 308])
+
+/**
+ * Where a PDS redirect points, if a client may be sent there: https only (as
+ * the blob dispatcher requires to follow it) and without userinfo.
+ */
+function parseRedirectLocation(location: unknown, base: URL) {
+  if (typeof location !== 'string') return undefined
+  const url = URL.parse(location, base.href)
+  if (url?.protocol !== 'https:' || url.username || url.password) {
+    return undefined
+  }
+  return url
+}
+
+/**
+ * Make sure that the content served from the bsky api domain cannot be used to
+ * perform XSS attacks (by serving HTML pages).
+ */
+function setSecurityHeaders(res: ServerResponse) {
+  res.setHeader('Content-Security-Policy', `default-src 'none'; sandbox`)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('X-XSS-Protection', '0')
 }
 
 function parseBlobParams(params: { cid: string; did: string }) {
@@ -342,17 +465,25 @@ function getBlobHeaders(
 
   headers.set('user-agent', BSKY_USER_AGENT)
 
-  if (bypassKey && bypassHostname) {
-    const matchesUrl = bypassHostname.startsWith('.')
-      ? url.hostname.endsWith(bypassHostname)
-      : url.hostname === bypassHostname
-
-    if (matchesUrl) {
-      headers.set('x-ratelimit-bypass', bypassKey)
-    }
+  if (
+    bypassKey &&
+    bypassHostname &&
+    matchesHostname(url.hostname, bypassHostname)
+  ) {
+    headers.set(RATE_LIMIT_BYPASS_HEADER, bypassKey)
   }
 
   return headers
+}
+
+/**
+ * Whether `hostname` is `pattern`, or, for a pattern with a leading dot (such
+ * as ".example.com"), one of its subdomains (but not "example.com" itself).
+ */
+export function matchesHostname(hostname: string, pattern: string): boolean {
+  return pattern.startsWith('.')
+    ? hostname.endsWith(pattern)
+    : hostname === pattern
 }
 
 /**

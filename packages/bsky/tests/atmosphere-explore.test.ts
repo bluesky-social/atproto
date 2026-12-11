@@ -492,6 +492,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       const body = await response.json()
       return {
         status: response.status,
+        headers: response.headers,
         body: body as app.bsky.unspecced.getAtmosphereExploreTab.$OutputBody,
       }
     },
@@ -547,6 +548,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       })
       return {
         status: response.status,
+        headers: response.headers,
         body: (await response.json()) as app.bsky.unspecced.getAtmosphereApps.$OutputBody,
       }
     },
@@ -580,6 +582,7 @@ describe('Atmosphere Explore access gate', () => {
       using hydrate = vi.spyOn(fixture.hydrator, 'createContext')
       expect(await fixture.query(authenticated)).toEqual({
         status: 403,
+        headers: expect.any(Headers),
         body: {
           error: 'Forbidden',
           message: 'Atmosphere Explore is not enabled',
@@ -898,22 +901,27 @@ describe('Atmosphere Explore', () => {
   })
 
   describe('apps endpoint', () => {
+    // Titles run against worker order: alphabetical order is reversed.
     const apps = Array.from({ length: 12 }, (_, i) => ({
       id: `${i}`,
+      title: i % 2 ? `app ${11 - i}` : `App ${11 - i}`,
       category: i < 10 ? 'Social' : 'Writing',
       did: `did:plc:app${i}`,
     }))
 
-    it('returns all apps in worker order without an Iris client', async () => {
+    it('returns all apps sorted by title without an Iris client', async () => {
       await using fixture = await setup({ apps })
       fixture.ctx.irisClient = undefined
       using external = vi.spyOn(
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      const { status, body } = await fixture.queryApps()
+      const { status, headers, body } = await fixture.queryApps()
       expect(status).toBe(200)
-      expect(body.apps.map(({ id }) => id)).toEqual(apps.map(({ id }) => id))
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
+      expect(body.apps.map(({ id }) => id)).toEqual(
+        apps.map(({ id }) => id).toReversed(),
+      )
       expect(body.apps.every(({ profile }) => profile)).toBe(true)
       expect(external).not.toHaveBeenCalled()
       expect(fixture.iris.fetchMock).not.toHaveBeenCalled()
@@ -973,7 +981,7 @@ describe('Atmosphere Explore', () => {
     })
 
     test.each([
-      { category: 'Writing', expected: ['10', '11'] },
+      { category: 'Writing', expected: ['11', '10'] },
       { category: 'writing', expected: [] },
       { category: 'unknown', expected: [] },
       { category: 'Featured', expected: [] },
@@ -1222,8 +1230,9 @@ describe('Atmosphere Explore', () => {
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      const { status, body } = await fixture.query(true)
+      const { status, headers, body } = await fixture.query(true)
       expect(status).toBe(200)
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
       expect(profiles).toHaveBeenCalledTimes(1)
       expect(profiles.mock.calls[0][0]).toEqual(names.map(appDid))
       expect(profiles.mock.calls[0][1]).toBe(external.mock.calls[0][1])
@@ -1259,10 +1268,10 @@ describe('Atmosphere Explore', () => {
       expect(body.apps.map(({ id }) => id)).toEqual(['yes'])
       const all = await fixture.queryApps()
       expect(all.body.apps.map(({ id }) => id)).toEqual([
-        'yes',
-        'no',
         'missing',
+        'no',
         'string',
+        'yes',
       ])
     })
 
@@ -1874,6 +1883,7 @@ describe('Atmosphere Explore', () => {
     using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
     expect(await fixture.query()).toEqual({
       status: 200,
+      headers: expect.any(Headers),
       body: {
         articles: { items: [] },
         publications: { items: [] },
@@ -1971,6 +1981,7 @@ describe('Atmosphere Explore', () => {
         using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
         expect(await fixture.query()).toEqual({
           status: 200,
+          headers: expect.any(Headers),
           body: {
             articles: { items: [] },
             publications: { items: [] },

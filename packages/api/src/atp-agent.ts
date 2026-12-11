@@ -200,11 +200,22 @@ export class CredentialSession implements SessionManager {
     this.fetch = fetch
   }
 
-  async fetchHandler(url: string, init?: RequestInit): Promise<Response> {
+  async fetchHandler(
+    path: `/${string}`,
+    init?: RequestInit,
+  ): Promise<Response> {
     // wait for any active session-refreshes to finish
     await this.refreshSessionPromise
 
-    const initialUri = new URL(url, this.dispatchUrl)
+    const initialDispatchUrl = this.dispatchUrl
+    const initialUri = new URL(path, initialDispatchUrl)
+
+    // If the input URL is absolute and does not match the dispatch URL origin,
+    // we do not add the authorization header and simply forward the request.
+    if (initialUri.origin !== initialDispatchUrl.origin) {
+      return (0, this.fetch)(initialUri, init)
+    }
+
     const initialReq = new Request(initialUri, init)
 
     const initialToken = this.session?.accessJwt
@@ -218,6 +229,13 @@ export class CredentialSession implements SessionManager {
     if (!this.session?.refreshJwt) {
       return initialRes
     }
+
+    // A response from another origin (reached by following a redirect, without
+    // the credentials) says nothing about the validity of the access token.
+    if (!isResponseFromOrigin(initialRes, initialDispatchUrl.origin)) {
+      return initialRes
+    }
+
     const isExpiredToken =
       initialRes.status === 401 ||
       (await isErrorResponse(initialRes, [400], ['ExpiredToken']))
@@ -255,7 +273,16 @@ export class CredentialSession implements SessionManager {
     await initialRes.body?.cancel()
 
     // We need to re-compute the URI in case the PDS endpoint has changed
-    const updatedUri = new URL(url, this.dispatchUrl)
+    const updatedDispatchUrl = this.dispatchUrl
+    const updatedUri = new URL(path, updatedDispatchUrl)
+
+    // If the input URL is absolute and does not match the updated dispatch URL
+    // origin, we do not add the authorization header and simply forward the
+    // request.
+    if (updatedUri.origin !== updatedDispatchUrl.origin) {
+      return (0, this.fetch)(updatedUri, init)
+    }
+
     const updatedReq = new Request(updatedUri, init)
 
     updatedReq.headers.set('authorization', `Bearer ${updatedToken}`)
@@ -526,6 +553,19 @@ export class CredentialSession implements SessionManager {
       // (which is the case for Bluesky's "entryway").
       this.pdsUrl = undefined
     }
+  }
+}
+
+/**
+ * Whether the response was served by {@link origin}, as opposed to another
+ * origin reached by following a redirect.
+ */
+function isResponseFromOrigin(response: Response, origin: string): boolean {
+  if (!response.redirected) return true
+  try {
+    return new URL(response.url).origin === origin
+  } catch {
+    return false
   }
 }
 

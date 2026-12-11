@@ -27,7 +27,6 @@ import {
   TOKEN_MAX_AGE,
 } from '../oauth-constants.js'
 import type { OAuthHooks } from '../oauth-hooks.js'
-import type { Signer } from '../signer/signer.js'
 import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { type Code, generateCode } from './code.js'
 import {
@@ -46,7 +45,6 @@ export class RequestManager {
   constructor(
     protected readonly store: RequestStore,
     protected readonly lexiconManager: LexiconManager,
-    protected readonly signer: Signer,
     protected readonly metadata: OAuthAuthorizationServerMetadata,
     protected readonly hooks: OAuthHooks,
     protected readonly tokenMaxAge = TOKEN_MAX_AGE,

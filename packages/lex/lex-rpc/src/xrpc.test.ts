@@ -6,6 +6,7 @@ import {
 } from '@atproto/lex-data'
 import { lexToJson } from '@atproto/lex-json'
 import { l } from '@atproto/lex-schema'
+import { withoutGlobal } from './_globals.test.ts'
 import { startServer } from './_server.test.ts'
 import type { FetchHandler } from './agent.js'
 import {
@@ -111,22 +112,6 @@ const testQueryWithInteger = l.query(
   l.params(),
   l.jsonPayload({ seq: l.integer() }),
 )
-
-/**
- * Removes a global until disposed, to simulate environments that do not define
- * it (e.g. React Native and ReadableStream). Since Node's own fetch()
- * implementation depends on ReadableStream, Request and Response objects must
- * be created beforehand.
- */
-function withoutGlobal(name: string): Disposable {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, name)
-  delete (globalThis as Record<string, unknown>)[name]
-  return {
-    [Symbol.dispose]() {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-    },
-  }
-}
 
 describe(xrpc, () => {
   describe('success paths', () => {
@@ -956,6 +941,38 @@ describe(xrpc, () => {
           return true
         })
       })
+
+      it('only forwards the authorization header to the same origin', async () => {
+        const received: [string, string | undefined][] = []
+
+        await using target = await startServer((req, res) => {
+          received.push(['target', req.headers.authorization])
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ value: 'redirected' }))
+        })
+
+        // Redirects /xrpc/* to /hop/* (same origin), then to the target
+        await using service = await startServer((req, res) => {
+          received.push(['service', req.headers.authorization])
+          const location = req.url!.startsWith('/xrpc/')
+            ? `/hop/${req.url!.slice(6)}`
+            : `${target.service}${req.url}`
+          res.writeHead(307, { location })
+          res.end()
+        })
+
+        const response = await xrpc(
+          { service: service.service, headers: { authorization: 'Bearer x' } },
+          testQuery,
+        )
+
+        expect(response.body).toEqual({ value: 'redirected' })
+        expect(received).toEqual([
+          ['service', 'Bearer x'],
+          ['service', 'Bearer x'],
+          ['target', undefined],
+        ])
+      })
     })
   })
 
@@ -1282,6 +1299,15 @@ describe(xrpcSafe, () => {
   })
 
   describe('error handling', () => {
+    it('returns XrpcInternalError for an invalid service URL', async () => {
+      const result = await xrpcSafe('not a url', testQuery)
+
+      assert(!result.success)
+      expect(result).toBeInstanceOf(XrpcInternalError)
+      expect(result).not.toBeInstanceOf(XrpcFetchError)
+      expect(result.cause).toBeInstanceOf(TypeError)
+    })
+
     describe('fetch errors', () => {
       it('returns XrpcFetchError when fetchHandler throws', async () => {
         const fetchHandler = vi.fn<FetchHandler>(async () => {

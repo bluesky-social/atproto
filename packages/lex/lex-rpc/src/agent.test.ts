@@ -1,12 +1,37 @@
-import { assert, describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, expectTypeOf, it, test, vi } from 'vitest'
 import {
   type Agent,
   type AgentConfig,
   type FetchHandler,
   type WebSocketFactory,
+  type WebSocketHandler,
   buildAgent,
   isAgent,
 } from './agent.js'
+
+// ============================================================================
+// Handler types
+// ============================================================================
+
+describe('FetchHandler', () => {
+  it('only accepts a path', () => {
+    expectTypeOf<FetchHandler>().parameter(0).toEqualTypeOf<`/${string}`>()
+  })
+
+  it('can be implemented by a handler accepting any URL', () => {
+    expectTypeOf<
+      (url: string, init: RequestInit) => Promise<Response>
+    >().toExtend<FetchHandler>()
+  })
+})
+
+describe('WebSocketHandler', () => {
+  it('only accepts a path', () => {
+    expectTypeOf<WebSocketHandler>()
+      .parameter(0)
+      .toEqualTypeOf<() => Promise<`/${string}`>>()
+  })
+})
 
 // ============================================================================
 // isAgent
@@ -92,6 +117,10 @@ describe(buildAgent, () => {
   })
 
   describe('from string URL', () => {
+    it('throws TypeError for an invalid URL', () => {
+      expect(() => buildAgent('not a url')).toThrow(TypeError)
+    })
+
     it('creates an agent that does not support subscriptions', () => {
       const agent = buildAgent('https://example.com')
       expect(agent.websocketHandler).toBeUndefined()
@@ -232,6 +261,79 @@ describe(buildAgent, () => {
       expect(headers.get('Authorization')).toBe('Bearer override')
       expect(headers.get('X-Default')).toBe('yes')
     })
+
+    test.each([
+      { note: 'a path', path: '/xrpc/test', credentials: true },
+      {
+        note: 'an absolute URL on the service origin',
+        path: 'https://example.com/xrpc/test',
+        credentials: true,
+      },
+      {
+        note: 'an absolute URL on another origin',
+        path: 'https://other.example/xrpc/test',
+        credentials: false,
+      },
+      {
+        note: 'a protocol relative URL',
+        path: '//other.example/xrpc/test',
+        credentials: false,
+      },
+    ])(
+      'sends config credentials only to the service origin ($note)',
+      async ({ path, credentials }) => {
+        const fetchFn = vi.fn<typeof globalThis.fetch>(async () =>
+          Response.json({}),
+        )
+        const agent = buildAgent({
+          service: 'https://example.com',
+          headers: {
+            Authorization: 'Bearer default',
+            'Proxy-Authorization': 'Basic default',
+            Cookie: 'session=default',
+            'X-Default': 'yes',
+          },
+          fetch: fetchFn,
+        })
+
+        // @ts-expect-error a caller can bypass the type
+        await agent.fetchHandler(path, { method: 'GET' })
+
+        const [, init] = fetchFn.mock.calls[0]
+        expect(Object.fromEntries(new Headers(init?.headers))).toEqual(
+          credentials
+            ? {
+                authorization: 'Bearer default',
+                'proxy-authorization': 'Basic default',
+                cookie: 'session=default',
+                'x-default': 'yes',
+              }
+            : { 'x-default': 'yes' },
+        )
+      },
+    )
+
+    it('sends request credentials to another origin', async () => {
+      const fetchFn = vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({}),
+      )
+      const agent = buildAgent({
+        service: 'https://example.com',
+        headers: { Authorization: 'Bearer default' },
+        fetch: fetchFn,
+      })
+
+      await agent.fetchHandler('//other.example/xrpc/test', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer other' },
+      })
+
+      const [url, init] = fetchFn.mock.calls[0]
+      expect(url).toEqual(new URL('https://other.example/xrpc/test'))
+      expect(new Headers(init?.headers).get('Authorization')).toBe(
+        'Bearer other',
+      )
+    })
   })
 
   describe('websocket', () => {
@@ -275,6 +377,22 @@ describe(buildAgent, () => {
       websocketHandler(async () => '/xrpc/x', {})
       const [url] = websocket.mock.calls[0]
       await expect(url()).rejects.toThrow(TypeError)
+    })
+
+    test.each([
+      { note: 'an absolute URL', path: 'wss://other.example/xrpc/x' },
+      { note: 'a protocol relative URL', path: '//other.example/xrpc/x' },
+    ])('rejects $note on another origin', async ({ path }) => {
+      const { websocket, websocketHandler } = setup({
+        service: 'https://example.com',
+        headers: { Authorization: 'Bearer default' },
+      })
+      // @ts-expect-error a caller can bypass the type
+      websocketHandler(async () => path, {})
+      const [url] = websocket.mock.calls[0]
+      await expect(url()).rejects.toThrow(
+        'does not match the service origin "https://example.com"',
+      )
     })
 
     it('merges config and subscription headers, with subscription taking priority', () => {
