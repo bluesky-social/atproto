@@ -52,10 +52,11 @@ export type OzoneConfig = Partial<ozone.OzoneEnvironment> & {
 export type TestServerParams = {
   dbPostgresUrl: string
   dbPostgresSchema: string
-  pds: Partial<PdsConfig>
+  // @NOTE A network binds the sockets of its services itself
+  pds: Partial<PdsConfig> & { socket?: never }
   plc: Partial<PlcConfig>
   bsky: Partial<BskyConfig>
-  ozone: Partial<OzoneConfig>
+  ozone: Partial<OzoneConfig> & { socket?: never }
   introspect: Partial<IntrospectConfig>
   extraPdses: number
   /**
