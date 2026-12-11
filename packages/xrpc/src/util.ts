@@ -51,8 +51,8 @@ export function constructMethodCallUrl(
   nsid: string,
   schema: LexXrpcProcedure | LexXrpcQuery,
   params?: QueryParams,
-): string {
-  const pathname = `/xrpc/${encodeURIComponent(nsid)}`
+): `/xrpc/${string}` {
+  const pathname = `/xrpc/${encodeURIComponent(nsid)}` as const
   if (!params) return pathname
 
   const searchParams: [string, string][] = []

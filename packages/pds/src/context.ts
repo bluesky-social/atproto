@@ -224,6 +224,7 @@ export class AppContext implements AsyncDisposable {
             credentials: cfg.blobstore.credentials,
             uploadTimeoutMs: cfg.blobstore.uploadTimeoutMs,
             requestTimeoutMs: cfg.blobstore.requestTimeoutMs,
+            presignedDownloads: cfg.blobstore.presignedDownloads ?? false,
           })
         : DiskBlobStore.creator(
             cfg.blobstore.location,

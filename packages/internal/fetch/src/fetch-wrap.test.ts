@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
-import { timedFetch } from './fetch-wrap.js'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { bindFetch, timedFetch } from './fetch-wrap.js'
+import type { Fetch } from './fetch.js'
 
 /** Never settles unless its signal aborts, then rejects with the reason. */
 function hangingFetch() {
@@ -41,5 +42,18 @@ describe(timedFetch, () => {
       fetch('https://example.com', { signal: AbortSignal.abort(reason) }),
     ).rejects.toBe(reason)
     expect(inner).not.toHaveBeenCalled()
+  })
+})
+
+describe(bindFetch, () => {
+  it('can be called as a method of any object', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response())
+    const object = { fetch: bindFetch(fetch) }
+
+    expectTypeOf(object.fetch).toEqualTypeOf<Fetch<any>>()
+
+    await object.fetch('https://example.com/')
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch.mock.contexts[0]).toBe(globalThis)
   })
 })

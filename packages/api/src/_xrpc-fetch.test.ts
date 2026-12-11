@@ -45,6 +45,17 @@ export function xrpcError(status: number, error: string, message?: string) {
   return Response.json({ error, message }, { status })
 }
 
+/**
+ * Makes `response` look like one returned by `fetch()` after following
+ * redirects to `url`.
+ */
+export function redirectedResponse(url: string, response: Response): Response {
+  return Object.defineProperties(response, {
+    redirected: { value: true },
+    url: { value: url },
+  })
+}
+
 export const DID = 'did:plc:alice'
 
 /**

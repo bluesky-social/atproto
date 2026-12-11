@@ -86,6 +86,25 @@ export interface ServerConfigValues {
   videoThumbnailUrlPattern?: string
   blobRateLimitBypassKey?: string
   blobRateLimitBypassHostname?: string
+  /**
+   * Hostnames of the PDSes whose `getBlob` redirects (such as to a presigned
+   * S3 URL) `/blob/` answers with a 307 to the same location, instead of
+   * following them and streaming the blob: "pds.example.com", or
+   * ".example.com" for its subdomains. List only PDSes that meet both of
+   * these requirements:
+   *
+   * - You trust them. A listed PDS can make `/blob/` redirect anywhere (an
+   *   open redirect).
+   * - They answer a HEAD to `getBlob` without redirecting it. A HEAD to
+   *   `/blob/` is sent to a listed PDS as a HEAD (and to any other PDS as a
+   *   GET), as the URL it redirects a GET to may only accept a GET. A listed
+   *   PDS that answers a HEAD 404 or 405 makes `/blob/` answer every HEAD for
+   *   its blobs 404. `@atproto/pds` answers a HEAD from the blob's metadata.
+   *
+   * Enable this only once every consumer of `/blob/` follows redirects and
+   * checks the blob's CID itself.
+   */
+  blobRedirectDownstreamHostnames?: string[]
   // identity
   didPlcUrl: string
   handleResolveNameservers?: string[]
@@ -281,6 +300,18 @@ export class ServerConfig {
       !blobRateLimitBypassKey || blobRateLimitBypassHostname,
       'must specify a hostname when using a blob rate limit bypass key',
     )
+    // e.g. "pds.example.com", or ".example.com" for its subdomains
+    const blobRedirectDownstreamHostnames = envList(
+      process.env.BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES,
+    )
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean)
+    for (const hostname of blobRedirectDownstreamHostnames) {
+      assert(
+        /^\.?[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(hostname),
+        `invalid hostname in BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES: ${hostname}`,
+      )
+    }
     const adminPasswords = envList(
       process.env.BSKY_ADMIN_PASSWORDS || process.env.BSKY_ADMIN_PASSWORD,
     )
@@ -501,6 +532,7 @@ export class ServerConfig {
       externalRecordsSafeDomains,
       blobRateLimitBypassKey,
       blobRateLimitBypassHostname,
+      blobRedirectDownstreamHostnames,
       adminPasswords,
       modServiceDid,
       eventProxyTrackingEndpoint,
@@ -730,6 +762,10 @@ export class ServerConfig {
 
   get blobRateLimitBypassHostname() {
     return this.cfg.blobRateLimitBypassHostname
+  }
+
+  get blobRedirectDownstreamHostnames(): string[] {
+    return this.cfg.blobRedirectDownstreamHostnames ?? []
   }
 
   get didPlcUrl() {

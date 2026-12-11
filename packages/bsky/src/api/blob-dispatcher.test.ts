@@ -1,9 +1,13 @@
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import { type RequestListener, type Server, createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { request } from 'undici'
 import { describe, expect, it } from 'vitest'
 import type { ServerConfig } from '../config.js'
-import { createBlobDispatcher } from './blob-dispatcher.js'
+import {
+  RATE_LIMIT_BYPASS_HEADER,
+  createBlobDispatcher,
+} from './blob-dispatcher.js'
 
 const createConfig = (proxyMaxRetries: number) =>
   ({
@@ -41,6 +45,51 @@ async function getRequestCount(statusCode: number, proxyMaxRetries: number) {
   return requestCount
 }
 
+async function listen(server: Server): Promise<string> {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address() as AddressInfo
+  return `http://127.0.0.1:${port}`
+}
+
+/**
+ * Follows a redirect, to the same origin or to another one, and returns the
+ * bypass header the final hop received.
+ */
+async function bypassHeaderAfterRedirect(crossOrigin: boolean) {
+  let received: string | string[] | undefined
+  const final: RequestListener = (req, res) => {
+    received = req.headers[RATE_LIMIT_BYPASS_HEADER]
+    res.writeHead(200).end()
+  }
+  await using target = createServer(final)
+  const targetOrigin = await listen(target)
+  await using entry = createServer((req, res) => {
+    if (req.url === '/final') return final(req, res)
+    res
+      .writeHead(302, {
+        location: crossOrigin ? `${targetOrigin}/final` : '/final',
+      })
+      .end()
+  })
+  const entryOrigin = await listen(entry)
+
+  const dispatcher = createBlobDispatcher(createConfig(0))
+  try {
+    const res = await request(`${entryOrigin}/start`, {
+      dispatcher,
+      headers: { [RATE_LIMIT_BYPASS_HEADER]: 'secret' },
+    })
+    // Only the final hop answers 200: the redirect was followed.
+    expect(res.statusCode).toBe(200)
+    await res.body.dump()
+  } finally {
+    await dispatcher.close()
+  }
+
+  return received
+}
+
 describe(createBlobDispatcher, () => {
   it('does not retry 429 responses', async () => {
     expect(await getRequestCount(429, 3)).toBe(1)
@@ -48,5 +97,13 @@ describe(createBlobDispatcher, () => {
 
   it('retains the configured retry count for other statuses', async () => {
     expect(await getRequestCount(503, 2)).toBe(3)
+  })
+
+  it('keeps the rate limit bypass header on same-origin redirects', async () => {
+    expect(await bypassHeaderAfterRedirect(false)).toBe('secret')
+  })
+
+  it('strips the rate limit bypass header on cross-origin redirects', async () => {
+    expect(await bypassHeaderAfterRedirect(true)).toBeUndefined()
   })
 })

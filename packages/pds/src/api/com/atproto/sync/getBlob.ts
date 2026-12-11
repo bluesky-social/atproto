@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream'
 import { parseCid } from '@atproto/lex-data'
 import { BlobNotFoundError } from '@atproto/repo'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
@@ -15,7 +16,7 @@ export default function (server: Server, ctx: AppContext) {
         // always allow
       },
     }),
-    handler: async ({ params, res, auth }) => {
+    handler: async ({ params, req, res, auth }) => {
       const { did } = params
       await assertRepoAvailability(ctx, did, isUserOrAdmin(auth, did))
 
@@ -24,7 +25,17 @@ export default function (server: Server, ctx: AppContext) {
         if (!(await store.repo.blob.hasRecordsForBlob(cid))) {
           throw new InvalidRequestError('Blob not found', 'BlobNotFound')
         }
+        // @NOTE Express routes HEAD requests to this handler. A presigned URL
+        // is only valid for the HTTP method it was signed for, so a HEAD must
+        // not be redirected to a GET URL. Answer it from the blob metadata,
+        // without reading the blobstore.
+        if (req.method === 'HEAD') {
+          const metadata = await store.repo.blob.getBlobMetadata(cid)
+          return { ...metadata, stream: Readable.from([]) }
+        }
         try {
+          const url = await store.repo.blob.getDownloadUrl(cid)
+          if (url) return { url }
           return await store.repo.blob.getBlob(cid)
         } catch (err) {
           if (err instanceof BlobNotFoundError) {
@@ -36,6 +47,13 @@ export default function (server: Server, ctx: AppContext) {
       })
       if (!found) {
         throw new InvalidRequestError('Blob not found')
+      }
+      if ('url' in found) {
+        return {
+          status: 307,
+          location: found.url,
+          headers: { 'cache-control': 'no-store' },
+        }
       }
       res.setHeader('content-length', found.size)
 
