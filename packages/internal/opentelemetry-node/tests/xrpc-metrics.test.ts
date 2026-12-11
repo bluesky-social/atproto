@@ -57,6 +57,7 @@ const procedure = (id: Nsid, encoding: string) => ({
 const LEXICONS: Parameters<typeof xrpcServer.createServer>[0] = [
   query('io.example.json', 'application/json'),
   query('io.example.empty'),
+  query('io.example.moved'),
   query('io.example.stream', 'application/octet-stream'),
   query('io.example.fail', 'application/json'),
   query('io.example.invalid', 'application/json'),
@@ -221,6 +222,10 @@ function createXrpcServer() {
 
   server.method('io.example.json', json)
   server.method('io.example.empty', () => undefined)
+  server.method('io.example.moved', () => ({
+    status: 302,
+    location: '/elsewhere',
+  }))
   server.method('io.example.stream', () =>
     octets(Readable.from([Buffer.from('a')])),
   )
@@ -274,6 +279,12 @@ it.for([
     note: 'a streamed output',
     nsid: 'io.example.stream',
     attributes: { input: 'none', output: 'stream' },
+  },
+  {
+    note: 'a redirect',
+    nsid: 'io.example.moved',
+    init: { redirect: 'manual' as const },
+    attributes: { input: 'none', output: 'redirect' },
   },
   {
     note: 'a handler failure',

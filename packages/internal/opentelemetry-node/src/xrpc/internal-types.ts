@@ -10,6 +10,8 @@ export type OutputGuards = {
   isHandlerSuccess: OutputGuard
   isHandlerPipeThroughBuffer: OutputGuard
   isHandlerPipeThroughStream: OutputGuard
+  /** From the version that lets handlers redirect */
+  isHandlerRedirect?: OutputGuard
 }
 
 export type XrpcServerExports = Partial<OutputGuards> & {

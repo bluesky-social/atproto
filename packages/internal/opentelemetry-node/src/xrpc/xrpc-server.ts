@@ -81,6 +81,7 @@ function getOutputGuards(
     isHandlerSuccess,
     isHandlerPipeThroughBuffer,
     isHandlerPipeThroughStream,
+    isHandlerRedirect,
   } = moduleExports
   if (
     typeof isHandlerSuccess === 'function' &&
@@ -91,6 +92,7 @@ function getOutputGuards(
       isHandlerSuccess,
       isHandlerPipeThroughBuffer,
       isHandlerPipeThroughStream,
+      ...(typeof isHandlerRedirect === 'function' && { isHandlerRedirect }),
     }
   }
   return undefined
@@ -174,6 +176,7 @@ function classifyInput(input: unknown): XrpcInput {
 /** Classifies a handler's output the way `createHandlerInternal()` sends it. */
 function classifyOutput(output: unknown, guards: OutputGuards): XrpcOutput {
   if (!output) return 'empty'
+  if (guards.isHandlerRedirect?.(output)) return 'redirect'
   if (guards.isHandlerPipeThroughStream(output)) return 'stream'
   if (guards.isHandlerPipeThroughBuffer(output)) return 'buffered'
   if (guards.isHandlerSuccess(output)) {
