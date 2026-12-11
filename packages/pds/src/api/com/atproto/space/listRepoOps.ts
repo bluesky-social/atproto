@@ -2,6 +2,7 @@ import { COMMIT_MAC_PROFILE } from '@atproto/space'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import { ACCESS_FULL } from '../../../../auth-scope.js'
 import type { AppContext } from '../../../../context.js'
+import { events } from '../../../../events.js'
 import { com } from '../../../../lexicons/index.js'
 import { assertRepoAvailability } from '../sync/util.js'
 import {
@@ -67,6 +68,8 @@ export default function (server: Server, ctx: AppContext) {
         last && ops.length === limit
           ? formatCursor(last.rev, last.idx)
           : undefined
+      const headers = commitMacHeaders(commit, mac)
+      events.spaceRepoSynced('listRepoOps', ops.length, cursor === undefined)
       return {
         encoding: 'application/json',
         body: {
@@ -81,7 +84,7 @@ export default function (server: Server, ctx: AppContext) {
           cursor: nextCursor,
           commit,
         },
-        headers: commitMacHeaders(commit, mac),
+        headers,
       }
     },
   })

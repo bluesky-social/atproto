@@ -183,11 +183,7 @@ export class AuthVerifier {
           if (header.typ === BSG_JWT_TYP) {
             verifier = 'bsg'
             // await so a rejection is caught below and logged as a failure
-            const output = await this.bsg(ctx, token, opts.scope)
-            if (opts.requireUser && output.credentials.type === 'none') {
-              throw new AuthRequiredError(undefined, 'AuthMissing')
-            }
-            return output
+            return await this.bsg(ctx, token, opts.scope, opts.requireUser)
           }
           if (header.typ === 'at+jwt') {
             verifier = 'entrywaySession'
@@ -439,6 +435,7 @@ export class AuthVerifier {
     reqCtx: ReqCtx,
     token: string,
     scope: BsgScope,
+    requireUser: boolean,
   ): Promise<StandardOutput | NullOutput> => {
     if (!this.bsgJwtSecret) {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
@@ -449,6 +446,11 @@ export class AuthVerifier {
       issuer: BSG_JWT_ISSUER,
       audience: BSG_JWT_AUDIENCE,
     })
+    // Before the scope check: a logged-out user's token only has the read
+    // scope, and they need to log in, not a different scope.
+    if (requireUser && payload.sub === undefined) {
+      throw new AuthRequiredError(undefined, 'AuthMissing')
+    }
     if (!Array.isArray(payload.scopes) || !payload.scopes.includes(scope)) {
       throw new ForbiddenError(
         `token lacks required scope: ${scope}`,
