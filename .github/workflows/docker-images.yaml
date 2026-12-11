@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - main
+      - pds-xrpc-telemetry
 
 # Each registry has its own job, so that each only holds its own credentials.
 # Both build the same images concurrently: only the image-ghcr jobs write the
