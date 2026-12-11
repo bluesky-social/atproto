@@ -1,4 +1,4 @@
-import getPort from 'get-port'
+import type { AddressInfo } from 'node:net'
 import { test } from 'vitest'
 import { emptyDbFixture } from '@atproto/dev-infra/fixtures'
 import { BsyncService, authWithApiKey, createClient } from '../src/index.js'
@@ -13,7 +13,7 @@ export const bsyncTest = test
     await using stack = new AsyncDisposableStack()
     const bsync = stack.adopt(
       await BsyncService.fromEnv({
-        port: await getPort(),
+        port: 0, // A port the OS picks
         dbUrl,
         apiKeys: [API_KEY],
         longPollTimeoutMs: 500,
@@ -29,7 +29,7 @@ export const bsyncTest = test
   .extend('client', { scope: 'file' }, async ({ bsync }) => {
     return createClient({
       httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
+      baseUrl: `http://localhost:${(bsync.server.address() as AddressInfo).port}`,
       interceptors: [authWithApiKey(API_KEY)],
     })
   })

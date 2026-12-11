@@ -1,11 +1,10 @@
 import { rm } from 'node:fs/promises'
 import { createOp } from '@did-plc/lib'
-import getPort from 'get-port'
 import { describe, expect, test, vi } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { wait } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
-import { TestPds, TestPlc, mockResolvers } from '@atproto/dev-env'
+import { ReservedPort, TestPds, TestPlc, mockResolvers } from '@atproto/dev-env'
 import { Client } from '@atproto/lex'
 import {
   type DidString,
@@ -21,8 +20,14 @@ const it = test
   .extend('entrywayKeys', { scope: 'file' }, async () => ({
     jwtSigningKey: await Secp256k1Keypair.create({ exportable: true }),
     plcRotationKey: await Secp256k1Keypair.create({ exportable: true }),
-    entrywayPort: await getPort(),
   }))
+  // The PDS is configured with the entryway's URL, and the entryway with the
+  // PDS's: the entryway takes over this socket once the PDS is up.
+  .extend('entrywaySocket', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const socket = await ReservedPort.create()
+    onCleanup(() => socket[Symbol.asyncDispose]())
+    return socket
+  })
   .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
     const plc = await TestPlc.create({})
     onCleanup(() => plc.close())
@@ -31,10 +36,10 @@ const it = test
   .extend(
     'pds',
     { scope: 'file' },
-    async ({ entrywayKeys, plc }, { onCleanup }) => {
-      const { jwtSigningKey, plcRotationKey, entrywayPort } = entrywayKeys
+    async ({ entrywayKeys, entrywaySocket, plc }, { onCleanup }) => {
+      const { jwtSigningKey, plcRotationKey } = entrywayKeys
       const pds = await TestPds.create({
-        entrywayUrl: `http://localhost:${entrywayPort}`,
+        entrywayUrl: entrywaySocket.url,
         entrywayDid: 'did:example:entryway',
         entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
         entrywayPlcRotationKey: plcRotationKey.did(),
@@ -53,10 +58,10 @@ const it = test
   .extend(
     'entryway',
     { scope: 'file' },
-    async ({ entrywayKeys, plc, pds }, { onCleanup }) => {
-      const { jwtSigningKey, plcRotationKey, entrywayPort } = entrywayKeys
+    async ({ entrywayKeys, entrywaySocket, plc, pds }, { onCleanup }) => {
+      const { jwtSigningKey, plcRotationKey } = entrywayKeys
       const entryway = await MockEntryway.create({
-        port: entrywayPort,
+        socket: entrywaySocket,
         serviceDid: 'did:example:entryway',
         plcUrl: plc.url,
         pdsUrl: pds.url,

@@ -8,12 +8,12 @@ import { createServiceJwt } from '@atproto/xrpc-server'
 import { TestBsky } from './bsky.js'
 import { TestBsync } from './bsync.js'
 import { EXAMPLE_LABELER } from './const.js'
-import getPort from './get-port.js'
 import { IntrospectServer } from './introspect.js'
 import { TestNetworkNoAppView } from './network-no-appview.js'
 import { TestOzone } from './ozone.js'
 import { TestPds } from './pds.js'
 import { TestPlc } from './plc.js'
+import { ReservedPort } from './reserve-port.js'
 import { LexiconAuthorityProfile } from './service-profile-lexicon.js'
 import { OzoneServiceProfile } from './service-profile-ozone.js'
 import { SetupStack, disposableStack } from './setup-stack.js'
@@ -78,26 +78,28 @@ export class TestNetwork
 
     await using stack = new SetupStack()
 
+    // @NOTE Each service starts once those whose URL it is configured with
+    // listen. Ozone and the PDS are configured with each other's URL: ozone
+    // takes over a socket held from before either is configured.
     const plc = await TestPlc.create(params.plc ?? {})
     stack.use(plc)
 
-    const bskyPort = params.bsky?.port ?? (await getPort())
-    const pdsPort = params.pds?.port ?? (await getPort())
-    const ozonePort = params.ozone?.port ?? (await getPort())
+    const ozoneSocket = params.ozone?.port
+      ? undefined
+      : stack.use(await ReservedPort.create())
+    const ozoneUrl = `http://localhost:${ozoneSocket?.port ?? params.ozone?.port}`
 
     const thirdPartyPds = await TestPds.create({
       didPlcUrl: plc.url,
       ...params.pds,
       inviteRequired: false,
-      port: await getPort(),
+      port: undefined,
     })
     // @NOTE Only needed during setup: closed when create() returns or unwinds
     // (disposing it again through `stack` is a no-op). A SetupStack, so that a
     // failing close() neither masks a setup error nor rejects a finished setup.
     await using setupOnlyStack = stack.use(new SetupStack())
     setupOnlyStack.use(thirdPartyPds)
-
-    const ozoneUrl = `http://localhost:${ozonePort}`
 
     // @TODO (?) rework the ServiceProfile to live on a separate PDS instead of
     // requiring to migrate to the main PDS
@@ -117,14 +119,11 @@ export class TestNetwork
     stack.use(bsync)
 
     const bsky = await TestBsky.create({
-      port: bskyPort,
       plcUrl: plc.url,
-      pdsPort,
       bsyncApiKey,
       bsyncUrl: bsync.url,
       rolodexUrl: process.env.BSKY_ROLODEX_URL,
       rolodexIgnoreBadTls: true,
-      repoProvider: `ws://localhost:${pdsPort}`,
       dbPostgresSchema: schemas.bsky,
       dbPostgresUrl,
       redisHost,
@@ -139,7 +138,6 @@ export class TestNetwork
     bsync.ctx.dataplaneClients = [bsky.ctx.dataplane]
 
     const pds = await TestPds.create({
-      port: pdsPort,
       didPlcUrl: plc.url,
       bskyAppViewUrl: bsky.url,
       bskyAppViewDid: bsky.ctx.cfg.serverDid,
@@ -152,9 +150,10 @@ export class TestNetwork
 
     // mock before any events start flowing from pds so that we don't miss e.g. any handle resolutions.
     mockNetworkUtilities(pds, bsky)
+    bsky.subscribeRepos(`ws://localhost:${pds.port}`)
 
     const ozone = await TestOzone.create({
-      port: ozonePort,
+      socket: ozoneSocket,
       plcUrl: plc.url,
       signingKey: ozoneServiceProfile.key,
       serverDid: ozoneServiceProfile.did,
