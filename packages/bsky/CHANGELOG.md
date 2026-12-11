@@ -1,5 +1,13 @@
 # @atproto/bsky
 
+## 0.5.37
+
+### Patch Changes
+
+- [#6162](https://github.com/bluesky-social/atproto/pull/6162) [`d2f3fc5`](https://github.com/bluesky-social/atproto/commit/d2f3fc5dedd148e745a1d23399fa70c3a55e113e) Thanks [@ds-boyce](https://github.com/ds-boyce)! - Return author-visible post view counts starting at one view.
+  
+  Refresh the shared post-view lexicon to match the updated view count behavior.
+
 ## 0.5.36
 
 ### Patch Changes
