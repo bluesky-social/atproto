@@ -1,5 +1,13 @@
 # @atproto/oauth-provider-ui
 
+## 0.11.7
+
+### Patch Changes
+
+- [#5414](https://github.com/bluesky-social/atproto/pull/5414) [`36096fc`](https://github.com/bluesky-social/atproto/commit/36096fcbe5ff3d7239f1f917827d368b80c8dd01) Thanks [@dolciss](https://github.com/dolciss)! - Update Japanese translations
+- Updated dependencies []:
+  - @atproto/oauth-provider-api@0.12.5
+
 ## 0.11.6
 
 ### Patch Changes

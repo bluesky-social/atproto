@@ -1,5 +1,11 @@
 # @atproto-labs/fetch
 
+## 0.5.1
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Add an explicit return type to `bindFetch`.
+
 ## 0.5.0
 
 ### Minor Changes

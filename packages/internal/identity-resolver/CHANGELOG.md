@@ -1,5 +1,12 @@
 # @atproto-labs/identity-resolver
 
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto-labs/did-resolver@0.4.1
+
 ## 0.5.0
 
 ### Minor Changes

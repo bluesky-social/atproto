@@ -1,5 +1,11 @@
 # @atproto/lex-rpc
 
+## 0.3.4
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Only send the credentials (`Authorization`, `Proxy-Authorization` and `Cookie`) of the `buildAgent()` config headers to the service origin, and reject subscriptions to another origin. `buildAgent()` now throws a `TypeError` for an invalid service URL (`xrpc()` requests fail without retries). Document the expected redirect behavior of `FetchHandler` (matching WHATWG `fetch()`), and export the `isReadableStream` helper.
+
 ## 0.3.3
 
 ### Patch Changes

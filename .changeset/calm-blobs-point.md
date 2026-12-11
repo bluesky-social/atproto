@@ -1,5 +1,0 @@
----
-"@atproto/bsky": patch
----
-
-Add `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` (empty by default): a comma-separated list of PDS hostnames, such as `pds.example.com`, or `.example.com` for its subdomains. When a listed PDS redirects `getBlob` (such as to a presigned S3 URL), `/blob/` answers with a `307` to the same location, with `Cache-Control: no-store`, instead of following the redirect and streaming the blob. The redirects of other PDSes are still followed. List only PDSes that meet both of these requirements: you trust them, since a listed PDS can make `/blob/` redirect anywhere (an open redirect), and they answer a `HEAD` to `getBlob` without redirecting it, since `/blob/` sends a `HEAD` to a listed PDS as a `HEAD` (a listed PDS that answers it `404` or `405` makes `/blob/` answer every `HEAD` for its blobs `404`). A redirect to anything but an `https:` URL without credentials is answered `502`. Enable it only once every `/blob/` client follows redirects and checks the blob's CID itself.

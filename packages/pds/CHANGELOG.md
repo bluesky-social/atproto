@@ -1,5 +1,31 @@
 # @atproto/pds
 
+## 0.7.0
+
+### Minor Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Redirect S3-backed `getBlob` requests to short-lived presigned download URLs after checking account and blob availability. Continue streaming disk-backed blobs directly, and answer `HEAD` requests from the blob's stored size and MIME type without redirecting. Presigned downloads are disabled by default: set `PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS=true` to enable them, once clients can reach the S3 endpoint.
+
+### Patch Changes
+
+- [#6136](https://github.com/bluesky-social/atproto/pull/6136) [`be6ddda`](https://github.com/bluesky-social/atproto/commit/be6ddda6ef9d0ce340831f86aca239f27271a7d7) Thanks [@foysalit](https://github.com/foysalit)! - Block self-service account deletion confirmation while the account is taken down.
+
+- [#6094](https://github.com/bluesky-social/atproto/pull/6094) [`7081935`](https://github.com/bluesky-social/atproto/commit/7081935c79ded94a1c38b3e53a497f0ad6532fc6) Thanks [@foysalit](https://github.com/foysalit)! - Skip invite-history queries and omit `invites` and `invitedBy` from admin account views when the PDS allows open registration.
+
+- [#6154](https://github.com/bluesky-social/atproto/pull/6154) [`0b9de5b`](https://github.com/bluesky-social/atproto/commit/0b9de5b322b2c6394542bd4dd77e516bccb6a516) Thanks [@devinivy](https://github.com/devinivy)! - Add repo write, subscribeRepos delivery and subscriber, and space repo sync metrics.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch-node@0.6.1
+  - @atproto/xrpc-server@0.13.23
+  - @atproto/jwk@0.9.0
+  - @atproto/oauth-provider@0.30.0
+  - @atproto/aws@0.4.2
+  - @atproto-labs/fetch@0.5.1
+  - @atproto/repo@0.12.2
+  - @atproto/identity@0.5.31
+  - @atproto-labs/xrpc-utils@0.1.44
+  - @atproto/lex-client@0.7.4
+  - @atproto/oauth-types@0.9.1
+
 ## 0.6.6
 
 ### Patch Changes

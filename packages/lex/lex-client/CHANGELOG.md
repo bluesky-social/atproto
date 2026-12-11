@@ -1,5 +1,12 @@
 # @atproto/lex-client
 
+## 0.7.4
+
+### Patch Changes
+
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto/lex-rpc@0.3.4
+
 ## 0.7.3
 
 ### Patch Changes

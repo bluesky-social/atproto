@@ -1,5 +1,12 @@
 # @atproto-labs/did-resolver
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch@0.5.1
+
 ## 0.4.0
 
 ### Minor Changes
