@@ -348,7 +348,7 @@ export class FeedHydrator {
           const value = feature?.value
           if (value?.case !== 'sint64Val' && value?.case !== 'sintVal') continue
           const count = Number(value.value)
-          if (Number.isSafeInteger(count) && count >= 100) map.set(uri, count)
+          if (Number.isSafeInteger(count) && count >= 1) map.set(uri, count)
         }
       }
       return map

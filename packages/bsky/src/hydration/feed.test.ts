@@ -39,18 +39,33 @@ describe('post view count hydration', () => {
   test.each([
     {
       note: 'below threshold',
-      value: { case: 'sint64Val', value: 99n },
+      value: { case: 'sint64Val', value: 0n },
       expected: undefined,
     },
     {
       note: 'at threshold',
-      value: { case: 'sint64Val', value: 100n },
-      expected: 100,
+      value: { case: 'sint64Val', value: 1n },
+      expected: 1,
     },
     {
       note: 'above threshold',
-      value: { case: 'sint64Val', value: 101n },
-      expected: 101,
+      value: { case: 'sint64Val', value: 2n },
+      expected: 2,
+    },
+    {
+      note: 'double-digit count',
+      value: { case: 'sint64Val', value: 99n },
+      expected: 99,
+    },
+    {
+      note: 'legacy integer at threshold',
+      value: { case: 'sintVal', value: 1 },
+      expected: 1,
+    },
+    {
+      note: 'legacy integer below threshold',
+      value: { case: 'sintVal', value: 0 },
+      expected: undefined,
     },
     {
       note: 'legacy integer',
