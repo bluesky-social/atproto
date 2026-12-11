@@ -346,15 +346,24 @@ export class S3BlobStore implements BlobStore {
       // AppView, which forwards this header).
       ResponseCacheControl: 'private',
     })
-    // @NOTE An optional checksum request can reduce S3-provider compatibility.
-    // The PDS does not consume the download to validate its checksum.
+    // @NOTE Optional checksum parameters can reduce S3-provider compatibility,
+    // and these serve no purpose: the PDS does not consume the download to
+    // validate its checksum, and a GET has no body to check. In the build
+    // step, the SDK sets "x-amz-checksum-mode" and, unless an
+    // "x-amz-checksum-*" header is already present, a CRC32 of the empty body
+    // ("x-amz-checksum-crc32"). The presigner hoists both into the URL. Low
+    // priority removes them after the SDK has added them.
     command.middlewareStack.add(
       (next) => async (args) => {
         const request = args.request as { headers: Record<string, string> }
-        delete request.headers['x-amz-checksum-mode']
+        for (const name of Object.keys(request.headers)) {
+          if (name.toLowerCase().startsWith('x-amz-checksum-')) {
+            delete request.headers[name]
+          }
+        }
         return next(args)
       },
-      { step: 'build', name: 'omitDownloadChecksumMode' },
+      { step: 'build', priority: 'low', name: 'omitDownloadChecksums' },
     )
     return getSignedUrl(this.client, command, { expiresIn: 60 })
   }

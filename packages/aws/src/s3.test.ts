@@ -197,7 +197,11 @@ describe(S3BlobStore, () => {
           `attachment; filename="${testCid}"`,
         )
         expect(url.searchParams.get('response-cache-control')).toBe('private')
-        expect(url.searchParams.has('x-amz-checksum-mode')).toBe(false)
+        expect(
+          [...url.searchParams.keys()].filter((key) =>
+            key.toLowerCase().startsWith('x-amz-checksum-'),
+          ),
+        ).toEqual([])
         expect(head).toHaveBeenCalledWith({
           Bucket: 'test-bucket',
           Key: `blocks/did:example:alice/${testCid}`,
