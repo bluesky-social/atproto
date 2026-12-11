@@ -664,7 +664,7 @@
       "cid": "bafyreienkrtmhhf45ah742jkltbt53kbk7om53yl42rvjho4vkbka5zg3m"
     },
     "app.bsky.feed.defs": {
-      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/defs.json",
+      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/fa940b21fa0d793c2961ef7574e56bf159a16282/lexicons/app/bsky/feed/defs.json",
       "cid": "bafyreiftha7gd5bxarxeos6ooduyaupjjb7wlc3qqm5yharowggesosjbi"
     },
     "app.bsky.feed.describeFeedGenerator": {
