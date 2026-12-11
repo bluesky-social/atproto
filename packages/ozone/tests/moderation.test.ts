@@ -1,4 +1,4 @@
-import { describe, expect, vi } from 'vitest'
+import { assert, describe, expect, vi } from 'vitest'
 import {
   ChatBskyConvoDefs,
   ComAtprotoModerationDefs,
@@ -759,6 +759,73 @@ describe('moderation', () => {
           subject: repoSubject(sc.dids.bob),
         }),
       ).rejects.toThrow('Subject is not taken down')
+    })
+
+    it('restarts an account suspension when it is suspended again', async ({
+      network,
+      sc,
+      moderation: { getRepoLabels },
+    }) => {
+      const modClient = network.ozone.getModClient()
+      const getSuspendUntil = async () => {
+        const { subjectStatuses } = await modClient.queryStatuses(
+          { subject: sc.dids.bob },
+          'moderator',
+        )
+        return subjectStatuses[0]?.suspendUntil
+      }
+
+      await modClient.performTakedown({
+        subject: repoSubject(sc.dids.bob),
+        durationInHours: 24,
+      })
+      const firstSuspendUntil = await getSuspendUntil()
+      assert(firstSuspendUntil)
+
+      await modClient.performTakedown({
+        subject: repoSubject(sc.dids.bob),
+        durationInHours: 72,
+      })
+      const secondSuspendUntil = await getSuspendUntil()
+      assert(secondSuspendUntil)
+
+      // The new suspension runs from now, not from the end of the first one
+      expect(secondSuspendUntil > firstSuspendUntil).toBe(true)
+      expect(
+        secondSuspendUntil > new Date(Date.now() + 71 * HOUR).toISOString(),
+      ).toBe(true)
+      expect(
+        secondSuspendUntil < new Date(Date.now() + 73 * HOUR).toISOString(),
+      ).toBe(true)
+      await expect(getRepoLabels(sc.dids.bob)).resolves.toContain('!suspend')
+
+      // A suspended account can't be permanently taken down without first
+      // reversing the suspension
+      await expect(
+        modClient.performTakedown({ subject: repoSubject(sc.dids.bob) }),
+      ).rejects.toThrow('Subject is already taken down')
+
+      await modClient.performReverseTakedown({
+        subject: repoSubject(sc.dids.bob),
+      })
+    })
+
+    it('does not replace a permanent account takedown with a suspension', async ({
+      network,
+      sc,
+    }) => {
+      const modClient = network.ozone.getModClient()
+      await modClient.performTakedown({ subject: repoSubject(sc.dids.bob) })
+      await expect(
+        modClient.performTakedown({
+          subject: repoSubject(sc.dids.bob),
+          durationInHours: 24,
+        }),
+      ).rejects.toThrow('Subject is already taken down')
+
+      await modClient.performReverseTakedown({
+        subject: repoSubject(sc.dids.bob),
+      })
     })
 
     it('fans out repo takedowns', async ({

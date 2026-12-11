@@ -215,7 +215,18 @@ const handleModerationEvent = async ({
     const status = await moderationService.getStatus(subject)
 
     if (status?.takendown && isTakedownEvent) {
-      throw new InvalidRequestError(`Subject is already taken down`)
+      // A new suspension may replace an account's current suspension, which
+      // restarts the suspension period from now. Permanent takedowns stay
+      // final, and a suspension can't be turned into one here: that would
+      // leave its suspend label in place alongside the takedown label.
+      const isSuspensionRefresh =
+        subject.isRepo() &&
+        !!status.suspendUntil &&
+        tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) &&
+        !!event.durationInHours
+      if (!isSuspensionRefresh) {
+        throw new InvalidRequestError(`Subject is already taken down`)
+      }
     }
 
     if (!status?.takendown && isReverseTakedownEvent) {
