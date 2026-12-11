@@ -1,6 +1,6 @@
 import events from 'node:events'
 import type http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Server as NetServer } from 'node:net'
 import compression from 'compression'
 import cors from 'cors'
 import express from 'express'
@@ -42,6 +42,15 @@ const KNOWN_METHODS = new Set<string>(
     )
     .map((s) => s.nsid),
 )
+
+export type StartOptions = {
+  /**
+   * A server already listening on the configured port (if any), whose socket
+   * ozone takes over (`server.listen(handle)`) instead of listening on the
+   * port.
+   */
+  socket?: NetServer
+}
 
 export class OzoneService {
   public ctx: AppContext
@@ -158,7 +167,7 @@ export class OzoneService {
     }
   }
 
-  async start(): Promise<http.Server> {
+  async start({ socket }: StartOptions = {}): Promise<http.Server> {
     if (this.dbStatsInterval) {
       throw new Error(`${this.constructor.name} already started`)
     }
@@ -182,12 +191,13 @@ export class OzoneService {
       )
     }, 10000)
     await this.ctx.sequencer.start()
-    const server = this.app.listen(this.ctx.cfg.service.port)
+    const server = this.app.listen(socket ?? this.ctx.cfg.service.port)
     this.server = server
     server.keepAliveTimeout = 90000
     this.terminator = createHttpTerminator({ server })
     await events.once(server, 'listening')
     const { port } = server.address() as AddressInfo
+    // @NOTE also checks that a socket listens on the configured port
     this.ctx.assignPort(port)
     return server
   }

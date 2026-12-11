@@ -104,7 +104,6 @@
     "@types/express-serve-static-core": "^4.17.36",
     "@types/nodemailer": "^6.4.6",
     "@types/qs": "^6.15.1",
-    "get-port": "^6.1.2",
     "puppeteer": "^25.16.0",
     "vitest": "^5.1.1",
     "ws": "^8.12.0"

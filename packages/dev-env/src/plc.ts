@@ -1,4 +1,5 @@
 import events from 'node:events'
+import type { AddressInfo } from 'node:net'
 import {
   Client as PlcClient,
   type DocumentData,
@@ -7,7 +8,6 @@ import {
 import * as plc from '@did-plc/server'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import getPort from './get-port.js'
 import type { PlcConfig } from './types.js'
 
 export class TestPlc implements AsyncDisposable {
@@ -20,9 +20,7 @@ export class TestPlc implements AsyncDisposable {
 
   static async create(cfg: PlcConfig): Promise<TestPlc> {
     const db = plc.Database.mock()
-    const port = cfg.port || (await getPort())
-    const url = `http://localhost:${port}`
-    const server = plc.PlcServer.create({ db, port, ...cfg })
+    const server = plc.PlcServer.create({ db, ...cfg })
 
     // @NOTE The published @did-plc/server renders keys in the older per-curve
     // verification method formats, while plc.directory renders them as
@@ -44,10 +42,13 @@ export class TestPlc implements AsyncDisposable {
     })
     app.use(server.app)
 
-    const httpServer = app.listen(port)
+    // @NOTE On a port the OS picks unless one is given: the PLC needs no other
+    // service, so the others can be configured with its URL once it listens.
+    const httpServer = app.listen(cfg.port ?? 0)
     await events.once(httpServer, 'listening')
     const terminator = createHttpTerminator({ server: httpServer })
-    return new TestPlc(url, port, server, terminator)
+    const { port } = httpServer.address() as AddressInfo
+    return new TestPlc(`http://localhost:${port}`, port, server, terminator)
   }
 
   get ctx(): plc.AppContext {

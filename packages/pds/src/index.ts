@@ -6,6 +6,7 @@ import 'express-async-errors'
 
 import events, { once } from 'node:events'
 import type http from 'node:http'
+import type net from 'node:net'
 import { PlcClientError } from '@did-plc/lib'
 import cors from 'cors'
 import express from 'express'
@@ -68,6 +69,14 @@ export type SkeletonHandler = MethodHandler<
   void,
   app.bsky.feed.getFeedSkeleton.$Output
 >
+
+export type StartOptions = {
+  /**
+   * A server already listening on the configured port, whose socket the PDS
+   * takes over (`server.listen(handle)`) instead of listening on the port.
+   */
+  socket?: net.Server
+}
 
 export class PDS implements AsyncDisposable {
   public ctx: AppContext
@@ -238,11 +247,22 @@ export class PDS implements AsyncDisposable {
     })
   }
 
-  async start(): Promise<http.Server> {
+  async start({ socket }: StartOptions = {}): Promise<http.Server> {
+    if (socket) {
+      const address = socket.address()
+      if (
+        typeof address !== 'object' ||
+        address?.port !== this.ctx.cfg.service.port
+      ) {
+        throw new Error(
+          `The socket does not listen on the configured port (${this.ctx.cfg.service.port})`,
+        )
+      }
+    }
     await this.ctx.sequencer.start()
     this.ctx.spacesMigration.publisher.start()
     this.ctx.spacesMigration.sweep.start()
-    const server = this.app.listen(this.ctx.cfg.service.port)
+    const server = this.app.listen(socket ?? this.ctx.cfg.service.port)
     this.server = server
     this.server.keepAliveTimeout = 90_000
     this.terminator = createHttpTerminator({ server })

@@ -4,6 +4,7 @@ import type { ExportableKeypair, Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
 import type * as ozone from '@atproto/ozone'
 import type * as pds from '@atproto/pds'
+import type { ReservedPort } from './reserve-port.js'
 
 export type IntrospectConfig = {
   port?: number
@@ -17,16 +18,16 @@ export type PlcConfig = {
 export type PdsConfig = Partial<pds.ServerEnvironment> & {
   didPlcUrl: string
   migration?: string
+  /** A socket for the PDS to take over, rather than one it reserves itself. */
+  socket?: ReservedPort
 }
 
 export type BskyConfig = Partial<bsky.ServerConfig> & {
   bsyncUrl: string
   plcUrl: string
-  repoProvider: string
   dbPostgresUrl: string
   dbPostgresSchema: string
   redisHost: string
-  pdsPort: number
   migration?: string
   privateKey?: string
 }
@@ -41,6 +42,8 @@ export type OzoneConfig = Partial<ozone.OzoneEnvironment> & {
   appviewDid: string
   dbPostgresUrl: string
   migration?: string
+  /** A socket for ozone to take over, rather than one it reserves itself. */
+  socket?: ReservedPort
   signingKey?: ExportableKeypair
   imgInvalidator?: ozone.ImageInvalidator
   videoInvalidator?: ozone.VideoInvalidator

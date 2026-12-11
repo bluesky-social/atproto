@@ -1,5 +1,4 @@
 import * as plc from '@did-plc/lib'
-import getPort from 'get-port'
 import { describe, expect } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { type DidDocument, DidResolver } from '../src/index.js'
@@ -22,7 +21,7 @@ type CreatedDids = {
 const it = plcTest
   .extend('webServer', { scope: 'file' }, async ({}, { onCleanup }) => {
     const webDb = DidWebDb.memory()
-    const webServer = await DidWebServer.create(webDb, await getPort())
+    const webServer = await DidWebServer.create(webDb)
     onCleanup(() => webServer[Symbol.asyncDispose]())
     return webServer
   })
