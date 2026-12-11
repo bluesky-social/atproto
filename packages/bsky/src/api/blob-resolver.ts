@@ -38,11 +38,17 @@ export function createMiddleware(ctx: AppContext): Middleware {
   // @TODO this should be from configuration
   const maxSize = 100 * 1024 * 1024 // 100 MB
 
-  // @NOTE Passing the redirect of any PDS on would make `/blob/` an open
-  // redirect: anyone can run a PDS for their own DID that redirects `getBlob`
-  // to a URL of their choosing, and `/blob/<their did>/<any cid>` (on the
-  // appview's domain) would then redirect there. So only the PDSes the
-  // operator lists, and trusts, have their redirect passed on.
+  // @NOTE Only the PDSes the operator lists have their redirect passed on, and
+  // listing one assumes two things of it:
+  // 1. It is trusted. Passing the redirect of any PDS on would make `/blob/`
+  //    an open redirect: anyone can run a PDS for their own DID that redirects
+  //    `getBlob` to a URL of their choosing, and `/blob/<their did>/<any cid>`
+  //    (on the appview's domain) would then redirect there.
+  // 2. It answers a HEAD to `getBlob` without redirecting it. A HEAD to
+  //    `/blob/` is sent to a listed PDS as a HEAD (see streamBlob()), so a
+  //    listed PDS that answers a HEAD 404 or 405 makes `/blob/` answer every
+  //    HEAD for its blobs 404.
+  // Any other PDS has its redirects followed, and is asked with GET.
   const { blobRedirectDownstreamHostnames: redirectHostnames } = ctx.cfg
   const returnRedirect = (url: URL) =>
     redirectHostnames.some((pattern) => matchesHostname(url.hostname, pattern))
@@ -61,8 +67,6 @@ export function createMiddleware(ctx: AppContext): Middleware {
       const streamOptions: StreamBlobOptions = {
         did: didParam,
         cid: cidParam,
-        // The PDS answers a HEAD without the blob, and without redirecting to
-        // a URL that only accepts a GET (such as a URL presigned for GET).
         method,
         signal: responseSignal(res),
         // Because we will be verifying the CID, we need to ensure that the
@@ -75,7 +79,10 @@ export function createMiddleware(ctx: AppContext): Middleware {
         returnRedirect,
       }
 
-      const factory: StreamBlobFactory = (upstream, { cid, did, url }) => {
+      const factory: StreamBlobFactory = (
+        upstream,
+        { cid, did, url, method },
+      ) => {
         if (method === 'HEAD') {
           // There is no body to check the CID against: pass on what the PDS
           // says about the blob, its content-length included.
@@ -187,13 +194,19 @@ export type StreamBlobOptions = {
   cid: string
   did: string
   acceptEncoding?: string
-  /** Defaults to GET. The response to a HEAD has no body for the factory. */
+  /**
+   * The method of the client, GET by default. A HEAD is only sent as a HEAD to
+   * a PDS whose redirect is returned (see {@link returnRedirect}), and as a GET
+   * to any other: the factory gets the method that was sent.
+   */
   method?: 'GET' | 'HEAD'
   signal?: AbortSignal
   /**
    * Given the `getBlob` URL of the PDS, whether to resolve to the URL it
    * redirects to, without following it or calling the factory. Such a URL
-   * must be https with no userinfo, or the request fails with a 502.
+   * must be https with no userinfo, or the request fails with a 502. Return
+   * true only for a PDS that answers a HEAD to `getBlob` without redirecting
+   * it, as a HEAD is sent to such a PDS as a HEAD (see {@link method}).
    */
   returnRedirect?: (url: URL) => boolean
 }
@@ -204,6 +217,8 @@ export type StreamBlobFactory = (
     url: URL
     did: AtprotoDid
     cid: Cid
+    /** The method sent to the PDS. The response to a HEAD has no body. */
+    method: 'GET' | 'HEAD'
   },
 ) => Writable
 
@@ -220,6 +235,19 @@ export async function streamBlob(
 
   const headers = getBlobHeaders(ctx.cfg, url)
   const returnRedirect = options.returnRedirect?.(url) ?? false
+  // @NOTE A PDS may redirect a GET to a URL that only accepts a GET (such as a
+  // URL presigned for GET), which would answer a HEAD client 403 if the
+  // redirect of a GET were returned for a HEAD. So a HEAD is sent as a HEAD to
+  // a PDS whose redirect is returned, which `returnRedirect` assumes answers
+  // it without redirecting. Any other PDS is asked with GET, as some
+  // implementations answer a HEAD 404 or 405 (not every router routes a HEAD
+  // to GET handlers).
+  // If this ever causes bandwidth issues (a HEAD to `/blob/` for a PDS that is
+  // not listed downloads the whole blob, up to 100 MB), another strategy is to
+  // send a HEAD to every PDS, and fall back to GET when it answers 405 or 501.
+  // A PDS that answers a HEAD 404 would then get every HEAD answered 404, as
+  // that is also the answer to a missing blob.
+  const method = returnRedirect ? (options.method ?? 'GET') : 'GET'
 
   headers.set(
     'accept-encoding',
@@ -237,7 +265,7 @@ export async function streamBlob(
   return ctx.blobDispatcher
     .stream(
       {
-        method: options.method ?? 'GET',
+        method,
         origin: url.origin,
         path: url.pathname + url.search,
         headers,
@@ -285,7 +313,7 @@ export async function streamBlob(
             : createError(502, 'Upstream Error', { cause: upstream }) // !200 && !4xx => 502
         }
 
-        return factory(upstream, { url, did, cid })
+        return factory(upstream, { url, did, cid, method })
       },
     )
     .then(() => redirect)

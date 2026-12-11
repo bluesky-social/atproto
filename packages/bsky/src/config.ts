@@ -90,10 +90,19 @@ export interface ServerConfigValues {
    * Hostnames of the PDSes whose `getBlob` redirects (such as to a presigned
    * S3 URL) `/blob/` answers with a 307 to the same location, instead of
    * following them and streaming the blob: "pds.example.com", or
-   * ".example.com" for its subdomains. This is an allowlist because of the
-   * risk of open redirects: a listed PDS can make `/blob/` redirect anywhere,
-   * so list only PDSes you trust. Enable this only once every consumer of
-   * `/blob/` follows redirects and checks the blob's CID itself.
+   * ".example.com" for its subdomains. List only PDSes that meet both of
+   * these requirements:
+   *
+   * - You trust them. A listed PDS can make `/blob/` redirect anywhere (an
+   *   open redirect).
+   * - They answer a HEAD to `getBlob` without redirecting it. A HEAD to
+   *   `/blob/` is sent to a listed PDS as a HEAD (and to any other PDS as a
+   *   GET), as the URL it redirects a GET to may only accept a GET. A listed
+   *   PDS that answers a HEAD 404 or 405 makes `/blob/` answer every HEAD for
+   *   its blobs 404. `@atproto/pds` answers a HEAD from the blob's metadata.
+   *
+   * Enable this only once every consumer of `/blob/` follows redirects and
+   * checks the blob's CID itself.
    */
   blobRedirectDownstreamHostnames?: string[]
   // identity

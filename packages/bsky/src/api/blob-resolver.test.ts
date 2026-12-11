@@ -57,8 +57,14 @@ type AppviewOptions = {
   /** `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` */
   redirectHostnames: string[]
   takenDown?: boolean
-  /** How the PDS answers `getBlob`, given the origin of the redirect target. */
-  pds?: (target: string) => { status: number; location?: string }
+  /**
+   * How the PDS answers `getBlob`, given the origin of the redirect target, or
+   * `undefined` to serve the blob.
+   */
+  pds?: (
+    target: string,
+    req: IncomingMessage,
+  ) => { status: number; location?: string } | undefined
 }
 
 /**
@@ -78,8 +84,9 @@ async function startAppview(options: AppviewOptions) {
   const target = stack.use(await startServer(serveBlob))
   const pds = stack.use(
     await startServer((req, res) => {
-      if (!options.pds) return serveBlob(req, res)
-      const { status, location } = options.pds(target.origin)
+      const answer = options.pds?.(target.origin, req)
+      if (!answer) return serveBlob(req, res)
+      const { status, location } = answer
       res.writeHead(status, {
         'cache-control': 'no-store',
         ...(location && { location }),
@@ -175,26 +182,41 @@ describe(createMiddleware, () => {
   )
 
   // The PDS answers a HEAD without redirecting to a URL presigned for GET.
-  test.each([
-    { note: 'when no PDS is listed', redirectHostnames: [] },
-    { note: 'when the PDS is listed', redirectHostnames: [PDS_HOSTNAME] },
-  ])(
-    'asks the PDS with HEAD for a HEAD request, $note',
-    async ({ redirectHostnames }) => {
-      await using appview = await startAppview({ redirectHostnames })
-      const res = await request(appview.url, { method: 'HEAD' })
+  it('asks a listed PDS with HEAD for a HEAD request', async () => {
+    await using appview = await startAppview({
+      redirectHostnames: [PDS_HOSTNAME],
+    })
+    const res = await request(appview.url, { method: 'HEAD' })
 
-      expect(res.statusCode).toBe(200)
-      expect(res.headers).toMatchObject({
-        'content-type': 'image/jpeg',
-        'content-length': String(BLOB.length),
-        'content-security-policy': `default-src 'none'; sandbox`,
-        'x-content-type-options': 'nosniff',
-      })
-      expect(await res.body.text()).toBe('')
-      expect(appview.pds.requests.map((req) => req.method)).toEqual(['HEAD'])
-    },
-  )
+    expect(res.statusCode).toBe(200)
+    expect(res.headers).toMatchObject({
+      'content-type': 'image/jpeg',
+      'content-length': String(BLOB.length),
+      'content-security-policy': `default-src 'none'; sandbox`,
+      'x-content-type-options': 'nosniff',
+    })
+    expect(await res.body.text()).toBe('')
+    expect(appview.pds.requests.map((req) => req.method)).toEqual(['HEAD'])
+  })
+
+  // Not every PDS implementation routes a HEAD to `getBlob`.
+  it('asks a PDS that is not listed with GET for a HEAD request', async () => {
+    await using appview = await startAppview({
+      redirectHostnames: [],
+      pds: (_target, req) =>
+        req.method === 'HEAD' ? { status: 405 } : undefined,
+    })
+    const res = await request(appview.url, { method: 'HEAD' })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.headers).toMatchObject({
+      'content-type': 'image/jpeg',
+      'content-security-policy': `default-src 'none'; sandbox`,
+      'x-content-type-options': 'nosniff',
+    })
+    expect(await res.body.text()).toBe('')
+    expect(appview.pds.requests.map((req) => req.method)).toEqual(['GET'])
+  })
 
   it('reuses the connection to the PDS after passing a redirect on', async () => {
     await using appview = await startAppview({

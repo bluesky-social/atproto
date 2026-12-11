@@ -2,4 +2,4 @@
 "@atproto/bsky": patch
 ---
 
-`/blob/` asks the PDS with `HEAD` for a `HEAD` request, and passes its headers on without downloading the blob. A PDS that redirects `getBlob` to a URL presigned for `GET` answers a `HEAD` without that redirect, so `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` no longer sends a `HEAD` client to a URL that answers it `403`.
+`/blob/` asks a PDS listed in `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` with `HEAD` for a `HEAD` request, and passes its headers on without downloading the blob. Such a PDS answers a `HEAD` without redirecting to a URL presigned for `GET`, which would answer the `HEAD` client `403`. Other PDSes are still asked with `GET`, as some implementations do not route `HEAD` to `getBlob`.
