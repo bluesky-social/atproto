@@ -663,7 +663,7 @@
     },
     "app.bsky.feed.defs": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/defs.json",
-      "cid": "bafyreif7uh2dmeaqcatevx726ypeb6nikejz7zxyjupuwtgnjtts5b4ika"
+      "cid": "bafyreiftha7gd5bxarxeos6ooduyaupjjb7wlc3qqm5yharowggesosjbi"
     },
     "app.bsky.feed.describeFeedGenerator": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/describeFeedGenerator.json",

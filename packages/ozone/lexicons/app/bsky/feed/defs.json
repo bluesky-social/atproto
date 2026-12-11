@@ -31,7 +31,7 @@
         "quoteCount": { "type": "integer" },
         "viewCount": {
           "type": "integer",
-          "description": "Approximate number of times the post has been viewed. Only included in authenticated responses to the post's author when eligible to see the count. Counts less than 1 are omitted."
+          "description": "Approximate number of times the post has been viewed. Only included in authenticated responses to the post's author when eligible to see the count."
         },
         "indexedAt": { "type": "string", "format": "datetime" },
         "editedAt": {
