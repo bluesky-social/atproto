@@ -288,12 +288,8 @@ const validateInputsForEntrywayMigration = async (
     )
   }
 
-  const signingKey =
-    (await ctx.actorStore.getReservedSigningKeypair(did)) ??
-    (await Secp256k1Keypair.create({ exportable: true }))
-  const kemKey =
-    (await ctx.actorStore.getReservedKemKeypair(did)) ??
-    (await P256Keypair.create({ exportable: true }))
+  const signingKey = await Secp256k1Keypair.create({ exportable: true })
+  const kemKey = await P256Keypair.create({ exportable: true })
 
   return {
     did,
