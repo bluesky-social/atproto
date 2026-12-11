@@ -1,4 +1,3 @@
-import type { Keyset } from '@atproto/jwk'
 import {
   type OAuthAuthorizationServerMetadata,
   type OAuthIssuerIdentifier,
@@ -30,7 +29,6 @@ export type CustomMetadata = {
  */
 export function buildMetadata(
   issuer: OAuthIssuerIdentifier,
-  keyset: Keyset,
   customMetadata?: CustomMetadata,
 ): OAuthAuthorizationServerMetadata {
   return oauthAuthorizationServerMetadataValidator.parse({

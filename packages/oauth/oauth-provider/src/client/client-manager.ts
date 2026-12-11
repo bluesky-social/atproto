@@ -1,4 +1,4 @@
-import { type Jwks, type Keyset, jwksPubSchema } from '@atproto/jwk'
+import { type Jwks, jwksPubSchema } from '@atproto/jwk'
 import {
   type OAuthAuthorizationServerMetadata,
   type OAuthClientIdDiscoverable,
@@ -57,7 +57,6 @@ export class ClientManager {
 
   constructor(
     protected readonly serverMetadata: OAuthAuthorizationServerMetadata,
-    protected readonly keyset: Keyset,
     protected readonly hooks: OAuthHooks,
     protected readonly store: ClientStore | null,
     protected readonly loopbackMetadata: LoopbackMetadataGetter | null = null,

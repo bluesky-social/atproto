@@ -11,8 +11,7 @@ import {
 import type { NativeJwk } from '../ExpoAtprotoOAuthClientModule.js'
 import { default as NativeModule } from '../ExpoAtprotoOAuthClientModule.js'
 
-export type ExpoJwk = Jwk & NativeJwk & { key_ops: ['sign'] }
-export class ExpoKey extends Key<ExpoJwk> {
+export class ExpoKey extends Key {
   async deriveJwkThumbprint(
     digestAlgorithm: 'sha256' | 'sha384' | 'sha512' = 'sha256',
   ): Promise<string> {
@@ -23,7 +22,7 @@ export class ExpoKey extends Key<ExpoJwk> {
     return NativeModule.createJwt(
       JSON.stringify(header),
       JSON.stringify(payload),
-      toNativeJwk(this.jwk),
+      this.jwk as NativeJwk,
     )
   }
 
@@ -31,7 +30,7 @@ export class ExpoKey extends Key<ExpoJwk> {
     token: SignedJwt,
     options: VerifyOptions<C> = {},
   ): Promise<VerifyResult<C>> {
-    return NativeModule.verifyJwt(token, toNativeJwk(this.jwk), options)
+    return NativeModule.verifyJwt(token, this.jwk as NativeJwk, options)
   }
 
   static async generate(algs: string[]): Promise<ExpoKey> {
@@ -41,18 +40,6 @@ export class ExpoKey extends Key<ExpoJwk> {
     }
 
     throw TypeError(`No supported algorithm found in: ${algs.join(', ')}`)
-  }
-}
-
-function toNativeJwk(jwk: ExpoJwk): NativeJwk {
-  return {
-    kty: jwk.kty,
-    crv: jwk.crv,
-    kid: jwk.kid,
-    x: jwk.x,
-    y: jwk.y,
-    d: jwk.d,
-    alg: jwk.alg,
   }
 }
 

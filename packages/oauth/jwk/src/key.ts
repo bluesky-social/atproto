@@ -13,6 +13,7 @@ import {
   isSigKeyUsage,
   jwkPubSchema,
   jwkSchema,
+  pickPublicMembers,
 } from './jwk.js'
 import type { VerifyOptions, VerifyResult } from './jwt-verify.js'
 import type { JwtHeader, JwtPayload, SignedJwt } from './jwt.js'
@@ -22,16 +23,29 @@ export type KeyMatchOptions = {
   usage?: KeyUsage
   kid?: string | string[]
   alg?: string | string[]
-}
-
-export type ActivityCheckOptions = {
   allowRevoked?: boolean
+  /**
+   * Leeway, in seconds, when checking the key's "nbf" and "exp". `Infinity`
+   * skips both checks.
+   */
   clockTolerance?: number
   currentDate?: Date
 }
 
-export abstract class Key<J extends Jwk = Jwk> {
-  constructor(readonly jwk: Readonly<J>) {}
+export abstract class Key {
+  /**
+   * A validated, deeply frozen copy of the JWK the key was created with: the
+   * cached getters (`isPrivate`, `publicJwk`, `algorithms`, …) must not
+   * outlive a change to it, including to its `key_ops`.
+   */
+  readonly jwk: Readonly<Jwk>
+
+  /**
+   * @throws {ValidationError} if the JWK is not valid
+   */
+  constructor(jwk: Readonly<Jwk>) {
+    this.jwk = deepFreeze(jwkSchema.parse(jsonCopy(jwk)))
+  }
 
   @cachedGetter
   get isPrivate(): boolean {
@@ -54,21 +68,18 @@ export abstract class Key<J extends Jwk = Jwk> {
     if (this.isSymetric) return undefined
     if (!this.isPrivate) return this.jwk as Readonly<PublicJwk>
 
+    const jwk = pickPublicMembers(this.jwk)
+
     const validated = jwkPubSchema.safeParse({
-      ...this.jwk,
-      d: undefined,
-      k: undefined,
-      use: undefined,
+      ...jwk,
       key_ops: buildPublicKeyOps(this.keyOps) ?? PUBLIC_KEY_USAGE,
     })
 
-    // One reason why the parsing might fail is if key_ops is empty. This check
-    // also allows to future proof the code (e.g if another type of private key
-    // is added that uses a different property than "d" or "k" to store its
-    // private value).
+    // Fails when no public operation is left (e.g. for a private key that can
+    // only "deriveBits"), as "key_ops" must not be empty.
     if (!validated.success) return undefined
 
-    return Object.freeze(validated.data)
+    return deepFreeze(validated.data)
   }
 
   @cachedGetter
@@ -104,7 +115,7 @@ export abstract class Key<J extends Jwk = Jwk> {
   }
 
   get crv() {
-    return (this.jwk as { crv: undefined } | Extract<J, { crv: unknown }>).crv
+    return (this.jwk as { crv: undefined } | Extract<Jwk, { crv: unknown }>).crv
   }
 
   /**
@@ -120,57 +131,64 @@ export abstract class Key<J extends Jwk = Jwk> {
     return this.jwk.revoked != null
   }
 
-  isActive(options?: ActivityCheckOptions) {
-    if (!options?.allowRevoked && this.isRevoked) return false
+  matches({
+    allowRevoked = false,
+    clockTolerance = 0,
+    currentDate,
+    kid: wantedKid,
+    alg: wantedAlg,
+    usage: wantedUsage,
+  }: KeyMatchOptions): boolean {
+    if (allowRevoked !== true && this.isRevoked) return false
 
-    const tolerance = options?.clockTolerance ?? 0
-    if (tolerance !== Infinity) {
-      const now = options?.currentDate?.getTime() ?? Date.now()
+    if (clockTolerance !== Infinity) {
+      const now = currentDate?.getTime() ?? Date.now()
+      const tolerance = clockTolerance * 1e3
       const { exp, nbf } = this.jwk
 
       if (nbf != null && !(now >= nbf * 1e3 - tolerance)) return false
       if (exp != null && !(now < exp * 1e3 + tolerance)) return false
     }
 
-    return true
-  }
-
-  matches(opts: KeyMatchOptions): boolean {
-    if (opts.kid != null) {
-      const matchesKid = Array.isArray(opts.kid)
-        ? this.kid != null && opts.kid.includes(this.kid)
-        : this.kid === opts.kid
+    if (wantedKid != null) {
+      const matchesKid = Array.isArray(wantedKid)
+        ? this.kid != null && wantedKid.includes(this.kid)
+        : this.kid === wantedKid
       if (!matchesKid) return false
     }
 
-    if (opts.alg != null) {
-      const matchesAlg = Array.isArray(opts.alg)
-        ? opts.alg.some((a) => this.algorithms.includes(a))
-        : this.algorithms.includes(opts.alg)
+    if (wantedAlg != null) {
+      const matchesAlg = Array.isArray(wantedAlg)
+        ? wantedAlg.some((a) => this.algorithms.includes(a))
+        : this.algorithms.includes(wantedAlg)
       if (!matchesAlg) return false
     }
 
-    if (opts.usage != null) {
+    if (wantedUsage != null) {
+      const { keyOps } = this
       const matchesOps =
-        this.keyOps == null ||
-        this.keyOps.includes(opts.usage) ||
+        keyOps == null ||
+        keyOps.includes(wantedUsage) ||
         // @NOTE Because this.jwk represents the private key (typically used for
         // private operations), the public counterpart operations are allowed.
-        (opts.usage === 'verify' && this.keyOps.includes('sign')) ||
-        (opts.usage === 'encrypt' && this.keyOps.includes('decrypt')) ||
-        (opts.usage === 'wrapKey' && this.keyOps.includes('unwrapKey'))
+        (wantedUsage === 'verify' && keyOps.includes('sign')) ||
+        (wantedUsage === 'encrypt' && keyOps.includes('decrypt')) ||
+        (wantedUsage === 'wrapKey' && keyOps.includes('unwrapKey'))
       if (!matchesOps) return false
 
+      // "use" describes a public key
+      const { use } = this
       const matchesUse =
-        this.use == null ||
-        (this.use === 'sig' && isSigKeyUsage(opts.usage)) ||
-        (this.use === 'enc' && isEncKeyUsage(opts.usage))
+        use == null ||
+        (((use === 'sig' && isSigKeyUsage(wantedUsage)) ||
+          (use === 'enc' && isEncKeyUsage(wantedUsage))) &&
+          isPublicKeyUsage(wantedUsage))
       if (!matchesUse) return false
 
       // @NOTE This is only relevant when "key_ops" and "use" are undefined.
-      // This line also ensures that when "opts.usage" is a private key usage
+      // This line also ensures that when "usage" is a private key usage
       // (e.g. "sign"), the key is indeed a private key.
-      const matchesKeyType = this.isPrivate || isPublicKeyUsage(opts.usage)
+      const matchesKeyType = this.isPrivate || isPublicKeyUsage(wantedUsage)
       if (!matchesKeyType) return false
     }
 
@@ -195,6 +213,31 @@ export abstract class Key<J extends Jwk = Jwk> {
     token: SignedJwt,
     options?: VerifyOptions<C>,
   ): Promise<VerifyResult<C>>
+}
+
+/**
+ * Copy of a value as JSON data: `toJSON()` applies, and `undefined` members are
+ * dropped. Returns `undefined` for a value that is not JSON (e.g. a cyclic
+ * one), for the validation that follows to reject.
+ */
+function jsonCopy(value: object): unknown {
+  try {
+    return JSON.parse(JSON.stringify(value))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Freezes a value in place, with every array and object it holds.
+ */
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    if (Array.isArray(value)) for (const item of value) deepFreeze(item)
+    else for (const member of Object.values(value)) deepFreeze(member)
+    Object.freeze(value)
+  }
+  return value
 }
 
 function buildPublicKeyOps(

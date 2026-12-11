@@ -1574,12 +1574,13 @@ importers:
 
   packages/oauth/jwk:
     dependencies:
-      multiformats:
-        specifier: ^13.0.0
-        version: 13.4.2
       zod:
         specifier: ^3.23.8
         version: 3.24.2
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/oauth/jwk-jose:
     dependencies:
@@ -1589,6 +1590,10 @@ importers:
       jose:
         specifier: ^5.2.0
         version: 5.3.0
+    devDependencies:
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/oauth/jwk-webcrypto:
     dependencies:
@@ -1598,9 +1603,13 @@ importers:
       '@atproto/jwk-jose':
         specifier: workspace:^
         version: link:../jwk-jose
-      zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+    devDependencies:
+      jose:
+        specifier: ^5.2.0
+        version: 5.3.0
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
 
   packages/oauth/oauth-client:
     dependencies:

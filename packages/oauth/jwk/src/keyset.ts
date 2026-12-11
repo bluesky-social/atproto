@@ -11,21 +11,14 @@ import type { JwksPub } from './jwks.js'
 import { unsafeDecodeJwt } from './jwt-decode.js'
 import type { VerifyOptions, VerifyResult } from './jwt-verify.js'
 import type { JwtHeader, JwtPayload, SignedJwt } from './jwt.js'
-import type { ActivityCheckOptions, Key, KeyMatchOptions } from './key.js'
-import {
-  type Override,
-  cachedGetter,
-  isDefined,
-  matchesAny,
-  preferredOrderCmp,
-} from './util.js'
+import type { Key, KeyMatchOptions } from './key.js'
+import { type Override, cachedGetter, isDefined, matchesAny } from './util.js'
 
-export type { ActivityCheckOptions, KeyMatchOptions }
-export type FindKeyOptions = KeyMatchOptions & ActivityCheckOptions
+export type { KeyMatchOptions }
 
 export type JwtSignHeader = Override<
   JwtHeader,
-  Pick<FindKeyOptions, 'alg' | 'kid'>
+  Pick<KeyMatchOptions, 'alg' | 'kid'>
 >
 
 export type JwtPayloadGetter<P = JwtPayload> = (
@@ -36,11 +29,11 @@ export type JwtPayloadGetter<P = JwtPayload> = (
 const extractPrivateJwk = (key: Key) => key.privateJwk
 const extractPublicJwk = (key: Key) => key.publicJwk
 
-export class Keyset<K extends Key = Key> implements Iterable<K> {
-  private readonly keys: readonly K[]
+export class Keyset implements Iterable<Key> {
+  private readonly keys: readonly Key[]
 
   constructor(
-    iterable: Iterable<K | null | undefined | false>,
+    iterable: Iterable<Key | null | undefined | false>,
     /**
      * The preferred algorithms to use when signing a JWT using this keyset.
      *
@@ -63,7 +56,7 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
           'HS512',
         ],
   ) {
-    const keys: K[] = []
+    const keys: Key[] = []
 
     const keyIds = new Set<string>()
     for (const key of iterable) {
@@ -82,20 +75,6 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
 
   get size(): number {
     return this.keys.length
-  }
-
-  @cachedGetter
-  get signAlgorithms(): readonly string[] {
-    const algorithms = new Set<string>()
-    for (const key of this) {
-      if (key.use !== 'sig') continue
-      for (const alg of key.algorithms) {
-        algorithms.add(alg)
-      }
-    }
-    return Object.freeze(
-      [...algorithms].sort(preferredOrderCmp(this.preferredSigningAlgorithms)),
-    )
   }
 
   @cachedGetter
@@ -118,7 +97,7 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
     return this.keys.some((key) => key.kid === kid)
   }
 
-  get(options: FindKeyOptions): K {
+  get(options: KeyMatchOptions): Key {
     const key = this.find(options)
     if (key) return key
 
@@ -128,7 +107,7 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
     )
   }
 
-  find(options: FindKeyOptions): K | undefined {
+  find(options: KeyMatchOptions): Key | undefined {
     for (const key of this.list(options)) {
       return key
     }
@@ -136,9 +115,9 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
     return undefined
   }
 
-  *list<O extends FindKeyOptions>(options: O) {
+  *list(options: KeyMatchOptions) {
     for (const key of this) {
-      if (key.isActive(options) && key.matches(options)) {
+      if (key.matches(options)) {
         yield key
       }
     }
@@ -149,7 +128,7 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
     alg,
     usage,
     ...options
-  }: FindKeyOptions & { usage: PrivateKeyUsage }): {
+  }: KeyMatchOptions & { usage: PrivateKeyUsage }): {
     key: Key
     alg: string
   } {
@@ -192,7 +171,7 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
     )
   }
 
-  [Symbol.iterator](): IterableIterator<K> {
+  [Symbol.iterator](): IterableIterator<Key> {
     return this.keys.values()
   }
 
@@ -221,8 +200,8 @@ export class Keyset<K extends Key = Key> implements Iterable<K> {
 
   async verifyJwt<C extends string = never>(
     token: SignedJwt,
-    options?: ActivityCheckOptions & VerifyOptions<C>,
-  ): Promise<VerifyResult<C> & { key: K }> {
+    options?: Omit<KeyMatchOptions, 'usage' | 'kid' | 'alg'> & VerifyOptions<C>,
+  ): Promise<VerifyResult<C> & { key: Key }> {
     const { header } = unsafeDecodeJwt(token)
     const { kid, alg } = header
 
