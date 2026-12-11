@@ -16,17 +16,22 @@ import {
   parseCid,
 } from '@atproto/lex'
 import { createServer } from '@atproto/xrpc-server'
-import register from '../src/api/app/bsky/embed/getEmbedExternalView.js'
-import type { AppContext } from '../src/context.js'
-import { Gate } from '../src/feature-gates/gates.js'
-import { FeatureGatesClient } from '../src/feature-gates/index.js'
-import { Hydrator } from '../src/hydration/hydrator.js'
-import { ImageUriBuilder } from '../src/image/uri.js'
-import { app, type com, place, site, social } from '../src/lexicons/index.js'
-import { Service } from '../src/proto/bsky_connect.js'
-import { RecordLookupStatus } from '../src/proto/bsky_pb.js'
-import { Views } from '../src/views/index.js'
-import { VideoUriBuilder } from '../src/views/util.js'
+import type { AppContext } from '../../../../context.js'
+import { FeatureGatesClient } from '../../../../feature-gates/index.js'
+import { Hydrator } from '../../../../hydration/hydrator.js'
+import { ImageUriBuilder } from '../../../../image/uri.js'
+import {
+  app,
+  type com,
+  place,
+  site,
+  social,
+} from '../../../../lexicons/index.js'
+import { Service } from '../../../../proto/bsky_connect.js'
+import { RecordLookupStatus } from '../../../../proto/bsky_pb.js'
+import { Views } from '../../../../views/index.js'
+import { VideoUriBuilder } from '../../../../views/util.js'
+import register from './getEmbedExternalView.js'
 
 const grainGallery = social.grain.gallery
 const grainGalleryItem = social.grain.gallery.item
@@ -88,19 +93,9 @@ type Query = {
   uris?: string[]
 }
 
-async function setup(domains: string[] = safeDomains, compatibility?: boolean) {
+async function setup(domains: string[] = safeDomains) {
   await using stack = new AsyncDisposableStack()
   const featureGatesClient = new FeatureGatesClient({})
-  if (compatibility !== undefined) {
-    stack.use(vi.spyOn(featureGatesClient, 'scope')).mockReturnValue({
-      Gate,
-      checkGate: (gate, context) =>
-        compatibility &&
-        gate === Gate.AtmosphereRecordCompatibilityEnable &&
-        context?.did === viewer,
-      checkGates: () => new Map(),
-    })
-  }
   const document = (documentSite: string, title = 'Article') =>
     site.standard.document.$build({
       title,
@@ -375,6 +370,12 @@ const backlinkKey = (targetUri: string, collection: string) =>
 
 const uriList = (refs: { uri: string }[] | undefined) => refs?.map((r) => r.uri)
 
+const unavailableResponse = {
+  validationErrors: [
+    { code: 'RecordUnavailable', message: expect.any(String) },
+  ],
+}
+
 /** Both request formats that normalize to a Standard.site root. */
 const formats = (uri: AtUriString, url: string): [string, Query][] => [
   ['canonicalUri', { url, canonicalUri: uri }],
@@ -478,6 +479,51 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
     },
   )
 
+  describe('validation errors', () => {
+    test.each([
+      {
+        name: 'mismatched article URL',
+        canonicalUri: docUri,
+        url: 'https://example.com/blog/other',
+        code: 'UrlMismatch',
+      },
+      {
+        name: 'untrusted gallery destination',
+        canonicalUri: galleryUri,
+        url: 'https://evil.com/gallery',
+        code: 'UntrustedDestination',
+      },
+      {
+        name: 'unregistered record type',
+        canonicalUri: postUri,
+        url: 'https://good.com/post',
+        code: 'UnsupportedRecordType',
+      },
+      {
+        name: 'unavailable record',
+        canonicalUri: missingDocUri,
+        url: docUrl,
+        code: 'RecordUnavailable',
+      },
+    ])(
+      'explains $name without returning an XRPC error',
+      async ({ canonicalUri, url, code }) => {
+        await using fixture = await setup()
+        const { status, body } = await fixture.query({ canonicalUri, url })
+        expect(status).toBe(200)
+        expect(body.validationErrors).toEqual([
+          { code, message: expect.any(String) },
+        ])
+        expect(body.validationErrors?.[0].message.length).toBeGreaterThan(0)
+        expect(body.data).toBeUndefined()
+        expect(body.view).toBeUndefined()
+        expect(body.associatedRefs).toBeUndefined()
+        expect(fixture.spies.data).not.toHaveBeenCalled()
+        expect(fixture.spies.legacy).not.toHaveBeenCalled()
+      },
+    )
+  })
+
   describe('input normalization', () => {
     test.each([
       ['no URI input', {}],
@@ -565,7 +611,7 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         uris: [missingDocUri, pubUri],
       })
       expect(status).toBe(200)
-      expect(body).toEqual({})
+      expect(body).toEqual(unavailableResponse)
       expect(fixture.roots()).toEqual([[missingDocUri]])
       expect(fixture.lookedUp()).not.toContain(pubUri)
     })
@@ -593,7 +639,7 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         canonicalUri: missingDocUri,
         uris: fallback,
       })
-      expect(body).toEqual({})
+      expect(body).toEqual(unavailableResponse)
       expect(fixture.roots()).toEqual([[missingDocUri]])
       expect(fixture.lookedUp()).not.toContain(docUri)
     })
@@ -654,6 +700,35 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
   })
 
   describe('Standard.site', () => {
+    test.each([
+      {
+        canonicalUri: docUri,
+        url: 'https://EXAMPLE.com:443/blog/story/?view=reader#section',
+      },
+      {
+        canonicalUri: docUri,
+        url: 'https://EXAMPLE.com:443/blog/story/section?view=reader#section',
+      },
+      {
+        canonicalUri: pubUri,
+        url: 'https://EXAMPLE.com:443/blog/section?view=reader#section',
+      },
+    ])(
+      'normalizes compose URL eligibility without requiring webpage associations: $url',
+      async ({ canonicalUri, url }) => {
+        await using fixture = await setup()
+        const { status, body } = await fixture.query(
+          { canonicalUri, url },
+          true,
+        )
+        expect(status).toBe(200)
+        expect(body.validationErrors).toBeUndefined()
+        expect(body.associatedRefs?.[0].uri).toBe(canonicalUri)
+        expect(body.view?.external.uri).toBe(url)
+        expect(body.data).toBeDefined()
+      },
+    )
+
     test.each(formats(docUri, docUrl))(
       'a document with its publication returns a legacy view and article data (%s)',
       async (_, query) => {
@@ -693,56 +768,53 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       },
     )
 
-    describe.each([undefined, false, true])(
-      'document compatibility enabled: %s',
-      (enabled) => {
-        test.each([
-          { canonicalUri: docUri, url: docUrl, refs: [docUri, pubUri] },
-          { canonicalUri: webDocUri, url: webDocUrl, refs: [webDocUri] },
-        ])(
-          'gates both preview formats for a custom-domain document subpath: $canonicalUri',
-          async ({ canonicalUri, url: articleUrl, refs }) => {
-            await using fixture = await setup(safeDomains, enabled)
-            const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
-            const { status, body } = await fixture.query(
-              { canonicalUri, url },
-              true,
-            )
-            expect(status).toBe(200)
-            if (!enabled) {
-              expect(uriList(body.unverifiedAssociatedRefs)).toEqual(refs)
-              expect(body.associatedRefs).toBeUndefined()
-              expect(body.view).toBeUndefined()
-              expect(body.data).toBeUndefined()
-              expect(fixture.spies.data).not.toHaveBeenCalled()
-              expect(fixture.spies.legacy).not.toHaveBeenCalled()
-              return
-            }
-            expect(body.view?.external).toMatchObject({
-              uri: url,
-              associatedRefs: body.associatedRefs,
-            })
-            expect(
-              app.bsky.embed.external.viewArticle.$matches(body.data),
-            ).toBe(true)
-            expect(uriList(body.associatedRefs)).toEqual(refs)
-            expect(body.unverifiedAssociatedRefs).toBeUndefined()
-          },
-        )
-      },
-    )
+    describe.each([false, true])('authenticated: %s', (authenticated) => {
+      test.each([
+        { canonicalUri: docUri, url: docUrl, refs: [docUri, pubUri] },
+        { canonicalUri: webDocUri, url: webDocUrl, refs: [webDocUri] },
+        {
+          canonicalUri: pubUri,
+          url: 'https://example.com/blog',
+          refs: [pubUri],
+        },
+      ])(
+        'accepts both preview formats for a custom-domain subpath: $canonicalUri',
+        async ({ canonicalUri, url: articleUrl, refs }) => {
+          await using fixture = await setup()
+          const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
+          const { status, body } = await fixture.query(
+            { canonicalUri, url },
+            authenticated,
+          )
+          expect(status).toBe(200)
+          expect(body.view?.external).toMatchObject({
+            uri: url,
+            associatedRefs: body.associatedRefs,
+          })
+          const schema =
+            canonicalUri === pubUri
+              ? app.bsky.embed.external.viewArticlePublication
+              : app.bsky.embed.external.viewArticle
+          expect(schema.$matches(body.data)).toBe(true)
+          expect(body.validationErrors).toBeUndefined()
+          expect(uriList(body.associatedRefs)).toEqual(refs)
+          expect(body.unverifiedAssociatedRefs).toBeUndefined()
+        },
+      )
+    })
 
-    it('does not grant an internal viewer target to anonymous Cardy requests', async () => {
-      await using fixture = await setup(safeDomains, true)
+    it('accepts subpaths for anonymous legacy Cardy requests', async () => {
+      await using fixture = await setup()
       const { status, body } = await fixture.query({
         url: `${docUrl}/l-quote/123`,
         uris: [docUri],
       })
       expect(status).toBe(200)
-      expect(uriList(body.unverifiedAssociatedRefs)).toEqual([docUri, pubUri])
-      expect(body.associatedRefs).toBeUndefined()
-      expect(body.view).toBeUndefined()
-      expect(body.data).toBeUndefined()
+      expect(uriList(body.associatedRefs)).toEqual([docUri, pubUri])
+      expect(body.unverifiedAssociatedRefs).toBeUndefined()
+      expect(body.view).toBeDefined()
+      expect(app.bsky.embed.external.viewArticle.$matches(body.data)).toBe(true)
+      expect(body.validationErrors).toBeUndefined()
     })
 
     test.each(formats(pubUri, 'https://example.com/blog'))(
@@ -765,7 +837,6 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       ['a URL mismatch', docUri, 'https://example.com/blog/other'],
       ['a different host', docUri, 'https://evil.com/blog/story'],
       ['a publication URL mismatch', pubUri, 'https://example.com/other'],
-      ['a publication subpath', pubUri, docUrl],
       ['a partial article slug', docUri, `${docUrl}-other/extra`],
       [
         'a lookalike origin',
@@ -775,7 +846,7 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
     ] as [string, AtUriString, string][])(
       'returns unverified output without building views for %s, even on an allowlisted host',
       async (_, uri, url) => {
-        await using fixture = await setup(['example.com', 'evil.com'], true)
+        await using fixture = await setup(['example.com', 'evil.com'])
         const { status, body } = await fixture.query(
           { url, canonicalUri: uri },
           true,
@@ -1079,22 +1150,26 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       },
     )
 
-    it('always persists a canonical recommendation without opting in its dependencies', async () => {
+    it('keeps an unsupported canonical recommendation in unverified output without its dependencies', async () => {
       await using fixture = await setup()
       fixture.linkEngagement()
       const { body } = await fixture.query({
         url: 'https://good.com/recommend',
         canonicalUri: recommendUri,
       })
-      expect(body.associatedRefs).toEqual([
+      expect(body.unverifiedAssociatedRefs).toEqual([
         { $type: 'com.atproto.repo.strongRef', uri: recommendUri, cid },
       ])
-      expect(body.associatedRecords).toEqual([
+      expect(body.unverifiedAssociatedRecords).toEqual([
         fixtureRecord(fixture, recommendUri),
       ])
+      expect(body.validationErrors).toEqual([
+        { code: 'UnsupportedRecordType', message: expect.any(String) },
+      ])
+      expect(body.associatedRefs).toBeUndefined()
     })
 
-    it('always persists a canonical subscription and favorite, only themselves', async () => {
+    it('keeps unsupported subscriptions and favorites in unverified output, only themselves', async () => {
       await using fixture = await setup()
       fixture.linkEngagement()
       for (const uri of [subscriptionUri, favoriteUri]) {
@@ -1102,7 +1177,9 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
           url: 'https://good.com/engagement',
           canonicalUri: uri,
         })
-        expect(uriList(body.associatedRefs)).toEqual([uri])
+        expect(uriList(body.unverifiedAssociatedRefs)).toEqual([uri])
+        expect(body.associatedRefs).toBeUndefined()
+        expect(body.validationErrors?.[0].code).toBe('UnsupportedRecordType')
       }
     })
 
@@ -1114,7 +1191,7 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         url: 'https://good.com/recommend',
         canonicalUri: recommendUri,
       })
-      expect(body).toEqual({})
+      expect(body).toEqual(unavailableResponse)
     })
 
     it('excludes an unavailable opted-in dependency while keeping order and alignment', async () => {
@@ -1396,38 +1473,44 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
       expect(fixture.spies.data).not.toHaveBeenCalled()
     })
 
-    it('returns normal associations without data for a supported-url record that has no modality', async () => {
+    it('rejects an unregistered record type even on an allowlisted URL', async () => {
       await using fixture = await setup()
-      const { body } = await fixture.query({
+      const { status, body } = await fixture.query({
         url: 'https://good.com/post',
         canonicalUri: postUri,
       })
+      expect(status).toBe(200)
       expect(body.data).toBeUndefined()
       expect(body.view).toBeUndefined()
-      expect(uriList(body.associatedRefs)).toEqual([postUri])
+      expect(body.associatedRefs).toBeUndefined()
+      expect(uriList(body.unverifiedAssociatedRefs)).toEqual([postUri])
+      expect(body.validationErrors).toEqual([
+        { code: 'UnsupportedRecordType', message: expect.any(String) },
+      ])
       expect(fixture.spies.legacy).not.toHaveBeenCalled()
+      expect(fixture.spies.data).not.toHaveBeenCalled()
     })
 
-    it('returns {} for a missing canonical record', async () => {
+    it('explains a missing canonical record without fabricating refs', async () => {
       await using fixture = await setup()
       const { body } = await fixture.query({
         url: galleryUrl,
         canonicalUri: atUri(author, grainGallery.$type, 'nope'),
       })
-      expect(body).toEqual({})
+      expect(body).toEqual(unavailableResponse)
     })
 
-    it('returns {} for a taken-down canonical record', async () => {
+    it('does not distinguish a taken-down record from an unavailable record', async () => {
       await using fixture = await setup()
       fixture.takenDown.add(galleryUri)
       const { body } = await fixture.query({
         url: galleryUrl,
         canonicalUri: galleryUri,
       })
-      expect(body).toEqual({})
+      expect(body).toEqual(unavailableResponse)
     })
 
-    it('returns {} when the canonical record has a takedown label', async () => {
+    it('does not expose the takedown label on an unavailable record', async () => {
       await using fixture = await setup()
       fixture.labels.push({
         src: labeler,
@@ -1439,7 +1522,7 @@ describe('app.bsky.embed.getEmbedExternalView', () => {
         url: galleryUrl,
         canonicalUri: galleryUri,
       })
-      expect(body).toEqual({})
+      expect(body).toEqual(unavailableResponse)
     })
   })
 })

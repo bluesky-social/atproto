@@ -24,6 +24,7 @@ import type {
   RecordRef,
 } from '../proto/bsky_pb.js'
 import { type HydrationXrpcEndpoint, events } from '../telemetry/events.js'
+import { requiresWebpageAssociations } from '../util/external/validation.js'
 import { recordUriOf, uriToDid, uriToDid as didFromUri } from '../util/uris.js'
 import type { ParsedLabelers } from '../util.js'
 import { MAX_PROFILE_LINKS } from '../views/profile-link-rules.js'
@@ -59,10 +60,12 @@ import {
   type ExternalRecordsByRef,
   MAX_CONCURRENT_BACKLINK_REQUESTS,
   MAX_EXTERNAL_HYDRATION_PASSES,
+  type WebpageAssociations,
   actionExternalRecordTakedowns,
   externalAssociatedRefsFromPosts,
   genericRecordKey,
   trackExternalHydration,
+  webpageAssociationUrlsFromPosts,
 } from './external.js'
 import {
   type FeedGenAggs,
@@ -203,6 +206,8 @@ export type HydrationState = {
   externalKnownInteractors?: ExternalKnownInteractors
   externalRecordLikes?: ExternalRecordLikes
   externalPublicationSubscriptions?: ExternalPublicationSubscriptions
+  /** Saved webpage associations by embed URL; absent when unknown. */
+  webpageAssociations?: WebpageAssociations
 }
 
 type HydrateKnownLikersOptions = {
@@ -828,6 +833,19 @@ export class Hydrator {
       ...knownLikerDids,
     ])
 
+    const webpageAssociationUrls = options.skipExternalHydration
+      ? []
+      : webpageAssociationUrlsFromPosts(
+          requiresWebpageAssociations,
+          postsLayer0,
+          postsLayer1,
+          postsLayer2,
+        )
+    // @NOTE Kill switch: skipped lookups leave webpage associations unknown.
+    const fetchWebpageAssociations =
+      webpageAssociationUrls.length > 0 &&
+      !ctx.features.checkGate(ctx.features.Gate.WebpageAssociationsDisable)
+
     const [
       postAggs,
       postViewCounts,
@@ -845,6 +863,7 @@ export class Hydrator {
       starterPackState,
       postgates,
       externalState,
+      webpageAssociations,
     ] = await Promise.all([
       this.feed.getPostAggregates(allRefs, ctx.viewer),
       this.feed.getPostViewCounts(viewCountUris),
@@ -879,6 +898,9 @@ export class Hydrator {
               recordLikes: state.externalRecordLikes,
             },
           ),
+      fetchWebpageAssociations
+        ? this.external.getWebpageAssociations(webpageAssociationUrls)
+        : undefined,
     ])
     if (!ctx.includeTakedowns) {
       actionTakedownLabels(allPostUris, posts, labels)
@@ -903,6 +925,7 @@ export class Hydrator {
         labels,
         threadgates,
         postgates,
+        webpageAssociations,
         ctx,
       },
     )
@@ -2764,6 +2787,10 @@ export const mergeStates = (
     externalPublicationSubscriptions: mergeMaps(
       stateA.externalPublicationSubscriptions,
       stateB.externalPublicationSubscriptions,
+    ),
+    webpageAssociations: mergeMaps(
+      stateA.webpageAssociations,
+      stateB.webpageAssociations,
     ),
   }
 }

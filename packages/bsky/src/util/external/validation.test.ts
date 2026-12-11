@@ -8,11 +8,16 @@ import {
 import {
   type ExactRecordKey,
   type ExternalRecord,
+  type WebpageAssociation,
   genericRecordKey,
 } from '../../hydration/external.js'
 import { HydrationMap } from '../../hydration/util.js'
-import { place, site, social } from '../../lexicons/index.js'
-import { validateExternalEmbedRecord } from './validation.js'
+import { app, place, site, social } from '../../lexicons/index.js'
+import {
+  requiresWebpageAssociations,
+  validateExternalEmbed,
+  validateExternalEmbedRecord,
+} from './validation.js'
 
 const author = 'did:plc:author'
 const docUri = atUri(author, site.standard.document.$type, 'article')
@@ -58,6 +63,120 @@ function stateOf() {
     ]),
   }
 }
+
+describe(validateExternalEmbed, () => {
+  describe('webpage associations', () => {
+    const observed = (uris: string[]): WebpageAssociation => ({
+      found: true,
+      finalUrl: docUrl,
+      uris,
+    })
+    const withAssociation = (association?: WebpageAssociation) => ({
+      ...stateOf(),
+      webpageAssociations: new HydrationMap<string, WebpageAssociation>(
+        association ? [[docUrl, association]] : [],
+      ),
+    })
+
+    test.each([
+      { note: 'no lookup result', association: undefined, status: 'unknown' },
+      {
+        note: 'no saved observation',
+        association: { found: false } as const,
+        status: 'unknown',
+      },
+      {
+        note: 'a declaration of the record',
+        association: observed([pubUri, docUri]),
+        status: 'pass',
+      },
+      {
+        note: 'a successful empty observation',
+        association: observed([]),
+        status: 'fail',
+      },
+      {
+        note: 'a declaration of another record',
+        association: observed([pubUri]),
+        status: 'fail',
+      },
+    ])('display with $note is $status', ({ association, status }) => {
+      const result = validateExternalEmbed({
+        surface: 'display',
+        ref: docRef,
+        url: docUrl,
+        state: withAssociation(association),
+      })
+      expect(result.status).toBe(status)
+      if (result.status === 'fail') {
+        expect(result.errors).toEqual([
+          { code: 'WebpageAssociationMismatch', message: expect.any(String) },
+        ])
+      }
+    })
+
+    it('does not apply webpage associations to compose', () => {
+      expect(
+        validateExternalEmbed({
+          surface: 'compose',
+          ref: docRef,
+          url: docUrl,
+          state: withAssociation(observed([])),
+        }),
+      ).toEqual({ status: 'pass' })
+    })
+
+    test.each([
+      { uri: docUri, expected: true },
+      { uri: pubUri, expected: true },
+      {
+        uri: atUri(author, place.stream.livestream.$type, 'live'),
+        expected: true,
+      },
+      {
+        uri: atUri(author, social.grain.gallery.$type, 'gallery'),
+        expected: false,
+      },
+      { uri: atUri(author, app.bsky.feed.post.$type, 'post'), expected: false },
+    ])('$uri requires webpage associations: $expected', ({ uri, expected }) => {
+      expect(requiresWebpageAssociations({ uri })).toBe(expected)
+    })
+  })
+
+  test.each([
+    { surface: 'compose', status: 'pass' },
+    // Display awaits optimistic webpage associations.
+    { surface: 'display', status: 'unknown' },
+  ] as const)(
+    'accepts publication subpaths on $surface',
+    ({ surface, status }) => {
+      expect(
+        validateExternalEmbed({
+          surface,
+          ref: pubRef,
+          url: `${pubUrl}/section?reader=1#part`,
+          state: stateOf(),
+        }),
+      ).toEqual({ status })
+    },
+  )
+
+  it('does not use a missing pin’s latest version to avoid a validation error', () => {
+    const state = stateOf()
+    state.externalRecordsByRef.delete(genericRecordKey(docRef))
+    expect(
+      validateExternalEmbed({
+        surface: 'compose',
+        ref: docRef,
+        url: docUrl,
+        state,
+      }),
+    ).toEqual({
+      status: 'fail',
+      errors: [{ code: 'RecordUnavailable', message: expect.any(String) }],
+    })
+  })
+})
 
 describe(validateExternalEmbedRecord, () => {
   it.each([

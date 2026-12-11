@@ -66,10 +66,7 @@ const document = (title = 'Article') =>
     textContent: 'word '.repeat(201),
   })
 
-async function setup(
-  domains = ['stream.example.com', 'grain.social'],
-  compatibility?: boolean,
-) {
+async function setup(domains = ['stream.example.com', 'grain.social']) {
   await using stack = new AsyncDisposableStack()
   const records = new Map<AtUriString, TypedLexMap>()
   const versions = new Map<string, TypedLexMap>()
@@ -80,6 +77,9 @@ async function setup(
   const viewerInteractions = new Map<AtUriString, AtUriString>()
   const exactLookups: { uri: string; cid: string }[] = []
   const latestLookups: string[] = []
+  const webpageLookups: string[][] = []
+  /** Saved declarations by URL; unlisted URLs have no observation. */
+  const webpageAssociations = new Map<string, string[]>()
   const feedUris: AtUriString[] = []
   const put = (uri: AtUriString, record: TypedLexMap, version = cid) => {
     versions.set(versionKey(uri, version), record)
@@ -250,6 +250,15 @@ async function setup(
           muted: threadRoots.map(() => false),
         }),
         getBlockExistence: ({ pairs }) => ({ blocks: pairs.map(() => ({})) }),
+        getWebpageAssociations: ({ urls }) => {
+          webpageLookups.push(urls)
+          return {
+            associations: urls.map((url) => {
+              const uris = webpageAssociations.get(url)
+              return { url, found: uris !== undefined, uris }
+            }),
+          }
+        },
         getRecordsByRef: ({ refs }) => {
           exactLookups.push(...refs.map(({ uri, cid }) => ({ uri, cid })))
           return {
@@ -317,16 +326,6 @@ async function setup(
     }),
   )
   const featureGatesClient = new FeatureGatesClient({})
-  if (compatibility !== undefined) {
-    stack.use(vi.spyOn(featureGatesClient, 'scope')).mockReturnValue({
-      Gate,
-      checkGate: (gate, context) =>
-        compatibility &&
-        gate === Gate.AtmosphereRecordCompatibilityEnable &&
-        context?.did === viewer,
-      checkGates: () => new Map(),
-    })
-  }
   const hydrator = new Hydrator(dataplane, [labeler], {
     debugFieldAllowedDids: new Set(),
     featureGatesClient,
@@ -407,6 +406,9 @@ async function setup(
     seedPreviews,
     exactLookups,
     latestLookups,
+    webpageLookups,
+    webpageAssociations,
+    featureGatesClient,
     feedUris,
     posts: async (uris: AtUriString[], authenticated = false) => {
       const body = await request(
@@ -450,6 +452,70 @@ const authoredCard = {
 }
 
 describe('feed external modality views over HTTP', () => {
+  it('batches webpage association lookups only for roots that require them', async () => {
+    await using fixture = await setup()
+    const liveUrl = 'https://stream.example.com/author'
+    const nestedUrl = `${articleUrl}/section`
+    const uris = [
+      fixture.post('article', [ref(docUri)], articleUrl),
+      fixture.post('duplicate', [ref(docUri)], articleUrl),
+      fixture.post('nested', [ref(docUri)], nestedUrl, true),
+      fixture.post('gallery', [ref(galleryUri)], galleryUrl),
+      fixture.post('live', [ref(liveUri)], liveUrl),
+    ]
+    const { posts } = await fixture.posts(uris)
+    expect(posts).toHaveLength(uris.length)
+    expect(fixture.webpageLookups).toEqual([[articleUrl, nestedUrl, liveUrl]])
+  })
+
+  it('skips webpage association lookups when the kill switch is on', async () => {
+    await using fixture = await setup()
+    using _scope = vi
+      .spyOn(fixture.featureGatesClient, 'scope')
+      .mockReturnValue({
+        Gate,
+        checkGate: (gate) => gate === Gate.WebpageAssociationsDisable,
+        checkGates: () => new Map(),
+      })
+    // A saved mismatch would otherwise suppress enrichment.
+    fixture.webpageAssociations.set(articleUrl, [])
+    const uri = fixture.post('article', [ref(docUri)], articleUrl)
+    const { posts } = await fixture.posts([uri])
+    expect(fixture.webpageLookups).toEqual([])
+    expect(
+      app.bsky.embed.external.viewArticle.$matches(externalView(posts[0]).data),
+    ).toBe(true)
+  })
+
+  test.each([
+    { note: 'no saved observation', uris: undefined, enriched: true },
+    { note: 'a declaration of the record', uris: [docUri], enriched: true },
+    { note: 'a successful empty observation', uris: [], enriched: false },
+    {
+      note: 'a declaration of another record',
+      uris: [atUri(publisher, site.standard.document.$type, 'real')],
+      enriched: false,
+    },
+  ])(
+    'renders article enrichment for $note: $enriched',
+    async ({ uris, enriched }) => {
+      await using fixture = await setup()
+      if (uris) fixture.webpageAssociations.set(articleUrl, uris)
+      const uri = fixture.post('article', [ref(docUri)], articleUrl)
+      const { posts } = await fixture.posts([uri])
+      const embed = externalView(posts[0])
+      if (enriched) {
+        expect(embed.external).toMatchObject({ title: 'Article' })
+        expect(app.bsky.embed.external.viewArticle.$matches(embed.data)).toBe(
+          true,
+        )
+      } else {
+        expect(embed.external).toMatchObject(authoredCard)
+        expect(embed.data).toBeUndefined()
+      }
+    },
+  )
+
   it('hydrates article metadata, the publisher theme, counts and three real subscriber previews', async () => {
     await using fixture = await setup()
     const { subscribers } = fixture.seedPreviews()
@@ -696,20 +762,35 @@ describe('feed external modality views over HTTP', () => {
     expect(fixture.latestLookups).not.toContain(docUri)
   })
 
-  describe.each([undefined, false, true])(
-    'saved document compatibility enabled: %s',
-    (enabled) => {
+  describe.each([
+    {
+      recordUri: docUri,
+      baseUrl: articleUrl,
+      title: 'Article',
+      description: 'Article description',
+      schema: app.bsky.embed.external.viewArticle,
+    },
+    {
+      recordUri: pubUri,
+      baseUrl: publicationUrl,
+      title: 'Publication',
+      description: 'Publication description',
+      schema: app.bsky.embed.external.viewArticlePublication,
+    },
+  ] as const)(
+    '$recordUri URL prefixes',
+    ({ recordUri, baseUrl, title, description, schema }) => {
       test.each([
         { route: 'posts', nested: false },
         { route: 'posts', nested: true },
         { route: 'author feed', nested: false },
         { route: 'author feed', nested: true },
       ])(
-        'gates custom-domain subpaths on $route (record-with-media: $nested)',
+        'accepts custom-domain subpaths on $route (record-with-media: $nested)',
         async ({ route, nested }) => {
-          await using fixture = await setup(undefined, enabled)
-          const url = `${articleUrl}/l-quote/2.1_197-2.1_226#2.1_197`
-          const uri = fixture.post('subpath', [ref(docUri)], url, nested)
+          await using fixture = await setup()
+          const url: UriString = `${baseUrl}/l-quote/2.1_197-2.1_226#2.1_197`
+          const uri = fixture.post('subpath', [ref(recordUri)], url, nested)
           fixture.feedUris.push(uri)
           const posts =
             route === 'posts'
@@ -717,40 +798,31 @@ describe('feed external modality views over HTTP', () => {
               : (await fixture.feed(true)).feed.map((item) => item.post)
           expect(posts).toHaveLength(1)
           const embed = externalView(posts[0])
-          if (!enabled) {
-            expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
-            expect(embed.data).toBeUndefined()
-            return
-          }
-          expect(embed.external).toMatchObject({
-            uri: url,
-            title: 'Article',
-            description: 'Article description',
-          })
-          const data = app.bsky.embed.external.viewArticle.$validate(embed.data)
-          expect(data.title).toBe('Article')
-          expect(data.associatedRefs?.[0]).toMatchObject(ref(docUri))
-          expect(fixture.exactLookups).toContainEqual(ref(docUri))
-          expect(fixture.latestLookups).not.toContain(docUri)
+          expect(embed.external).toMatchObject({ uri: url, title, description })
+          const data = schema.$validate(embed.data)
+          expect(data.title).toBe(title)
+          expect(data.associatedRefs?.[0]).toMatchObject(ref(recordUri))
+          expect(fixture.exactLookups).toContainEqual(ref(recordUri))
+          expect(fixture.latestLookups).not.toContain(recordUri)
         },
       )
     },
   )
 
-  it('does not enable saved subpath enrichment for an untargeted anonymous viewer', async () => {
-    await using fixture = await setup(undefined, true)
+  it('enriches saved subpaths for anonymous viewers', async () => {
+    await using fixture = await setup()
     const url = `${articleUrl}/l-quote/123`
     const uri = fixture.post('anonymous-subpath', [ref(docUri)], url)
     const { posts } = await fixture.posts([uri])
     const embed = externalView(posts[0])
-    expect(embed.external).toMatchObject({ ...authoredCard, uri: url })
-    expect(embed.data).toBeUndefined()
+    expect(embed.external).toMatchObject({ uri: url, title: 'Article' })
+    expect(app.bsky.embed.external.viewArticle.$matches(embed.data)).toBe(true)
   })
 
   test.each([
     [docUri, `${articleUrl}-other/extra`],
     [docUri, 'https://example.com.evil.test/blog/article/extra'],
-    [pubUri, articleUrl],
+    [pubUri, `${publicationUrl}-other/article`],
     [galleryUri, 'https://evil.example/gallery'],
     [galleryUri, 'https://stream.example.com/gallery'],
     [galleryUri, 'https://grain.social/profile/alice.test/gallery/other'],
@@ -769,7 +841,7 @@ describe('feed external modality views over HTTP', () => {
   ] as const)(
     'keeps the authored card when %s does not back %s',
     async (recordUri, url) => {
-      await using fixture = await setup(undefined, true)
+      await using fixture = await setup()
       const uri = fixture.post('mismatched-url', [ref(recordUri)], url)
       const { posts } = await fixture.posts([uri], true)
       const embed = externalView(posts[0])

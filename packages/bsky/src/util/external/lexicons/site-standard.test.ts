@@ -1,12 +1,12 @@
 import { describe, expect, it, test } from 'vitest'
 import type { AtUriString } from '@atproto/lex'
-import type { ExternalRecord } from '../../hydration/external.js'
-import { HydrationMap } from '../../hydration/util.js'
+import type { ExternalRecord } from '../../../hydration/external.js'
+import { HydrationMap } from '../../../hydration/util.js'
 import {
-  getStandardSiteRecordsForUri,
-  validateStandardSiteForUrl,
-  validateStandardSiteRecordsForUrl,
-} from './standard-site.js'
+  getSiteStandardRecordsForUri,
+  validateSiteStandardRecordsUrl,
+  validateSiteStandardUrl,
+} from './site-standard.js'
 
 const docDid = 'did:plc:doc'
 const pubDid = 'did:plc:pub'
@@ -23,13 +23,13 @@ const makePub = (record: { url: string }) => ({
   info: { record },
 })
 
-describe(validateStandardSiteForUrl, () => {
+describe(validateSiteStandardUrl, () => {
   describe('document + publication', () => {
     it('accepts when site resolves to publication and url+path matches', () => {
       const doc = makeDoc({ site: pubUri, path: '/posts/hello' })
       const pub = makePub({ url: 'https://example.com' })
       expect(
-        validateStandardSiteForUrl(doc, pub, 'https://example.com/posts/hello'),
+        validateSiteStandardUrl(doc, pub, 'https://example.com/posts/hello'),
       ).toBe(true)
     })
 
@@ -37,7 +37,7 @@ describe(validateStandardSiteForUrl, () => {
       const doc = makeDoc({ site: pubUri, path: '/posts/hello' })
       const pub = makePub({ url: 'https://example.com' })
       expect(
-        validateStandardSiteForUrl(
+        validateSiteStandardUrl(
           doc,
           pub,
           'https://example.com/posts/different',
@@ -48,7 +48,7 @@ describe(validateStandardSiteForUrl, () => {
     it('accepts when document has no path and assumedUrl is the bare publication url', () => {
       const doc = makeDoc({ site: pubUri })
       const pub = makePub({ url: 'https://example.com' })
-      expect(validateStandardSiteForUrl(doc, pub, 'https://example.com')).toBe(
+      expect(validateSiteStandardUrl(doc, pub, 'https://example.com')).toBe(
         true,
       )
     })
@@ -58,11 +58,7 @@ describe(validateStandardSiteForUrl, () => {
     it('accepts when site is HTTP and matches assumedUrl', () => {
       const doc = makeDoc({ site: 'https://example.com', path: '/posts/hi' })
       expect(
-        validateStandardSiteForUrl(
-          doc,
-          undefined,
-          'https://example.com/posts/hi',
-        ),
+        validateSiteStandardUrl(doc, undefined, 'https://example.com/posts/hi'),
       ).toBe(true)
     })
 
@@ -71,25 +67,21 @@ describe(validateStandardSiteForUrl, () => {
     it('rejects when site is an at-uri (non-HTTP base canonicalizes to null)', () => {
       const doc = makeDoc({ site: pubUri, path: '/posts/hi' })
       expect(
-        validateStandardSiteForUrl(
-          doc,
-          undefined,
-          'https://example.com/posts/hi',
-        ),
+        validateSiteStandardUrl(doc, undefined, 'https://example.com/posts/hi'),
       ).toBe(false)
     })
 
     it('rejects when assumedUrl is on a different host', () => {
       const doc = makeDoc({ site: 'https://example.com', path: '/posts/hi' })
       expect(
-        validateStandardSiteForUrl(doc, undefined, 'https://evil.com/posts/hi'),
+        validateSiteStandardUrl(doc, undefined, 'https://evil.com/posts/hi'),
       ).toBe(false)
     })
 
     it('accepts when site has no path field and assumedUrl is the bare site', () => {
       const doc = makeDoc({ site: 'https://example.com' })
       expect(
-        validateStandardSiteForUrl(doc, undefined, 'https://example.com'),
+        validateSiteStandardUrl(doc, undefined, 'https://example.com'),
       ).toBe(true)
     })
   })
@@ -98,21 +90,21 @@ describe(validateStandardSiteForUrl, () => {
     it('accepts when publication.url matches assumedUrl', () => {
       const pub = makePub({ url: 'https://example.com' })
       expect(
-        validateStandardSiteForUrl(undefined, pub, 'https://example.com'),
+        validateSiteStandardUrl(undefined, pub, 'https://example.com'),
       ).toBe(true)
     })
 
     it('rejects when publication.url and assumedUrl differ', () => {
       const pub = makePub({ url: 'https://example.com' })
-      expect(
-        validateStandardSiteForUrl(undefined, pub, 'https://other.com'),
-      ).toBe(false)
+      expect(validateSiteStandardUrl(undefined, pub, 'https://other.com')).toBe(
+        false,
+      )
     })
 
     it('accepts when assumedUrl has a trailing slash and publication.url does not', () => {
       const pub = makePub({ url: 'https://atproto.com/blog' })
       expect(
-        validateStandardSiteForUrl(undefined, pub, 'https://atproto.com/blog/'),
+        validateSiteStandardUrl(undefined, pub, 'https://atproto.com/blog/'),
       ).toBe(true)
     })
   })
@@ -120,7 +112,7 @@ describe(validateStandardSiteForUrl, () => {
   describe('neither', () => {
     it('returns true (caller handles the no-records short-circuit)', () => {
       expect(
-        validateStandardSiteForUrl(undefined, undefined, 'https://example.com'),
+        validateSiteStandardUrl(undefined, undefined, 'https://example.com'),
       ).toBe(true)
     })
   })
@@ -167,7 +159,7 @@ describe(validateStandardSiteForUrl, () => {
       },
     ]) {
       it(note, () => {
-        expect(validateStandardSiteForUrl(doc, pub, assumedUrl)).toBe(expected)
+        expect(validateSiteStandardUrl(doc, pub, assumedUrl)).toBe(expected)
       })
     }
   })
@@ -270,13 +262,13 @@ describe(validateStandardSiteForUrl, () => {
           path === undefined ? { site: pubUri } : { site: pubUri, path },
         )
         const pub = makePub({ url: baseUrl })
-        expect(validateStandardSiteForUrl(doc, pub, assumedUrl)).toBe(expected)
+        expect(validateSiteStandardUrl(doc, pub, assumedUrl)).toBe(expected)
       })
       it(`loose doc: ${note}`, () => {
         const doc = makeDoc(
           path === undefined ? { site: baseUrl } : { site: baseUrl, path },
         )
-        expect(validateStandardSiteForUrl(doc, undefined, assumedUrl)).toBe(
+        expect(validateSiteStandardUrl(doc, undefined, assumedUrl)).toBe(
           expected,
         )
       })
@@ -284,7 +276,7 @@ describe(validateStandardSiteForUrl, () => {
   })
 
   describe.each([true, false])(
-    'compose document subpaths (with publication: %s)',
+    'document URL prefixes (with publication: %s)',
     (withPublication) => {
       const baseUrl = 'https://blog.cosmik.network'
       const articleUrl = `${baseUrl}/sose-keynote-tim`
@@ -325,37 +317,20 @@ describe(validateStandardSiteForUrl, () => {
           path: '/sose-keynote-tim/',
         })
         const pub = withPublication ? makePub({ url: baseUrl }) : undefined
-        expect(
-          validateStandardSiteForUrl(doc, pub, url, {
-            allowDocumentSubpaths: true,
-          }),
-        ).toBe(expected)
+        expect(validateSiteStandardUrl(doc, pub, url)).toBe(expected)
       })
     },
   )
 
-  it('does not relax publication-only matching for compose', () => {
+  it('accepts publication-only URL prefixes', () => {
     const pub = makePub({ url: 'https://example.com' })
     expect(
-      validateStandardSiteForUrl(
-        undefined,
-        pub,
-        'https://example.com/article',
-        {
-          allowDocumentSubpaths: true,
-        },
-      ),
-    ).toBe(false)
+      validateSiteStandardUrl(undefined, pub, 'https://example.com/article'),
+    ).toBe(true)
   })
 
-  describe('subpath-friendly hosts', () => {
-    // Allowlist of hosts where each record's author owns the full subpath
-    // space under their canonical record URL. These platforms typically
-    // serve dynamic per-record subpaths (page numbers, revision ids,
-    // comment threads, etc.) under the same slug, so an `assumedUrl` with
-    // extra path segments past the record URL is still authentic content.
+  describe('origin and path-segment matching', () => {
     for (const { note, baseUrl, path, assumedUrl, expected } of [
-      // Allowlisted apex domain (subdomain) — extra path segments accepted.
       {
         note: 'pckt.blog subdomain accepts extra path segments past the record URL',
         baseUrl: 'https://waow-tech.pckt.blog',
@@ -378,9 +353,6 @@ describe(validateStandardSiteForUrl, () => {
         assumedUrl: 'https://offprint.app/story/abc/chapter/3',
         expected: true,
       },
-      // Allowlisted host but the assumed URL diverges from the path —
-      // still rejected; subpath is "extends with extra segments after a
-      // path-segment boundary," not "any URL on the same host."
       {
         note: 'pckt.blog rejects assumed URLs that diverge before the boundary',
         baseUrl: 'https://blog.pckt.blog',
@@ -395,29 +367,27 @@ describe(validateStandardSiteForUrl, () => {
         assumedUrl: 'https://blog.pckt.blog/foobar',
         expected: false,
       },
-      // Non-allowlisted hosts — exact match still required.
       {
-        note: 'arbitrary host rejects extra path segments',
+        note: 'arbitrary host accepts extra path segments',
         baseUrl: 'https://example.com',
         path: '/article',
         assumedUrl: 'https://example.com/article/extra',
-        expected: false,
+        expected: true,
       },
       {
-        note: 'lookalike host (pckt.blog.evil.com) is NOT allowlisted',
-        baseUrl: 'https://pckt.blog.evil.com',
+        note: 'rejects a lookalike host with a domain suffix',
+        baseUrl: 'https://pckt.blog',
         path: '/post',
         assumedUrl: 'https://pckt.blog.evil.com/post/extra',
         expected: false,
       },
       {
-        note: 'evilpckt.blog is NOT allowlisted (no subdomain dot before pckt.blog)',
-        baseUrl: 'https://evilpckt.blog',
+        note: 'rejects a lookalike host with a domain prefix',
+        baseUrl: 'https://pckt.blog',
         path: '/post',
         assumedUrl: 'https://evilpckt.blog/post/extra',
         expected: false,
       },
-      // Allowlist host with exact match still works (no regression).
       {
         note: 'pckt.blog still accepts exact match without subpath',
         baseUrl: 'https://author.pckt.blog',
@@ -425,9 +395,8 @@ describe(validateStandardSiteForUrl, () => {
         assumedUrl: 'https://author.pckt.blog/post-slug',
         expected: true,
       },
-      // Allowlist host with cross-host mismatch — still rejected.
       {
-        note: 'allowlisted record host vs different host on assumed URL is rejected',
+        note: 'record host vs different host on assumed URL is rejected',
         baseUrl: 'https://author.pckt.blog',
         path: '/post',
         assumedUrl: 'https://example.com/author.pckt.blog/post/extra',
@@ -439,42 +408,27 @@ describe(validateStandardSiteForUrl, () => {
           path === undefined ? { site: pubUri } : { site: pubUri, path },
         )
         const pub = makePub({ url: baseUrl })
-        expect(validateStandardSiteForUrl(doc, pub, assumedUrl)).toBe(expected)
+        expect(validateSiteStandardUrl(doc, pub, assumedUrl)).toBe(expected)
       })
       it(`loose doc: ${note}`, () => {
         const doc = makeDoc(
           path === undefined ? { site: baseUrl } : { site: baseUrl, path },
         )
-        expect(validateStandardSiteForUrl(doc, undefined, assumedUrl)).toBe(
+        expect(validateSiteStandardUrl(doc, undefined, assumedUrl)).toBe(
           expected,
         )
       })
     }
 
-    // Publication-only validation never accepts subpaths — `assumedUrl`
-    // for a publication is the home-page URL, not an article underneath
-    // it. Subpath relaxation belongs to documents.
-    it('publication-only: allowlisted host still requires exact match', () => {
-      const pub = makePub({ url: 'https://author.pckt.blog' })
-      expect(
-        validateStandardSiteForUrl(
-          undefined,
-          pub,
-          'https://author.pckt.blog/some/sub/path',
-        ),
-      ).toBe(false)
-    })
-
-    it('publication-only: non-allowlisted host rejects subpath', () => {
-      const pub = makePub({ url: 'https://example.com' })
-      expect(
-        validateStandardSiteForUrl(
-          undefined,
-          pub,
-          'https://example.com/some/sub/path',
-        ),
-      ).toBe(false)
-    })
+    test.each(['https://author.pckt.blog', 'https://example.com'])(
+      'accepts publication URL prefixes on %s',
+      (url) => {
+        const pub = makePub({ url })
+        expect(
+          validateSiteStandardUrl(undefined, pub, `${url}/some/sub/path`),
+        ).toBe(true)
+      },
+    )
 
     // Case-insensitivity on the host.
     it('host comparison is case-insensitive', () => {
@@ -484,7 +438,7 @@ describe(validateStandardSiteForUrl, () => {
       })
       const pub = makePub({ url: 'https://Author.PCKT.blog' })
       expect(
-        validateStandardSiteForUrl(
+        validateSiteStandardUrl(
           doc,
           pub,
           'https://author.pckt.BLOG/post/extra',
@@ -529,11 +483,11 @@ const recordsOf = (entries: [string, ExternalRecord | null][]) =>
     entries as [AtUriString, ExternalRecord | null][],
   )
 
-describe(getStandardSiteRecordsForUri, () => {
+describe(getSiteStandardRecordsForUri, () => {
   it('selects a document and the publication named by its site', () => {
     const doc = storedDoc(pubUri)
     const pub = storedPub()
-    const sel = getStandardSiteRecordsForUri(
+    const sel = getSiteStandardRecordsForUri(
       docUriT,
       recordsOf([
         [docUri, doc],
@@ -547,7 +501,7 @@ describe(getStandardSiteRecordsForUri, () => {
   })
 
   it('selects only the document for a web-URL site', () => {
-    const sel = getStandardSiteRecordsForUri(
+    const sel = getSiteStandardRecordsForUri(
       docUriT,
       recordsOf([
         [docUri, storedDoc('https://example.com')],
@@ -559,7 +513,7 @@ describe(getStandardSiteRecordsForUri, () => {
   })
 
   it('selects only a canonical publication', () => {
-    const sel = getStandardSiteRecordsForUri(
+    const sel = getSiteStandardRecordsForUri(
       pubUriT,
       recordsOf([
         [pubUri, storedPub()],
@@ -571,13 +525,13 @@ describe(getStandardSiteRecordsForUri, () => {
   })
 
   it('keeps the document when its publication is missing or null', () => {
-    const missing = getStandardSiteRecordsForUri(
+    const missing = getSiteStandardRecordsForUri(
       docUriT,
       recordsOf([[docUri, storedDoc(pubUri)]]),
     )
     expect(missing.document).toBeDefined()
     expect(missing.publication).toBeUndefined()
-    const nulled = getStandardSiteRecordsForUri(
+    const nulled = getSiteStandardRecordsForUri(
       docUriT,
       recordsOf([
         [docUri, storedDoc(pubUri)],
@@ -589,7 +543,7 @@ describe(getStandardSiteRecordsForUri, () => {
   })
 
   it('keeps the document when the referenced publication body is invalid', () => {
-    const sel = getStandardSiteRecordsForUri(
+    const sel = getSiteStandardRecordsForUri(
       docUriT,
       recordsOf([
         [docUri, storedDoc(pubUri)],
@@ -603,23 +557,23 @@ describe(getStandardSiteRecordsForUri, () => {
   it('selects nothing for an invalid body', () => {
     const bad = stored({ $type: 'site.standard.document', site: pubUri }, 'x')
     expect(
-      getStandardSiteRecordsForUri(docUriT, recordsOf([[docUri, bad]])),
+      getSiteStandardRecordsForUri(docUriT, recordsOf([[docUri, bad]])),
     ).toEqual({})
   })
 
   it('selects nothing when the body type does not match the URI collection', () => {
     expect(
-      getStandardSiteRecordsForUri(docUriT, recordsOf([[docUri, storedPub()]])),
+      getSiteStandardRecordsForUri(docUriT, recordsOf([[docUri, storedPub()]])),
     ).toEqual({})
   })
 
   it('selects nothing for other collections, missing roots, or no records', () => {
     const other = `at://${docDid}/app.bsky.feed.post/abc` as AtUriString
     expect(
-      getStandardSiteRecordsForUri(other, recordsOf([[other, storedPub()]])),
+      getSiteStandardRecordsForUri(other, recordsOf([[other, storedPub()]])),
     ).toEqual({})
-    expect(getStandardSiteRecordsForUri(docUriT, recordsOf([]))).toEqual({})
-    expect(getStandardSiteRecordsForUri(docUriT, undefined)).toEqual({})
+    expect(getSiteStandardRecordsForUri(docUriT, recordsOf([]))).toEqual({})
+    expect(getSiteStandardRecordsForUri(docUriT, undefined)).toEqual({})
   })
 
   it('does not substitute unrelated hydrated records for the canonical URI', () => {
@@ -631,10 +585,10 @@ describe(getStandardSiteRecordsForUri, () => {
       [otherDoc, storedDoc(otherPub)],
       [otherPub, storedPub()],
     ])
-    expect(getStandardSiteRecordsForUri(docUriT, records)).toEqual({})
-    expect(getStandardSiteRecordsForUri(pubUriT, records)).toEqual({})
+    expect(getSiteStandardRecordsForUri(docUriT, records)).toEqual({})
+    expect(getSiteStandardRecordsForUri(pubUriT, records)).toEqual({})
     // an unrelated publication is not used for a document naming a different one
-    const sel = getStandardSiteRecordsForUri(
+    const sel = getSiteStandardRecordsForUri(
       docUriT,
       recordsOf([
         [docUri, storedDoc(pubUri)],
@@ -648,18 +602,18 @@ describe(getStandardSiteRecordsForUri, () => {
   it('does not mutate the supplied records', () => {
     const doc = storedDoc(pubUri)
     const snapshot = structuredClone(doc.record)
-    getStandardSiteRecordsForUri(docUriT, recordsOf([[docUri, doc]]))
+    getSiteStandardRecordsForUri(docUriT, recordsOf([[docUri, doc]]))
     expect(doc.record).toEqual(snapshot)
   })
 })
 
-describe(validateStandardSiteRecordsForUrl, () => {
+describe(validateSiteStandardRecordsUrl, () => {
   const select = (entries: [string, ExternalRecord | null][], uri: string) =>
-    getStandardSiteRecordsForUri(uri as AtUriString, recordsOf(entries))
+    getSiteStandardRecordsForUri(uri as AtUriString, recordsOf(entries))
 
   it('rejects when neither slot is present', () => {
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         undefined,
         undefined,
         'https://example.com',
@@ -676,14 +630,14 @@ describe(validateStandardSiteRecordsForUrl, () => {
       docUri,
     )
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://example.com/posts/hello',
       ),
     ).toBe(true)
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://example.com/posts/other',
@@ -697,7 +651,7 @@ describe(validateStandardSiteRecordsForUrl, () => {
       docUri,
     )
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://example.com/posts/hello',
@@ -712,7 +666,7 @@ describe(validateStandardSiteRecordsForUrl, () => {
       `at://${pubDid}/site.standard.publication/other`,
     )
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://example.com/posts/hello',
@@ -726,14 +680,14 @@ describe(validateStandardSiteRecordsForUrl, () => {
       docUri,
     )
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         undefined,
         'https://example.com/posts/hello',
       ),
     ).toBe(true)
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         undefined,
         'https://evil.com/posts/hello',
@@ -748,7 +702,7 @@ describe(validateStandardSiteRecordsForUrl, () => {
     )
     const { publication } = select([[pubUri, storedPub()]], pubUri)
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://example.com/posts/hello',
@@ -756,25 +710,24 @@ describe(validateStandardSiteRecordsForUrl, () => {
     ).toBe(false)
   })
 
-  it('accepts a standalone publication on an exact URL only', () => {
-    const { publication } = select([[pubUri, storedPub()]], pubUri)
-    expect(
-      validateStandardSiteRecordsForUrl(
-        undefined,
-        publication,
-        'https://example.com/',
-      ),
-    ).toBe(true)
-    expect(
-      validateStandardSiteRecordsForUrl(
-        undefined,
-        publication,
-        'https://example.com/other',
-      ),
-    ).toBe(false)
-  })
+  test.each([
+    { url: 'https://example.com/blog/', expected: true },
+    { url: 'https://example.com/blog/other', expected: true },
+    { url: 'https://example.com/blog-other', expected: false },
+  ])(
+    'validates a standalone publication URL prefix: $url',
+    ({ url, expected }) => {
+      const { publication } = select(
+        [[pubUri, storedPub('https://example.com/blog')]],
+        pubUri,
+      )
+      expect(validateSiteStandardRecordsUrl(undefined, publication, url)).toBe(
+        expected,
+      )
+    },
+  )
 
-  it('keeps platform subpath exceptions', () => {
+  it('accepts selected document URL prefixes', () => {
     const { document, publication } = select(
       [
         [docUri, storedDoc(pubUri, { path: '/post' })],
@@ -783,7 +736,7 @@ describe(validateStandardSiteRecordsForUrl, () => {
       docUri,
     )
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://author.pckt.blog/post/extra',
@@ -800,7 +753,7 @@ describe(validateStandardSiteRecordsForUrl, () => {
       docUri,
     )
     expect(
-      validateStandardSiteRecordsForUrl(
+      validateSiteStandardRecordsUrl(
         document,
         publication,
         'https://example.com/posts/hello',
