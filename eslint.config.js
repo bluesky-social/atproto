@@ -63,6 +63,18 @@ export default [
       'n/global-require': 'error',
       'n/no-extraneous-import': 'error',
       'n/prefer-node-protocol': 'error',
+      // @NOTE eslint-plugin-n's copy of `no-restricted-imports`, which no other
+      // block sets: blocks setting the same rule replace each other's options.
+      'n/no-restricted-import': [
+        'error',
+        [
+          {
+            name: 'get-port',
+            message:
+              "Another process can bind the port before the server does: listen on port 0, or, for a server configured with its own URL, take over the socket of @atproto/dev-env's ReservedPort.",
+          },
+        ],
+      ],
     },
   },
   importX.flatConfigs.recommended,

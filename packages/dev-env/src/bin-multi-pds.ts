@@ -1,4 +1,3 @@
-import getPort from 'get-port'
 import { IntrospectServer } from './introspect.js'
 import { TestPds } from './pds.js'
 import { TestPlc } from './plc.js'
@@ -50,7 +49,6 @@ const run = async () => {
   const scratchPds = await TestPds.create({
     didPlcUrl: plc.url,
     inviteRequired: false,
-    port: await getPort(),
   })
 
   // Step 2 — create the lex-authority account on the scratch PDS so we can
@@ -82,7 +80,6 @@ const run = async () => {
     const domain = `.test${i + 2}`
     const extra = await TestPds.create({
       didPlcUrl: plc.url,
-      port: await getPort(),
       serviceHandleDomains: [domain],
       lexiconDidAuthority: lexAuthorityDid,
     })

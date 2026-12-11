@@ -1,3 +1,4 @@
+import assert from 'node:assert'
 import * as plc from '@did-plc/lib'
 import * as ui8 from 'uint8arrays'
 import { AtpAgent } from '@atproto/api'
@@ -7,8 +8,8 @@ import type { DidString } from '@atproto/lex-schema'
 import * as ozone from '@atproto/ozone'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import { ADMIN_PASSWORD, EXAMPLE_LABELER } from './const.js'
-import getPort from './get-port.js'
 import { ModeratorClient } from './moderator-client.js'
+import { ReservedPort } from './reserve-port.js'
 import { SetupStack, disposableStack } from './setup-stack.js'
 import type { DidAndKey, OzoneConfig } from './types.js'
 import { createDidAndKey } from './util.js'
@@ -34,7 +35,22 @@ export class TestOzone implements AsyncDisposable {
       })
   }
 
-  static async create(config: OzoneConfig): Promise<TestOzone> {
+  static async create({
+    socket: givenSocket,
+    ...config
+  }: OzoneConfig): Promise<TestOzone> {
+    await using stack = new SetupStack()
+
+    // @NOTE The config names ozone's own URL: unless a port is given, it takes
+    // over a socket listening from before it is configured. (Given both,
+    // start() checks that the socket listens on that port.)
+    const socket =
+      givenSocket ?? (config.port ? undefined : await ReservedPort.create())
+    if (socket) stack.use(socket)
+    const port = config.port || socket?.port
+    assert(port, 'Expected a port or a socket')
+    const url = `http://localhost:${port}`
+
     const serviceKeypair =
       config.signingKey ?? (await Secp256k1Keypair.create({ exportable: true }))
     const signingKeyHex = ui8.toString(await serviceKeypair.export(), 'hex')
@@ -61,18 +77,15 @@ export class TestOzone implements AsyncDisposable {
       pds: 'https://pds.invalid',
     })
 
-    const port = config.port || (await getPort())
-    const url = `http://localhost:${port}`
-
     const env: ozone.OzoneEnvironment = {
       devMode: true,
       version: '0.0.0',
-      port,
       didPlcUrl: config.plcUrl,
       publicUrl: url,
       serverDid,
       signingKeyHex,
       ...config,
+      port,
       adminPassword: ADMIN_PASSWORD,
       adminDids: [...(config.adminDids ?? []), admin.did],
       moderatorDids: [
@@ -102,8 +115,6 @@ export class TestOzone implements AsyncDisposable {
     const cfg = ozone.envToCfg(env)
     const secrets = ozone.envToSecrets(env)
 
-    await using stack = new SetupStack()
-
     // @NOTE Created (not started) before the server, so that disposal, most
     // recent first, destroys the server before the daemon.
     const daemon = await ozone.OzoneDaemon.create(cfg, secrets)
@@ -115,7 +126,7 @@ export class TestOzone implements AsyncDisposable {
       videoInvalidator: config.videoInvalidator,
     })
     stack.defer(() => server.destroy())
-    await server.start()
+    await server.start({ socket: socket?.server })
 
     await daemon.start()
     // don't do event reversal in dev-env

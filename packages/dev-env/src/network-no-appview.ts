@@ -1,4 +1,3 @@
-import getPort from 'get-port'
 import { allFulfilled } from '@atproto/common-web'
 import type { SkeletonHandler } from '@atproto/pds'
 import { TestFeedGen } from './feed-gen.js'
@@ -51,9 +50,9 @@ export class TestNetworkNoAppView implements AsyncDisposable {
       const extra = await TestPds.create({
         didPlcUrl: plc.url,
         ...params.pds,
-        // Override after spreading so each extra PDS gets a unique port and
-        // its own handle domain (rather than inheriting the primary's).
-        port: await getPort(),
+        // Override after spreading so each extra PDS gets a port of its own
+        // and its own handle domain (rather than inheriting the primary's).
+        port: undefined,
         serviceHandleDomains: [domain],
       })
       stack.use(extra)

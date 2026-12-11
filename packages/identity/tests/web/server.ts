@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import type http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import cors from 'cors'
 import express, { Router, json } from 'express'
 import type { DidDocument } from '../../src/index.js'
@@ -57,7 +58,8 @@ export class DidWebServer implements AsyncDisposable {
     this.port = port
   }
 
-  static async create(db: DidWebDb, port: number): Promise<DidWebServer> {
+  /** Listens on `port`, or on one the OS picks. */
+  static async create(db: DidWebDb, port = 0): Promise<DidWebServer> {
     const app = express()
 
     app.use(cors())
@@ -71,6 +73,7 @@ export class DidWebServer implements AsyncDisposable {
     const server = new DidWebServer(app, db, port)
     server._httpServer = app.listen(port)
     await once(server._httpServer, 'listening')
+    server.port = (server._httpServer.address() as AddressInfo).port
     return server
   }
 

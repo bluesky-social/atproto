@@ -1,12 +1,13 @@
 import events from 'node:events'
 import type http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import * as plc from '@did-plc/lib'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import { type SkeletonHandler, app } from '@atproto/pds'
 import type { AtUriString, DidString } from '@atproto/syntax'
 import { InvalidRequestError, createServer } from '@atproto/xrpc-server'
-import getPort from './get-port.js'
+import { SetupStack } from './setup-stack.js'
 
 export class TestFeedGen implements AsyncDisposable {
   private terminator: HttpTerminator
@@ -28,9 +29,15 @@ export class TestFeedGen implements AsyncDisposable {
     plcUrl: string,
     feeds: Record<string, SkeletonHandler>,
   ): Promise<TestFeedGen> {
-    const port = await getPort()
-    const did = await createFgDid(plcUrl, port)
     const xrpcServer = createServer()
+    await using stack = new SetupStack()
+    // A port the OS picks
+    const httpServer = stack.use(xrpcServer.listen(0))
+    await events.once(httpServer, 'listening')
+    const { port } = httpServer.address() as AddressInfo
+    // @NOTE Created once the server listens, as its document names the URL. No
+    // request comes before create() returns, so the routes are added after.
+    const did = await createFgDid(plcUrl, port)
 
     xrpcServer.add(app.bsky.feed.getFeedSkeleton, async (args) => {
       const handler = feeds[args.params.feed]
@@ -44,7 +51,7 @@ export class TestFeedGen implements AsyncDisposable {
       return {
         encoding: 'application/json' as const,
         body: {
-          did: did as DidString,
+          did,
           feeds: (Object.keys(feeds) as AtUriString[]).map((uri) => ({
             uri,
           })),
@@ -52,9 +59,10 @@ export class TestFeedGen implements AsyncDisposable {
       }
     })
 
-    const httpServer = xrpcServer.listen(port)
-    await events.once(httpServer, 'listening')
-    return new TestFeedGen(port, httpServer, did)
+    const feedGen = new TestFeedGen(port, httpServer, did)
+    // @NOTE The feed gen closes the server from now on
+    stack.move()
+    return feedGen
   }
 
   close(): Promise<void> {

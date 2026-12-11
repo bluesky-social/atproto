@@ -1,3 +1,4 @@
+import assert from 'node:assert'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,7 +15,7 @@ import {
   createSecretKeyObject,
 } from '@atproto/pds'
 import { ADMIN_PASSWORD, EXAMPLE_LABELER, JWT_SECRET } from './const.js'
-import getPort from './get-port.js'
+import { ReservedPort } from './reserve-port.js'
 import { SetupStack, disposableStack } from './setup-stack.js'
 import type { PdsConfig } from './types.js'
 
@@ -39,20 +40,26 @@ export class TestPds implements AsyncDisposable {
   }
 
   static async create(
-    env: PdsConfig,
+    { socket: givenSocket, ...env }: PdsConfig,
     overrides?: Partial<AppContextOptions>,
   ): Promise<TestPds> {
     const recoveryKey = (await Secp256k1Keypair.create()).did()
 
-    const port = env.port || (await getPort())
-    const url: UriString = `http://localhost:${port}`
-
     await using stack = new SetupStack()
+
+    // @NOTE The config names the PDS's own URL: unless a port is given, it
+    // takes over a socket listening from before it is configured. (Given both,
+    // start() checks that the socket listens on that port.)
+    const socket =
+      givenSocket ?? (env.port ? undefined : await ReservedPort.create())
+    if (socket) stack.use(socket)
+    const port = env.port || socket?.port
+    assert(port, 'Expected a port or a socket')
+    const url: UriString = `http://localhost:${port}`
 
     const server = await PDS.fromEnv(
       {
         devMode: true,
-        port,
         dataDirectory: await mkTmpdir(),
         blobstoreDiskLocation: await mkTmpdir(),
         recoveryDidKey: recoveryKey,
@@ -84,12 +91,13 @@ export class TestPds implements AsyncDisposable {
         privacyPolicyUrl: 'https://bsky.social/about/support/privacy-policy',
         supportUrl: 'https://blueskyweb.zendesk.com/hc/en-us',
         ...env,
+        port,
       },
       overrides,
     )
     stack.use(server)
 
-    await server.start()
+    await server.start({ socket: socket?.server })
 
     return new TestPds(url, port, server, stack.move())
   }
