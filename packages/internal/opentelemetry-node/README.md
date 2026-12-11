@@ -46,36 +46,70 @@ is configured.
 
 ### XRPC routes on metrics
 
-Pass the known XRPC methods the service may answer (including the ones it
-proxies) as `xrpcMethods`. This allows to set the `http.route` attribute
-correctly for these methods in the metrics. When `xrpcMethods` is omitted, the
-`http.route` of the metrics is left as set by the Express instrumentation.
+For XRPC requests, the `http.route` attribute of the HTTP server duration
+metric is the method the request was routed to: `/xrpc/<nsid>`, as
+`@atproto/xrpc-server` registers a route for each method. Requests that were
+not routed to a method (served by the catchall, or by no route at all) get
+`/xrpc/{unknown}`, and CORS preflights `/xrpc/{preflight}`. The methods a
+service registers keep the attribute low-cardinality, whatever NSIDs clients
+make up. Spans are still named after the requested NSID.
+
+### XRPC server metrics
+
+The `XrpcInstrumentation` (one of the instrumentations `setup()` always
+registers) records how long XRPC requests take to start their response, by
+whether they ask to be proxied to another service. How a service answers a
+request (e.g. by calling other services) is left to traces. `xrpcMetrics`
+configures the proxies reported on them, and `xrpcMetrics: false` drops these
+metrics.
 
 ```ts
-// @NOTE **do not** import runtime code here (like `ids` from
-// `@atproto/lex-cli`'s `./lexicon/lexicons.js`) as telemetry setup must run
-// before any instrumented module. Importing from the `@atproto/lex` manifest
-// (JSON) is fine.
-
-import { setup } from '@atproto-labs/opentelemetry-node'
-import pkg from './package.json' with { type: 'json' }
-import lex from './lexicons.json' with { type: 'json' }
-
 await setup(() => ({
   name: pkg.name,
   version: pkg.version,
-  xrpcMethods: lex.lexicons
-    // @NOTE we only care about methods, which, by convention, have a verb
-    // followed by a capitalized noun (e.g., `getFeed`). Reducing the list
-    // helps keep the attribute low-cardinality.
-    .filter((v) => /[A-Z]/.test(v)),
+  xrpcMetrics: {
+    // The known `atproto-proxy` header values. Requests proxied anywhere else
+    // are reported as "unknown".
+    knownProxies: ['did:web:api.bsky.app#bsky_appview'],
+  },
+  // Optional: keep these `server.address` values on the HTTP client metric
+  // and report any other as `_OTHER`. A leading dot matches subdomains.
+  httpClientAddressAllowlist: ['.bsky.app', 'plc.directory'],
 }))
 ```
 
-This sets the `http.route` attribute of the HTTP server duration metric to
-`/xrpc/<nsid>` for these methods, and to `/xrpc/{unknown}` for any other NSID.
-The list is what keeps the attribute low-cardinality: any client
-can make up an NSID. Span names aren't affected.
+| Metric                         | Type          | Attributes                                                                       |
+| ------------------------------ | ------------- | -------------------------------------------------------------------------------- |
+| `xrpc.server.time_to_headers`  | histogram (s) | `xrpc.proxied`, `xrpc.proxy`, `xrpc.input`, `xrpc.output`, `error.type` (5xx)    |
+| `xrpc.server.response.aborted` | counter       | `xrpc.proxied`, `xrpc.proxy`, `xrpc.output`, `xrpc.abort.phase`, `xrpc.abort.by` |
+
+- `time_to_headers` runs from the start of the request to its response
+  headers, or to its closing when it had none (e.g. the client gave up first).
+  A response that waits on a slow upstream service until that service times
+  out is counted with the time it took to fail: with a 30s upstream timeout,
+  those land in the `+Inf` bucket.
+- `xrpc.proxied` is `true` for requests with an `atproto-proxy` header
+  (whether the `@atproto/xrpc-server` catchall or a method serves them).
+- `xrpc.proxy` is only set on proxied requests: their `atproto-proxy` header
+  (`did:...#<id>`) if it is one of `knownProxies`, or `unknown`. Clients can
+  send any value, so no other is ever reported.
+- XRPC spans have the same `xrpc.proxied`, `xrpc.proxy` as sent (whatever its
+  value), and the requested method (`xrpc.method`).
+- `xrpc.input` (`none`, `buffered`, `stream`) and `xrpc.output` (`empty`,
+  `buffered`, `stream`, `redirect`, `error`) describe how the request and the
+  response bodies are handled.
+- `xrpc.abort.phase` (`before_headers`, `during_body`) and `xrpc.abort.by`
+  (`client`, `server`) describe a response closed before being fully sent. It
+  is the server's when the server destroyed it with an error (e.g. the stream
+  its body was piped from, such as an upstream response, failed) before the
+  client left.
+- Each `xrpc.server.*` metric is limited to 1000 attribute sets per process.
+
+#### Supported versions
+
+- `@atproto/xrpc-server` `>=0.10.15 <1`, for the inputs and outputs of its
+  methods, and from the version that serves its catchall as the `/xrpc/:nsid`
+  route, for those of the requests it serves.
 
 Instrumentations you supply must be built on the same
 `@opentelemetry/instrumentation` as this package, or ESM imports of the modules

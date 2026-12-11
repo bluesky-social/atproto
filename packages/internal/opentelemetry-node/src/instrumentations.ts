@@ -12,10 +12,9 @@ import { PinoInstrumentation } from '@opentelemetry/instrumentation-pino'
 import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node'
 import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici'
 import { ATTR_XRPC_METHOD } from './conventions.js'
-import {
-  XrpcHttpInstrumentation,
-  extractUrlXrpcMethodName,
-} from './instrumentations/xrpc-http-instrumentation.js'
+import { XrpcInstrumentation } from './xrpc/instrumentation.js'
+import type { XrpcMetricsOptions } from './xrpc/types.js'
+import { extractUrlXrpcMethodName } from './xrpc/url.js'
 
 export type BuildInstrumentationsOptions =
   DefaultAtprotoInstrumentationsOptions & {
@@ -76,7 +75,13 @@ export function getInstrumentedModules(
 }
 
 type DefaultAtprotoInstrumentationsOptions = {
-  xrpcMethods?: Iterable<string>
+  /**
+   * How the XRPC server metrics (`xrpc.server.*`) report the services requests
+   * target, or `false` to drop these metrics.
+   *
+   * @see {@link XrpcMetricsOptions}
+   */
+  xrpcMetrics?: XrpcMetricsOptions | false
 }
 
 /**
@@ -94,8 +99,8 @@ function getDefaultAtprotoInstrumentations(
     new RuntimeNodeInstrumentation({
       captureUncaughtException: true,
     }),
-    new XrpcHttpInstrumentation({
-      xrpcMethods: options?.xrpcMethods,
+    new XrpcInstrumentation({
+      xrpcMetrics: options?.xrpcMetrics || undefined,
     }),
     new ExpressInstrumentation({
       ignoreLayersType: [ExpressLayerType.MIDDLEWARE],
