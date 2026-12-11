@@ -1,5 +1,11 @@
 # @atproto/repo
 
+## 0.12.2
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Allow blob stores to provide a presigned download URL for a stored blob.
+
 ## 0.12.1
 
 ### Patch Changes

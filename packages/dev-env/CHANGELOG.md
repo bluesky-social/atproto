@@ -1,5 +1,19 @@
 # @atproto/dev-env
 
+## 0.8.7
+
+### Patch Changes
+
+- Updated dependencies [[`64132a9`](https://github.com/bluesky-social/atproto/commit/64132a95672b30a0c13dc796b9b0d9ee82cec332), [`f536754`](https://github.com/bluesky-social/atproto/commit/f536754c15a4c04c642bb6bfd9a9060e5a71172f), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7a9111b`](https://github.com/bluesky-social/atproto/commit/7a9111b3e6a5a83d81ac28f982425c1925bcd66e), [`ba4721b`](https://github.com/bluesky-social/atproto/commit/ba4721bc410c3c3c9aba906497a3b24ba4f135d6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7efcd99`](https://github.com/bluesky-social/atproto/commit/7efcd999fe8fa2df447cc771b63c48c03a5e017d), [`be6ddda`](https://github.com/bluesky-social/atproto/commit/be6ddda6ef9d0ce340831f86aca239f27271a7d7), [`f536754`](https://github.com/bluesky-social/atproto/commit/f536754c15a4c04c642bb6bfd9a9060e5a71172f), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7081935`](https://github.com/bluesky-social/atproto/commit/7081935c79ded94a1c38b3e53a497f0ad6532fc6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`f536754`](https://github.com/bluesky-social/atproto/commit/f536754c15a4c04c642bb6bfd9a9060e5a71172f), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`1c9bd44`](https://github.com/bluesky-social/atproto/commit/1c9bd44c0f7ac3857d9fc1cc1d852c6d872b7f53), [`0b9de5b`](https://github.com/bluesky-social/atproto/commit/0b9de5b322b2c6394542bd4dd77e516bccb6a516), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto/bsky@0.5.36
+  - @atproto/xrpc-server@0.13.23
+  - @atproto/pds@0.7.0
+  - @atproto/api@0.34.0
+  - @atproto/ozone@0.16.15
+  - @atproto/identity@0.5.31
+  - @atproto/sync@0.4.38
+  - @atproto/lex-client@0.7.4
+
 ## 0.8.6
 
 ### Patch Changes

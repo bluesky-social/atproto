@@ -1,6 +1,6 @@
 {
   "name": "@atproto/bsky",
-  "version": "0.5.35",
+  "version": "0.5.36",
   "license": "MIT",
   "description": "Reference implementation of app.bsky App View (Bluesky API)",
   "keywords": [

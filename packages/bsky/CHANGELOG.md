@@ -1,5 +1,40 @@
 # @atproto/bsky
 
+## 0.5.36
+
+### Patch Changes
+
+- [#6158](https://github.com/bluesky-social/atproto/pull/6158) [`64132a9`](https://github.com/bluesky-social/atproto/commit/64132a95672b30a0c13dc796b9b0d9ee82cec332) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Return the `Atproto-Content-Labelers` response header from `app.bsky.unspecced.getAtmosphereExploreTab` and `app.bsky.unspecced.getAtmosphereApps`.
+
+- [#6156](https://github.com/bluesky-social/atproto/pull/6156) [`f536754`](https://github.com/bluesky-social/atproto/commit/f536754c15a4c04c642bb6bfd9a9060e5a71172f) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Suppress external embed enrichment when a webpage's saved associations do not declare the selected record.
+
+- [#6160](https://github.com/bluesky-social/atproto/pull/6160) [`7a9111b`](https://github.com/bluesky-social/atproto/commit/7a9111b3e6a5a83d81ac28f982425c1925bcd66e) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - A logged-out user calling a method that needs a login through BSG gets 401 `AuthMissing`, as without BSG, instead of 403 `InsufficientScope`.
+
+- [#6080](https://github.com/bluesky-social/atproto/pull/6080) [`ba4721b`](https://github.com/bluesky-social/atproto/commit/ba4721bc410c3c3c9aba906497a3b24ba4f135d6) Thanks [@mozzius](https://github.com/mozzius)! - List blocks and list mutes no longer apply to accounts the subscriber follows. Only the subscriber's own follow counts: a listed account following the subscriber doesn't lift the block.
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Add `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` (empty by default): a comma-separated list of PDS hostnames, such as `pds.example.com`, or `.example.com` for its subdomains. When a listed PDS redirects `getBlob` (such as to a presigned S3 URL), `/blob/` answers with a `307` to the same location, with `Cache-Control: no-store`, instead of following the redirect and streaming the blob. The redirects of other PDSes are still followed. List only PDSes that meet both of these requirements: you trust them, since a listed PDS can make `/blob/` redirect anywhere (an open redirect), and they answer a `HEAD` to `getBlob` without redirecting it, since `/blob/` sends a `HEAD` to a listed PDS as a `HEAD` (a listed PDS that answers it `404` or `405` makes `/blob/` answer every `HEAD` for its blobs `404`). A redirect to anything but an `https:` URL without credentials is answered `502`. Enable it only once every `/blob/` client follows redirects and checks the blob's CID itself.
+
+- [#6143](https://github.com/bluesky-social/atproto/pull/6143) [`7efcd99`](https://github.com/bluesky-social/atproto/commit/7efcd999fe8fa2df447cc771b63c48c03a5e017d) Thanks [@treethought](https://github.com/treethought)! - Route AppView search endpoints through the current Search RPCs. `BSKY_SEARCH_URL` now expects a Search Connect endpoint; when unset, AppView uses the dataplane, with no request-time fallback between them. Remove the Search V2 gate, override header, and `BSKY_SEARCH_ENDPOINT` alias.
+
+- [#6156](https://github.com/bluesky-social/atproto/pull/6156) [`f536754`](https://github.com/bluesky-social/atproto/commit/f536754c15a4c04c642bb6bfd9a9060e5a71172f) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Add surface-specific external embed validation and return compose validation errors.
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - `/blob/` asks a PDS listed in `BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES` with `HEAD` for a `HEAD` request, and passes its headers on without downloading the blob. Such a PDS answers a `HEAD` without redirecting to a URL presigned for `GET`, which would answer the `HEAD` client `403`. Other PDSes are still asked with `GET`, as some implementations do not route `HEAD` to `getBlob`.
+
+- [#6156](https://github.com/bluesky-social/atproto/pull/6156) [`f536754`](https://github.com/bluesky-social/atproto/commit/f536754c15a4c04c642bb6bfd9a9060e5a71172f) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Hydrate saved webpage associations for external embeds that require them.
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Stop sending the blob rate limit bypass header when a PDS redirects a blob request to another origin, such as a presigned S3 URL.
+
+- [#6159](https://github.com/bluesky-social/atproto/pull/6159) [`1c9bd44`](https://github.com/bluesky-social/atproto/commit/1c9bd44c0f7ac3857d9fc1cc1d852c6d872b7f53) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Sort `app.bsky.unspecced.getAtmosphereApps` results alphabetically by title, except for the `featured` category, which keeps the curated order.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch-node@0.6.1
+  - @atproto/xrpc-server@0.13.23
+  - @atproto/api@0.34.0
+  - @atproto/repo@0.12.2
+  - @atproto/identity@0.5.31
+  - @atproto-labs/xrpc-utils@0.1.44
+  - @atproto/sync@0.4.38
+  - @atproto/lex-client@0.7.4
+
 ## 0.5.35
 
 ### Patch Changes

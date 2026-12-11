@@ -1,5 +1,13 @@
 # @atproto/aws
 
+## 0.4.2
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Add short-lived presigned S3 blob download URLs with attachment response headers and support for custom S3 endpoints. They are disabled by default, and enabled with the `presignedDownloads` option.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto/repo@0.12.2
+
 ## 0.4.1
 
 ### Patch Changes

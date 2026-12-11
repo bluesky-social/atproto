@@ -1,5 +1,13 @@
 # @atproto/lex-space
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lex-client@0.7.4
+  - @atproto-labs/did-resolver@0.4.1
+
 ## 0.1.1
 
 ### Patch Changes

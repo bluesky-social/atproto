@@ -1,5 +1,17 @@
 # @atproto/ozone
 
+## 0.16.15
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Follow redirects when the blob diverter fetches blobs from a PDS, so diverts keep working with PDSes that redirect `getBlob` to presigned S3 URLs.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch-node@0.6.1
+  - @atproto/xrpc-server@0.13.23
+  - @atproto/lex-password-session@0.4.0
+  - @atproto/identity@0.5.31
+  - @atproto/lex-client@0.7.4
+
 ## 0.16.14
 
 ### Patch Changes

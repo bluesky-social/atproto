@@ -1,5 +1,14 @@
 # @atproto/oauth-resolver
 
+## 0.0.8
+
+### Patch Changes
+
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch@0.5.1
+  - @atproto/oauth-types@0.9.1
+  - @atproto-labs/identity-resolver@0.5.1
+
 ## 0.0.7
 
 ### Patch Changes

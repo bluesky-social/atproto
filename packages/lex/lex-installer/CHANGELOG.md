@@ -1,5 +1,16 @@
 # @atproto/lex-installer
 
+## 0.2.19
+
+### Patch Changes
+
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch-node@0.6.1
+  - @atproto/lex-rpc@0.3.4
+  - @atproto-labs/handle-resolver-node@0.2.22
+  - @atproto/lex-resolver@0.4.15
+  - @atproto-labs/did-resolver@0.4.1
+
 ## 0.2.18
 
 ### Patch Changes

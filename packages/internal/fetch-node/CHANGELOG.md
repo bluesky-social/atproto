@@ -1,5 +1,13 @@
 # @atproto-labs/fetch-node
 
+## 0.6.1
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Test that `createSafeFetch` rejects redirects to `http:`, to non-unicast IP addresses, and to hostnames that resolve to non-unicast addresses when following redirects.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch@0.5.1
+
 ## 0.6.0
 
 ### Minor Changes
