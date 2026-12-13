@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { join, resolve } from 'node:path'
 import chalk from 'chalk'
-import { ZodError } from 'zod'
+import { ZodError, type z } from 'zod'
 import { type LexiconDoc, parseLexiconDoc } from '@atproto/lexicon'
 import type { FileDiff, GeneratedAPI } from './types.js'
 
