@@ -2,6 +2,7 @@
 "@atproto-labs/handle-resolver": minor
 "@atproto-labs/did-resolver": minor
 "@atproto/oauth-provider": minor
+"@atproto/oauth-resolver": minor
 "@atproto/jwk-webcrypto": minor
 "@atproto/oauth-client": minor
 "@atproto/oauth-types": minor

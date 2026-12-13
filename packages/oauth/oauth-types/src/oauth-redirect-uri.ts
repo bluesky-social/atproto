@@ -1,4 +1,5 @@
 import { type TypeOf, ZodIssueCode, z } from 'zod'
+import { refineString } from './refine-string.js'
 import {
   type HttpsUri,
   type LoopbackUri,
@@ -22,7 +23,8 @@ import {
  * > than the loopback interface.  It is also less susceptible to client-side
  * > firewalls and misconfigured host name resolution on the user's device.
  */
-export const loopbackRedirectURISchema = loopbackUriSchema.superRefine(
+export const loopbackRedirectURISchema = refineString(
+  loopbackUriSchema,
   (value, ctx): value is Exclude<LoopbackUri, `http://localhost${string}`> => {
     if (value.startsWith('http://localhost')) {
       ctx.issues.push({
@@ -44,50 +46,49 @@ export type OAuthLoopbackRedirectURI = TypeOf<
   typeof oauthLoopbackClientRedirectUriSchema
 >
 
-export const oauthRedirectUriSchema = z
-  .string()
-  .superRefine(
-    (value, ctx): value is HttpsUri | LoopbackRedirectURI | PrivateUseUri => {
-      if (value.startsWith('https:')) {
-        const result = httpsUriSchema.safeParse(value)
-        if (!result.success) {
-          ctx.issues.push(
-            ...result.error.issues.map(
-              (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
-            ),
-          )
-        }
-        return result.success
-      } else if (value.startsWith('http:')) {
-        const result = loopbackRedirectURISchema.safeParse(value)
-        if (!result.success) {
-          ctx.issues.push(
-            ...result.error.issues.map(
-              (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
-            ),
-          )
-        }
-        return result.success
-      } else if (/^[^.:]+(?:\.[^.:]+)+:/.test(value)) {
-        const result = privateUseUriSchema.safeParse(value)
-        if (!result.success) {
-          ctx.issues.push(
-            ...result.error.issues.map(
-              (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
-            ),
-          )
-        }
-        return result.success
-      } else {
-        ctx.issues.push({
-          input: value,
-          code: ZodIssueCode.custom,
-          message:
-            'URL must use the "https:" or "http:" protocol, or a private-use URI scheme (RFC 8252)',
-        })
-        return false
+export const oauthRedirectUriSchema = refineString(
+  z.string(),
+  (value, ctx): value is HttpsUri | LoopbackRedirectURI | PrivateUseUri => {
+    if (value.startsWith('https:')) {
+      const result = httpsUriSchema.safeParse(value)
+      if (!result.success) {
+        ctx.issues.push(
+          ...result.error.issues.map(
+            (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
+          ),
+        )
       }
-    },
-  )
+      return result.success
+    } else if (value.startsWith('http:')) {
+      const result = loopbackRedirectURISchema.safeParse(value)
+      if (!result.success) {
+        ctx.issues.push(
+          ...result.error.issues.map(
+            (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
+          ),
+        )
+      }
+      return result.success
+    } else if (/^[^.:]+(?:\.[^.:]+)+:/.test(value)) {
+      const result = privateUseUriSchema.safeParse(value)
+      if (!result.success) {
+        ctx.issues.push(
+          ...result.error.issues.map(
+            (issue) => ({ ...issue, input: value }) as z.core.$ZodRawIssue,
+          ),
+        )
+      }
+      return result.success
+    } else {
+      ctx.issues.push({
+        input: value,
+        code: ZodIssueCode.custom,
+        message:
+          'URL must use the "https:" or "http:" protocol, or a private-use URI scheme (RFC 8252)',
+      })
+      return false
+    }
+  },
+)
 
 export type OAuthRedirectUri = z.output<typeof oauthRedirectUriSchema>

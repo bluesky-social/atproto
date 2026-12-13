@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { jwkPubSchema } from './jwk.js'
-import { jwtCharsRefinement, segmentedStringRefinementFactory } from './util.js'
+import { jwtCharsRefinement, segmentedStringTransform } from './util.js'
 
 export const signedJwtSchema = z
   .string()
   .superRefine(jwtCharsRefinement)
-  .superRefine(segmentedStringRefinementFactory(3))
+  .transform(segmentedStringTransform(3))
 
 export type SignedJwt = z.infer<typeof signedJwtSchema>
 export const isSignedJwt = (data: unknown): data is SignedJwt =>
@@ -14,7 +14,7 @@ export const isSignedJwt = (data: unknown): data is SignedJwt =>
 export const unsignedJwtSchema = z
   .string()
   .superRefine(jwtCharsRefinement)
-  .superRefine(segmentedStringRefinementFactory(2))
+  .transform(segmentedStringTransform(2))
 
 export type UnsignedJwt = z.infer<typeof unsignedJwtSchema>
 export const isUnsignedJwt = (data: unknown): data is UnsignedJwt =>
@@ -106,8 +106,6 @@ export const htuSchema = z.string().superRefine((value, ctx) => {
       format: 'url',
     })
   }
-
-  return value
 })
 
 // https://www.iana.org/assignments/jwt/jwt.xhtml

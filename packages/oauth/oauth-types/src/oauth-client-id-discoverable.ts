@@ -1,14 +1,15 @@
 import { type TypeOf, z } from 'zod'
 import { oauthClientIdSchema } from './oauth-client-id.js'
+import { refineString } from './refine-string.js'
 import { httpsUriSchema } from './uri.js'
 import { extractUrlPath, isHostnameIP } from './util.js'
 
 /**
  * @see {@link https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html}
  */
-export const oauthClientIdDiscoverableSchema = z
-  .intersection(oauthClientIdSchema, httpsUriSchema)
-  .superRefine((value, ctx): value is `https://${string}/${string}` => {
+export const oauthClientIdDiscoverableSchema = refineString(
+  z.intersection(oauthClientIdSchema, httpsUriSchema),
+  (value, ctx): value is `https://${string}/${string}` => {
     const url = new URL(value)
 
     if (url.username || url.password) {
@@ -70,7 +71,8 @@ export const oauthClientIdDiscoverableSchema = z
     }
 
     return true
-  })
+  },
+)
 
 export type OAuthClientIdDiscoverable = TypeOf<
   typeof oauthClientIdDiscoverableSchema
@@ -82,41 +84,41 @@ export function isOAuthClientIdDiscoverable(
   return oauthClientIdDiscoverableSchema.safeParse(clientId).success
 }
 
-export const conventionalOAuthClientIdSchema =
-  oauthClientIdDiscoverableSchema.superRefine(
-    (value, ctx): value is `https://${string}/oauth-client-metadata.json` => {
-      const url = new URL(value)
+export const conventionalOAuthClientIdSchema = refineString(
+  oauthClientIdDiscoverableSchema,
+  (value, ctx): value is `https://${string}/oauth-client-metadata.json` => {
+    const url = new URL(value)
 
-      if (url.port) {
-        ctx.issues.push({
-          input: value,
-          code: 'custom',
-          message: 'ClientID must not contain a port',
-        })
-        return false
-      }
+    if (url.port) {
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
+        message: 'ClientID must not contain a port',
+      })
+      return false
+    }
 
-      if (url.search) {
-        ctx.issues.push({
-          input: value,
-          code: 'custom',
-          message: 'ClientID must not contain a query string',
-        })
-        return false
-      }
+    if (url.search) {
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
+        message: 'ClientID must not contain a query string',
+      })
+      return false
+    }
 
-      if (url.pathname !== '/oauth-client-metadata.json') {
-        ctx.issues.push({
-          input: value,
-          code: 'custom',
-          message: 'ClientID must be "/oauth-client-metadata.json"',
-        })
-        return false
-      }
+    if (url.pathname !== '/oauth-client-metadata.json') {
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
+        message: 'ClientID must be "/oauth-client-metadata.json"',
+      })
+      return false
+    }
 
-      return true
-    },
-  )
+    return true
+  },
+)
 
 export type ConventionalOAuthClientId = TypeOf<
   typeof conventionalOAuthClientIdSchema

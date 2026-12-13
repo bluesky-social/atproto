@@ -11,7 +11,7 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
         code: 'custom',
         message: 'Issuer URL must not end with a slash',
       })
-      return false
+      return
     }
 
     const url = new URL(value)
@@ -22,7 +22,7 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
         code: 'custom',
         message: 'Issuer URL must not contain a username or password',
       })
-      return false
+      return
     }
 
     if (url.hash || url.search) {
@@ -31,7 +31,7 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
         code: 'custom',
         message: 'Issuer URL must not contain a query or fragment',
       })
-      return false
+      return
     }
 
     const canonicalValue = url.pathname === '/' ? url.origin : url.href
@@ -41,10 +41,8 @@ export const oauthIssuerIdentifierSchema = webUriSchema.superRefine(
         code: 'custom',
         message: 'Issuer URL must be in the canonical form',
       })
-      return false
+      return
     }
-
-    return true
   },
 )
 

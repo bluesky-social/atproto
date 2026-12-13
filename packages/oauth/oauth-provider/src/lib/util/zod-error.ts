@@ -9,8 +9,8 @@ export function formatZodError(err: ZodError, prefix?: string): string {
 
 export function formatZodIssue(issue: ZodIssue): string {
   if (issue.code === ZodIssueCode.invalid_union) {
-    return issue.unionErrors
-      .map((err) => err.issues.map(formatZodIssue).join('; '))
+    return issue.errors
+      .map((issues) => issues.map(formatZodIssue).join('; '))
       .join(', or ')
   }
 

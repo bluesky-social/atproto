@@ -109,7 +109,7 @@ export const deviceManagerOptionsSchema = z.object({
        */
       sameSite: z.enum(['lax', 'strict']).default('lax'),
     })
-    .default({}),
+    .prefault({}),
 })
 
 export type DeviceManagerOptions = z.input<typeof deviceManagerOptionsSchema>
@@ -272,7 +272,7 @@ export class DeviceManager {
   private parseCookie<T>(
     cookies: Record<string, string | undefined>,
     name: string,
-    schema: z.ZodType<T> | z.ZodEffects<z.ZodTypeAny, T, string>,
+    schema: z.ZodType<T, string>,
   ): null | { value: T; mustRotate: boolean } {
     const rawValue = Object.hasOwn(cookies, name) ? cookies[name] : null
     if (!rawValue) return null

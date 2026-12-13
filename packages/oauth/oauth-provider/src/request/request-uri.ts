@@ -31,9 +31,12 @@ export function parseRequestUri(
   requestUri: string,
   parseParams?: { path?: (string | number)[] },
 ): RequestUri {
-  const parseResult = requestUriSchema.safeParse(requestUri, parseParams)
+  const parseResult = requestUriSchema.safeParse(requestUri)
   if (!parseResult.success) {
     const err = parseResult.error
+    if (parseParams?.path) {
+      for (const issue of err.issues) issue.path.unshift(...parseParams.path)
+    }
     const msg = formatError(err, 'Invalid "request_uri" query parameter')
     throw new InvalidRequestError(msg, err)
   }

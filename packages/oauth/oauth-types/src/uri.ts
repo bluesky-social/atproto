@@ -1,4 +1,5 @@
 import { type TypeOf, ZodIssueCode, z } from 'zod'
+import { refineString } from './refine-string.js'
 import {
   canParseUrl,
   isHostnameIP,
@@ -26,7 +27,8 @@ export const dangerousUriSchema = z
  */
 export type DangerousUrl = TypeOf<typeof dangerousUriSchema>
 
-export const loopbackUriSchema = dangerousUriSchema.superRefine(
+export const loopbackUriSchema = refineString(
+  dangerousUriSchema,
   (
     value,
     ctx,
@@ -61,7 +63,8 @@ export const loopbackUriSchema = dangerousUriSchema.superRefine(
 
 export type LoopbackUri = TypeOf<typeof loopbackUriSchema>
 
-export const httpsUriSchema = dangerousUriSchema.superRefine(
+export const httpsUriSchema = refineString(
+  dangerousUriSchema,
   (value, ctx): value is `https://${string}` => {
     if (!value.startsWith('https://')) {
       ctx.issues.push({
@@ -114,9 +117,9 @@ export const httpsUriSchema = dangerousUriSchema.superRefine(
 
 export type HttpsUri = TypeOf<typeof httpsUriSchema>
 
-export const webUriSchema = z
-  .string()
-  .superRefine((value, ctx): value is LoopbackUri | HttpsUri => {
+export const webUriSchema = refineString(
+  z.string(),
+  (value, ctx): value is LoopbackUri | HttpsUri => {
     // discriminated union of `loopbackUriSchema` and `httpsUriSchema`
     if (value.startsWith('http://')) {
       const result = loopbackUriSchema.safeParse(value)
@@ -148,11 +151,13 @@ export const webUriSchema = z
       message: 'URL must use the "http:" or "https:" protocol',
     })
     return false
-  })
+  },
+)
 
 export type WebUri = TypeOf<typeof webUriSchema>
 
-export const privateUseUriSchema = dangerousUriSchema.superRefine(
+export const privateUseUriSchema = refineString(
+  dangerousUriSchema,
   (value, ctx): value is `${string}.${string}:/${string}` => {
     const dotIdx = value.indexOf('.')
     const colonIdx = value.indexOf(':')
