@@ -1,4 +1,4 @@
-import { type RefinementCtx, ZodIssueCode, z } from 'zod'
+import { type RefinementCtx, z } from 'zod'
 import { decodeBase64 } from './lib/base64.js'
 
 export type Simplify<T> = { [K in keyof T]: T[K] } & {}
@@ -89,7 +89,7 @@ export const jwtCharsRefinement = (data: string, ctx: RefinementCtx): void => {
       const invalidChar = String.fromCodePoint(data.codePointAt(i)!)
       ctx.issues.push({
         input: data,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: `Invalid character "${invalidChar}" in JWT at position ${i}`,
       })
     }
@@ -138,7 +138,7 @@ export const segmentedStringTransform = <C extends number>(
     if (data.length < minTotalLength) {
       ctx.issues.push({
         input: data,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: `${errorPrefix}: too short`,
       })
       return z.NEVER
@@ -149,7 +149,7 @@ export const segmentedStringTransform = <C extends number>(
       if (nextDot === -1) {
         ctx.issues.push({
           input: data,
-          code: ZodIssueCode.custom,
+          code: 'custom',
           message: `${errorPrefix}: expected ${count} segments, got ${i + 1}`,
         })
         return z.NEVER
@@ -157,7 +157,7 @@ export const segmentedStringTransform = <C extends number>(
       if (nextDot - currentStart < minPartLength) {
         ctx.issues.push({
           input: data,
-          code: ZodIssueCode.custom,
+          code: 'custom',
           message: `${errorPrefix}: segment ${i + 1} is too short`,
         })
         return z.NEVER
@@ -167,7 +167,7 @@ export const segmentedStringTransform = <C extends number>(
     if (data.indexOf('.', currentStart) !== -1) {
       ctx.issues.push({
         input: data,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: `${errorPrefix}: too many segments`,
       })
       return z.NEVER
@@ -175,7 +175,7 @@ export const segmentedStringTransform = <C extends number>(
     if (data.length - currentStart < minPartLength) {
       ctx.issues.push({
         input: data,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: `${errorPrefix}: last segment is too short`,
       })
       return z.NEVER

@@ -1,4 +1,4 @@
-import { type TypeOf, ZodIssueCode, z } from 'zod'
+import { z } from 'zod'
 import { refineString } from './refine-string.js'
 import {
   canParseUrl,
@@ -25,7 +25,7 @@ export const dangerousUriSchema = z
 /**
  * Valid, but potentially dangerous URL (`data:`, `file:`, `javascript:`, etc.).
  */
-export type DangerousUrl = TypeOf<typeof dangerousUriSchema>
+export type DangerousUrl = z.output<typeof dangerousUriSchema>
 
 export const loopbackUriSchema = refineString(
   dangerousUriSchema,
@@ -40,7 +40,7 @@ export const loopbackUriSchema = refineString(
     if (!value.startsWith('http://')) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: 'URL must use the "http:" protocol',
       })
       return false
@@ -51,7 +51,7 @@ export const loopbackUriSchema = refineString(
     if (!isLoopbackHost(url.hostname)) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: 'URL must use "localhost", "127.0.0.1" or "[::1]" as hostname',
       })
       return false
@@ -61,7 +61,7 @@ export const loopbackUriSchema = refineString(
   },
 )
 
-export type LoopbackUri = TypeOf<typeof loopbackUriSchema>
+export type LoopbackUri = z.output<typeof loopbackUriSchema>
 
 export const httpsUriSchema = refineString(
   dangerousUriSchema,
@@ -69,7 +69,7 @@ export const httpsUriSchema = refineString(
     if (!value.startsWith('https://')) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: 'URL must use the "https:" protocol',
       })
       return false
@@ -81,7 +81,7 @@ export const httpsUriSchema = refineString(
     if (isLoopbackHost(url.hostname)) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: 'https: URL must not use a loopback host',
       })
       return false
@@ -95,7 +95,7 @@ export const httpsUriSchema = refineString(
         // we don't depend on PSL here, so we only check for a dot
         ctx.issues.push({
           input: value,
-          code: ZodIssueCode.custom,
+          code: 'custom',
           message: 'Domain name must contain at least two segments',
         })
         return false
@@ -104,7 +104,7 @@ export const httpsUriSchema = refineString(
       if (url.hostname.endsWith('.local')) {
         ctx.issues.push({
           input: value,
-          code: ZodIssueCode.custom,
+          code: 'custom',
           message: 'Domain name must not end with ".local"',
         })
         return false
@@ -115,7 +115,7 @@ export const httpsUriSchema = refineString(
   },
 )
 
-export type HttpsUri = TypeOf<typeof httpsUriSchema>
+export type HttpsUri = z.output<typeof httpsUriSchema>
 
 export const webUriSchema = refineString(
   z.string(),
@@ -147,14 +147,14 @@ export const webUriSchema = refineString(
 
     ctx.issues.push({
       input: value,
-      code: ZodIssueCode.custom,
+      code: 'custom',
       message: 'URL must use the "http:" or "https:" protocol',
     })
     return false
   },
 )
 
-export type WebUri = TypeOf<typeof webUriSchema>
+export type WebUri = z.output<typeof webUriSchema>
 
 export const privateUseUriSchema = refineString(
   dangerousUriSchema,
@@ -166,7 +166,7 @@ export const privateUseUriSchema = refineString(
     if (dotIdx === -1 || colonIdx === -1 || dotIdx > colonIdx) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message:
           'Private-use URI scheme requires a "." as part of the protocol',
       })
@@ -179,7 +179,7 @@ export const privateUseUriSchema = refineString(
     if (!url.protocol.includes('.')) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: 'Invalid private-use URI scheme',
       })
       return false
@@ -216,7 +216,7 @@ export const privateUseUriSchema = refineString(
     if (isLocalHostname(urlDomain)) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message: `Private-use URI Scheme redirect URI must not be a local hostname`,
       })
     }
@@ -235,7 +235,7 @@ export const privateUseUriSchema = refineString(
     ) {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message:
           'Private-Use URI Scheme must be in the form <scheme>:/{path} (notice the single slash!) as per RFC 8252',
       })
@@ -246,4 +246,4 @@ export const privateUseUriSchema = refineString(
   },
 )
 
-export type PrivateUseUri = TypeOf<typeof privateUseUriSchema>
+export type PrivateUseUri = z.output<typeof privateUseUriSchema>

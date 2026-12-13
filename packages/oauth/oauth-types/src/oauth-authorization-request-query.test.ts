@@ -25,7 +25,7 @@ const parameters = {
 const parse = (input: unknown) =>
   oauthAuthorizationRequestQuerySchema.safeParse(input)
 
-const messages = (issues: z.ZodIssue[] = []): string[] =>
+const messages = (issues: z.core.$ZodIssue[] = []): string[] =>
   issues.flatMap((issue) =>
     issue.code === 'invalid_union'
       ? issue.errors.flatMap(messages)

@@ -1,4 +1,4 @@
-import { type TypeOf, ZodIssueCode, z } from 'zod'
+import { z } from 'zod'
 import { refineString } from './refine-string.js'
 import {
   type HttpsUri,
@@ -39,10 +39,10 @@ export const loopbackRedirectURISchema = refineString(
     return true
   },
 )
-export type LoopbackRedirectURI = TypeOf<typeof loopbackRedirectURISchema>
+export type LoopbackRedirectURI = z.output<typeof loopbackRedirectURISchema>
 
 export const oauthLoopbackClientRedirectUriSchema = loopbackRedirectURISchema
-export type OAuthLoopbackRedirectURI = TypeOf<
+export type OAuthLoopbackRedirectURI = z.output<
   typeof oauthLoopbackClientRedirectUriSchema
 >
 
@@ -82,7 +82,7 @@ export const oauthRedirectUriSchema = refineString(
     } else {
       ctx.issues.push({
         input: value,
-        code: ZodIssueCode.custom,
+        code: 'custom',
         message:
           'URL must use the "https:" or "http:" protocol, or a private-use URI scheme (RFC 8252)',
       })

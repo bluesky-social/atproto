@@ -1,4 +1,4 @@
-import { type TypeOf, z } from 'zod'
+import { z } from 'zod'
 import { oauthClientIdSchema } from './oauth-client-id.js'
 import { refineString } from './refine-string.js'
 import { httpsUriSchema } from './uri.js'
@@ -74,7 +74,7 @@ export const oauthClientIdDiscoverableSchema = refineString(
   },
 )
 
-export type OAuthClientIdDiscoverable = TypeOf<
+export type OAuthClientIdDiscoverable = z.output<
   typeof oauthClientIdDiscoverableSchema
 >
 
@@ -120,7 +120,7 @@ export const conventionalOAuthClientIdSchema = refineString(
   },
 )
 
-export type ConventionalOAuthClientId = TypeOf<
+export type ConventionalOAuthClientId = z.output<
   typeof conventionalOAuthClientIdSchema
 >
 

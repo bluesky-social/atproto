@@ -1,4 +1,4 @@
-import { type ZodError, type ZodIssue, ZodIssueCode } from 'zod'
+import type { ZodError, z } from 'zod'
 
 export function formatZodError(err: ZodError, prefix?: string): string {
   const message = err.issues.length
@@ -7,8 +7,8 @@ export function formatZodError(err: ZodError, prefix?: string): string {
   return prefix ? `${prefix}: ${message}` : message
 }
 
-export function formatZodIssue(issue: ZodIssue): string {
-  if (issue.code === ZodIssueCode.invalid_union) {
+export function formatZodIssue(issue: z.core.$ZodIssue): string {
+  if (issue.code === 'invalid_union') {
     return issue.errors
       .map((issues) => issues.map(formatZodIssue).join('; '))
       .join(', or ')

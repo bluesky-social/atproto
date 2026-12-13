@@ -1,4 +1,4 @@
-import { type TypeOf, z } from 'zod'
+import { z } from 'zod'
 import {
   type OAuthAuthorizationRequestParameters,
   oauthClientIdDiscoverableSchema,
@@ -36,4 +36,4 @@ export const clientMetadataSchema = oauthClientMetadataSchema.extend({
   ]),
 })
 
-export type ClientMetadata = TypeOf<typeof clientMetadataSchema>
+export type ClientMetadata = z.output<typeof clientMetadataSchema>
