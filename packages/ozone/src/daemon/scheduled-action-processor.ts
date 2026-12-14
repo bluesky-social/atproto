@@ -67,8 +67,8 @@ export class ScheduledActionProcessor {
   }
 
   async executeScheduledAction(actionId: number) {
-    try {
-      await this.db.transaction(async (dbTxn) => {
+    const executed = await this.db
+      .transaction(async (dbTxn) => {
         const settingService = this.settingService(dbTxn)
         const moderationTxn = this.modService(dbTxn)
         const scheduledActionTxn = this.scheduledActionService(dbTxn)
@@ -87,10 +87,7 @@ export class ScheduledActionProcessor {
         }
 
         let event: ModEventType
-        const email = {
-          subject: '',
-          content: '',
-        }
+        let email: { subject: string; content: string } | undefined
         let modTool: tools.ozone.moderation.defs.ModTool | undefined
 
         // Create the appropriate moderation action based on the scheduled action type
@@ -114,8 +111,10 @@ export class ScheduledActionProcessor {
               })
 
               if (eventData.emailSubject && eventData.emailContent) {
-                email.subject = eventData.emailSubject
-                email.content = eventData.emailContent
+                email = {
+                  subject: eventData.emailSubject,
+                  content: eventData.emailContent,
+                }
               }
             }
             break
@@ -131,7 +130,6 @@ export class ScheduledActionProcessor {
           modTool,
           moderationTxn,
           settingService,
-          email,
         })
 
         // Mark the scheduled action as executed
@@ -140,53 +138,58 @@ export class ScheduledActionProcessor {
           moderationEvent.event.id,
         )
 
-        dbLogger.info(
-          {
-            did: action.did,
-            scheduledActionId: actionId,
-            moderationEventId: moderationEvent.event.id,
-          },
-          'executed scheduled action',
+        return { action, email, modTool, eventId: moderationEvent.event.id }
+      })
+      .catch(async (error: unknown) => {
+        if (
+          error instanceof pg.DatabaseError &&
+          error.code &&
+          RETRYABLE_SQL_STATES.has(error.code)
+        ) {
+          dbLogger.warn(
+            { scheduledActionId: actionId, err: error },
+            'scheduled action will retry on the next poll',
+          )
+          return
+        }
+
+        const errorMessage =
+          error instanceof Error ? error.message : 'Unknown error'
+
+        // Record failure after rolling back the takedown and report changes.
+        await this.scheduledActionService(this.db).markActionAsFailed(
+          actionId,
+          errorMessage,
+        )
+
+        dbLogger.error(
+          { scheduledActionId: actionId, error: errorMessage },
+          'failed to execute scheduled action',
         )
       })
-    } catch (error) {
-      if (
-        error instanceof pg.DatabaseError &&
-        error.code &&
-        RETRYABLE_SQL_STATES.has(error.code)
-      ) {
-        dbLogger.warn(
-          { scheduledActionId: actionId, err: error },
-          'scheduled action will retry on the next poll',
-        )
-        return
-      }
 
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error'
-
-      // Record failure after rolling back the takedown and report changes.
-      await this.scheduledActionService(this.db).markActionAsFailed(
-        actionId,
-        errorMessage,
-      )
-
-      dbLogger.error(
-        { scheduledActionId: actionId, error: errorMessage },
-        'failed to execute scheduled action',
-      )
+    if (!executed) return
+    const { action, email, modTool, eventId } = executed
+    dbLogger.info(
+      {
+        did: action.did,
+        scheduledActionId: actionId,
+        moderationEventId: eventId,
+      },
+      'executed scheduled action',
+    )
+    if (email) {
+      await this.sendTakedownEmail(action, email, modTool)
     }
   }
 
   async performTakedown({
-    email,
     action,
     event,
     modTool,
     moderationTxn,
     settingService,
   }: {
-    email: { subject: string; content: string }
     action: Selectable<ScheduledAction>
     event: ModEventType
     modTool: tools.ozone.moderation.defs.ModTool | undefined
@@ -244,39 +247,48 @@ export class ScheduledActionProcessor {
       isAutomated: true,
     })
 
-    if (email.content && email.subject) {
-      let isDelivered = false
-      try {
-        await retryHttp(() =>
-          moderationTxn.sendEmail({
-            ...email,
-            recipientDid: action.did,
-          }),
-        )
-        isDelivered = true
-      } catch (err) {
-        dbLogger.error(
-          { err, did: action.did },
-          'failed to send takedown email',
-        )
-      }
-      await moderationTxn.logEvent({
-        event: tools.ozone.moderation.defs.modEventEmail.$build({
-          content: email.content,
-          subjectLine: email.subject,
-          comment: [
-            'Communication attached to scheduled action',
-            isDelivered ? '' : 'Email delivery failed',
-          ].join('.'),
-          isDelivered,
-        }),
-        subject,
-        modTool,
-        createdBy: action.createdBy,
-      })
+    return moderationEvent
+  }
+
+  private async sendTakedownEmail(
+    action: Selectable<ScheduledAction>,
+    email: { subject: string; content: string },
+    modTool: tools.ozone.moderation.defs.ModTool | undefined,
+  ) {
+    const moderation = this.modService(this.db)
+    let isDelivered = false
+    try {
+      await retryHttp(() =>
+        moderation.sendEmail({ ...email, recipientDid: action.did }),
+      )
+      isDelivered = true
+    } catch (err) {
+      dbLogger.error({ err, did: action.did }, 'failed to send takedown email')
     }
 
-    return moderationEvent
+    await this.db
+      .transaction((dbTxn) =>
+        this.modService(dbTxn).logEvent({
+          event: tools.ozone.moderation.defs.modEventEmail.$build({
+            content: email.content,
+            subjectLine: email.subject,
+            comment: [
+              'Communication attached to scheduled action',
+              isDelivered ? '' : 'Email delivery failed',
+            ].join('.'),
+            isDelivered,
+          }),
+          subject: new RepoSubject(action.did),
+          modTool,
+          createdBy: action.createdBy,
+        }),
+      )
+      .catch((err) => {
+        dbLogger.error(
+          { err, did: action.did, scheduledActionId: action.id },
+          'failed to log takedown email',
+        )
+      })
   }
 
   async findAndExecuteScheduledActions() {

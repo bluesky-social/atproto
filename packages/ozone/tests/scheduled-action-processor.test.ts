@@ -311,13 +311,30 @@ describe('scheduled action processor', () => {
         },
       ) => {
         const subject = `did:plc:retry_${code}`
-        await scheduleTestAction(subject, {
-          executeAt: new Date(Date.now() - 1000).toISOString(),
-        })
+        await scheduleTestAction(
+          subject,
+          { executeAt: new Date(Date.now() - 1000).toISOString() },
+          { emailSubject: 'Account takedown', emailContent: 'Test email' },
+        )
         const [action] = await getScheduledActions(['pending'], [subject])
         const eventTypes = ['tools.ozone.moderation.defs#modEventTakedown']
         const processor = network.ozone.daemon.ctx.scheduledActionProcessor
         const performTakedown = processor.performTakedown.bind(processor)
+        const { db, modService } = network.ozone.ctx
+        const moderation = modService(db)
+        const statusesAtDelivery: string[] = []
+        using sendEmail = vi
+          .spyOn(
+            Object.getPrototypeOf(moderation) as typeof moderation,
+            'sendEmail',
+          )
+          .mockImplementation(async () => {
+            const [scheduled] = await getScheduledActions(
+              ['pending', 'executed'],
+              [subject],
+            )
+            statusesAtDelivery.push(scheduled.status)
+          })
 
         const error = new pg.DatabaseError(
           'Transient database error',
@@ -337,6 +354,7 @@ describe('scheduled action processor', () => {
         const pending = await getScheduledActions(['pending'], [subject])
         expect(pending.map(({ id }) => id)).toEqual([action.id])
         expect(await getModerationEvents(subject, eventTypes)).toHaveLength(0)
+        expect(sendEmail).not.toHaveBeenCalled()
 
         await processor.findAndExecuteScheduledActions()
 
@@ -346,6 +364,11 @@ describe('scheduled action processor', () => {
         expect(executed).toMatchObject([
           { id: action.id, executionEventId: events[0].id },
         ])
+        expect(statusesAtDelivery).toEqual(['executed'])
+        const emailEvents = await getModerationEvents(subject, [
+          'tools.ozone.moderation.defs#modEventEmail',
+        ])
+        expect(emailEvents).toMatchObject([{ event: { isDelivered: true } }])
       },
     )
 
