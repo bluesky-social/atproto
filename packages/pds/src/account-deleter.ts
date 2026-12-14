@@ -130,6 +130,7 @@ export class AccountDeleter implements AsyncDisposable {
   private async sweep(opts: { now?: boolean } = {}): Promise<void> {
     let dids: DidString[]
     try {
+      await this.actorStore.releaseAbandonedClaims()
       dids = await this.actorStore.listHidden()
     } catch (err) {
       log.error({ err }, 'failed to list hidden stores, will retry')
@@ -175,7 +176,10 @@ export class AccountDeleter implements AsyncDisposable {
         )
         return
       }
-      await this.actorStore.removeHidden(did, { signal: this.signal })
+      // Another process may be removing it
+      if (!(await this.actorStore.removeHidden(did, { signal: this.signal }))) {
+        return
+      }
       events.accountDeletionCompleted()
       log.info({ did }, 'account data removed')
     } catch (err) {

@@ -35,6 +35,12 @@ never by deleting account rows and calling `ActorStore.destroy()` in a route:
   store before it was hidden may still write blobs. `ActorStore.create()`
   refuses a DID whose store is hidden, since its blobs are deleted by DID
   prefix.
+- Several processes share the stores, so one removal per DID runs at a time:
+  it claims the DID by creating `removing/<did>`, refreshes the claim while
+  it runs, and releases it when done. A claim left unrefreshed (its process
+  stopped) is released by the sweep. A claim refuses creation too.
+- Deletion acts only on a DID with account rows or a deletion in progress: a
+  store without rows may belong to an account being created.
 - Removing an account's data must not need a readable store: blobs go
   through `BlobStore.deleteAll()`. `Database.sqlite()` never creates a
   database unless passed `fileMustExist: false`, which only first boot and

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import fs, { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { sql } from 'kysely'
-import { fileExists, readIfExists, rmIfExists } from '@atproto/common'
+import { MINUTE, fileExists, readIfExists, rmIfExists } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
 import type { ExportableKeypair, Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
@@ -23,6 +23,8 @@ export class ActorStore {
   reservedKemKeyDir: string
   // Directories of accounts being deleted, out of reach of requests
   deletedDir: string
+  // One claim per DID whose data a process is removing
+  removingDir: string
 
   constructor(
     public cfg: ActorStoreConfig,
@@ -33,6 +35,7 @@ export class ActorStore {
     this.reservedSigningKeyDir = path.join(cfg.directory, 'reserved_keys')
     this.reservedKemKeyDir = path.join(cfg.directory, 'reserved_kem_keys')
     this.deletedDir = path.join(cfg.directory, 'deleted')
+    this.removingDir = path.join(cfg.directory, 'removing')
   }
 
   async getLocation(did: string) {
@@ -274,7 +277,10 @@ export class ActorStore {
 
   /** Whether the account's store is hidden, with its data still to remove. */
   async isDeleting(did: string): Promise<boolean> {
-    return fileExists(this.hiddenLocation(did))
+    return (
+      (await fileExists(this.hiddenLocation(did))) ||
+      (await fileExists(this.claimLocation(did)))
+    )
   }
 
   /**
@@ -305,6 +311,11 @@ export class ActorStore {
     return path.join(this.deletedDir, did)
   }
 
+  private claimLocation(did: string): string {
+    assertSafePathPart(did)
+    return path.join(this.removingDir, did)
+  }
+
   /**
    * Deletes the account's store, keys and blobs. Safe to retry until it
    * succeeds, and never needs the store to be readable.
@@ -317,17 +328,60 @@ export class ActorStore {
   /**
    * Deletes a hidden store and the account's blobs, and nothing if the
    * account's store isn't hidden: a sweep working from an outdated listing
-   * must not reach a store created since.
+   * must not reach a store created since. Resolves false when there was
+   * nothing to remove, or another removal of the DID is running.
    */
   async removeHidden(
     did: DidString,
     options?: { signal?: AbortSignal },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const hidden = this.hiddenLocation(did)
-    if (!(await fileExists(hidden))) return
-    await using blobstore = this.resources.blobstore(did)
-    await blobstore.deleteAll(options)
-    await rmIfExists(hidden, true)
+    const claim = this.claimLocation(did)
+    // One removal per DID at a time, across the processes sharing the
+    // stores: another one, still deleting by DID prefix after this one
+    // finished, would delete the blobs of an account created since
+    await mkdir(this.removingDir, { recursive: true })
+    try {
+      await fs.mkdir(claim)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') return false
+      throw err
+    }
+    // Refreshed while it runs, so that it isn't taken for abandoned
+    let refreshed = Promise.resolve()
+    const refresh = setInterval(() => {
+      refreshed = refreshed.then(() => touch(claim))
+    }, CLAIM_REFRESH_MS)
+    try {
+      // Removed by an earlier claim since this one's caller listed it
+      if (!(await fileExists(hidden))) return false
+      await using blobstore = this.resources.blobstore(did)
+      await blobstore.deleteAll(options)
+      await rmIfExists(hidden, true)
+      return true
+    } finally {
+      clearInterval(refresh)
+      await refreshed
+      await rmIfExists(claim, true)
+    }
+  }
+
+  /** Releases the claims of removals whose process stopped. */
+  async releaseAbandonedClaims(): Promise<void> {
+    let dids: string[]
+    try {
+      dids = await fs.readdir(this.removingDir)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return
+      throw err
+    }
+    for (const did of dids) {
+      const claim = this.claimLocation(did)
+      const stat = await fs.stat(claim).catch(() => undefined)
+      if (stat && Date.now() - stat.mtimeMs > CLAIM_TIMEOUT_MS) {
+        await rmIfExists(claim, true)
+      }
+    }
   }
 
   async reserveSigningKeypair(did?: string): Promise<string> {
@@ -478,6 +532,17 @@ const writeKemKeyNoClobber = async <K extends ExportableKeypair>(
       pdsLogger.warn({ err, tmp }, 'failed to clean up tmp kem key file')
     })
   }
+}
+
+// A removal's claim is refreshed this often, and taken for abandoned once
+// it hasn't been for that long
+const CLAIM_REFRESH_MS = MINUTE
+const CLAIM_TIMEOUT_MS = 5 * MINUTE
+
+// Never rejects: a claim may be gone already
+const touch = async (location: string): Promise<void> => {
+  const now = new Date()
+  await fs.utimes(location, now, now).catch(() => {})
 }
 
 // Makes the changes to a directory's entries durable

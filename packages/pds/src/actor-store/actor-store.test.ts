@@ -540,6 +540,60 @@ describe('actor store deletion', () => {
     expect(await store.exists(did)).toBe(true)
   })
 
+  it('runs one removal of an account at a time', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:claimed' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    const gate = Promise.withResolvers<void>()
+    blobstore.deleteAll.mockImplementationOnce(() => gate.promise)
+
+    const first = store.removeHidden(did)
+    await vi.waitFor(() => expect(blobstore.deleteAll).toHaveBeenCalled())
+
+    await expect(store.removeHidden(did)).resolves.toBe(false)
+    expect(await store.isDeleting(did)).toBe(true)
+    gate.resolve()
+    await expect(first).resolves.toBe(true)
+    expect(blobstore.deleteAll).toHaveBeenCalledOnce()
+    expect(await store.isDeleting(did)).toBe(false)
+  })
+
+  it('releases its claim when a removal fails', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:failing' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    blobstore.deleteAll.mockRejectedValueOnce(new Error('blob store down'))
+
+    await expect(store.removeHidden(did)).rejects.toThrow('blob store down')
+
+    await expect(store.removeHidden(did)).resolves.toBe(true)
+  })
+
+  it('releases the claim of a removal whose process stopped', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:abandoned' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    // As a process killed during the removal leaves it
+    const claim = path.join(store.removingDir, did)
+    await fs.mkdir(claim, { recursive: true })
+    await expect(store.removeHidden(did)).resolves.toBe(false)
+
+    await store.releaseAbandonedClaims()
+    expect(await fileExists(claim)).toBe(true)
+    await fs.utimes(claim, 0, 0)
+    await store.releaseAbandonedClaims()
+
+    await expect(store.removeHidden(did)).resolves.toBe(true)
+  })
+
   it('destroys an account whose store has no schema', async ({
     destroyStore: store,
     blobstore,

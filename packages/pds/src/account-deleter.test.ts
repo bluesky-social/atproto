@@ -27,6 +27,7 @@ describe(AccountDeleter, () => {
       { getAccountAdminStatus: async () => null } as unknown as AccountManager,
       {
         listHidden: async () => [did],
+        releaseAbandonedClaims: async () => {},
         hiddenAt: async () => 0,
         removeHidden,
       } as unknown as ActorStore,
@@ -51,6 +52,7 @@ describe(AccountDeleter, () => {
       { getAccountAdminStatus: async () => null } as unknown as AccountManager,
       {
         listHidden: async () => [did],
+        releaseAbandonedClaims: async () => {},
         hiddenAt,
         removeHidden,
       } as unknown as ActorStore,
@@ -76,6 +78,7 @@ describe(AccountDeleter, () => {
       { getAccountAdminStatus: async () => null } as unknown as AccountManager,
       {
         listHidden: async () => [did],
+        releaseAbandonedClaims: async () => {},
         hiddenAt,
         removeHidden,
       } as unknown as ActorStore,
@@ -106,6 +109,7 @@ describe(AccountDeleter, () => {
       } as unknown as AccountManager,
       {
         listHidden: async () => [did],
+        releaseAbandonedClaims: async () => {},
         hiddenAt: async () => 0,
         removeHidden,
       } as unknown as ActorStore,
