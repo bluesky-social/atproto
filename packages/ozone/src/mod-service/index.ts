@@ -1625,16 +1625,48 @@ export class ModerationService {
       exp,
       cts: currentDatetimeString(),
     }))
-    const toNegate = negate.map((val) => ({
-      src: this.cfg.service.did,
-      uri,
-      cid: cid ?? undefined,
-      val,
-      neg: true,
-      cts: currentDatetimeString(),
-    }))
+    const toNegate = (await this.findLabelsToNegate(uri, cid, negate)).map(
+      (label) => ({
+        src: this.cfg.service.did,
+        uri,
+        cid: label.cid,
+        val: label.val,
+        neg: true,
+        cts: currentDatetimeString(),
+      }),
+    )
     const formatted = [...toCreate, ...toNegate]
     return this.createLabels(formatted)
+  }
+
+  /*
+   * A negation only cancels a label with the same CID, and an edited post has a
+   * new CID, so a label applied to an earlier version must be negated with that
+   * version's CID. Values with no label of ours to cancel keep the given CID.
+   */
+  private async findLabelsToNegate(
+    uri: UriString,
+    cid: string | null,
+    vals: string[],
+  ): Promise<{ val: string; cid?: string }[]> {
+    if (!vals.length || !uri.startsWith('at://')) {
+      return vals.map((val) => ({ val, cid: cid ?? undefined }))
+    }
+    const now = currentDatetimeString()
+    const existing = await this.db.db
+      .selectFrom('label')
+      .where('src', '=', this.cfg.service.did)
+      .where('uri', '=', uri)
+      .where('val', 'in', vals)
+      .where('neg', '=', false)
+      .where((eb) => eb.or([eb('exp', 'is', null), eb('exp', '>', now)]))
+      .select(['val', 'cid'])
+      .execute()
+    return vals.flatMap((val) => {
+      const cids = existing.filter((row) => row.val === val).map((r) => r.cid)
+      if (!cids.length) return [{ val, cid: cid ?? undefined }]
+      return cids.map((labelCid) => ({ val, cid: labelCid || undefined }))
+    })
   }
 
   async createLabels(
