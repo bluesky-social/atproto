@@ -83,7 +83,9 @@ export class AccountDeleter implements AsyncDisposable {
     // to retry its deletion, and the sweep leaves its data alone.
     await this.actorStore.hide(did)
     await this.sequencer.sequenceAccountDeletion(did)
-    await this.accountManager.deleteAccount(did)
+    await this.accountManager.deleteAccount(did, {
+      checkTakedown: opts.checkTakedown,
+    })
     return true
   }
 

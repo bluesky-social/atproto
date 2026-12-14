@@ -476,6 +476,40 @@ describe('account deletion in two phases', () => {
     expect(await fileExists(directory)).toBe(false)
   })
 
+  it('keeps an account taken down during its deletion', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const mia = await sc.createAccount('mia', {
+      handle: 'mia.test',
+      email: 'mia@test.com',
+      password: 'mia-test',
+    })
+    await network.pds.getAgent().api.com.atproto.admin.updateSubjectStatus(
+      {
+        subject: { $type: 'com.atproto.admin.defs#repoRef', did: mia.did },
+        takedown: { applied: true },
+      },
+      { headers: network.pds.adminAuthHeaders() },
+    )
+    // As if the takedown landed after the deletion checked for one
+    using _status = vi
+      .spyOn(ctx.accountManager, 'getAccountAdminStatus')
+      .mockResolvedValueOnce({
+        takedown: { applied: false },
+        deactivated: { applied: false },
+      })
+
+    await expect(
+      ctx.accountDeleter.delete(mia.did, { checkTakedown: true }),
+    ).rejects.toThrow('Account has been taken down')
+
+    expect(
+      await ctx.accountManager.getAccountAdminStatus(mia.did),
+    ).toMatchObject({ takedown: { applied: true } })
+  })
+
   it('keeps the error of a failed creation when removing its store fails', async ({
     network,
     sc,
