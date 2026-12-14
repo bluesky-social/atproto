@@ -172,6 +172,12 @@ class EventReporter {
     },
   )
 
+  #accountDeletionStuckCounter = meter.createCounter('account.deletion.stuck', {
+    description:
+      'Sweeps that found a hidden store whose account still exists, past the removal delay',
+    valueType: ValueType.INT,
+  })
+
   #accountDeletionFailureCounter = meter.createCounter(
     'account.deletion.failure',
     {
@@ -354,6 +360,10 @@ class EventReporter {
 
   accountDeletionCompleted() {
     this.#accountDeletionCompletedCounter.add(1)
+  }
+
+  accountDeletionStuck() {
+    this.#accountDeletionStuckCounter.add(1)
   }
 
   accountDeletionFailure() {

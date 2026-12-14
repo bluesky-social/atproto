@@ -162,10 +162,16 @@ export class AccountDeleter implements AsyncDisposable {
       const hiddenAt = await this.actorStore.hiddenAt(did)
       if (hiddenAt === undefined) return
       if (!opts.now && Date.now() - hiddenAt < this.removalDelayMs) return
-      // Either its deletion hasn't deleted the rows yet, and its caller
-      // retries it, or a release that ignores hidden stores re-created it
+      // Hidden for longer than the delay, yet its account exists: its
+      // deletion stopped before deleting the rows (a failed request nobody
+      // retried, or a takedown that landed during it), or a release that
+      // ignores hidden stores re-created the account
       if (await this.accountManager.getAccountAdminStatus(did)) {
-        log.info({ did }, 'hidden store of an existing account left in place')
+        events.accountDeletionStuck()
+        log.warn(
+          { did },
+          'hidden store of an existing account: retry its deletion, or move the store back to restore the account',
+        )
         return
       }
       await this.actorStore.removeHidden(did, { signal: this.signal })

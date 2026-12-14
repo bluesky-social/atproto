@@ -94,4 +94,28 @@ describe(AccountDeleter, () => {
     expect(hiddenAt).toHaveBeenCalledTimes(2)
     expect(removeHidden).toHaveBeenCalledOnce()
   })
+
+  it('reports a hidden store whose account still exists', async () => {
+    const removeHidden = vi.fn(async () => {})
+    const deleter = new AccountDeleter(
+      {
+        getAccountAdminStatus: async () => ({
+          takedown: { applied: true },
+          deactivated: { applied: false },
+        }),
+      } as unknown as AccountManager,
+      {
+        listHidden: async () => [did],
+        hiddenAt: async () => 0,
+        removeHidden,
+      } as unknown as ActorStore,
+      {} as Sequencer,
+    )
+    using stuck = vi.spyOn(events, 'accountDeletionStuck')
+
+    await deleter.processAll()
+
+    expect(stuck).toHaveBeenCalledOnce()
+    expect(removeHidden).not.toHaveBeenCalled()
+  })
 })
