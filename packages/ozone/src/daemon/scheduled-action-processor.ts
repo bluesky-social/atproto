@@ -1,4 +1,4 @@
-import type { Selectable } from 'kysely'
+import { type Selectable, sql } from 'kysely'
 import pg from 'pg'
 import { MINUTE, SECOND } from '@atproto/common'
 import type { DidString } from '@atproto/lex-schema'
@@ -69,6 +69,7 @@ export class ScheduledActionProcessor {
   async executeScheduledAction(actionId: number) {
     const executed = await this.db
       .transaction(async (dbTxn) => {
+        await boundScheduledActionLockWait(dbTxn)
         const settingService = this.settingService(dbTxn)
         const moderationTxn = this.modService(dbTxn)
         const scheduledActionTxn = this.scheduledActionService(dbTxn)
@@ -79,10 +80,11 @@ export class ScheduledActionProcessor {
           .where('id', '=', actionId)
           .where('status', '=', 'pending')
           .forUpdate()
+          .skipLocked()
           .executeTakeFirst()
 
         if (!action) {
-          // already processed or cancelled
+          // Already processed, cancelled, or locked by another transaction.
           return
         }
 
@@ -157,10 +159,13 @@ export class ScheduledActionProcessor {
           error instanceof Error ? error.message : 'Unknown error'
 
         // Record failure after rolling back the takedown and report changes.
-        await this.scheduledActionService(this.db).markActionAsFailed(
-          actionId,
-          errorMessage,
-        )
+        await this.db.transaction(async (dbTxn) => {
+          await boundScheduledActionLockWait(dbTxn)
+          await this.scheduledActionService(dbTxn).markActionAsFailed(
+            actionId,
+            errorMessage,
+          )
+        })
 
         dbLogger.error(
           { scheduledActionId: actionId, error: errorMessage },
@@ -325,9 +330,23 @@ export class ScheduledActionProcessor {
         }
       }
 
-      await this.executeScheduledAction(action.id)
+      await this.executeScheduledAction(action.id).catch((err) => {
+        dbLogger.error(
+          { err, scheduledActionId: action.id },
+          'scheduled action processing failed',
+        )
+      })
     }
   }
+}
+
+async function boundScheduledActionLockWait(db: Database) {
+  // Keep a blocked action from holding up the poll. Preserve shorter timeouts.
+  await sql`
+    select set_config('lock_timeout', '2s', true)
+    from pg_settings
+    where name = 'lock_timeout' and (setting::int = 0 or setting::int > 2000)
+  `.execute(db.db)
 }
 
 const getInterval = (): number => {

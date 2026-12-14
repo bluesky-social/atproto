@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import { describe, expect } from 'vitest'
 import {
   ComAtprotoModerationDefs,
@@ -352,4 +353,89 @@ describe('account action report cascade', () => {
       )
     },
   )
+
+  it('executes other takedowns while a report without a queue is locked', async ({
+    network,
+    sc,
+    cascade: { headers, fixture },
+  }) => {
+    const mod = network.ozone.getModClient()
+    const blocked = await fixture()
+    const other = await fixture()
+    const [report] = await createReports(network, sc, [
+      {
+        subject: blocked.record,
+        reasonType: ComAtprotoModerationDefs.REASONSPAM,
+        reportedBy: sc.dids.carol,
+      },
+    ])
+    expect(report).toMatchObject({ status: 'open', queueId: -1 })
+
+    const subjects = [blocked.did, other.did]
+    const { data } = await mod.agent.tools.ozone.moderation.scheduleAction(
+      {
+        action: {
+          $type: 'tools.ozone.moderation.scheduleAction#takedown',
+          acknowledgeAccountSubjects: true,
+        },
+        subjects,
+        createdBy: 'did:example:admin',
+        scheduling: { executeAt: new Date(Date.now() - 1000).toISOString() },
+      },
+      await headers(ids.ToolsOzoneModerationScheduleAction),
+    )
+    expect(data.succeeded).toEqual(subjects)
+
+    const getActions = async () =>
+      (
+        await mod.agent.tools.ozone.moderation.listScheduledActions(
+          { subjects, statuses: ['pending', 'failed', 'executed'] },
+          await headers(ids.ToolsOzoneModerationListScheduledActions),
+        )
+      ).data.actions
+    const processor = network.ozone.daemon.ctx.scheduledActionProcessor
+    await network.ozone.ctx.db.transaction(async (locker) => {
+      // Release the test lock if a regression makes the poll wait indefinitely.
+      await sql`set local idle_in_transaction_session_timeout = '10s'`.execute(
+        locker.db,
+      )
+      await locker.db
+        .selectFrom('report')
+        .select('id')
+        .where('id', '=', report.id)
+        .forUpdate()
+        .executeTakeFirstOrThrow()
+
+      await processor.findAndExecuteScheduledActions()
+
+      expect(await getActions()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ did: blocked.did, status: 'pending' }),
+          expect.objectContaining({ did: other.did, status: 'executed' }),
+        ]),
+      )
+      expect(
+        await reportForEvent(mod, report.eventId, blocked.record.uri),
+      ).toMatchObject({ status: 'open', actionEventIds: null })
+    })
+
+    await processor.findAndExecuteScheduledActions()
+
+    const { events } = await mod.queryEvents({
+      subject: blocked.did,
+      types: ['tools.ozone.moderation.defs#modEventTakedown'],
+    })
+    expect(events).toHaveLength(1)
+    const action = (await getActions()).find(({ did }) => did === blocked.did)
+    expect(action).toMatchObject({
+      status: 'executed',
+      executionEventId: events[0].id,
+    })
+    expect(
+      await reportForEvent(mod, report.eventId, blocked.record.uri),
+    ).toMatchObject({
+      status: 'closed',
+      actionEventIds: [events[0].id],
+    })
+  })
 })
