@@ -9,6 +9,7 @@ import * as ui8 from 'uint8arrays'
 import { AtpAgent } from '@atproto/api'
 import { getVerificationMaterial } from '@atproto/common'
 import { type Secp256k1Keypair, randomStr } from '@atproto/crypto'
+import type { ReservedPort } from '@atproto/dev-env'
 import { IdResolver, getDidKeyFromMultibase } from '@atproto/identity'
 import { Client } from '@atproto/lex'
 import type { DidString, HandleString } from '@atproto/syntax'
@@ -31,7 +32,8 @@ interface Account {
 }
 
 interface MockEntrywayOpts {
-  port: number
+  /** Held from before the PDS, which names the entryway's URL, is configured */
+  socket: ReservedPort
   serviceDid: string
   plcUrl: string
   pdsUrl: string
@@ -74,7 +76,7 @@ export class MockEntryway {
   ) {
     this.server = server
     this.terminator = terminator
-    this.url = `http://localhost:${opts.port}`
+    this.url = opts.socket.url
     this.serviceDid = opts.serviceDid
     this.plcRotationKey = opts.plcRotationKey
     this.idResolver = idResolver
@@ -351,7 +353,7 @@ export class MockEntryway {
       res.type('text/plain').send(account.did)
     })
 
-    const httpServer = server.listen(opts.port)
+    const httpServer = server.router.listen(opts.socket.server)
     await once(httpServer, 'listening')
     const terminator = createHttpTerminator({ server: httpServer })
 

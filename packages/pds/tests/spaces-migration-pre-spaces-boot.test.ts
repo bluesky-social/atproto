@@ -2,12 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
-import getPort from 'get-port'
 import * as ui8 from 'uint8arrays'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { wait } from '@atproto/common'
 import { Secp256k1Keypair } from '@atproto/crypto'
-import { TestPds, TestPlc } from '@atproto/dev-env'
+import { ReservedPort, TestPds, TestPlc } from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 
 // Tables added by the account DB's '009' and '010' migrations
@@ -83,8 +82,6 @@ describe('booting on a pre-spaces data directory', () => {
     const [dataDirectory, blobstoreDiskLocation] = dirs
     const rotationKey = await Secp256k1Keypair.create({ exportable: true })
     const env = {
-      // Kept across both boots: the DID docs name this host's URL
-      port: await getPort(),
       didPlcUrl: plc.url,
       dataDirectory,
       blobstoreDiskLocation,
@@ -97,6 +94,7 @@ describe('booting on a pre-spaces data directory', () => {
     // Build the fixture: accounts made by this release, then everything the
     // spaces release added is reverted, as the release before it left them
     const dids: DidString[] = []
+    let port: number
     let accountDbLoc: string
     let stores: { dbLocation: string; kemKeyLocation: string }[]
     {
@@ -104,6 +102,7 @@ describe('booting on a pre-spaces data directory', () => {
         ...env,
         spacesMigration: 'disabled',
       })
+      port = before.port
       for (let n = 0; n < 2; n++) {
         const agent = before.getAgent()
         await agent.createAccount({
@@ -126,6 +125,9 @@ describe('booting on a pre-spaces data directory', () => {
         })
       }
     }
+    // Kept for the second boot, as the DID docs name this host's URL: bound
+    // again as soon as the first boot lets it go.
+    await using socket = await ReservedPort.create(port)
 
     // Account DB: migrated through '008' only
     withFile(accountDbLoc, (db) => {
@@ -154,6 +156,7 @@ describe('booting on a pre-spaces data directory', () => {
     // starts right away.
     await using pds = await TestPds.create({
       ...env,
+      socket,
       spacesMigrationSweepIntervalMs: 0,
       spacesMigrationJitterWindowMs: 0,
     })
