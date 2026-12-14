@@ -238,11 +238,14 @@ export class ActorStore {
     const hidden = this.hiddenLocation(did)
     await mkdir(this.deletedDir, { recursive: true })
     const now = new Date()
+    // The directories whose entries changed
+    let changed: string[]
     try {
       // Stamped before the rename, which keeps a directory's mtime, so that a
       // store is never hidden with the time it was last written at
       await fs.utimes(directory, now, now)
       await fs.rename(directory, hidden)
+      changed = [path.dirname(directory), this.deletedDir]
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code
       if (code === 'ENOENT') {
@@ -251,15 +254,20 @@ export class ActorStore {
         // Gone: the hidden directory still records that the account's blobs
         // are left to delete
         await mkdir(hidden, { recursive: true })
+        changed = [this.deletedDir]
       } else if (code === 'ENOTEMPTY' || code === 'EEXIST') {
         // Left over from an earlier deletion of this DID, then re-created by
         // a release that ignores hidden stores. Moved inside the hidden one,
         // still in one rename, so that the hidden directory never goes away.
         await fs.rename(directory, path.join(hidden, randomUUID()))
+        changed = [path.dirname(directory), hidden]
       } else {
         throw err
       }
     }
+    // The hidden directory is the only record that the account's data is
+    // left to remove, so it must survive a crash
+    for (const dir of changed) await syncDirectory(dir)
     await fs.utimes(hidden, now, now)
     return hidden
   }
@@ -462,18 +470,23 @@ const writeKemKeyNoClobber = async <K extends ExportableKeypair>(
       return winner
     }
     // make the new directory entry durable
-    const dirHandle = await fs.open(path.dirname(loc), 'r')
-    try {
-      await dirHandle.sync()
-    } finally {
-      await dirHandle.close()
-    }
+    await syncDirectory(path.dirname(loc))
     return keypair
   } finally {
     // Neither fail a write that succeeded nor mask the error of one that didn't
     await rmIfExists(tmp).catch((err) => {
       pdsLogger.warn({ err, tmp }, 'failed to clean up tmp kem key file')
     })
+  }
+}
+
+// Makes the changes to a directory's entries durable
+const syncDirectory = async (dir: string): Promise<void> => {
+  const handle = await fs.open(dir, 'r')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
   }
 }
 

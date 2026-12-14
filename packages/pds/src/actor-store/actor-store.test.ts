@@ -428,6 +428,19 @@ describe('actor store deletion', () => {
     expect(await store.hiddenAt(did)).toBeGreaterThan(Date.now() - MINUTE)
   })
 
+  it('makes hiding a store durable', async ({ destroyStore: store }) => {
+    const did = 'did:example:durable' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    using open = vi.spyOn(fs, 'open')
+
+    await store.hide(did)
+
+    const synced = open.mock.calls.map(([dir]) => dir)
+    expect(synced).toContain(store.deletedDir)
+    expect(synced).toContain(path.dirname(directory))
+  })
+
   it('keeps the time a store was hidden at when hidden again', async ({
     destroyStore: store,
   }) => {
