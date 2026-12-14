@@ -1,11 +1,12 @@
 import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Selectable } from 'kysely'
-import { describe, expect, vi } from 'vitest'
+import { assert, describe, expect, vi } from 'vitest'
 import { fileExists } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { BlobNotFoundError } from '@atproto/repo'
+import type { DidString } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import type {
   Account,
@@ -508,6 +509,37 @@ describe('account deletion in two phases', () => {
     expect(
       await ctx.accountManager.getAccountAdminStatus(mia.did),
     ).toMatchObject({ takedown: { applied: true } })
+  })
+
+  it('refuses an account whose store a deletion hid during its creation', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const sendOperation = ctx.plcClient.sendOperation.bind(ctx.plcClient)
+    let did: string | undefined
+    // An administrator deletes the DID once its store exists, before its
+    // account rows do
+    using _send = vi
+      .spyOn(ctx.plcClient, 'sendOperation')
+      .mockImplementationOnce(async (opDid, op) => {
+        did = opDid
+        await sendOperation(opDid, op)
+        await adminDelete(network, opDid)
+      })
+
+    await expect(
+      sc.createAccount('nina', {
+        handle: 'nina.test',
+        email: 'nina@test.com',
+        password: 'nina-test',
+      }),
+    ).rejects.toThrow('This account is still being deleted')
+
+    assert(did)
+    expect(
+      await ctx.accountManager.getAccountAdminStatus(did as DidString),
+    ).toBeNull()
   })
 
   it('keeps the error of a failed creation when removing its store fails', async ({
