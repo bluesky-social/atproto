@@ -37,7 +37,7 @@ import {
   isRecordAvailable,
 } from './external.js'
 import { Views } from './index.js'
-import type { Label } from './types.js'
+import type { Label, ProfileViewDetailed } from './types.js'
 import { VideoUriBuilder } from './util.js'
 
 const did = 'did:plc:author'
@@ -226,6 +226,9 @@ describe('record modality views', () => {
     addArticle(state)
     addActor(state, did)
     addActor(state, publisherDid)
+    state.actors!.get(publisherDid)!.profile = app.bsky.actor.profile.$build({
+      banner: blob,
+    })
     addLabel(state, docUri, 'article-label')
     addLabel(state, pubUri, 'publication-label')
     state.externalRecords.get(docUri)!.record.labels =
@@ -266,9 +269,23 @@ describe('record modality views', () => {
         },
       },
     })
-    expect(view.associatedProfiles?.map((p) => p.did)).toEqual([
-      did,
-      publisherDid,
+    const publisherProfile = {
+      did: publisherDid,
+      banner: `https://cdn.example.com/img/banner/plain/${publisherDid}/${blob.ref}`,
+      followersCount: undefined,
+    }
+    const profileFields = (profiles: ProfileViewDetailed[] = []) =>
+      profiles.map(({ did, banner, followersCount }) => ({
+        did,
+        banner,
+        followersCount,
+      }))
+    expect(profileFields(view.associatedProfiles)).toEqual([
+      { did, banner: undefined, followersCount: undefined },
+      publisherProfile,
+    ])
+    expect(profileFields(view.publisher?.associatedProfiles)).toEqual([
+      publisherProfile,
     ])
     expect(view.labels?.map((l) => l.val)).toEqual([
       'article-label',
