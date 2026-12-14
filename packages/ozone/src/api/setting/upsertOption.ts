@@ -1,22 +1,14 @@
-import assert from 'node:assert'
-import type { DidString } from '@atproto/lex-schema'
 import {
   AuthRequiredError,
   InvalidRequestError,
   type Server,
 } from '@atproto/xrpc-server'
-import type { AdminTokenOutput, ModeratorOutput } from '../../auth-verifier.js'
 import type { AppContext } from '../../context.js'
-import type { Member } from '../../db/schema/member.js'
+import type { SettingScope } from '../../db/schema/setting.js'
 import { tools } from '../../lexicons/index.js'
 import { isReportPrioritySetting } from '../../setting/constants.js'
-import type { SettingService } from '../../setting/service.js'
 import { settingValidators } from '../../setting/validators.js'
-
-const ROLEADMIN = tools.ozone.team.defs.roleAdmin.value
-const ROLEMODERATOR = tools.ozone.team.defs.roleModerator.value
-const ROLETRIAGE = tools.ozone.team.defs.roleTriage.value
-const ROLEVERIFIER = tools.ozone.team.defs.roleVerifier.value
+import { getManagerRole, getRolesForInstanceOption } from './permissions.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(tools.ozone.setting.upsertOption, {
@@ -53,10 +45,15 @@ export default function (server: Server, ctx: AppContext) {
       }
 
       const now = new Date()
-      const baseOption = {
+      const settingService = ctx.settingService(db)
+      const settingScope: SettingScope =
+        scope === 'personal' ? 'personal' : 'instance'
+      const option = {
         key,
         value,
         did: ownerDid,
+        scope: settingScope,
+        managerRole: scope === 'personal' ? null : getManagerRole(managerRole),
         createdBy: ownerDid,
         lastUpdatedBy: ownerDid,
         description: description || '',
@@ -64,21 +61,19 @@ export default function (server: Server, ctx: AppContext) {
         updatedAt: now,
       }
 
-      const settingService = ctx.settingService(db)
-      if (scope === 'personal') {
-        await settingService.upsert({
-          ...baseOption,
-          scope: 'personal',
-          managerRole: null,
+      const manageableRoles =
+        option.scope === 'instance'
+          ? getRolesForInstanceOption(access)
+          : undefined
+      if (manageableRoles) {
+        const {
+          options: [existingSetting],
+        } = await settingService.query({
+          scope: 'instance',
+          keys: [key],
+          limit: 1,
+          did: ownerDid,
         })
-      } else {
-        const manageableRoles = getRolesForInstanceOption(access)
-        const existingSetting = await getExistingSetting(
-          settingService,
-          ownerDid,
-          key,
-          'instance',
-        )
 
         if (
           existingSetting?.managerRole &&
@@ -86,26 +81,22 @@ export default function (server: Server, ctx: AppContext) {
         ) {
           throw new AuthRequiredError(`Not permitted to update setting ${key}`)
         }
-        const option = {
-          ...baseOption,
-          scope: 'instance' as const,
-          managerRole: getManagerRole(managerRole),
+        if (
+          option.managerRole &&
+          !manageableRoles.includes(option.managerRole)
+        ) {
+          throw new AuthRequiredError(
+            `Not permitted to assign manager role for ${key}`,
+          )
         }
 
-        if (settingValidators.has(key)) {
-          await settingValidators.get(key)?.(option, settingService)
-        }
-
-        await settingService.upsert(option)
+        await settingValidators.get(key)?.(option, settingService)
       }
 
-      const newOption = await getExistingSetting(
-        settingService,
-        ownerDid,
-        key,
-        scope,
-      )
-      assert(newOption, 'Failed to get the updated setting')
+      const newOption = await settingService.upsert(option, manageableRoles)
+      if (!newOption) {
+        throw new AuthRequiredError(`Not permitted to update setting ${key}`)
+      }
 
       return {
         encoding: 'application/json',
@@ -115,59 +106,4 @@ export default function (server: Server, ctx: AppContext) {
       }
     },
   })
-}
-
-const getExistingSetting = async (
-  settingService: SettingService,
-  did: DidString,
-  key: string,
-  scope: string,
-) => {
-  const result = await settingService.query({
-    scope: scope === 'personal' ? 'personal' : 'instance',
-    keys: [key],
-    limit: 1,
-    did,
-  })
-
-  return result.options[0]
-}
-
-const getRolesForInstanceOption = (
-  access: AdminTokenOutput['credentials'] | ModeratorOutput['credentials'],
-) => {
-  const fullPermission = [ROLEADMIN, ROLEMODERATOR, ROLETRIAGE, ROLEVERIFIER]
-  if (access.type === 'admin_token') {
-    return fullPermission
-  }
-
-  if (access.isAdmin) {
-    return fullPermission
-  }
-
-  if (access.isModerator) {
-    return [ROLEMODERATOR, ROLETRIAGE]
-  }
-
-  if (access.isVerifier) {
-    return [ROLEVERIFIER]
-  }
-
-  return [ROLETRIAGE]
-}
-
-const getManagerRole = (role?: string) => {
-  let managerRole: Member['role'] | null = null
-
-  if (role === ROLEADMIN) {
-    managerRole = ROLEADMIN
-  } else if (role === ROLEMODERATOR) {
-    managerRole = ROLEMODERATOR
-  } else if (role === ROLETRIAGE) {
-    managerRole = ROLETRIAGE
-  } else if (role === ROLEVERIFIER) {
-    managerRole = ROLEVERIFIER
-  }
-
-  return managerRole
 }

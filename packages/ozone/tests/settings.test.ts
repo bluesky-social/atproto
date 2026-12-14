@@ -69,10 +69,50 @@ describe('ozone-settings', () => {
   describe('upsertOption', () => {
     it.afterAll(async ({ settings: { removeOptions } }) => {
       await removeOptions(
-        ['tools.ozone.setting.upsertTest.labelers'],
-        'personal',
+        [
+          'tools.ozone.setting.upsertTest.labelers',
+          'tools.ozone.setting.upsertTest.managerRole',
+        ],
+        'instance',
       )
     })
+    it('requires callers to have authority over the requested manager role', async ({
+      settings: { upsertOption, listOptions },
+    }) => {
+      const option = {
+        scope: 'instance' as const,
+        key: 'tools.ozone.setting.upsertTest.managerRole',
+        value: { enabled: true },
+        managerRole: tools.ozone.team.defs.RoleTriage,
+      }
+      const adminOption = {
+        ...option,
+        managerRole: tools.ozone.team.defs.RoleAdmin,
+      }
+
+      await expect(upsertOption(adminOption, 'triage')).rejects.toThrow(
+        'Not permitted to assign manager role',
+      )
+      const { options: initialOptions } = await listOptions({
+        scope: 'instance',
+        keys: [option.key],
+      })
+      expect(initialOptions).toEqual([])
+
+      await upsertOption(option, 'triage')
+      await expect(upsertOption(adminOption, 'triage')).rejects.toThrow(
+        'Not permitted to assign manager role',
+      )
+      const { options } = await listOptions({
+        scope: 'instance',
+        keys: [option.key],
+      })
+      expect(options).toMatchObject([option])
+
+      const { option: updated } = await upsertOption(adminOption)
+      expect(updated).toMatchObject(adminOption)
+    })
+
     it('only allows managerRole to update instance settings', async ({
       settings: { upsertOption, listOptions },
     }) => {
@@ -91,11 +131,11 @@ describe('ozone-settings', () => {
             key: 'tools.ozone.setting.upsertTest.labelers',
             value: { noDids: 'test' },
             description: 'triage users can not update this',
-            managerRole: 'tools.ozone.team.defs#roleModerator',
+            managerRole: tools.ozone.team.defs.RoleTriage,
           },
           'triage',
         ),
-      ).rejects.toThrow(/Not permitted/gi)
+      ).rejects.toThrow('Not permitted to update setting')
 
       await upsertOption(
         {
@@ -483,7 +523,11 @@ describe('ozone-settings', () => {
       await Promise.all([
         removeOptions(['tools.ozone.setting.personal.labelers'], 'personal'),
         removeOptions(
-          ['tools.ozone.setting.only.mod', 'tools.ozone.setting.only.admin'],
+          [
+            'tools.ozone.setting.only.mod',
+            'tools.ozone.setting.only.admin',
+            'tools.ozone.setting.only.verifier',
+          ],
           'instance',
         ),
       ])
@@ -517,8 +561,10 @@ describe('ozone-settings', () => {
     })
 
     it('only allows managerRole to delete instance setting', async ({
+      network: { ozone },
       settings: { upsertOption, removeOptions, listOptions },
     }) => {
+      const verifierKey = 'tools.ozone.setting.only.verifier'
       await Promise.all([
         upsertOption({
           scope: 'instance',
@@ -533,6 +579,12 @@ describe('ozone-settings', () => {
           value: { dids: ['did:plc:xyz'] },
           description: 'Moderators or triage mods can not manage these',
           managerRole: 'tools.ozone.team.defs#roleAdmin',
+        }),
+        upsertOption({
+          scope: 'instance',
+          key: verifierKey,
+          value: { dids: ['did:plc:xyz'] },
+          managerRole: tools.ozone.team.defs.RoleVerifier,
         }),
       ])
 
@@ -560,6 +612,34 @@ describe('ozone-settings', () => {
       ]
 
       keys.forEach((key) => expect(keysAfterFailedAttempt).toContain(key))
+
+      const setTriageAccountRole = async (
+        role:
+          | typeof tools.ozone.team.defs.RoleVerifier
+          | typeof tools.ozone.team.defs.RoleTriage,
+      ) => {
+        const method = tools.ozone.team.updateMember
+        await ozone
+          .getClient()
+          .call(
+            method,
+            { did: ozone.triageAccnt.did, role },
+            { headers: await ozone.modHeaders(method.$lxm, 'admin') },
+          )
+      }
+      await setTriageAccountRole(tools.ozone.team.defs.RoleVerifier)
+      try {
+        await removeOptions([...keys, verifierKey], 'instance', 'triage')
+        const afterVerifierRemoval = await listOptions(
+          { scope: 'instance', keys: [...keys, verifierKey] },
+          'admin',
+        )
+        expect(
+          afterVerifierRemoval.options.map((option) => option.key).sort(),
+        ).toEqual(keys.toSorted())
+      } finally {
+        await setTriageAccountRole(tools.ozone.team.defs.RoleTriage)
+      }
 
       await Promise.all([
         removeOptions(['tools.ozone.setting.only.mod'], 'instance', 'admin'),
