@@ -89,26 +89,15 @@ export class TestNetwork
       : stack.use(await ReservedPort.create())
     const ozoneUrl = `http://localhost:${ozoneSocket?.port ?? params.ozone?.port}`
 
-    const thirdPartyPds = await TestPds.create({
-      didPlcUrl: plc.url,
-      ...params.pds,
-      inviteRequired: false,
-      port: undefined,
-    })
-    // @NOTE Only needed during setup: closed when create() returns or unwinds
-    // (disposing it again through `stack` is a no-op). A SetupStack, so that a
-    // failing close() neither masks a setup error nor rejects a finished setup.
-    await using setupOnlyStack = stack.use(new SetupStack())
-    setupOnlyStack.use(thirdPartyPds)
-
-    // @TODO (?) rework the ServiceProfile to live on a separate PDS instead of
-    // requiring to migrate to the main PDS
+    // @NOTE Their DIDs exist before the services configured with them start,
+    // and their accounts are created on the PDS once it is up.
     const ozoneServiceProfile = await OzoneServiceProfile.create(
-      thirdPartyPds,
+      plc.url,
       ozoneUrl,
     )
-    const lexiconAuthorityProfile =
-      await LexiconAuthorityProfile.create(thirdPartyPds)
+    const lexiconAuthorityProfile = await LexiconAuthorityProfile.create(
+      plc.url,
+    )
 
     const bsyncApiKey = 'bsync-api-key'
     const bsync = await TestBsync.create({
@@ -171,16 +160,15 @@ export class TestNetwork
     })
     stack.use(ozone)
 
-    await ozoneServiceProfile.migrateTo(pds)
+    await ozoneServiceProfile.createAccount(pds)
     await ozoneServiceProfile.createRecords()
 
-    await lexiconAuthorityProfile.migrateTo(pds)
+    await lexiconAuthorityProfile.createAccount(pds)
     await lexiconAuthorityProfile.createRecords()
 
     await ozone.addAdminDid(ozoneServiceProfile.did)
     await ozone.createPolicies()
 
-    await thirdPartyPds.processAll()
     await pds.processAll()
     await ozone.processAll()
     await bsky.sub.processAll()
