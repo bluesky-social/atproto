@@ -535,14 +535,19 @@ const writeKemKeyNoClobber = async <K extends ExportableKeypair>(
 }
 
 // A removal's claim is refreshed this often, and taken for abandoned once
-// it hasn't been for that long
+// it hasn't been for that long. Processes sharing the stores share a clock,
+// so only a removal stalled for that long can overlap with the next one: the
+// deletion by DID prefix can't check that it still holds the claim.
 const CLAIM_REFRESH_MS = MINUTE
 const CLAIM_TIMEOUT_MS = 5 * MINUTE
 
-// Never rejects: a claim may be gone already
+// Never rejects: a claim may be gone already, once its removal is done
 const touch = async (location: string): Promise<void> => {
   const now = new Date()
-  await fs.utimes(location, now, now).catch(() => {})
+  await fs.utimes(location, now, now).catch((err) => {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return
+    pdsLogger.warn({ err, location }, 'failed to refresh a removal claim')
+  })
 }
 
 // Makes the changes to a directory's entries durable
