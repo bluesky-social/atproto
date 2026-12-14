@@ -1,5 +1,4 @@
 import type { LexiconDoc } from '@atproto/lexicon'
-import type { TestPds } from './pds.js'
 import { ServiceProfile } from './service-profile.js'
 
 const LEXICONS: readonly LexiconDoc[] = [
@@ -92,18 +91,20 @@ const LEXICONS: readonly LexiconDoc[] = [
 ]
 
 export class LexiconAuthorityProfile extends ServiceProfile {
+  /** Creates the DID of the lexicon authority on the PLC. */
   public static async create(
-    pds: TestPds,
+    plcUrl: string,
     userDetails = {
       email: 'lex-authority@test.com',
       handle: 'lex-authority.test',
       password: 'hunter2',
     },
   ) {
-    const agent = pds.getAgent()
-    await agent.createAccount(userDetails)
-
-    return new LexiconAuthorityProfile(pds, agent, userDetails)
+    const { did, didKey } = await ServiceProfile.createDid(
+      plcUrl,
+      userDetails.handle,
+    )
+    return new LexiconAuthorityProfile(did, didKey, plcUrl, userDetails)
   }
 
   async createRecords() {

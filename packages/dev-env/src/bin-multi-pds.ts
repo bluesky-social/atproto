@@ -43,24 +43,15 @@ const run = async () => {
 
   const plc = await TestPlc.create({ port: PLC_PORT })
 
-  // Step 1 — scratch PDS. We need an existing PDS to host the lex-authority
-  // account creation, but we don't want the scratch to live past startup. The
-  // account migrates to the primary PDS once we know its DID.
-  const scratchPds = await TestPds.create({
-    didPlcUrl: plc.url,
-    inviteRequired: false,
-  })
-
-  // Step 2 — create the lex-authority account on the scratch PDS so we can
-  // capture its DID before any "real" PDS spins up with `lexiconDidAuthority`
-  // pointing at it.
+  // Step 1 — create the lex-authority DID on the PLC, so that PDSes can be
+  // configured with it (`lexiconDidAuthority`) before its account exists.
   const lexAuthority = await LexiconAuthorityProfile.create(
-    scratchPds,
+    plc.url,
     LEX_AUTHORITY_USER,
   )
   const lexAuthorityDid = lexAuthority.did
 
-  // Step 3 — primary PDS, configured to resolve lexicons from the authority.
+  // Step 2 — primary PDS, configured to resolve lexicons from the authority.
   const primary = await TestPds.create({
     port: PRIMARY_PDS_PORT,
     hostname: 'localhost',
@@ -69,12 +60,12 @@ const run = async () => {
     lexiconDidAuthority: lexAuthorityDid,
   })
 
-  // Step 4 — migrate the authority account to the primary PDS, then publish
-  // the seed lexicon docs (permission sets, etc.) at the new home.
-  await lexAuthority.migrateTo(primary)
+  // Step 3 — create the authority account on the primary PDS, then publish
+  // the seed lexicon docs (permission sets, etc.).
+  await lexAuthority.createAccount(primary)
   await lexAuthority.createRecords()
 
-  // Step 5 — extra PDSes, each pointing at the same lex authority.
+  // Step 4 — extra PDSes, each pointing at the same lex authority.
   const extraPdses: TestPds[] = []
   for (let i = 0; i < extraPdsCount; i++) {
     const domain = `.test${i + 2}`
@@ -85,9 +76,6 @@ const run = async () => {
     })
     extraPdses.push(extra)
   }
-
-  // Step 6 — close the scratch PDS now that the authority lives on primary.
-  await scratchPds.close()
 
   // Mock network utilities (handle/DID resolution) across the surviving PDSes.
   const allPdsesArray = [primary, ...extraPdses]

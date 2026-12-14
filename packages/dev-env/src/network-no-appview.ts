@@ -35,8 +35,16 @@ export class TestNetworkNoAppView implements AsyncDisposable {
     await using stack = new SetupStack()
     const plc = await TestPlc.create(params.plc ?? {})
     stack.use(plc)
+
+    // @NOTE Its DID exists before the PDSes configured with it start, and its
+    // account is created on the PDS once it is up.
+    const lexiconAuthority = params.lexiconAuthority
+      ? await LexiconAuthorityProfile.create(plc.url)
+      : undefined
+
     const pds = await TestPds.create({
       didPlcUrl: plc.url,
+      lexiconDidAuthority: lexiconAuthority?.did,
       ...params.pds,
     })
     stack.use(pds)
@@ -49,6 +57,7 @@ export class TestNetworkNoAppView implements AsyncDisposable {
       const domain = `.test${i + 2}`
       const extra = await TestPds.create({
         didPlcUrl: plc.url,
+        lexiconDidAuthority: lexiconAuthority?.did,
         ...params.pds,
         // Override after spreading so each extra PDS gets a port of its own
         // and its own handle domain (rather than inheriting the primary's).
@@ -61,16 +70,8 @@ export class TestNetworkNoAppView implements AsyncDisposable {
 
     mockNetworkUtilities([pds, ...extraPdses])
 
-    let lexiconAuthority: LexiconAuthorityProfile | undefined
-    if (params.lexiconAuthority) {
-      // The authority account has to live on a PDS, but a PDS wants the authority
-      // DID in its config — so it's created after boot and the DID assigned here.
-      // The resolver hook reads `cfg.lexicon.didAuthority` per call rather than at
-      // construction (see pds `context.ts`), so assigning it now takes effect.
-      lexiconAuthority = await LexiconAuthorityProfile.create(pds)
-      for (const each of [pds, ...extraPdses]) {
-        each.ctx.cfg.lexicon.didAuthority = lexiconAuthority.did
-      }
+    if (lexiconAuthority) {
+      await lexiconAuthority.createAccount(pds)
       await lexiconAuthority.createRecords()
     }
 
