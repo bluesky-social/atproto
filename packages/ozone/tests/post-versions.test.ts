@@ -1,5 +1,6 @@
 import { describe, expect } from 'vitest'
 import { ComAtprotoModerationDefs, ids } from '@atproto/api'
+import type { TestNetwork } from '@atproto/dev-env'
 import { AtUri } from '@atproto/syntax'
 import { basicTest } from './_fixtures.js'
 
@@ -102,6 +103,50 @@ describe('post versions', () => {
     ])
   })
 
+  it('negates a label applied to an earlier version', async ({
+    network,
+    versions: { uri, v1Cid, v2Cid },
+  }) => {
+    const modClient = network.ozone.getModClient()
+    const label = async (
+      cid: string,
+      vals: { create?: string[]; negate?: string[] },
+    ) =>
+      modClient.emitEvent({
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventLabel',
+          createLabelVals: vals.create ?? [],
+          negateLabelVals: vals.negate ?? [],
+        },
+        subject: { $type: 'com.atproto.repo.strongRef', uri, cid },
+      })
+    await label(v1Cid, { create: ['versioned'] })
+    await label(v2Cid, { negate: ['versioned'] })
+
+    expect(await queryLabels(network, uri, 'versioned')).toEqual([
+      { cid: v1Cid, neg: true },
+    ])
+  })
+
+  it('reverses a takedown of an earlier version', async ({
+    network,
+    versions: { uri, v1Cid, v2Cid },
+  }) => {
+    const modClient = network.ozone.getModClient()
+    await modClient.emitEvent({
+      event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
+      subject: { $type: 'com.atproto.repo.strongRef', uri, cid: v1Cid },
+    })
+    await modClient.emitEvent({
+      event: { $type: 'tools.ozone.moderation.defs#modEventReverseTakedown' },
+      subject: { $type: 'com.atproto.repo.strongRef', uri, cid: v2Cid },
+    })
+
+    expect(await queryLabels(network, uri, '!takedown')).toEqual([
+      { cid: v1Cid, neg: true },
+    ])
+  })
+
   // Mutates the post, so it runs last.
   it('serves versions of a taken-down post', async ({
     network,
@@ -136,3 +181,12 @@ describe('post versions', () => {
     expect(data.versions.map((v) => v.cid)).toEqual([v2Cid, v1Cid])
   })
 })
+
+async function queryLabels(network: TestNetwork, uri: string, val: string) {
+  const { data } = await network.ozone
+    .getAgent()
+    .com.atproto.label.queryLabels({ uriPatterns: [uri] })
+  return data.labels
+    .filter((label) => label.val === val)
+    .map((label) => ({ cid: label.cid, neg: !!label.neg }))
+}
