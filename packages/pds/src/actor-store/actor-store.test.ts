@@ -406,6 +406,28 @@ describe('actor store deletion', () => {
     await expect(store.hide(did)).resolves.toBe(hidden)
   })
 
+  it('hides a store already stamped, should hiding stop after the rename', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:interrupted' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    await fs.utimes(directory, 0, 0)
+    const hidden = path.join(store.deletedDir, did)
+    const utimes = fs.utimes
+    // Stops right after the rename, as a process killed there would
+    using _utimes = vi
+      .spyOn(fs, 'utimes')
+      .mockImplementation(async (target, atime, mtime) => {
+        if (target === hidden) throw new Error('killed')
+        await utimes(target, atime, mtime)
+      })
+
+    await expect(store.hide(did)).rejects.toThrow('killed')
+
+    expect(await store.hiddenAt(did)).toBeGreaterThan(Date.now() - MINUTE)
+  })
+
   it('keeps the time a store was hidden at when hidden again', async ({
     destroyStore: store,
   }) => {

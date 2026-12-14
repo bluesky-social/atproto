@@ -237,7 +237,11 @@ export class ActorStore {
     const { directory } = await this.getLocation(did)
     const hidden = this.hiddenLocation(did)
     await mkdir(this.deletedDir, { recursive: true })
+    const now = new Date()
     try {
+      // Stamped before the rename, which keeps a directory's mtime, so that a
+      // store is never hidden with the time it was last written at
+      await fs.utimes(directory, now, now)
       await fs.rename(directory, hidden)
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code
@@ -256,7 +260,6 @@ export class ActorStore {
         throw err
       }
     }
-    const now = new Date()
     await fs.utimes(hidden, now, now)
     return hidden
   }
