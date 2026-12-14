@@ -1,4 +1,5 @@
-import type { Selectable } from 'kysely'
+import { type Selectable, sql } from 'kysely'
+import pg from 'pg'
 import { MINUTE, SECOND } from '@atproto/common'
 import type { DidString } from '@atproto/lex-schema'
 import {
@@ -7,22 +8,26 @@ import {
 } from '../api/moderation/util.js'
 import type { Database } from '../db/index.js'
 import type { ScheduledAction } from '../db/schema/scheduled-action.js'
-import { com, tools } from '../lexicons/index.js'
+import { tools } from '../lexicons/index.js'
 import { dbLogger } from '../logger.js'
 import type {
   ModerationService,
   ModerationServiceCreator,
 } from '../mod-service/index.js'
-import { processReportAction } from '../mod-service/report.js'
 import { RepoSubject } from '../mod-service/subject.js'
 import type { ModEventType } from '../mod-service/types.js'
-import { getEventActivityMetadata } from '../report/metadata.js'
 import type { ScheduledActionServiceCreator } from '../scheduled-action/service.js'
 import type {
   SettingService,
   SettingServiceCreator,
 } from '../setting/service.js'
 import { retryHttp } from '../util.js'
+
+const RETRYABLE_SQL_STATES = new Set([
+  '40001', // serialization_failure
+  '40P01', // deadlock_detected
+  '55P03', // lock_not_available
+])
 
 export class ScheduledActionProcessor {
   destroyed = false
@@ -62,30 +67,29 @@ export class ScheduledActionProcessor {
   }
 
   async executeScheduledAction(actionId: number) {
-    await this.db.transaction(async (dbTxn) => {
-      const settingService = this.settingService(dbTxn)
-      const moderationTxn = this.modService(dbTxn)
-      const scheduledActionTxn = this.scheduledActionService(dbTxn)
+    const executed = await this.db
+      .transaction(async (dbTxn) => {
+        await boundScheduledActionLockWait(dbTxn)
+        const settingService = this.settingService(dbTxn)
+        const moderationTxn = this.modService(dbTxn)
+        const scheduledActionTxn = this.scheduledActionService(dbTxn)
 
-      try {
-        // maybe overfetching here to get the action again within the transaction to ensure it's still pending
         const action = await dbTxn.db
           .selectFrom('scheduled_action')
           .selectAll()
           .where('id', '=', actionId)
           .where('status', '=', 'pending')
+          .forUpdate()
+          .skipLocked()
           .executeTakeFirst()
 
         if (!action) {
-          // already processed or cancelled
+          // Already processed, cancelled, or locked by another transaction.
           return
         }
 
         let event: ModEventType
-        const email = {
-          subject: '',
-          content: '',
-        }
+        let email: { subject: string; content: string } | undefined
         let modTool: tools.ozone.moderation.defs.ModTool | undefined
 
         // Create the appropriate moderation action based on the scheduled action type
@@ -93,10 +97,8 @@ export class ScheduledActionProcessor {
           case 'takedown':
             {
               const eventData =
-                action.eventData as tools.ozone.moderation.defs.ModEventTakedown & {
+                action.eventData as tools.ozone.moderation.scheduleAction.Takedown & {
                   modTool?: tools.ozone.moderation.defs.ModTool
-                  emailSubject?: string
-                  emailContent?: string
                 }
               modTool = eventData.modTool
               event = tools.ozone.moderation.defs.modEventTakedown.$build({
@@ -111,8 +113,10 @@ export class ScheduledActionProcessor {
               })
 
               if (eventData.emailSubject && eventData.emailContent) {
-                email.subject = eventData.emailSubject
-                email.content = eventData.emailContent
+                email = {
+                  subject: eventData.emailSubject,
+                  content: eventData.emailContent,
+                }
               }
             }
             break
@@ -128,7 +132,6 @@ export class ScheduledActionProcessor {
           modTool,
           moderationTxn,
           settingService,
-          email,
         })
 
         // Mark the scheduled action as executed
@@ -137,41 +140,61 @@ export class ScheduledActionProcessor {
           moderationEvent.event.id,
         )
 
-        dbLogger.info(
-          {
-            did: action.did,
-            scheduledActionId: actionId,
-            moderationEventId: moderationEvent.event.id,
-          },
-          'executed scheduled action',
-        )
-      } catch (error) {
+        return { action, email, modTool, eventId: moderationEvent.event.id }
+      })
+      .catch(async (error: unknown) => {
+        if (
+          error instanceof pg.DatabaseError &&
+          error.code &&
+          RETRYABLE_SQL_STATES.has(error.code)
+        ) {
+          dbLogger.warn(
+            { scheduledActionId: actionId, err: error },
+            'scheduled action will retry on the next poll',
+          )
+          return
+        }
+
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error'
 
-        // mark as failed
-        await scheduledActionTxn.markActionAsFailed(actionId, errorMessage)
+        // Record failure after rolling back the takedown and report changes.
+        await this.db.transaction(async (dbTxn) => {
+          await boundScheduledActionLockWait(dbTxn)
+          await this.scheduledActionService(dbTxn).markActionAsFailed(
+            actionId,
+            errorMessage,
+          )
+        })
 
         dbLogger.error(
-          {
-            scheduledActionId: actionId,
-            error: errorMessage,
-          },
+          { scheduledActionId: actionId, error: errorMessage },
           'failed to execute scheduled action',
         )
-      }
-    })
+      })
+
+    if (!executed) return
+    const { action, email, modTool, eventId } = executed
+    dbLogger.info(
+      {
+        did: action.did,
+        scheduledActionId: actionId,
+        moderationEventId: eventId,
+      },
+      'executed scheduled action',
+    )
+    if (email) {
+      await this.sendTakedownEmail(action, email, modTool)
+    }
   }
 
   async performTakedown({
-    email,
     action,
     event,
     modTool,
     moderationTxn,
     settingService,
   }: {
-    email: { subject: string; content: string }
     action: Selectable<ScheduledAction>
     event: ModEventType
     modTool: tools.ozone.moderation.defs.ModTool | undefined
@@ -224,55 +247,53 @@ export class ScheduledActionProcessor {
       ),
     )
 
-    if (moderationEvent.event.meta?.acknowledgeAccountSubjects) {
-      await processReportAction({
-        db: moderationTxn.db,
-        inboxStartAt: moderationTxn.cfg.inbox.startAt,
-        inboxPushEnabled: moderationTxn.cfg.inbox.pushEnabled,
-        subjectDid: action.did,
-        subjectUri: null,
-        subjectType: com.atproto.admin.defs.repoRef.$type,
-        eventId: moderationEvent.event.id,
-        eventType: event.$type,
-        createdBy: action.createdBy,
-        reportAction: { allOwned: true, isAutomated: true },
-        metadata: getEventActivityMetadata(modTool),
-      })
-    }
-
-    if (email.content && email.subject) {
-      let isDelivered = false
-      try {
-        await retryHttp(() =>
-          moderationTxn.sendEmail({
-            ...email,
-            recipientDid: action.did,
-          }),
-        )
-        isDelivered = true
-      } catch (err) {
-        dbLogger.error(
-          { err, did: action.did },
-          'failed to send takedown email',
-        )
-      }
-      await moderationTxn.logEvent({
-        event: tools.ozone.moderation.defs.modEventEmail.$build({
-          content: email.content,
-          subjectLine: email.subject,
-          comment: [
-            'Communication attached to scheduled action',
-            isDelivered ? '' : 'Email delivery failed',
-          ].join('.'),
-          isDelivered,
-        }),
-        subject,
-        modTool,
-        createdBy: action.createdBy,
-      })
-    }
+    await moderationTxn.acknowledgeAccountSubjects(moderationEvent.event, {
+      inboxPushEnabled: moderationTxn.cfg.inbox.pushEnabled,
+      isAutomated: true,
+    })
 
     return moderationEvent
+  }
+
+  private async sendTakedownEmail(
+    action: Selectable<ScheduledAction>,
+    email: { subject: string; content: string },
+    modTool: tools.ozone.moderation.defs.ModTool | undefined,
+  ) {
+    const moderation = this.modService(this.db)
+    let isDelivered = false
+    try {
+      await retryHttp(() =>
+        moderation.sendEmail({ ...email, recipientDid: action.did }),
+      )
+      isDelivered = true
+    } catch (err) {
+      dbLogger.error({ err, did: action.did }, 'failed to send takedown email')
+    }
+
+    await this.db
+      .transaction((dbTxn) =>
+        this.modService(dbTxn).logEvent({
+          event: tools.ozone.moderation.defs.modEventEmail.$build({
+            content: email.content,
+            subjectLine: email.subject,
+            comment: [
+              'Communication attached to scheduled action',
+              isDelivered ? '' : 'Email delivery failed',
+            ].join('.'),
+            isDelivered,
+          }),
+          subject: new RepoSubject(action.did),
+          modTool,
+          createdBy: action.createdBy,
+        }),
+      )
+      .catch((err) => {
+        dbLogger.error(
+          { err, did: action.did, scheduledActionId: action.id },
+          'failed to log takedown email',
+        )
+      })
   }
 
   async findAndExecuteScheduledActions() {
@@ -309,9 +330,23 @@ export class ScheduledActionProcessor {
         }
       }
 
-      await this.executeScheduledAction(action.id)
+      await this.executeScheduledAction(action.id).catch((err) => {
+        dbLogger.error(
+          { err, scheduledActionId: action.id },
+          'scheduled action processing failed',
+        )
+      })
     }
   }
+}
+
+async function boundScheduledActionLockWait(db: Database) {
+  // Keep a blocked action from holding up the poll. Preserve shorter timeouts.
+  await sql`
+    select set_config('lock_timeout', '2s', true)
+    from pg_settings
+    where name = 'lock_timeout' and (setting::int = 0 or setting::int > 2000)
+  `.execute(db.db)
 }
 
 const getInterval = (): number => {

@@ -282,6 +282,7 @@ export class ScheduledActionService {
         updatedAt: now,
       })
       .where('id', '=', actionId)
+      .where('status', '=', 'pending')
       .execute()
   }
 }

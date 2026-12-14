@@ -28,6 +28,7 @@ import { InboxNotificationService } from '../inbox/producers.js'
 import { com, tools } from '../lexicons/index.js'
 import { httpLogger as log } from '../logger.js'
 import { reportRowFromEvent } from '../report/create.js'
+import { getEventActivityMetadata } from '../report/metadata.js'
 import { LABELER_HEADER_NAME, type ParsedLabelers } from '../util.js'
 import type { VideoInvalidator } from '../video-invalidator.js'
 import {
@@ -35,6 +36,7 @@ import {
   lockTagSubject,
   removeExpiringTags,
 } from './expiring-tags.js'
+import { processReportAction } from './report.js'
 import {
   adjustModerationSubjectStatus,
   getStatusIdentifierFromEvent,
@@ -449,11 +451,38 @@ export class ModerationService {
       .executeTakeFirst()
   }
 
-  async resolveSubjectsForAccount(
-    did: DidString,
-    createdBy: DidString,
+  async acknowledgeAccountSubjects(
     accountEvent: ModerationEventRow,
+    {
+      isAutomated,
+      inboxPushEnabled,
+    }: { isAutomated?: boolean; inboxPushEnabled?: boolean },
   ) {
+    const { action, subjectDid: did, subjectType, createdBy } = accountEvent
+    if (
+      !accountEvent.meta?.acknowledgeAccountSubjects ||
+      (action !== tools.ozone.moderation.defs.modEventTakedown.$type &&
+        action !== tools.ozone.moderation.defs.modEventAcknowledge.$type)
+    ) {
+      return
+    }
+
+    if (subjectType === com.atproto.admin.defs.repoRef.$type) {
+      await processReportAction({
+        db: this.db,
+        inboxStartAt: this.cfg.inbox.startAt,
+        inboxPushEnabled,
+        subjectDid: did,
+        subjectUri: null,
+        subjectType,
+        eventId: accountEvent.id,
+        eventType: action,
+        createdBy,
+        reportAction: { allOwned: true, isAutomated },
+        metadata: getEventActivityMetadata(accountEvent.modTool ?? undefined),
+      })
+    }
+
     const subjectsToBeResolved = await this.db.db
       .selectFrom('moderation_subject_status')
       .where('did', '=', did)

@@ -1,4 +1,5 @@
-import { describe, expect } from 'vitest'
+import pg from 'pg'
+import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
 import type {
   ToolsOzoneModerationDefs,
@@ -295,6 +296,81 @@ describe('scheduled action processor', () => {
       expect(failedActions[0].status).toBe('failed')
       expect(failedActions[0].lastFailureReason).toBeDefined()
     })
+
+    it.for(['40001', '40P01', '55P03'])(
+      'retries a scheduled takedown on the next poll after PostgreSQL error %s',
+      async (
+        code,
+        {
+          network,
+          scheduling: {
+            scheduleTestAction,
+            getScheduledActions,
+            getModerationEvents,
+          },
+        },
+      ) => {
+        const subject = `did:plc:retry_${code}`
+        await scheduleTestAction(
+          subject,
+          { executeAt: new Date(Date.now() - 1000).toISOString() },
+          { emailSubject: 'Account takedown', emailContent: 'Test email' },
+        )
+        const [action] = await getScheduledActions(['pending'], [subject])
+        const eventTypes = ['tools.ozone.moderation.defs#modEventTakedown']
+        const processor = network.ozone.daemon.ctx.scheduledActionProcessor
+        const performTakedown = processor.performTakedown.bind(processor)
+        const { db, modService } = network.ozone.ctx
+        const moderation = modService(db)
+        const statusesAtDelivery: string[] = []
+        using sendEmail = vi
+          .spyOn(
+            Object.getPrototypeOf(moderation) as typeof moderation,
+            'sendEmail',
+          )
+          .mockImplementation(async () => {
+            const [scheduled] = await getScheduledActions(
+              ['pending', 'executed'],
+              [subject],
+            )
+            statusesAtDelivery.push(scheduled.status)
+          })
+
+        const error = new pg.DatabaseError(
+          'Transient database error',
+          0,
+          'error',
+        )
+        error.code = code
+        using _takedown = vi
+          .spyOn(processor, 'performTakedown')
+          .mockImplementationOnce(async (params) => {
+            await performTakedown(params)
+            throw error
+          })
+
+        await processor.executeScheduledAction(action.id)
+
+        const pending = await getScheduledActions(['pending'], [subject])
+        expect(pending.map(({ id }) => id)).toEqual([action.id])
+        expect(await getModerationEvents(subject, eventTypes)).toHaveLength(0)
+        expect(sendEmail).not.toHaveBeenCalled()
+
+        await processor.findAndExecuteScheduledActions()
+
+        const events = await getModerationEvents(subject, eventTypes)
+        expect(events).toHaveLength(1)
+        const executed = await getScheduledActions(['executed'], [subject])
+        expect(executed).toMatchObject([
+          { id: action.id, executionEventId: events[0].id },
+        ])
+        expect(statusesAtDelivery).toEqual(['executed'])
+        const emailEvents = await getModerationEvents(subject, [
+          'tools.ozone.moderation.defs#modEventEmail',
+        ])
+        expect(emailEvents).toMatchObject([{ event: { isDelivered: true } }])
+      },
+    )
 
     it('skips actions that are no longer pending', async ({
       network,
