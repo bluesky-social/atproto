@@ -286,7 +286,10 @@ export class ActorStore {
     return hidden
   }
 
-  /** Whether the account's store is hidden, with its data still to remove. */
+  /**
+   * Whether the DID's deletion is still in progress: its store is hidden, or a
+   * removal of its data holds a claim. Its re-creation is refused meanwhile.
+   */
   async isDeleting(did: string): Promise<boolean> {
     return (
       (await fileExists(this.hiddenLocation(did))) ||
