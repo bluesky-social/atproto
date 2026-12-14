@@ -42,8 +42,6 @@ export async function handleModerationEvent({
   const moderationService = ctx.modService(db)
   const settingService = ctx.settingService(db)
   const { event, externalId } = input
-  const isAcknowledgeEvent =
-    tools.ozone.moderation.defs.modEventAcknowledge.$isTypeOf(event)
   const isTakedownEvent =
     tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event)
   const isReverseTakedownEvent =
@@ -354,33 +352,9 @@ export async function handleModerationEvent({
       }
     }
 
-    if (
-      (isTakedownEvent || isAcknowledgeEvent) &&
-      result.event.meta?.acknowledgeAccountSubjects
-    ) {
-      if (subject.isRepo()) {
-        await processReportAction({
-          db: dbTxn,
-          inboxStartAt: ctx.cfg.inbox.startAt,
-          subjectDid: subject.did,
-          subjectUri: null,
-          subjectType: com.atproto.admin.defs.repoRef.$type,
-          eventId: result.event.id,
-          eventType: event.$type,
-          createdBy,
-          reportAction: {
-            allOwned: true,
-            isAutomated: input.reportAction?.isAutomated,
-          },
-          metadata: getEventActivityMetadata(input.modTool),
-        })
-      }
-      await moderationTxn.resolveSubjectsForAccount(
-        subject.did,
-        createdBy,
-        result.event,
-      )
-    }
+    await moderationTxn.acknowledgeAccountSubjects(result.event, {
+      isAutomated: input.reportAction?.isAutomated,
+    })
 
     if (isLabelEvent) {
       await moderationTxn.formatAndCreateLabels(

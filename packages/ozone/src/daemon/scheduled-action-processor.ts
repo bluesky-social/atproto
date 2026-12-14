@@ -1,4 +1,5 @@
 import type { Selectable } from 'kysely'
+import pg from 'pg'
 import { MINUTE, SECOND } from '@atproto/common'
 import type { DidString } from '@atproto/lex-schema'
 import {
@@ -7,22 +8,26 @@ import {
 } from '../api/moderation/util.js'
 import type { Database } from '../db/index.js'
 import type { ScheduledAction } from '../db/schema/scheduled-action.js'
-import { com, tools } from '../lexicons/index.js'
+import { tools } from '../lexicons/index.js'
 import { dbLogger } from '../logger.js'
 import type {
   ModerationService,
   ModerationServiceCreator,
 } from '../mod-service/index.js'
-import { processReportAction } from '../mod-service/report.js'
 import { RepoSubject } from '../mod-service/subject.js'
 import type { ModEventType } from '../mod-service/types.js'
-import { getEventActivityMetadata } from '../report/metadata.js'
 import type { ScheduledActionServiceCreator } from '../scheduled-action/service.js'
 import type {
   SettingService,
   SettingServiceCreator,
 } from '../setting/service.js'
 import { retryHttp } from '../util.js'
+
+const RETRYABLE_SQL_STATES = new Set([
+  '40001', // serialization_failure
+  '40P01', // deadlock_detected
+  '55P03', // lock_not_available
+])
 
 export class ScheduledActionProcessor {
   destroyed = false
@@ -87,7 +92,6 @@ export class ScheduledActionProcessor {
           content: '',
         }
         let modTool: tools.ozone.moderation.defs.ModTool | undefined
-        let includeActiveReports: boolean | undefined
 
         // Create the appropriate moderation action based on the scheduled action type
         switch (action.action) {
@@ -98,7 +102,6 @@ export class ScheduledActionProcessor {
                   modTool?: tools.ozone.moderation.defs.ModTool
                 }
               modTool = eventData.modTool
-              includeActiveReports = eventData.includeActiveReports
               event = tools.ozone.moderation.defs.modEventTakedown.$build({
                 comment: `[SCHEDULED_ACTION] ${eventData.comment || 'Scheduled takedown executed'}`,
                 durationInHours: eventData.durationInHours,
@@ -126,7 +129,6 @@ export class ScheduledActionProcessor {
           action,
           event,
           modTool,
-          includeActiveReports,
           moderationTxn,
           settingService,
           email,
@@ -148,6 +150,18 @@ export class ScheduledActionProcessor {
         )
       })
     } catch (error) {
+      if (
+        error instanceof pg.DatabaseError &&
+        error.code &&
+        RETRYABLE_SQL_STATES.has(error.code)
+      ) {
+        dbLogger.warn(
+          { scheduledActionId: actionId, err: error },
+          'scheduled action will retry on the next poll',
+        )
+        return
+      }
+
       const errorMessage =
         error instanceof Error ? error.message : 'Unknown error'
 
@@ -169,7 +183,6 @@ export class ScheduledActionProcessor {
     action,
     event,
     modTool,
-    includeActiveReports,
     moderationTxn,
     settingService,
   }: {
@@ -177,7 +190,6 @@ export class ScheduledActionProcessor {
     action: Selectable<ScheduledAction>
     event: ModEventType
     modTool: tools.ozone.moderation.defs.ModTool | undefined
-    includeActiveReports?: boolean
 
     moderationTxn: ModerationService
     settingService: SettingService
@@ -227,27 +239,10 @@ export class ScheduledActionProcessor {
       ),
     )
 
-    if (moderationEvent.event.meta?.acknowledgeAccountSubjects) {
-      await processReportAction({
-        db: moderationTxn.db,
-        inboxStartAt: moderationTxn.cfg.inbox.startAt,
-        inboxPushEnabled: moderationTxn.cfg.inbox.pushEnabled,
-        subjectDid: action.did,
-        subjectUri: null,
-        subjectType: com.atproto.admin.defs.repoRef.$type,
-        eventId: moderationEvent.event.id,
-        eventType: event.$type,
-        createdBy: action.createdBy,
-        reportAction: { allOwned: true, isAutomated: true },
-        includeActiveReports,
-        metadata: getEventActivityMetadata(modTool),
-      })
-      await moderationTxn.resolveSubjectsForAccount(
-        action.did,
-        action.createdBy,
-        moderationEvent.event,
-      )
-    }
+    await moderationTxn.acknowledgeAccountSubjects(moderationEvent.event, {
+      inboxPushEnabled: moderationTxn.cfg.inbox.pushEnabled,
+      isAutomated: true,
+    })
 
     if (email.content && email.subject) {
       let isDelivered = false

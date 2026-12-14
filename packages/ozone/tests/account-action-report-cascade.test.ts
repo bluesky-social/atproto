@@ -224,9 +224,9 @@ describe('account action report cascade', () => {
   })
 
   it.for([false, true])(
-    'links owned reports when the scheduled takedown executes (includeActiveReports=%s)',
+    'honors acknowledgeAccountSubjects=%s when a scheduled takedown executes',
     async (
-      includeActiveReports,
+      acknowledgeAccountSubjects,
       { network, sc, cascade: { headers, fixture, activities } },
     ) => {
       const mod = network.ozone.getModClient()
@@ -269,8 +269,7 @@ describe('account action report cascade', () => {
         {
           action: {
             $type: 'tools.ozone.moderation.scheduleAction#takedown',
-            acknowledgeAccountSubjects: true,
-            includeActiveReports: includeActiveReports || undefined,
+            acknowledgeAccountSubjects,
           },
           subjects: [f.did],
           createdBy: 'did:example:admin',
@@ -304,10 +303,10 @@ describe('account action report cascade', () => {
       const [takedown] = events
       const after = await reportsForEvents(mod, owned)
       expect(after.map(({ status }) => status)).toEqual([
-        'closed',
-        'closed',
-        includeActiveReports ? 'closed' : 'assigned',
-        includeActiveReports ? 'closed' : 'escalated',
+        acknowledgeAccountSubjects ? 'closed' : account.status,
+        acknowledgeAccountSubjects ? 'closed' : record.status,
+        'assigned',
+        'escalated',
       ])
       for (const item of after) {
         if (item.status !== 'closed') {
@@ -324,6 +323,7 @@ describe('account action report cascade', () => {
             meta: expect.objectContaining({
               resolution: 'linked',
               actionEventId: takedown.id,
+              source: 'test-automation',
             }),
           }),
         )
@@ -339,10 +339,17 @@ describe('account action report cascade', () => {
         subject: f.record.uri,
         types: ['tools.ozone.moderation.defs#modEventAcknowledge'],
       })
-      expect(recordEvents).toHaveLength(1)
-      expect(recordEvents[0].event).toMatchObject({
-        comment: expect.stringContaining(`Account Event ID: ${takedown.id}`),
-      })
+      expect(recordEvents.map(({ event }) => event)).toEqual(
+        acknowledgeAccountSubjects
+          ? [
+              expect.objectContaining({
+                comment: expect.stringContaining(
+                  `Account Event ID: ${takedown.id}`,
+                ),
+              }),
+            ]
+          : [],
+      )
     },
   )
 })

@@ -42,8 +42,6 @@ const handleModerationEvent = async ({
   const moderationService = ctx.modService(db)
   const settingService = ctx.settingService(db)
   const { event, externalId } = input.body
-  const isAcknowledgeEvent =
-    tools.ozone.moderation.defs.modEventAcknowledge.$isTypeOf(event)
   const isTakedownEvent =
     tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event)
   const isReverseTakedownEvent =
@@ -433,34 +431,10 @@ const handleModerationEvent = async ({
       }
     }
 
-    if (
-      (isTakedownEvent || isAcknowledgeEvent) &&
-      result.event.meta?.acknowledgeAccountSubjects
-    ) {
-      if (subject.isRepo()) {
-        await processReportAction({
-          db: dbTxn,
-          inboxStartAt: ctx.cfg.inbox.startAt,
-          inboxPushEnabled: ctx.cfg.inbox.pushEnabled,
-          subjectDid: subject.did,
-          subjectUri: null,
-          subjectType: com.atproto.admin.defs.repoRef.$type,
-          eventId: result.event.id,
-          eventType: event.$type,
-          createdBy,
-          reportAction: {
-            allOwned: true,
-            isAutomated: input.body.reportAction?.isAutomated,
-          },
-          metadata: getEventActivityMetadata(input.body.modTool),
-        })
-      }
-      await moderationTxn.resolveSubjectsForAccount(
-        subject.did,
-        createdBy,
-        result.event,
-      )
-    }
+    await moderationTxn.acknowledgeAccountSubjects(result.event, {
+      isAutomated: input.body.reportAction?.isAutomated,
+      inboxPushEnabled: ctx.cfg.inbox.pushEnabled,
+    })
 
     if (isLabelEvent) {
       await moderationTxn.formatAndCreateLabels(
