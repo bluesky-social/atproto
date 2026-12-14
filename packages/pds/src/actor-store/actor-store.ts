@@ -216,6 +216,15 @@ export class ActorStore {
     } finally {
       await db.close()
     }
+    // A deletion that hid the DID meanwhile wins, rather than leave this
+    // store beside its hidden one
+    if (await this.isDeleting(did)) {
+      await rmIfExists(directory, true)
+      throw new InvalidRequestError(
+        'This account is still being deleted, try again later',
+        'AccountDeletionPending',
+      )
+    }
   }
 
   /**

@@ -420,6 +420,23 @@ describe('actor store deletion', () => {
     )
   })
 
+  it('refuses a store whose deletion started while it was created', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:racing' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    // As if the deletion hid it right after create() checked
+    using _check = vi.spyOn(store, 'isDeleting').mockResolvedValueOnce(false)
+
+    await expect(createAccountIn(store, did)).rejects.toThrow(
+      'This account is still being deleted',
+    )
+
+    const { directory } = await store.getLocation(did)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
   it('replaces what an earlier deletion of the DID left hidden', async ({
     destroyStore: store,
   }) => {
