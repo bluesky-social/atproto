@@ -30,8 +30,11 @@ never by deleting account rows and calling `ActorStore.destroy()` in a route:
   by retrying it.
 - A hidden store is the record that the account's data is left to remove: a
   sweep removes it and the account's blobs, retrying until done, and skips a
-  DID that still has account rows. `ActorStore.create()` refuses a DID whose
-  store is hidden, since its blobs are deleted by DID prefix.
+  DID that still has account rows. It waits until the hidden store has been
+  unchanged for longer than any request runs, since a request that opened the
+  store before it was hidden may still write blobs. `ActorStore.create()`
+  refuses a DID whose store is hidden, since its blobs are deleted by DID
+  prefix.
 - Removing an account's data must not need a readable store: blobs go
   through `BlobStore.deleteAll()`. `Database.sqlite()` never creates a
   database unless passed `fileMustExist: false`, which only first boot and

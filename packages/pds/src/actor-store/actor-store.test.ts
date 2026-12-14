@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
 import { describe, expect, test, vi } from 'vitest'
-import { fileExists } from '@atproto/common'
+import { MINUTE, fileExists } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
 import type { BlobStore } from '@atproto/repo'
@@ -391,6 +391,8 @@ describe('actor store deletion', () => {
   it('hides a store from requests at once', async ({ destroyStore: store }) => {
     const did = 'did:example:hidden' as DidString
     await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    await fs.utimes(directory, 0, 0)
 
     const hidden = await store.hide(did)
 
@@ -400,6 +402,7 @@ describe('actor store deletion', () => {
     )
     await expect(store.keypair(did)).rejects.toThrow('ENOENT')
     expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(true)
+    expect(await store.hiddenAt(did)).toBeGreaterThan(Date.now() - MINUTE)
     await expect(store.hide(did)).resolves.toBe(hidden)
   })
 

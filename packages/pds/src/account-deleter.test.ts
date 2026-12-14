@@ -25,7 +25,11 @@ describe(AccountDeleter, () => {
     )
     const deleter = new AccountDeleter(
       { getAccountAdminStatus: async () => null } as unknown as AccountManager,
-      { listHidden: async () => [did], removeHidden } as unknown as ActorStore,
+      {
+        listHidden: async () => [did],
+        hiddenAt: async () => 0,
+        removeHidden,
+      } as unknown as ActorStore,
       {} as Sequencer,
     )
     using failure = vi.spyOn(events, 'accountDeletionFailure')
@@ -38,5 +42,26 @@ describe(AccountDeleter, () => {
     const [, options] = removeHidden.mock.calls[0]
     expect(options?.signal?.aborted).toBe(true)
     expect(failure).not.toHaveBeenCalled()
+  })
+
+  it('leaves a store hidden for less than the removal delay', async () => {
+    const hiddenAt = vi.fn(async () => Date.now())
+    const removeHidden = vi.fn(async () => {})
+    const deleter = new AccountDeleter(
+      { getAccountAdminStatus: async () => null } as unknown as AccountManager,
+      {
+        listHidden: async () => [did],
+        hiddenAt,
+        removeHidden,
+      } as unknown as ActorStore,
+      {} as Sequencer,
+      { removalDelayMs: 60_000 },
+    )
+
+    deleter.start()
+    await vi.waitFor(() => expect(hiddenAt).toHaveBeenCalled())
+    await deleter.destroy()
+
+    expect(removeHidden).not.toHaveBeenCalled()
   })
 })

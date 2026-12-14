@@ -355,8 +355,6 @@ describe('account deletion in two phases', () => {
       email: 'gina@test.com',
       password: 'gina-test',
     })
-    using hold = holdRemoval(ctx)
-
     await adminDelete(network, gina.did)
 
     await expect(
@@ -376,7 +374,6 @@ describe('account deletion in two phases', () => {
       ),
     ).rejects.toThrow('This account is still being deleted')
 
-    hold.release()
     await network.processAll()
 
     expect(await ctx.actorStore.isDeleting(gina.did)).toBe(false)
@@ -396,6 +393,8 @@ describe('account deletion in two phases', () => {
       .mockRejectedValueOnce(new Error('disk on fire'))
 
     await adminDelete(network, hank.did)
+    await network.processAll()
+    expect(await ctx.actorStore.isDeleting(hank.did)).toBe(true)
     await network.processAll()
 
     expect(removeHidden).toHaveBeenCalledTimes(2)
@@ -484,25 +483,6 @@ describe('account deletion in two phases', () => {
     ).rejects.toMatchObject({ error: 'AccountNotFound' })
   })
 })
-
-// Holds every removal of a hidden store until released
-const holdRemoval = (ctx: AppContext) => {
-  const gate = Promise.withResolvers<void>()
-  const removeHidden = ctx.actorStore.removeHidden.bind(ctx.actorStore)
-  const spy = vi
-    .spyOn(ctx.actorStore, 'removeHidden')
-    .mockImplementation(async (did) => {
-      await gate.promise
-      return removeHidden(did)
-    })
-  return {
-    release: () => gate.resolve(),
-    [Symbol.dispose]: () => {
-      gate.resolve()
-      spy.mockRestore()
-    },
-  }
-}
 
 type DbContents = {
   repoRoots: RepoRoot[]

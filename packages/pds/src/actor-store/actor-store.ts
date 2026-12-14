@@ -221,7 +221,8 @@ export class ActorStore {
   /**
    * Moves the account's directory out of reach, in one rename: from then on
    * its store can't be opened, and a removal that fails part way leaves
-   * nothing a request could open. Idempotent. Returns where it now is.
+   * nothing a request could open. Idempotent. Stamps the hidden directory's
+   * mtime, which {@link ActorStore.hiddenAt} reads. Returns where it now is.
    */
   async hide(did: DidString): Promise<string> {
     const { directory } = await this.getLocation(did)
@@ -235,20 +236,36 @@ export class ActorStore {
       // that the account's blobs are left to delete.
       if (code === 'ENOENT') {
         await mkdir(hidden, { recursive: true })
-        return hidden
+      } else if (code === 'ENOTEMPTY' || code === 'EEXIST') {
+        // Left over from an earlier deletion of this DID, then re-created by
+        // a release that ignores hidden stores
+        await rmIfExists(hidden, true)
+        await fs.rename(directory, hidden)
+      } else {
+        throw err
       }
-      if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err
-      // Left over from an earlier deletion of this DID, then re-created by a
-      // release that ignores hidden stores
-      await rmIfExists(hidden, true)
-      await fs.rename(directory, hidden)
     }
+    const now = new Date()
+    await fs.utimes(hidden, now, now)
     return hidden
   }
 
   /** Whether the account's store is hidden, with its data still to remove. */
   async isDeleting(did: string): Promise<boolean> {
     return fileExists(this.hiddenLocation(did))
+  }
+
+  /**
+   * When the account's store was last hidden, or the hidden directory last
+   * changed. Undefined if its store isn't hidden.
+   */
+  async hiddenAt(did: string): Promise<number | undefined> {
+    try {
+      return (await fs.stat(this.hiddenLocation(did))).mtimeMs
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+      throw err
+    }
   }
 
   /** The DIDs whose store is hidden, with their data still to remove. */

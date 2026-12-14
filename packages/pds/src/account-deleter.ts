@@ -11,18 +11,25 @@ import type { Sequencer } from './sequencer/index.js'
 export type AccountDeleterOptions = {
   /** How often to look for hidden stores whose data is left to remove. */
   sweepIntervalMs?: number
+  /**
+   * How long a hidden store must stay unchanged before its data is removed.
+   * Longer than any request runs: one that opened the store before it was
+   * hidden may still write the account's blobs.
+   */
+  removalDelayMs?: number
 }
 
 /**
  * Deletes accounts. {@link AccountDeleter.delete} hides the account's store,
  * sequences its tombstone and deletes its rows, each step idempotent: a
  * request that fails is finished by retrying it. A hidden store records that
- * the account's data is still to remove, which a sweep does, retrying until
- * it succeeds.
+ * the account's data is still to remove, which a sweep does once it has been
+ * hidden for longer than any request runs, retrying until it succeeds.
  */
 export class AccountDeleter implements AsyncDisposable {
   private readonly abortController = new AbortController()
   private readonly sweepIntervalMs: number
+  private readonly removalDelayMs: number
   private readonly inflight = new Map<DidString, Promise<void>>()
   private running?: Promise<void>
 
@@ -41,6 +48,7 @@ export class AccountDeleter implements AsyncDisposable {
     opts: AccountDeleterOptions = {},
   ) {
     this.sweepIntervalMs = opts.sweepIntervalMs ?? MINUTE
+    this.removalDelayMs = opts.removalDelayMs ?? 10 * MINUTE
   }
 
   /**
@@ -76,8 +84,6 @@ export class AccountDeleter implements AsyncDisposable {
     await this.actorStore.hide(did)
     await this.sequencer.sequenceAccountDeletion(did)
     await this.accountManager.deleteAccount(did)
-    // Once destroyed, left to the next sweep
-    if (!this.destroyed) void this.removeData(did)
     return true
   }
 
@@ -86,10 +92,13 @@ export class AccountDeleter implements AsyncDisposable {
     this.running ??= this.run()
   }
 
-  /** Waits for the removals in flight, then removes every hidden store. */
+  /**
+   * Waits for the removals in flight, then removes every hidden store at
+   * once, without waiting for its removal delay.
+   */
   async processAll(): Promise<void> {
     await allFulfilled(this.inflight.values())
-    await this.sweep()
+    await this.sweep({ now: true })
   }
 
   /** Stops the sweep and the removals in flight, and waits for them. */
@@ -114,7 +123,8 @@ export class AccountDeleter implements AsyncDisposable {
   }
 
   // Never throws
-  private async sweep(): Promise<void> {
+  // With `now`, ignores the removal delay
+  private async sweep(opts: { now?: boolean } = {}): Promise<void> {
     let dids: DidString[]
     try {
       dids = await this.actorStore.listHidden()
@@ -124,22 +134,25 @@ export class AccountDeleter implements AsyncDisposable {
     }
     for (const did of dids) {
       if (this.destroyed) return
-      await this.removeData(did)
+      await this.removeData(did, opts)
     }
   }
 
   // At most one removal per DID at a time in this process. Never throws.
-  private removeData(did: DidString): Promise<void> {
+  private removeData(did: DidString, opts: { now?: boolean }): Promise<void> {
     let work = this.inflight.get(did)
     if (!work) {
-      work = this.remove(did).finally(() => this.inflight.delete(did))
+      work = this.remove(did, opts).finally(() => this.inflight.delete(did))
       this.inflight.set(did, work)
     }
     return work
   }
 
-  private async remove(did: DidString): Promise<void> {
+  private async remove(did: DidString, opts: { now?: boolean }): Promise<void> {
     try {
+      const hiddenAt = await this.actorStore.hiddenAt(did)
+      if (hiddenAt === undefined) return
+      if (!opts.now && Date.now() - hiddenAt < this.removalDelayMs) return
       // Either its deletion hasn't deleted the rows yet, and its caller
       // retries it, or a release that ignores hidden stores re-created it
       if (await this.accountManager.getAccountAdminStatus(did)) {
