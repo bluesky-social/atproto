@@ -19,6 +19,7 @@ import {
 import {
   type AtUriString,
   Client,
+  type DidString,
   type TypedLexMap,
   atUri,
   currentDatetimeString,
@@ -2143,6 +2144,16 @@ function seedGallery(fixture: Fixture, rkey: string) {
   return uri
 }
 
+function seedPublication(
+  fixture: Fixture,
+  rkey: string,
+  did: DidString = author,
+) {
+  const uri = atUri(did, site.standard.publication.$type, rkey)
+  fixture.records.set(uri, { ...fixture.records.get(pubUri)!, name: rkey })
+  return uri
+}
+
 // Feedback routing belongs to the recommendation source, not the item kind.
 const feedbackFor = (
   kind?: app.bsky.unspecced.getAtmosphereRecommendations.$Params['kind'],
@@ -2152,7 +2163,7 @@ const feedbackFor = (
 })
 
 describe('Atmosphere recommendations', () => {
-  test.each([undefined, 'articles', 'galleries', 'publications'] as const)(
+  test.each([undefined, 'articles', 'galleries'] as const)(
     'filters muted authors without backfilling and preserves context (kind: %s)',
     async (kind) => {
       await using f = await setup()
@@ -2196,27 +2207,8 @@ describe('Atmosphere recommendations', () => {
       f.records.set(visiblePhoto, f.records.get(photoUri)!)
       f.records.get(visibleItem)!.item = visiblePhoto
       f.galleryItems.set(visibleGallery, [visibleItem])
-      const visiblePublication = atUri(
-        visibleAuthor,
-        site.standard.publication.$type,
-        'visible',
-      )
-      f.records.set(visiblePublication, {
-        ...f.records.get(pubUri)!,
-        name: 'Visible publication',
-      })
-      const mutedRoot =
-        kind === 'publications'
-          ? pubUri
-          : kind === 'galleries'
-            ? galleryUri
-            : docUri
-      const visibleRoot =
-        kind === 'publications'
-          ? visiblePublication
-          : kind === 'galleries'
-            ? visibleGallery
-            : visible
+      const mutedRoot = kind === 'galleries' ? galleryUri : docUri
+      const visibleRoot = kind === 'galleries' ? visibleGallery : visible
       const items = [
         { uri: mutedRoot, feedContext: 'muted' },
         { uri: visibleRoot, feedContext: 'visible' },
@@ -2224,10 +2216,6 @@ describe('Atmosphere recommendations', () => {
       f.iris.activityResponse = { items, recIdStr: 'mute-filtered' }
       f.iris.response = { articles: items, recIdStr: 'mute-filtered' }
       f.iris.galleryResponse = { galleries: items, recIdStr: 'mute-filtered' }
-      f.iris.publicationResponse = {
-        publications: items,
-        recIdStr: 'mute-filtered',
-      }
       f.mutedActors.add(author)
       const anonymous = await f.queryRecommendations(false, { kind })
       expect(anonymous.status).toBe(200)
@@ -2240,11 +2228,7 @@ describe('Atmosphere recommendations', () => {
             feedContext: 'visible',
             view: {
               title:
-                kind === 'publications'
-                  ? 'Visible publication'
-                  : kind === 'galleries'
-                    ? 'Visible gallery'
-                    : 'Visible article',
+                kind === 'galleries' ? 'Visible gallery' : 'Visible article',
             },
           },
         ],
@@ -2261,6 +2245,66 @@ describe('Atmosphere recommendations', () => {
       })
     },
   )
+
+  it('recommends unsubscribed publications in upstream order, or none below the minimum', async () => {
+    await using f = await setup()
+    const other = 'did:plc:other'
+    const publications = [
+      seedPublication(f, 'first'),
+      seedPublication(f, 'subscribed'),
+      seedPublication(f, 'muted', other),
+      seedPublication(f, 'last'),
+      seedPublication(f, 'beyond-limit'),
+    ]
+    f.iris.publicationResponse = {
+      publications: publications.map((uri, i) => ({
+        uri,
+        feedContext: `source-${i}`,
+      })),
+      recIdStr: 'publications',
+    }
+    f.viewerActions.set(
+      publications[1],
+      atUri(viewer, site.standard.graph.subscription.$type, 'sub'),
+    )
+    const query = async (authenticated: boolean) => {
+      const { status, body } = await f.queryRecommendations(authenticated, {
+        kind: 'publications',
+        limit: 4,
+      })
+      expect(status).toBe(200)
+      expect(body).toMatchObject({
+        recIdStr: 'publications',
+        ...feedbackFor('publications'),
+      })
+      return body.items.map(({ view, feedContext }) => {
+        assert(app.bsky.embed.external.viewArticlePublication.$isTypeOf(view))
+        return [view.title, feedContext]
+      })
+    }
+
+    expect(await query(false)).toEqual([
+      ['first', 'source-0'],
+      ['subscribed', 'source-1'],
+      ['muted', 'source-2'],
+      ['last', 'source-3'],
+    ])
+    // Filtered candidates are not backfilled past the limit.
+    expect(await query(true)).toEqual([
+      ['first', 'source-0'],
+      ['muted', 'source-2'],
+      ['last', 'source-3'],
+    ])
+    f.mutedActors.add(other)
+    expect(await query(true)).toEqual([])
+
+    const [input, init] = f.iris.fetchMock.mock.calls[0]
+    const url = new URL(new Request(input, init).url)
+    expect(url.pathname).toBe(
+      `/xrpc/${app.bsky.unspecced.getAtmosphereExplorePublicationRecommendations.$lxm}`,
+    )
+    expect(url.searchParams.get('limit')).toBe('4')
+  })
 
   test.each([
     { kind: undefined, dependency: 'publisher' },
@@ -2306,8 +2350,6 @@ describe('Atmosphere recommendations', () => {
     { kind: 'articles', authenticated: true },
     { kind: 'galleries', authenticated: false },
     { kind: 'galleries', authenticated: true },
-    { kind: 'publications', authenticated: false },
-    { kind: 'publications', authenticated: true },
   ] as const)(
     'selects $kind upstream before limit and preserves order (authenticated: $authenticated)',
     async ({ kind, authenticated }) => {
@@ -2332,22 +2374,6 @@ describe('Atmosphere recommendations', () => {
         })),
         recIdStr: 'galleries-selection',
       }
-      const secondPublication = atUri(
-        author,
-        site.standard.publication.$type,
-        'second-publication',
-      )
-      f.records.set(secondPublication, {
-        ...f.records.get(pubUri)!,
-        name: 'Second publication',
-      })
-      f.iris.publicationResponse = {
-        publications: [secondPublication, pubUri, pubUri].map((uri, i) => ({
-          uri,
-          feedContext: `publications-source-${i}`,
-        })),
-        recIdStr: 'publications-selection',
-      }
       vi.mocked(Math.random).mockReturnValue(0)
       const { status, body } = await f.queryRecommendations(authenticated, {
         kind,
@@ -2367,10 +2393,6 @@ describe('Atmosphere recommendations', () => {
           titles: ['second-gallery', 'Gallery'],
           type: app.bsky.embed.external.viewGallery.$type,
         },
-        publications: {
-          titles: ['Second publication', 'Publication'],
-          type: app.bsky.embed.external.viewArticlePublication.$type,
-        },
       }[kind]
       expect(body.items).toMatchObject(
         expected.titles.map((title) => ({ view: { title } })),
@@ -2389,11 +2411,7 @@ describe('Atmosphere recommendations', () => {
         `/xrpc/${
           kind === 'articles'
             ? app.bsky.unspecced.getAtmosphereExploreArticleRecommendations.$lxm
-            : kind === 'galleries'
-              ? app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations
-                  .$lxm
-              : app.bsky.unspecced
-                  .getAtmosphereExplorePublicationRecommendations.$lxm
+            : app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations.$lxm
         }`,
       )
       expect(url.searchParams.get('limit')).toBe('2')
@@ -2498,12 +2516,15 @@ describe('Atmosphere recommendations', () => {
           `${pubUri}?query=1`,
           pubUri,
           pubUri,
+          // Enough valid candidates to meet the publications minimum.
+          seedPublication(f, 'second'),
+          seedPublication(f, 'third'),
         ].map((uri, i) => ({ uri, feedContext: `source-${i}` })),
         recIdStr: 'publications-filtered',
       }
       const { status, body } = await f.queryRecommendations(true, { kind })
       expect(status).toBe(200)
-      expect(body.items).toHaveLength(1)
+      expect(body.items).toHaveLength(kind === 'publications' ? 3 : 1)
       expect(body.items[0].view.$type).toBe(
         kind === 'articles'
           ? app.bsky.embed.external.viewArticle.$type
@@ -2512,7 +2533,11 @@ describe('Atmosphere recommendations', () => {
             : app.bsky.embed.external.viewArticlePublication.$type,
       )
       if (kind === 'publications') {
-        expect(body.items[0].feedContext).toBe('source-8')
+        expect(body.items.map(({ feedContext }) => feedContext)).toEqual([
+          'source-8',
+          'source-10',
+          'source-11',
+        ])
       }
       expect(body.recIdStr).toBe(`${kind}-filtered`)
     },
@@ -2544,26 +2569,16 @@ describe('Atmosphere recommendations', () => {
     },
   )
 
-  it('populates publication subscriptions alongside article and gallery likes without preview hydration', async () => {
+  it('populates publisher subscriptions alongside article and gallery likes without preview hydration', async () => {
     await using fixture = await setup()
     fixture.iris.activityResponse = {
       items: [docUri, galleryUri, doc2Uri].map((uri) => ({ uri })),
       recIdStr: 'viewer-states',
     }
-    fixture.iris.publicationResponse = {
-      publications: [{ uri: pubUri }],
-      recIdStr: 'viewer-states',
-    }
-    // Mixed Activity carries articles and galleries; publications have their
-    // own source.
     const query = async (authenticated: boolean) => {
-      const mixed = await fixture.queryRecommendations(authenticated)
-      const publications = await fixture.queryRecommendations(authenticated, {
-        kind: 'publications',
-      })
-      expect(mixed.status).toBe(200)
-      expect(publications.status).toBe(200)
-      return [...mixed.body.items, ...publications.body.items]
+      const { status, body } = await fixture.queryRecommendations(authenticated)
+      expect(status).toBe(200)
+      return body.items
     }
     const subscription = atUri(
       viewer,
@@ -2586,12 +2601,11 @@ describe('Atmosphere recommendations', () => {
       anonymous.map(({ view }) => {
         assert(
           app.bsky.embed.external.viewArticle.$isTypeOf(view) ||
-            app.bsky.embed.external.viewGallery.$isTypeOf(view) ||
-            app.bsky.embed.external.viewArticlePublication.$isTypeOf(view),
+            app.bsky.embed.external.viewGallery.$isTypeOf(view),
         )
         return view.viewer
       }),
-    ).toEqual([undefined, undefined, undefined, undefined])
+    ).toEqual([undefined, undefined, undefined])
     const anonymousArticle = anonymous[0].view
     assert(app.bsky.embed.external.viewArticle.$isTypeOf(anonymousArticle))
     expect(anonymousArticle.publisher?.viewer).toBeUndefined()
@@ -2606,13 +2620,12 @@ describe('Atmosphere recommendations', () => {
       },
       { view: { viewer: { like: favorite } } },
       { view: { viewer: {}, publisher: { viewer: { subscription } } } },
-      { view: { viewer: { subscription }, subscriptionCount: 4 } },
     ])
     expect(
       byActor.mock.calls.filter(
         ([req]) => req.collection === site.standard.graph.subscription.$type,
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(1)
     expect(
       previews.mock.calls.every(
         ([req]) => req.collection === grainGalleryItem.$type,
@@ -2624,7 +2637,6 @@ describe('Atmosphere recommendations', () => {
       { view: { viewer: {}, publisher: { viewer: {} } } },
       { view: { viewer: {} } },
       { view: { viewer: {}, publisher: { viewer: {} } } },
-      { view: { viewer: {} } },
     ])
   })
 

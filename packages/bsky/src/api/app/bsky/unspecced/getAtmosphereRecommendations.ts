@@ -52,10 +52,14 @@ const SOURCES = {
   },
   publications: {
     collection: site.standard.publication.$type,
+    // @NOTE Publications the viewer already subscribes to are not recommended.
+    // An unknown subscription state keeps the publication.
     toView: (view) =>
-      app.bsky.embed.external.viewArticlePublication.$isTypeOf(view)
+      app.bsky.embed.external.viewArticlePublication.$isTypeOf(view) &&
+      !view.viewer?.subscription
         ? view
         : undefined,
+    minItems: 3,
     getSkeleton: async (iris, params, options) => {
       const { publications, recIdStr } = await iris.call(
         app.bsky.unspecced.getAtmosphereExplorePublicationRecommendations,
@@ -203,13 +207,14 @@ function presentation({
   Params,
   SkeletonState
 >): app.bsky.unspecced.getAtmosphereRecommendations.$OutputBody {
+  const items = mapDefined(skeleton.items, ({ uri, feedContext }) => {
+    if (!isAtmosphereContentVisible(ctx.views, uri, state)) return
+    const externalView = ctx.views.externalRecordView(uri, state)
+    const view = externalView && params.source.toView(externalView)
+    return view ? { view, feedContext } : undefined
+  })
   return {
-    items: mapDefined(skeleton.items, ({ uri, feedContext }) => {
-      if (!isAtmosphereContentVisible(ctx.views, uri, state)) return
-      const externalView = ctx.views.externalRecordView(uri, state)
-      const view = externalView && params.source.toView(externalView)
-      return view ? { view, feedContext } : undefined
-    }),
+    items: items.length < (params.source.minItems ?? 0) ? [] : items,
     recIdStr: skeleton.recIdStr,
     feedUri: params.source.feedUri,
     feedDid: params.source.feedDid,
@@ -222,6 +227,8 @@ type Source = {
   collection: NsidString
   /** Returns the view if it can be shown as this kind of recommendation. */
   toView: (view: $Typed<ExternalRecordView>) => View | undefined
+  /** Return no items rather than fewer than this many. */
+  minItems?: number
   getSkeleton: (
     iris: Client,
     params: { viewer?: DidString; limit: number },
