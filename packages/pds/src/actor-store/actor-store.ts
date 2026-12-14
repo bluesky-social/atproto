@@ -249,9 +249,9 @@ export class ActorStore {
         await mkdir(hidden, { recursive: true })
       } else if (code === 'ENOTEMPTY' || code === 'EEXIST') {
         // Left over from an earlier deletion of this DID, then re-created by
-        // a release that ignores hidden stores
-        await rmIfExists(hidden, true)
-        await fs.rename(directory, hidden)
+        // a release that ignores hidden stores. Moved inside the hidden one,
+        // still in one rename, so that the hidden directory never goes away.
+        await fs.rename(directory, path.join(hidden, randomUUID()))
       } else {
         throw err
       }

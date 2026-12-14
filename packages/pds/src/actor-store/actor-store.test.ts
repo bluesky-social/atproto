@@ -450,21 +450,27 @@ describe('actor store deletion', () => {
     expect(await fileExists(directory)).toBe(false)
   })
 
-  it('replaces what an earlier deletion of the DID left hidden', async ({
+  it('hides a store beside what an earlier deletion of the DID left', async ({
     destroyStore: store,
   }) => {
     const did = 'did:example:recreated' as DidString
     await createAccountIn(store, did)
     await store.hide(did)
     // As a release that ignores hidden stores re-creates it
-    const { keyLocation } = await store.getLocation(did)
-    await fs.mkdir(path.dirname(keyLocation))
+    const { directory, keyLocation } = await store.getLocation(did)
+    await fs.mkdir(directory)
     await fs.writeFile(keyLocation, 'new key')
 
     const hidden = await store.hide(did)
 
-    expect(await readFile(path.join(hidden, 'key'), 'utf8')).toBe('new key')
-    expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(false)
+    expect(await fileExists(directory)).toBe(false)
+    expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(true)
+    const [moved] = (await fs.readdir(hidden, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(hidden, entry.name))
+    expect(await readFile(path.join(moved, 'key'), 'utf8')).toBe('new key')
+    await store.removeHidden(did)
+    expect(await store.isDeleting(did)).toBe(false)
   })
 
   it('keeps retrying the blobs of an account whose store is gone', async ({
