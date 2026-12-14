@@ -454,6 +454,31 @@ describe('actor store deletion', () => {
     expect(open.mock.calls.map(([dir]) => dir)).toContain(store.deletedDir)
   })
 
+  it('hides a store created while hiding found none', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:appeared' as DidString
+    const { directory, keyLocation } = await store.getLocation(did)
+    const utimes = fs.utimes
+    // The store is created right after hiding looked for it
+    using _utimes = vi
+      .spyOn(fs, 'utimes')
+      .mockImplementationOnce(async (target) => {
+        await fs.mkdir(directory, { recursive: true })
+        await fs.writeFile(keyLocation, 'new key')
+        throw Object.assign(new Error(`ENOENT: ${target}`), { code: 'ENOENT' })
+      })
+      .mockImplementation(utimes)
+
+    const hidden = await store.hide(did)
+
+    expect(await fileExists(directory)).toBe(false)
+    const [moved] = await fs.readdir(hidden)
+    expect(await readFile(path.join(hidden, moved, 'key'), 'utf8')).toBe(
+      'new key',
+    )
+  })
+
   it('keeps the time a store was hidden at when hidden again', async ({
     destroyStore: store,
   }) => {

@@ -259,9 +259,16 @@ export class ActorStore {
           return hidden
         }
         // Gone: the hidden directory still records that the account's blobs
-        // are left to delete
+        // are left to delete. A store created meanwhile, before the hidden
+        // directory existed to refuse it, goes inside.
         await mkdir(hidden, { recursive: true })
         changed = [this.deletedDir]
+        try {
+          await fs.rename(directory, path.join(hidden, randomUUID()))
+          changed = [path.dirname(directory), hidden]
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
+        }
       } else if (code === 'ENOTEMPTY' || code === 'EEXIST') {
         // Left over from an earlier deletion of this DID, then re-created by
         // a release that ignores hidden stores. Moved inside the hidden one,
