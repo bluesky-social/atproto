@@ -3,11 +3,13 @@ import { parseAtUriString } from '@atproto/syntax'
 import type { Server } from '@atproto/xrpc-server'
 import type { ServerConfig } from '../../../../config.js'
 import type { AppContext } from '../../../../context.js'
+import type { ExternalRecords } from '../../../../hydration/external.js'
 import type {
   HydrateCtx,
   HydrationState,
   Hydrator,
 } from '../../../../hydration/hydrator.js'
+import { HydrationMap } from '../../../../hydration/util.js'
 import { app, site } from '../../../../lexicons/index.js'
 import {
   type HydrationFnInput,
@@ -19,6 +21,7 @@ import {
 import { collectAssociations } from '../../../../util/external/associations.js'
 import { getSiteStandardRecordsForUri } from '../../../../util/external/lexicons/site-standard.js'
 import { validateExternalEmbed } from '../../../../util/external/validation.js'
+import { isRecordAvailable } from '../../../../views/external.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
 
@@ -70,9 +73,13 @@ const hydration = async (
 const presentation = (
   inputs: PresentationFnInput<Context, Params, Skeleton>,
 ): Output => {
-  const { ctx, params, skeleton, hydration } = inputs
+  const { ctx, params, skeleton } = inputs
   const { canonicalUri } = skeleton
   if (!canonicalUri) return {}
+
+  // Records the viewer can't see must be indistinguishable from missing ones
+  // in every output, validation errors included, so drop them up front.
+  const hydration = withoutUnavailableRecords(inputs.hydration, ctx.views)
 
   const validation = validateExternalEmbed({
     surface: 'compose',
@@ -131,6 +138,19 @@ const presentation = (
     associatedRefs: associatedRefs,
     associatedRecords: associatedRecords,
   }
+}
+
+/** Null out external records that `isRecordAvailable` rejects, e.g. blocks. */
+const withoutUnavailableRecords = (
+  state: HydrationState,
+  views: Views,
+): HydrationState => {
+  const externalRecords: ExternalRecords = new HydrationMap()
+  for (const [uri, info] of state.externalRecords ?? []) {
+    const available = isRecordAvailable(info, uri, state, views)
+    externalRecords.set(uri, available ? info : null)
+  }
+  return { ...state, externalRecords }
 }
 
 type RecordUri = { uri: AtUriString; collection: string }
