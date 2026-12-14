@@ -434,6 +434,25 @@ describe('actor store deletion', () => {
     expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(false)
   })
 
+  it('keeps retrying the blobs of an account whose store is gone', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:gone' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    await rm(directory, { recursive: true })
+    blobstore.deleteAll.mockRejectedValueOnce(new Error('blob store down'))
+
+    await store.hide(did)
+    await expect(store.destroy(did)).rejects.toThrow('blob store down')
+
+    expect(await store.listHidden()).toContain(did)
+    await store.destroy(did)
+    expect(blobstore.deleteAll).toHaveBeenCalledTimes(2)
+    expect(await store.isDeleting(did)).toBe(false)
+  })
+
   it('destroys an account whose store has no schema', async ({
     destroyStore: store,
     blobstore,
