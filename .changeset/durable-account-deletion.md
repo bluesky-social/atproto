@@ -1,5 +1,5 @@
 ---
-'@atproto/pds': minor
+'@atproto/pds': patch
 '@atproto/aws': patch
 '@atproto/repo': minor
 '@atproto/dev-env': patch
