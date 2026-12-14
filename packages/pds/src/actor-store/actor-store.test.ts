@@ -469,9 +469,17 @@ describe('actor store deletion', () => {
         throw Object.assign(new Error(`ENOENT: ${target}`), { code: 'ENOENT' })
       })
       .mockImplementation(utimes)
+    using open = vi.spyOn(fs, 'open')
 
     const hidden = await store.hide(did)
 
+    expect(open.mock.calls.map(([dir]) => dir)).toEqual(
+      expect.arrayContaining([
+        store.deletedDir,
+        path.dirname(directory),
+        hidden,
+      ]),
+    )
     expect(await fileExists(directory)).toBe(false)
     const [moved] = await fs.readdir(hidden)
     expect(await readFile(path.join(hidden, moved, 'key'), 'utf8')).toBe(

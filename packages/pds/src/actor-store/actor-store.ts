@@ -265,7 +265,7 @@ export class ActorStore {
         changed = [this.deletedDir]
         try {
           await fs.rename(directory, path.join(hidden, randomUUID()))
-          changed = [path.dirname(directory), hidden]
+          changed.push(path.dirname(directory), hidden)
         } catch (err) {
           if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
         }
