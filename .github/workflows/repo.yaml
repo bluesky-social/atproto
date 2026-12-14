@@ -16,8 +16,9 @@ jobs:
     name: Changeset
     runs-on: ubuntu-latest
     # The dependabot-changeset.yml workflow will trigger a new commit after
-    # Dependabot updates, which will re-trigger this workflow. Other jobs below
-    # depend on this job, and will be skipped too. If Dependabot updates non NPM
+    # Dependabot updates, which will re-trigger this workflow. The build job
+    # below shares this condition, and the other jobs depend on one of the two,
+    # so they will be skipped too. If Dependabot updates non NPM
     # dependencies (Dockerfile, GitHub Actions), this workflow should not be
     # affected (build/verify/test are not using the docker images) and can be
     # skipped. Note that in case, dependabot-changeset.yml will not trigger a
@@ -40,11 +41,14 @@ jobs:
       - if: github.head_ref != 'changeset-release/main'
         run: pnpm changeset status --since=origin/${{ github.base_ref }}
 
+  # Runs in parallel with the changeset job (the tests need both), so it
+  # shares its condition.
   build:
     name: Build
     runs-on: ubuntu-latest
-    # Ensure a changeset is present before we spend time building and testing.
-    needs: changeset
+    if: >
+      github.event.pull_request.draft == false &&
+      github.event.sender.login != 'dependabot[bot]'
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -79,7 +83,8 @@ jobs:
   # below.
   test-unit:
     name: Test (unit)
-    needs: build
+    # Ensure a changeset is present before we spend time testing.
+    needs: [changeset, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -103,7 +108,8 @@ jobs:
   # redis). Their vitest global setup reuses the containers started below.
   test:
     name: Test
-    needs: build
+    # Ensure a changeset is present before we spend time testing.
+    needs: [changeset, build]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
