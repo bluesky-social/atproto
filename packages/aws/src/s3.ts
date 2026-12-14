@@ -385,6 +385,8 @@ export class S3BlobStore implements BlobStore {
     if (errors.length) throw aggregateErrors(errors)
   }
 
+  // Deletes current objects only, like every delete here: in a bucket with
+  // versioning, noncurrent versions are left to the bucket's lifecycle rules.
   async deleteAll(): Promise<void> {
     // The trailing slash keeps a DID from matching another that it prefixes
     for (const prefix of ['blocks', 'tmp', 'quarantine']) {
