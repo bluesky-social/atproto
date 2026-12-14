@@ -271,7 +271,18 @@ export class ActorStore {
    * succeeds, and never needs the store to be readable.
    */
   async destroy(did: DidString) {
-    const hidden = await this.hide(did)
+    await this.hide(did)
+    await this.removeHidden(did)
+  }
+
+  /**
+   * Deletes a hidden store and the account's blobs, and nothing if the
+   * account's store isn't hidden: a sweep working from an outdated listing
+   * must not reach a store created since.
+   */
+  async removeHidden(did: DidString): Promise<void> {
+    const hidden = this.hiddenLocation(did)
+    if (!(await fileExists(hidden))) return
     await using blobstore = this.resources.blobstore(did)
     await blobstore.deleteAll()
     await rmIfExists(hidden, true)

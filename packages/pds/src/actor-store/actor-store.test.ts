@@ -453,6 +453,19 @@ describe('actor store deletion', () => {
     expect(await store.isDeleting(did)).toBe(false)
   })
 
+  it('never removes a store that is not hidden', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:live' as DidString
+    await createAccountIn(store, did)
+
+    await store.removeHidden(did)
+
+    expect(blobstore.deleteAll).not.toHaveBeenCalled()
+    expect(await store.exists(did)).toBe(true)
+  })
+
   it('destroys an account whose store has no schema', async ({
     destroyStore: store,
     blobstore,

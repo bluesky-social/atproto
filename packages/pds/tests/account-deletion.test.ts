@@ -355,7 +355,7 @@ describe('account deletion in two phases', () => {
       email: 'gina@test.com',
       password: 'gina-test',
     })
-    using hold = holdDestroy(ctx)
+    using hold = holdRemoval(ctx)
 
     await adminDelete(network, gina.did)
 
@@ -391,14 +391,14 @@ describe('account deletion in two phases', () => {
       email: 'hank@test.com',
       password: 'hank-test',
     })
-    using destroy = vi
-      .spyOn(ctx.actorStore, 'destroy')
+    using removeHidden = vi
+      .spyOn(ctx.actorStore, 'removeHidden')
       .mockRejectedValueOnce(new Error('disk on fire'))
 
     await adminDelete(network, hank.did)
     await network.processAll()
 
-    expect(destroy).toHaveBeenCalledTimes(2)
+    expect(removeHidden).toHaveBeenCalledTimes(2)
     expect(await ctx.actorStore.isDeleting(hank.did)).toBe(false)
     const { directory } = await ctx.actorStore.getLocation(hank.did)
     expect(await fileExists(directory)).toBe(false)
@@ -485,15 +485,15 @@ describe('account deletion in two phases', () => {
   })
 })
 
-// Holds every actorStore.destroy() until released
-const holdDestroy = (ctx: AppContext) => {
+// Holds every removal of a hidden store until released
+const holdRemoval = (ctx: AppContext) => {
   const gate = Promise.withResolvers<void>()
-  const destroy = ctx.actorStore.destroy.bind(ctx.actorStore)
+  const removeHidden = ctx.actorStore.removeHidden.bind(ctx.actorStore)
   const spy = vi
-    .spyOn(ctx.actorStore, 'destroy')
+    .spyOn(ctx.actorStore, 'removeHidden')
     .mockImplementation(async (did) => {
       await gate.promise
-      return destroy(did)
+      return removeHidden(did)
     })
   return {
     release: () => gate.resolve(),

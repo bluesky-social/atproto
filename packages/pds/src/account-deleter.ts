@@ -160,7 +160,7 @@ export class AccountDeleter implements AsyncDisposable {
         log.info({ did }, 'hidden store of an existing account left in place')
         return
       }
-      await this.actorStore.destroy(did)
+      await this.actorStore.removeHidden(did)
       events.accountDeletionCompleted()
       log.info({ did }, 'account data removed')
     } catch (err) {
