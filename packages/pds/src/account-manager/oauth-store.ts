@@ -248,7 +248,14 @@ export class OAuthStore
           throw err
         }
       } catch (err) {
-        await this.actorStore.destroy(did)
+        // What this leaves hidden, the account deleter removes later. Its
+        // failure must not replace the error that undid the creation.
+        await this.actorStore.destroy(did).catch((cause) => {
+          dbLogger.error(
+            { did, err: cause },
+            'failed to remove the store of an account whose creation failed',
+          )
+        })
         throw err
       }
     } catch (err) {

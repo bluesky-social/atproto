@@ -6,6 +6,7 @@ import { fileExists } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { BlobNotFoundError } from '@atproto/repo'
+import { InvalidRequestError } from '@atproto/xrpc-server'
 import type {
   Account,
   Actor,
@@ -473,6 +474,29 @@ describe('account deletion in two phases', () => {
 
     expect(await ctx.actorStore.isDeleting(jo.did)).toBe(false)
     expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('keeps the error of a failed creation when removing its store fails', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    using _create = vi
+      .spyOn(ctx.accountManager, 'createAccountAndSession')
+      .mockRejectedValueOnce(new InvalidRequestError('Handle race lost'))
+    using destroy = vi
+      .spyOn(ctx.actorStore, 'destroy')
+      .mockRejectedValueOnce(new Error('blob store down'))
+
+    await expect(
+      sc.createAccount('lena', {
+        handle: 'lena.test',
+        email: 'lena@test.com',
+        password: 'lena-test',
+      }),
+    ).rejects.toThrow('Handle race lost')
+
+    expect(destroy).toHaveBeenCalledOnce()
   })
 
   it('answers AccountNotFound when there is nothing to delete', async ({
