@@ -31,7 +31,7 @@
     "structured-headers": "^1.0.1"
   },
   "devDependencies": {
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "files": [
     "./dist",
