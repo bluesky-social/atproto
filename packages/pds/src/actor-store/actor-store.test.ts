@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
 import { describe, expect, test, vi } from 'vitest'
+import { fileExists } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
 import type { BlobStore } from '@atproto/repo'
@@ -67,6 +68,17 @@ const it = test
       // @NOTE Readers open (and dispose of) the account's blob store
       () => ({ async [Symbol.asyncDispose]() {} }) as unknown as BlobStore,
     ),
+  )
+  // The blob store of every account in destroyStore
+  .extend('blobstore', () => ({
+    deleteAll: vi.fn(async () => {}),
+    async [Symbol.asyncDispose]() {},
+  }))
+  .extend('destroyStore', ({ backgroundQueue, blobstore }, context) =>
+    storeFixture(
+      'actor-store-destroy-',
+      () => blobstore as unknown as BlobStore,
+    )({ backgroundQueue }, context),
   )
   // Accounts in the migration store, and what their store files hold
   .extend('accounts', { scope: 'file' }, ({ migrationStore: store }) => {
@@ -340,5 +352,103 @@ describe('actor store migration on open', () => {
     )
     await store.read(did, async () => {})
     expect(await migrations(did)).toEqual(['001', '002', '999-future'])
+  })
+})
+
+describe('opening an actor store', () => {
+  it('never creates the store it opens', async ({
+    migrationStore: store,
+    accounts: { createAccount },
+  }) => {
+    const did = await createAccount()
+    const { directory, dbLocation } = await store.getLocation(did)
+    // Removed, but not its directory
+    for (const suffix of ['', '-wal', '-shm']) {
+      await rm(`${dbLocation}${suffix}`, { force: true })
+    }
+
+    await expect(store.read(did, async () => {})).rejects.toThrow(
+      'Repo not found',
+    )
+    await expect(store.isMigrated(did)).rejects.toThrow('Repo not found')
+
+    expect(await fileExists(dbLocation)).toBe(false)
+    expect(await fileExists(directory)).toBe(true)
+  })
+})
+
+// As com.atproto.server.createAccount sets up its store
+const createAccountIn = async (store: ActorStore, did: DidString) => {
+  await store.create(
+    did,
+    await Secp256k1Keypair.create({ exportable: true }),
+    await P256Keypair.create({ exportable: true }),
+  )
+  await store.transact(did, (txn) => txn.repo.createRepo([]))
+}
+
+describe('actor store deletion', () => {
+  it('hides a store from requests at once', async ({ destroyStore: store }) => {
+    const did = 'did:example:hidden' as DidString
+    await createAccountIn(store, did)
+
+    const hidden = await store.hide(did)
+
+    expect(await store.exists(did)).toBe(false)
+    await expect(store.read(did, async () => {})).rejects.toThrow(
+      'Repo not found',
+    )
+    await expect(store.keypair(did)).rejects.toThrow('ENOENT')
+    expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(true)
+    await expect(store.hide(did)).resolves.toBe(hidden)
+  })
+
+  it('refuses to create a store while its deletion is pending', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:pending' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+
+    expect(await store.isDeleting(did)).toBe(true)
+    expect(await store.listHidden()).toContain(did)
+    await expect(createAccountIn(store, did)).rejects.toThrow(
+      'This account is still being deleted',
+    )
+  })
+
+  it('replaces what an earlier deletion of the DID left hidden', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:recreated' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    // As a release that ignores hidden stores re-creates it
+    const { keyLocation } = await store.getLocation(did)
+    await fs.mkdir(path.dirname(keyLocation))
+    await fs.writeFile(keyLocation, 'new key')
+
+    const hidden = await store.hide(did)
+
+    expect(await readFile(path.join(hidden, 'key'), 'utf8')).toBe('new key')
+    expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(false)
+  })
+
+  it('destroys an account whose store has no schema', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:corrupt' as DidString
+    await createAccountIn(store, did)
+    const { directory, dbLocation } = await store.getLocation(did)
+    await rm(`${dbLocation}-wal`, { force: true })
+    await rm(`${dbLocation}-shm`, { force: true })
+    await fs.writeFile(dbLocation, '')
+
+    await store.destroy(did)
+
+    expect(blobstore.deleteAll).toHaveBeenCalledOnce()
+    expect(await fileExists(directory)).toBe(false)
+    expect(await fileExists(path.join(store.deletedDir, did))).toBe(false)
   })
 })

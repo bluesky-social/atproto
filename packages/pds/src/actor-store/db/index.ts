@@ -7,12 +7,15 @@ export type ActorDb = Database<DatabaseSchema>
 
 export const getDb = (
   location: string,
-  disableWalAutoCheckpoint = false,
+  opts: { disableWalAutoCheckpoint?: boolean; fileMustExist?: boolean } = {},
 ): ActorDb => {
-  const pragmas: Record<string, string> = disableWalAutoCheckpoint
+  const pragmas: Record<string, string> = opts.disableWalAutoCheckpoint
     ? { wal_autocheckpoint: '0' }
     : {}
-  return Database.sqlite(location, { pragmas })
+  return Database.sqlite(location, {
+    pragmas,
+    fileMustExist: opts.fileMustExist,
+  })
 }
 
 export const getMigrator = (db: Database<DatabaseSchema>) => {

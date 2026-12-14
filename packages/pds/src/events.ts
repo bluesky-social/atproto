@@ -164,6 +164,23 @@ class EventReporter {
     valueType: ValueType.INT,
   })
 
+  #accountDeletionCompletedCounter = meter.createCounter(
+    'account.deletion.completed',
+    {
+      description: 'Account deletions whose data this PDS finished removing',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #accountDeletionFailureCounter = meter.createCounter(
+    'account.deletion.failure',
+    {
+      description:
+        'Failed removals of deleted accounts data, each retried until it succeeds',
+      valueType: ValueType.INT,
+    },
+  )
+
   #spacesStoreMigratedCounter = meter.createCounter(
     'spaces_migration.store_migrated',
     {
@@ -330,6 +347,17 @@ class EventReporter {
     reason: 'queue_full' | 'queue_timeout'
   }) {
     this.#appViewRequestRejectedCounter.add(1, { reason })
+  }
+
+  // The account deleter's counters. It logs each event itself, on the
+  // `account-deletion` logger.
+
+  accountDeletionCompleted() {
+    this.#accountDeletionCompletedCounter.add(1)
+  }
+
+  accountDeletionFailure() {
+    this.#accountDeletionFailureCounter.add(1)
   }
 
   // The spaces migration's counters. Its workers log each event themselves, on

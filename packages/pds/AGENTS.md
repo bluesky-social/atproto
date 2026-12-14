@@ -19,6 +19,24 @@ connections and interrupted runs can't leave a database half-migrated. A
 migration therefore must not use statements SQLite refuses inside a
 transaction, such as `PRAGMA journal_mode` or `VACUUM`.
 
+## Account deletion
+
+Delete accounts with `AccountDeleter.delete()` (`src/account-deleter.ts`),
+never by deleting account rows and calling `ActorStore.destroy()` in a route:
+
+- The route hides the store (an atomic rename into the actor store's
+  `deleted/`), sequences the tombstone, then deletes the account's rows. Each
+  step is idempotent, and the rows go last, so a failed deletion is finished
+  by retrying it.
+- A hidden store is the record that the account's data is left to remove: a
+  sweep removes it and the account's blobs, retrying until done, and skips a
+  DID that still has account rows. `ActorStore.create()` refuses a DID whose
+  store is hidden, since its blobs are deleted by DID prefix.
+- Removing an account's data must not need a readable store: blobs go
+  through `BlobStore.deleteAll()`. `Database.sqlite()` never creates a
+  database unless passed `fileMustExist: false`, which only first boot and
+  `ActorStore.create()` do.
+
 ## Record writes parse their input strictly
 
 A procedure that takes records in its JSON body (`createRecord`, `putRecord`,

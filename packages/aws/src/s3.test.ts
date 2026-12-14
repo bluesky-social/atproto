@@ -540,6 +540,90 @@ describe(S3BlobStore, () => {
     })
   })
 
+  describe('deleteAll', () => {
+    const did = 'did:example:alice'
+    // Pages of keys per prefix, as listObjectsV2 returns them
+    const listing: Record<string, string[][]> = {
+      [`blocks/${did}/`]: [
+        [`blocks/${did}/a`, `blocks/${did}/b`],
+        [`blocks/${did}/c`],
+      ],
+      [`tmp/${did}/`]: [[]],
+      [`quarantine/${did}/`]: [[`quarantine/${did}/d`]],
+    }
+
+    const mockListing = () =>
+      vi.spyOn(S3.prototype, 'listObjectsV2').mockImplementation((async ({
+        Prefix,
+        ContinuationToken,
+      }: {
+        Prefix: string
+        ContinuationToken?: string
+      }) => {
+        const pages = listing[Prefix]
+        const index = ContinuationToken ? Number(ContinuationToken) : 0
+        const next = index + 1 < pages.length ? String(index + 1) : undefined
+        return {
+          Contents: pages[index].map((Key) => ({ Key })),
+          IsTruncated: next !== undefined,
+          NextContinuationToken: next,
+          $metadata: {},
+        }
+      }) as never)
+
+    it('deletes every object under the account prefixes, page by page', async ({
+      createBlobStore,
+    }) => {
+      using list = mockListing()
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+      await using store = createBlobStore({})
+
+      await store.deleteAll()
+
+      expect(
+        list.mock.calls.map(([input]) => [
+          input.Prefix,
+          input.ContinuationToken,
+        ]),
+      ).toEqual([
+        [`blocks/${did}/`, undefined],
+        [`blocks/${did}/`, '1'],
+        [`tmp/${did}/`, undefined],
+        [`quarantine/${did}/`, undefined],
+      ])
+      expect(
+        del.mock.calls.map(([input]) =>
+          input.Delete?.Objects?.map(({ Key }) => Key),
+        ),
+      ).toEqual([
+        [`blocks/${did}/a`, `blocks/${did}/b`],
+        [`blocks/${did}/c`],
+        [`quarantine/${did}/d`],
+      ])
+    })
+
+    it('fails when the store reports keys it did not delete', async ({
+      createBlobStore,
+    }) => {
+      using _list = mockListing()
+      using _del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({
+          Errors: [
+            { Key: `blocks/${did}/b`, Code: 'AccessDenied', Message: 'Denied' },
+          ],
+          $metadata: {},
+        }))
+      await using store = createBlobStore({})
+
+      await expect(store.deleteAll()).rejects.toThrow(
+        `Failed to delete 1 of 2 objects under blocks/${did}/ (AccessDenied: Denied)`,
+      )
+    })
+  })
+
   describe('resource cleanup', () => {
     const getHandler: RequestHandler = (req, res) => {
       req.resume()

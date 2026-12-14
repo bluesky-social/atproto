@@ -1,0 +1,179 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { MINUTE, SECOND, fileExists } from '@atproto/common'
+import type { DidString } from '@atproto/syntax'
+import { AuthRequiredError, InvalidRequestError } from '@atproto/xrpc-server'
+import type { AccountManager } from './account-manager/account-manager.js'
+import type { ActorStore } from './actor-store/actor-store.js'
+import { events } from './events.js'
+import { accountDeletionLogger as log } from './logger.js'
+import type { Sequencer } from './sequencer/index.js'
+
+export type AccountDeleterOptions = {
+  /** How often to look for hidden stores whose data is left to remove. */
+  sweepIntervalMs?: number
+  /** Bounds how long destroy() waits for the removals in flight. */
+  destroyTimeoutMs?: number
+}
+
+/**
+ * Deletes accounts. {@link AccountDeleter.delete} hides the account's store,
+ * sequences its tombstone and deletes its rows, each step idempotent: a
+ * request that fails is finished by retrying it. A hidden store records that
+ * the account's data is still to remove, which a sweep does, retrying until
+ * it succeeds.
+ */
+export class AccountDeleter implements AsyncDisposable {
+  private readonly abortController = new AbortController()
+  private readonly sweepIntervalMs: number
+  private readonly inflight = new Map<DidString, Promise<void>>()
+  private running?: Promise<void>
+
+  get signal(): AbortSignal {
+    return this.abortController.signal
+  }
+
+  get destroyed(): boolean {
+    return this.signal.aborted
+  }
+
+  constructor(
+    private readonly accountManager: AccountManager,
+    private readonly actorStore: ActorStore,
+    private readonly sequencer: Sequencer,
+    private readonly opts: AccountDeleterOptions = {},
+  ) {
+    this.sweepIntervalMs = opts.sweepIntervalMs ?? MINUTE
+  }
+
+  /**
+   * Deletes the account. Once this resolves true, no request reaches it, the
+   * network has been told, and its handle is free. Its data is removed in the
+   * background. Resolves false when the DID has neither an account nor data
+   * here.
+   *
+   * With `checkTakedown`, as the account holder asks for it: the account must
+   * exist, and not be taken down.
+   */
+  async delete(
+    did: DidString,
+    opts: { checkTakedown?: boolean } = {},
+  ): Promise<boolean> {
+    const status = await this.accountManager.getAccountAdminStatus(did)
+    if (opts.checkTakedown) {
+      if (!status) {
+        throw new InvalidRequestError('account not found', 'AccountNotFound')
+      }
+      if (status.takedown.applied) {
+        throw new AuthRequiredError(
+          'Account has been taken down',
+          'AccountTakedown',
+        )
+      }
+    } else if (!status && !(await this.hasData(did))) {
+      return false
+    }
+
+    // The account's rows go last: until then, the account can still be found
+    // to retry its deletion, and the sweep leaves its data alone.
+    await this.actorStore.hide(did)
+    await this.sequencer.sequenceAccountDeletion(did)
+    await this.accountManager.deleteAccount(did)
+    void this.removeData(did)
+    return true
+  }
+
+  start(): void {
+    this.signal.throwIfAborted()
+    this.running ??= this.run()
+  }
+
+  /** Waits for the removals in flight, then removes every hidden store. */
+  async processAll(): Promise<void> {
+    await Promise.all(this.inflight.values())
+    await this.sweep()
+  }
+
+  async destroy(): Promise<void> {
+    this.abortController.abort()
+    const work = Promise.all([this.running, ...this.inflight.values()])
+    // A stuck removal mustn't hold up shutdown. The next sweep retries it.
+    const timeoutMs = this.opts.destroyTimeoutMs ?? 3 * SECOND
+    // Aborted once the work stops, so that it doesn't keep the process alive
+    const timeout = new AbortController()
+    const timedOut = delay(timeoutMs, true, { signal: timeout.signal }).catch(
+      () => false,
+    )
+    try {
+      if (await Promise.race([work.then(() => false), timedOut])) {
+        log.warn({ timeoutMs }, 'account data removals did not stop in time')
+      }
+    } finally {
+      timeout.abort()
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.destroy()
+  }
+
+  private async run(): Promise<void> {
+    while (!this.destroyed) {
+      await this.sweep()
+      await delay(this.sweepIntervalMs, undefined, {
+        signal: this.signal,
+      }).catch((err) => {
+        if (!this.destroyed) throw err
+      })
+    }
+  }
+
+  // Never throws
+  private async sweep(): Promise<void> {
+    let dids: DidString[]
+    try {
+      dids = await this.actorStore.listHidden()
+    } catch (err) {
+      log.error({ err }, 'failed to list hidden stores, will retry')
+      return
+    }
+    for (const did of dids) {
+      if (this.destroyed) return
+      await this.removeData(did)
+    }
+  }
+
+  // At most one removal per DID at a time in this process. Never throws.
+  private removeData(did: DidString): Promise<void> {
+    let work = this.inflight.get(did)
+    if (!work) {
+      work = this.remove(did).finally(() => this.inflight.delete(did))
+      this.inflight.set(did, work)
+    }
+    return work
+  }
+
+  private async remove(did: DidString): Promise<void> {
+    try {
+      // Either its deletion hasn't deleted the rows yet, and its caller
+      // retries it, or a release that ignores hidden stores re-created it
+      if (await this.accountManager.getAccountAdminStatus(did)) {
+        log.info({ did }, 'hidden store of an existing account left in place')
+        return
+      }
+      await this.actorStore.destroy(did)
+      events.accountDeletionCompleted()
+      log.info({ did }, 'account data removed')
+    } catch (err) {
+      events.accountDeletionFailure()
+      log.error({ err, did }, 'failed to remove account data, will retry')
+    }
+  }
+
+  // Even partial, as a deletion that failed part way can leave it
+  private async hasData(did: DidString): Promise<boolean> {
+    const { directory } = await this.actorStore.getLocation(did)
+    return (
+      (await fileExists(directory)) || (await this.actorStore.isDeleting(did))
+    )
+  }
+}

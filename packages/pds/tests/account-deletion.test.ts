@@ -1,6 +1,10 @@
+import { rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import type { Selectable } from 'kysely'
 import { describe, expect, vi } from 'vitest'
 import { fileExists } from '@atproto/common'
+import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
+import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { BlobNotFoundError } from '@atproto/repo'
 import type {
   Account,
@@ -234,6 +238,10 @@ describe('account deletion', () => {
     expect(walExists).toBe(false)
     const shmExists = await fileExists(`${carolLoc.dbLocation}-shm`)
     expect(shmExists).toBe(false)
+    const { actorStore } = network.pds.ctx
+    expect(await fileExists(path.join(actorStore.deletedDir, carol.did))).toBe(
+      false,
+    )
   })
 
   it('deletes relevant blobs', async ({ network, sc }) => {
@@ -325,6 +333,176 @@ describe('account deletion', () => {
     await expect(tryGetAccountInfo).rejects.toThrow('Account not found')
   })
 })
+
+describe('account deletion in two phases', () => {
+  const adminDelete = (network: TestNetworkNoAppView, did: string) =>
+    network.pds.getAgent().api.com.atproto.admin.deleteAccount(
+      { did },
+      {
+        headers: network.pds.adminAuthHeaders(),
+        encoding: 'application/json',
+      },
+    )
+
+  it('blocks the account before its data is removed', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const gina = await sc.createAccount('gina', {
+      handle: 'gina.test',
+      email: 'gina@test.com',
+      password: 'gina-test',
+    })
+    using hold = holdDestroy(ctx)
+
+    await adminDelete(network, gina.did)
+
+    await expect(
+      agent.api.com.atproto.sync.getRepoStatus({ did: gina.did }),
+    ).rejects.toMatchObject({ error: 'RepoNotFound' })
+    await expect(ctx.actorStore.read(gina.did, async () => {})).rejects.toThrow(
+      'Repo not found',
+    )
+    expect(await ctx.actorStore.isDeleting(gina.did)).toBe(true)
+    // Asked again, as an entryway retries
+    await adminDelete(network, gina.did)
+    await expect(
+      ctx.actorStore.create(
+        gina.did,
+        await Secp256k1Keypair.create({ exportable: true }),
+        await P256Keypair.create({ exportable: true }),
+      ),
+    ).rejects.toThrow('This account is still being deleted')
+
+    hold.release()
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(gina.did)).toBe(false)
+    const { directory } = await ctx.actorStore.getLocation(gina.did)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('retries removing the data until it succeeds', async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const hank = await sc.createAccount('hank', {
+      handle: 'hank.test',
+      email: 'hank@test.com',
+      password: 'hank-test',
+    })
+    using destroy = vi
+      .spyOn(ctx.actorStore, 'destroy')
+      .mockRejectedValueOnce(new Error('disk on fire'))
+
+    await adminDelete(network, hank.did)
+    await network.processAll()
+
+    expect(destroy).toHaveBeenCalledTimes(2)
+    expect(await ctx.actorStore.isDeleting(hank.did)).toBe(false)
+    const { directory } = await ctx.actorStore.getLocation(hank.did)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('finishes a deletion that failed before deleting the rows when retried', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const kim = await sc.createAccount('kim', {
+      handle: 'kim.test',
+      email: 'kim@test.com',
+      password: 'kim-test',
+    })
+    using _deleteRows = vi
+      .spyOn(ctx.accountManager, 'deleteAccount')
+      .mockRejectedValueOnce(new Error('db on fire'))
+
+    await expect(adminDelete(network, kim.did)).rejects.toThrow()
+    await network.processAll()
+
+    // Still an account, so its data is left alone
+    expect(await ctx.accountManager.getAccountAdminStatus(kim.did)).toBeTruthy()
+    expect(await ctx.actorStore.isDeleting(kim.did)).toBe(true)
+
+    await adminDelete(network, kim.did)
+    await network.processAll()
+
+    expect(await ctx.accountManager.getAccountAdminStatus(kim.did)).toBeNull()
+    expect(await ctx.actorStore.isDeleting(kim.did)).toBe(false)
+  })
+
+  it('deletes an account whose store has no schema', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const ivy = await sc.createAccount('ivy', {
+      handle: 'ivy.test',
+      email: 'ivy@test.com',
+      password: 'ivy-test',
+    })
+    const { directory, dbLocation } = await ctx.actorStore.getLocation(ivy.did)
+    await rm(`${dbLocation}-wal`, { force: true })
+    await rm(`${dbLocation}-shm`, { force: true })
+    await writeFile(dbLocation, '')
+    await expect(ctx.actorStore.read(ivy.did, async () => {})).rejects.toThrow(
+      'no such table: kysely_migration',
+    )
+
+    await adminDelete(network, ivy.did)
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(ivy.did)).toBe(false)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('deletes data left behind without an account', async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const jo = await sc.createAccount('josie', {
+      handle: 'josie.test',
+      email: 'josie@test.com',
+      password: 'josie-test',
+    })
+    // As a deletion that failed part way can leave it
+    await ctx.accountManager.deleteAccount(jo.did)
+    const { directory, dbLocation } = await ctx.actorStore.getLocation(jo.did)
+    await rm(dbLocation)
+
+    await adminDelete(network, jo.did)
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(jo.did)).toBe(false)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('answers AccountNotFound when there is nothing to delete', async ({
+    network,
+  }) => {
+    await expect(
+      adminDelete(network, 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'),
+    ).rejects.toMatchObject({ error: 'AccountNotFound' })
+  })
+})
+
+// Holds every actorStore.destroy() until released
+const holdDestroy = (ctx: AppContext) => {
+  const gate = Promise.withResolvers<void>()
+  const destroy = ctx.actorStore.destroy.bind(ctx.actorStore)
+  const spy = vi
+    .spyOn(ctx.actorStore, 'destroy')
+    .mockImplementation(async (did) => {
+      await gate.promise
+      return destroy(did)
+    })
+  return {
+    release: () => gate.resolve(),
+    [Symbol.dispose]: () => {
+      gate.resolve()
+      spy.mockRestore()
+    },
+  }
+}
 
 type DbContents = {
   repoRoots: RepoRoot[]

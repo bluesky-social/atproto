@@ -25,10 +25,15 @@ export class Database<Schema> implements AsyncDisposable {
 
   static sqlite<T>(
     location: string,
-    opts?: { pragmas?: Record<string, string> },
+    opts?: {
+      pragmas?: Record<string, string>
+      // Unless false, throw rather than create a database that doesn't exist
+      fileMustExist?: boolean
+    },
   ): Database<T> {
     const sqliteDb = new SqliteDB(location, {
       timeout: 0, // handled by application
+      fileMustExist: opts?.fileMustExist ?? true,
     })
     const pragmas = {
       ...DEFAULT_PRAGMAS,

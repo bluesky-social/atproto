@@ -446,22 +446,11 @@ export class AccountManager {
     }
   }
 
-  async deleteAccount(did: DidString, opts?: { checkTakedown?: boolean }) {
-    if (opts?.checkTakedown) {
-      return this.db.transaction(async (dbTxn) => {
-        const status = await accountHelpers.getAccountAdminStatus(dbTxn, did)
-        if (!status) {
-          throw new InvalidRequestError('account not found', 'AccountNotFound')
-        }
-        if (status.takedown.applied) {
-          throw new AuthRequiredError(
-            'Account has been taken down',
-            'AccountTakedown',
-          )
-        }
-        await accountHelpers.deleteAccount(dbTxn, did)
-      })
-    }
+  /**
+   * Deletes the account's rows only, as undoing a failed account creation
+   * does. Deleting an account goes through `AccountDeleter`.
+   */
+  async deleteAccount(did: DidString) {
     return accountHelpers.deleteAccount(this.db, did)
   }
 

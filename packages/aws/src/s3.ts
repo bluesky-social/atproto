@@ -385,6 +385,41 @@ export class S3BlobStore implements BlobStore {
     if (errors.length) throw aggregateErrors(errors)
   }
 
+  async deleteAll(): Promise<void> {
+    // The trailing slash keeps a DID from matching another that it prefixes
+    for (const prefix of ['blocks', 'tmp', 'quarantine']) {
+      await this.deletePrefix(`${prefix}/${this.did}/`)
+    }
+  }
+
+  private async deletePrefix(prefix: string): Promise<void> {
+    let ContinuationToken: string | undefined
+    do {
+      const page = await this.client.listObjectsV2({
+        Bucket: this.bucket,
+        Prefix: prefix,
+        ContinuationToken,
+      })
+      const keys = page.Contents?.flatMap(({ Key }) => (Key ? [Key] : []))
+      if (keys?.length) {
+        // A 200 can still report keys it failed to delete
+        const { Errors } = await this.client.deleteObjects({
+          Bucket: this.bucket,
+          Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+        })
+        if (Errors?.length) {
+          const [first] = Errors
+          throw new Error(
+            `Failed to delete ${Errors.length} of ${keys.length} objects under ${prefix} (${first.Code}: ${first.Message})`,
+          )
+        }
+      }
+      ContinuationToken = page.IsTruncated
+        ? page.NextContinuationToken
+        : undefined
+    } while (ContinuationToken)
+  }
+
   async hasStored(cid: Cid): Promise<boolean> {
     return this.hasKey(this.getStoredPath(cid))
   }

@@ -10,8 +10,7 @@ import type { DidString } from '@atproto/lex-schema'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import type { ActorStoreConfig } from '../config/index.js'
 import { MIGRATION_TABLE, retrySqlite } from '../db/index.js'
-import { DiskBlobStore } from '../disk-blobstore.js'
-import { blobStoreLogger, pdsLogger } from '../logger.js'
+import { pdsLogger } from '../logger.js'
 import { ActorStoreReader } from './actor-store-reader.js'
 import type { ActorStoreResources } from './actor-store-resources.js'
 import { ActorStoreTransactor } from './actor-store-transactor.js'
@@ -22,6 +21,8 @@ import { LATEST_ACTOR_MIGRATION } from './db/latest.js'
 export class ActorStore {
   reservedSigningKeyDir: string
   reservedKemKeyDir: string
+  // Directories of accounts being deleted, out of reach of requests
+  deletedDir: string
 
   constructor(
     public cfg: ActorStoreConfig,
@@ -31,6 +32,7 @@ export class ActorStore {
     // keys, and is kept so that reservations made before an upgrade survive it.
     this.reservedSigningKeyDir = path.join(cfg.directory, 'reserved_keys')
     this.reservedKemKeyDir = path.join(cfg.directory, 'reserved_kem_keys')
+    this.deletedDir = path.join(cfg.directory, 'deleted')
   }
 
   async getLocation(did: string) {
@@ -83,12 +85,7 @@ export class ActorStore {
 
   async openDb(did: string): Promise<ActorDb> {
     const { dbLocation } = await this.getLocation(did)
-    const exists = await fileExists(dbLocation)
-    if (!exists) {
-      throw new InvalidRequestError('Repo not found', 'NotFound')
-    }
-
-    const db = getDb(dbLocation, this.cfg.disableWalAutoCheckpoint)
+    const db = await this.openExisting(dbLocation)
 
     // run a simple select with retry logic to ensure the db is ready (not in wal recovery mode).
     // synchronous is per-connection and its pragma can hit the same busy error, so it shares the retry.
@@ -115,11 +112,21 @@ export class ActorStore {
   /** Whether the store is at the latest migration. Does not migrate it. */
   async isMigrated(did: string): Promise<boolean> {
     const { dbLocation } = await this.getLocation(did)
-    if (!(await fileExists(dbLocation))) {
+    await using db = await this.openExisting(dbLocation)
+    return await retrySqlite(() => atLatestMigration(db))
+  }
+
+  // Only create() makes a store. Opening one that a deletion just removed
+  // must fail, rather than leave an empty store in its place.
+  private async openExisting(dbLocation: string): Promise<ActorDb> {
+    try {
+      return getDb(dbLocation, {
+        disableWalAutoCheckpoint: this.cfg.disableWalAutoCheckpoint,
+      })
+    } catch (err) {
+      if (await fileExists(dbLocation)) throw err
       throw new InvalidRequestError('Repo not found', 'NotFound')
     }
-    await using db = getDb(dbLocation, this.cfg.disableWalAutoCheckpoint)
-    return await retrySqlite(() => atLatestMigration(db))
   }
 
   async read<T>(
@@ -171,6 +178,13 @@ export class ActorStore {
   ) {
     const { directory, dbLocation, keyLocation, kemKeyLocation } =
       await this.getLocation(did)
+    // Its blobs are being deleted by DID, and the new account's would be too
+    if (await this.isDeleting(did)) {
+      throw new InvalidRequestError(
+        'This account is still being deleted, try again later',
+        'AccountDeletionPending',
+      )
+    }
     // ensure subdir exists
     await mkdir(directory, { recursive: true })
     const exists = await fileExists(dbLocation)
@@ -188,7 +202,10 @@ export class ActorStore {
       'a different kem key is already stored for this account',
     )
 
-    const db: ActorDb = getDb(dbLocation, this.cfg.disableWalAutoCheckpoint)
+    const db: ActorDb = getDb(dbLocation, {
+      disableWalAutoCheckpoint: this.cfg.disableWalAutoCheckpoint,
+      fileMustExist: false,
+    })
     try {
       await db.ensureWal()
       if (this.cfg.synchronousFull) {
@@ -201,21 +218,59 @@ export class ActorStore {
     }
   }
 
-  async destroy(did: DidString) {
-    await using blobstore = this.resources.blobstore(did)
-    if (blobstore instanceof DiskBlobStore) {
-      await blobstore.deleteAll()
-    } else {
-      const cids = await this.read(did, async (store) =>
-        store.repo.blob.getBlobCids(),
-      )
-      await blobstore.deleteMany(cids).catch((err) => {
-        blobStoreLogger.error({ did, cids, err }, 'Failed to delete blobs')
-      })
-    }
-
+  /**
+   * Moves the account's directory out of reach, in one rename: from then on
+   * its store can't be opened, and a removal that fails part way leaves
+   * nothing a request could open. Idempotent. Returns where it now is.
+   */
+  async hide(did: DidString): Promise<string> {
     const { directory } = await this.getLocation(did)
-    await rmIfExists(directory, true)
+    const hidden = this.hiddenLocation(did)
+    await mkdir(this.deletedDir, { recursive: true })
+    try {
+      await fs.rename(directory, hidden)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      // Already hidden, or never created
+      if (code === 'ENOENT') return hidden
+      if (code !== 'ENOTEMPTY' && code !== 'EEXIST') throw err
+      // Left over from an earlier deletion of this DID, then re-created by a
+      // release that ignores hidden stores
+      await rmIfExists(hidden, true)
+      await fs.rename(directory, hidden)
+    }
+    return hidden
+  }
+
+  /** Whether the account's store is hidden, with its data still to remove. */
+  async isDeleting(did: string): Promise<boolean> {
+    return fileExists(this.hiddenLocation(did))
+  }
+
+  /** The DIDs whose store is hidden, with their data still to remove. */
+  async listHidden(): Promise<DidString[]> {
+    try {
+      return (await fs.readdir(this.deletedDir)) as DidString[]
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+      throw err
+    }
+  }
+
+  private hiddenLocation(did: string): string {
+    assertSafePathPart(did)
+    return path.join(this.deletedDir, did)
+  }
+
+  /**
+   * Deletes the account's store, keys and blobs. Safe to retry until it
+   * succeeds, and never needs the store to be readable.
+   */
+  async destroy(did: DidString) {
+    const hidden = await this.hide(did)
+    await using blobstore = this.resources.blobstore(did)
+    await blobstore.deleteAll()
+    await rmIfExists(hidden, true)
   }
 
   async reserveSigningKeypair(did?: string): Promise<string> {
