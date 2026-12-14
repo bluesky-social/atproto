@@ -441,6 +441,19 @@ describe('actor store deletion', () => {
     expect(synced).toContain(path.dirname(directory))
   })
 
+  it('syncs a store hidden again, should the first hiding have stopped', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:unsynced' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    using open = vi.spyOn(fs, 'open')
+
+    await store.hide(did)
+
+    expect(open.mock.calls.map(([dir]) => dir)).toContain(store.deletedDir)
+  })
+
   it('keeps the time a store was hidden at when hidden again', async ({
     destroyStore: store,
   }) => {

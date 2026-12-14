@@ -252,8 +252,12 @@ export class ActorStore {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code
       if (code === 'ENOENT') {
-        // Already hidden: it keeps the time it was hidden at
-        if (await fileExists(hidden)) return hidden
+        if (await fileExists(hidden)) {
+          // Already hidden: it keeps the time it was hidden at. The attempt
+          // that hid it may have stopped before syncing.
+          await syncDirectory(this.deletedDir)
+          return hidden
+        }
         // Gone: the hidden directory still records that the account's blobs
         // are left to delete
         await mkdir(hidden, { recursive: true })
