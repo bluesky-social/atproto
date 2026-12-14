@@ -604,6 +604,30 @@ describe(S3BlobStore, () => {
       ])
     })
 
+    it('stops once its signal aborts', async ({ createBlobStore }) => {
+      using list = mockListing()
+      const controller = new AbortController()
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => {
+          controller.abort()
+          return { $metadata: {} }
+        })
+      await using store = createBlobStore({})
+
+      await expect(
+        store.deleteAll({ signal: controller.signal }),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof DOMException)
+        expect(err.name).toBe('AbortError')
+        return true
+      })
+
+      expect(del).toHaveBeenCalledOnce()
+      expect(list).toHaveBeenCalledOnce()
+      expect(list.mock.calls[0][1]).toEqual({ abortSignal: controller.signal })
+    })
+
     it('fails when the store reports keys it did not delete', async ({
       createBlobStore,
     }) => {

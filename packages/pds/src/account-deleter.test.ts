@@ -1,0 +1,42 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { DidString } from '@atproto/syntax'
+import { AccountDeleter } from './account-deleter.js'
+import type { AccountManager } from './account-manager/account-manager.js'
+import type { ActorStore } from './actor-store/actor-store.js'
+import { events } from './events.js'
+import type { Sequencer } from './sequencer/index.js'
+
+const did = 'did:example:alice' as DidString
+
+describe(AccountDeleter, () => {
+  it('aborts the removals in flight on destroy, and waits for them', async () => {
+    let stopped = false
+    const removeHidden = vi.fn(
+      (_did: DidString, options?: { signal?: AbortSignal }) =>
+        new Promise<void>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            // Stops some time after being aborted
+            setTimeout(() => {
+              stopped = true
+              reject(options.signal?.reason)
+            }, 10)
+          })
+        }),
+    )
+    const deleter = new AccountDeleter(
+      { getAccountAdminStatus: async () => null } as unknown as AccountManager,
+      { listHidden: async () => [did], removeHidden } as unknown as ActorStore,
+      {} as Sequencer,
+    )
+    using failure = vi.spyOn(events, 'accountDeletionFailure')
+
+    deleter.start()
+    await vi.waitFor(() => expect(removeHidden).toHaveBeenCalled())
+    await deleter.destroy()
+
+    expect(stopped).toBe(true)
+    const [, options] = removeHidden.mock.calls[0]
+    expect(options?.signal?.aborted).toBe(true)
+    expect(failure).not.toHaveBeenCalled()
+  })
+})

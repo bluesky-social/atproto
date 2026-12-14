@@ -280,11 +280,14 @@ export class ActorStore {
    * account's store isn't hidden: a sweep working from an outdated listing
    * must not reach a store created since.
    */
-  async removeHidden(did: DidString): Promise<void> {
+  async removeHidden(
+    did: DidString,
+    options?: { signal?: AbortSignal },
+  ): Promise<void> {
     const hidden = this.hiddenLocation(did)
     if (!(await fileExists(hidden))) return
     await using blobstore = this.resources.blobstore(did)
-    await blobstore.deleteAll()
+    await blobstore.deleteAll(options)
     await rmIfExists(hidden, true)
   }
 

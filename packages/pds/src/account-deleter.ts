@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { MINUTE, SECOND, fileExists } from '@atproto/common'
+import { MINUTE, fileExists } from '@atproto/common'
 import type { DidString } from '@atproto/syntax'
 import { AuthRequiredError, InvalidRequestError } from '@atproto/xrpc-server'
 import type { AccountManager } from './account-manager/account-manager.js'
@@ -11,8 +11,6 @@ import type { Sequencer } from './sequencer/index.js'
 export type AccountDeleterOptions = {
   /** How often to look for hidden stores whose data is left to remove. */
   sweepIntervalMs?: number
-  /** Bounds how long destroy() waits for the removals in flight. */
-  destroyTimeoutMs?: number
 }
 
 /**
@@ -40,7 +38,7 @@ export class AccountDeleter implements AsyncDisposable {
     private readonly accountManager: AccountManager,
     private readonly actorStore: ActorStore,
     private readonly sequencer: Sequencer,
-    private readonly opts: AccountDeleterOptions = {},
+    opts: AccountDeleterOptions = {},
   ) {
     this.sweepIntervalMs = opts.sweepIntervalMs ?? MINUTE
   }
@@ -78,7 +76,8 @@ export class AccountDeleter implements AsyncDisposable {
     await this.actorStore.hide(did)
     await this.sequencer.sequenceAccountDeletion(did)
     await this.accountManager.deleteAccount(did)
-    void this.removeData(did)
+    // Once destroyed, left to the next sweep
+    if (!this.destroyed) void this.removeData(did)
     return true
   }
 
@@ -93,23 +92,10 @@ export class AccountDeleter implements AsyncDisposable {
     await this.sweep()
   }
 
+  /** Stops the sweep and the removals in flight, and waits for them. */
   async destroy(): Promise<void> {
     this.abortController.abort()
-    const work = Promise.all([this.running, ...this.inflight.values()])
-    // A stuck removal mustn't hold up shutdown. The next sweep retries it.
-    const timeoutMs = this.opts.destroyTimeoutMs ?? 3 * SECOND
-    // Aborted once the work stops, so that it doesn't keep the process alive
-    const timeout = new AbortController()
-    const timedOut = delay(timeoutMs, true, { signal: timeout.signal }).catch(
-      () => false,
-    )
-    try {
-      if (await Promise.race([work.then(() => false), timedOut])) {
-        log.warn({ timeoutMs }, 'account data removals did not stop in time')
-      }
-    } finally {
-      timeout.abort()
-    }
+    await Promise.all([this.running, ...this.inflight.values()])
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -160,10 +146,17 @@ export class AccountDeleter implements AsyncDisposable {
         log.info({ did }, 'hidden store of an existing account left in place')
         return
       }
-      await this.actorStore.removeHidden(did)
+      await this.actorStore.removeHidden(did, { signal: this.signal })
       events.accountDeletionCompleted()
       log.info({ did }, 'account data removed')
     } catch (err) {
+      if (this.destroyed) {
+        log.info(
+          { did },
+          'account data removal stopped, the next sweep resumes it',
+        )
+        return
+      }
       events.accountDeletionFailure()
       log.error({ err, did }, 'failed to remove account data, will retry')
     }

@@ -387,28 +387,34 @@ export class S3BlobStore implements BlobStore {
 
   // Deletes current objects only, like every delete here: in a bucket with
   // versioning, noncurrent versions are left to the bucket's lifecycle rules.
-  async deleteAll(): Promise<void> {
+  async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
     // The trailing slash keeps a DID from matching another that it prefixes
     for (const prefix of ['blocks', 'tmp', 'quarantine']) {
-      await this.deletePrefix(`${prefix}/${this.did}/`)
+      await this.deletePrefix(`${prefix}/${this.did}/`, options?.signal)
     }
   }
 
-  private async deletePrefix(prefix: string): Promise<void> {
+  private async deletePrefix(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     let ContinuationToken: string | undefined
     do {
-      const page = await this.client.listObjectsV2({
-        Bucket: this.bucket,
-        Prefix: prefix,
-        ContinuationToken,
-      })
+      signal?.throwIfAborted()
+      const page = await this.client.listObjectsV2(
+        { Bucket: this.bucket, Prefix: prefix, ContinuationToken },
+        { abortSignal: signal },
+      )
       const keys = page.Contents?.flatMap(({ Key }) => (Key ? [Key] : []))
       if (keys?.length) {
         // A 200 can still report keys it failed to delete
-        const { Errors } = await this.client.deleteObjects({
-          Bucket: this.bucket,
-          Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
-        })
+        const { Errors } = await this.client.deleteObjects(
+          {
+            Bucket: this.bucket,
+            Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+          },
+          { abortSignal: signal },
+        )
         if (Errors?.length) {
           const [first] = Errors
           throw new Error(

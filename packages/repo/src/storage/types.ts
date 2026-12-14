@@ -71,9 +71,10 @@ export interface BlobStore extends AsyncDisposable {
   deleteMany(cid: Cid[]): Promise<void>
   /**
    * Deletes every blob of the account, temporary and quarantined ones
-   * included, without needing their CIDs. Must be safe to retry.
+   * included, without needing their CIDs. Must be safe to retry, and stop
+   * early once `signal` aborts.
    */
-  deleteAll(): Promise<void>
+  deleteAll(options?: { signal?: AbortSignal }): Promise<void>
 }
 
 export class BlobNotFoundError extends Error {}

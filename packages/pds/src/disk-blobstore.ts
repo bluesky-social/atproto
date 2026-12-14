@@ -169,10 +169,15 @@ export class DiskBlobStore implements BlobStore {
     if (errors.length) throw aggregateErrors(errors)
   }
 
-  async deleteAll(): Promise<void> {
-    await rmIfExists(path.join(this.location, this.did), true)
-    await rmIfExists(path.join(this.tmpLocation, this.did), true)
-    await rmIfExists(path.join(this.quarantineLocation, this.did), true)
+  async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
+    for (const location of [
+      this.location,
+      this.tmpLocation,
+      this.quarantineLocation,
+    ]) {
+      options?.signal?.throwIfAborted()
+      await rmIfExists(path.join(location, this.did), true)
+    }
   }
 
   async [Symbol.asyncDispose]() {
