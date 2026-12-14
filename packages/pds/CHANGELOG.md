@@ -1,5 +1,15 @@
 # @atproto/pds
 
+## 0.7.1
+
+### Patch Changes
+
+- [#6161](https://github.com/bluesky-social/atproto/pull/6161) [`545fb4d`](https://github.com/bluesky-social/atproto/commit/545fb4dc55b768e511e34c75ab9521834f594e2b) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `start()` takes a `socket` option: a server already listening on the configured port, whose socket it takes over rather than listening on the port itself.
+
+- [#5831](https://github.com/bluesky-social/atproto/pull/5831) [`6cac99b`](https://github.com/bluesky-social/atproto/commit/6cac99b3028ae08a73b13b11400405d24a631c89) Thanks [@fatfingers23](https://github.com/fatfingers23)! - Allow an entryway to migrate an existing did:plc or did:web account into a PDS by calling `com.atproto.server.createAccount` with its service JWT and no `plcOp`. `com.atproto.identity.getRecommendedDidCredentials` no longer returns `rotationKeys` for non-PLC DIDs.
+
+- [#6172](https://github.com/bluesky-social/atproto/pull/6172) [`14ffd74`](https://github.com/bluesky-social/atproto/commit/14ffd74515ba171a98bdd0323c41ff6fff99ba18) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `PDS_SQLITE_DISABLE_WAL_AUTO_CHECKPOINT` disables WAL auto-checkpointing on the sequencer database too, whose SQLite pragmas were never applied.
+
 ## 0.7.0
 
 ### Minor Changes
