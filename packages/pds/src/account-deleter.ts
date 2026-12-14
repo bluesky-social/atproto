@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { MINUTE, allFulfilled, fileExists } from '@atproto/common'
+import { MINUTE, allFulfilled } from '@atproto/common'
 import type { DidString } from '@atproto/syntax'
 import { AuthRequiredError, InvalidRequestError } from '@atproto/xrpc-server'
 import type { AccountManager } from './account-manager/account-manager.js'
@@ -54,8 +54,9 @@ export class AccountDeleter implements AsyncDisposable {
   /**
    * Deletes the account. Once this resolves true, no request reaches it, the
    * network has been told, and its handle is free. Its data is removed in the
-   * background. Resolves false when the DID has neither an account nor data
-   * here.
+   * background. Resolves false when the DID has neither an account nor a
+   * deletion in progress here: a store without an account may belong to an
+   * account being created.
    *
    * With `checkTakedown`, as the account holder asks for it: the account must
    * exist, and not be taken down.
@@ -75,7 +76,7 @@ export class AccountDeleter implements AsyncDisposable {
           'AccountTakedown',
         )
       }
-    } else if (!status && !(await this.hasData(did))) {
+    } else if (!status && !(await this.actorStore.isDeleting(did))) {
       return false
     }
 
@@ -188,13 +189,5 @@ export class AccountDeleter implements AsyncDisposable {
       events.accountDeletionFailure()
       log.error({ err, did }, 'failed to remove account data, will retry')
     }
-  }
-
-  // Even partial, as a deletion that failed part way can leave it
-  private async hasData(did: DidString): Promise<boolean> {
-    const { directory } = await this.actorStore.getLocation(did)
-    return (
-      (await fileExists(directory)) || (await this.actorStore.isDeleting(did))
-    )
   }
 }

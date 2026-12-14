@@ -297,16 +297,6 @@ export class AccountManager {
 
     const now = currentDatetimeString()
     return this.db.transaction(async (dbTxn) => {
-      // A deletion that hid the new store since it was created must not
-      // leave an account behind. If it hides it after this check, its own
-      // transaction deletes these rows.
-      if (await this.actorStore.isDeleting(did)) {
-        throw new InvalidRequestError(
-          'This account is still being deleted, try again later',
-          'AccountDeletionPending',
-        )
-      }
-
       if (inviteCode) {
         await invite.ensureInviteIsAvailable(dbTxn, inviteCode)
       }
