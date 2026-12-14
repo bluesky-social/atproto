@@ -1,8 +1,8 @@
-import getPort from 'get-port'
 import { assert, describe, expect, test, vi } from 'vitest'
 import { AtpAgent } from '@atproto/api'
 import { Secp256k1Keypair } from '@atproto/crypto'
 import {
+  ReservedPort,
   SeedClient,
   TestPds,
   TestPlc,
@@ -26,8 +26,14 @@ const it = test
   .extend('entrywayKeys', { scope: 'file' }, async () => ({
     jwtSigningKey: await Secp256k1Keypair.create({ exportable: true }),
     plcRotationKey: await Secp256k1Keypair.create({ exportable: true }),
-    entrywayPort: await getPort(),
   }))
+  // The PDS is configured with the entryway's URL, and the entryway with the
+  // PDS's: the entryway takes over this socket once the PDS is up.
+  .extend('entrywaySocket', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const socket = await ReservedPort.create()
+    onCleanup(() => socket[Symbol.asyncDispose]())
+    return socket
+  })
   .extend('plc', { scope: 'file' }, async ({}, { onCleanup }) => {
     const plc = await TestPlc.create({})
     onCleanup(() => plc.close())
@@ -36,10 +42,10 @@ const it = test
   .extend(
     'pds',
     { scope: 'file' },
-    async ({ entrywayKeys, plc }, { onCleanup }) => {
-      const { jwtSigningKey, plcRotationKey, entrywayPort } = entrywayKeys
+    async ({ entrywayKeys, entrywaySocket, plc }, { onCleanup }) => {
+      const { jwtSigningKey, plcRotationKey } = entrywayKeys
       const pds = await TestPds.create({
-        entrywayUrl: `http://localhost:${entrywayPort}`,
+        entrywayUrl: entrywaySocket.url,
         entrywayDid: ENTRYWAY_DID,
         entrywayJwtVerifyKeyK256PublicKeyHex: jwtSigningKey.publicKeyStr('hex'),
         entrywayPlcRotationKey: plcRotationKey.did(),
@@ -69,10 +75,10 @@ const it = test
   .extend(
     'entryway',
     { scope: 'file', auto: true },
-    async ({ entrywayKeys, plc, pds }, { onCleanup }) => {
-      const { jwtSigningKey, plcRotationKey, entrywayPort } = entrywayKeys
+    async ({ entrywayKeys, entrywaySocket, plc, pds }, { onCleanup }) => {
+      const { jwtSigningKey, plcRotationKey } = entrywayKeys
       const entryway = await MockEntryway.create({
-        port: entrywayPort,
+        socket: entrywaySocket,
         serviceDid: ENTRYWAY_DID,
         plcUrl: plc.url,
         pdsUrl: pds.url,
