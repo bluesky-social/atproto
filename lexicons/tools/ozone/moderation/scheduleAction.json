@@ -63,6 +63,10 @@
           "type": "boolean",
           "description": "If true, all other reports on content authored by this account will be resolved (acknowledged)."
         },
+        "includeActiveReports": {
+          "type": "boolean",
+          "description": "Include assigned and escalated reports and reports with an active assignment when acknowledgeAccountSubjects is true. Reports close when the takedown executes."
+        },
         "policies": {
           "type": "array",
           "maxLength": 5,

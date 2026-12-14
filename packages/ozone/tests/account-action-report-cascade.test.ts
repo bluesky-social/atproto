@@ -6,7 +6,7 @@ import {
   ids,
 } from '@atproto/api'
 import { usersTest } from './_fixtures.js'
-import { reportForEvent } from './_inbox.js'
+import { createReports, reportForEvent, reportsForEvents } from './_inbox.js'
 
 const it = usersTest.extend('cascade', { scope: 'file' }, ({ network, sc }) => {
   const mod = network.ozone.getModClient()
@@ -27,14 +27,14 @@ const it = usersTest.extend('cascade', { scope: 'file' }, ({ network, sc }) => {
     const otherPost = await sc.post(did, 'Another post')
     return {
       did,
-      account: { $type: 'com.atproto.admin.defs#repoRef', did },
+      account: { $type: 'com.atproto.admin.defs#repoRef' as const, did },
       record: {
-        $type: 'com.atproto.repo.strongRef',
+        $type: 'com.atproto.repo.strongRef' as const,
         uri: post.ref.uriStr,
         cid: post.ref.cidStr,
       },
       otherRecord: {
-        $type: 'com.atproto.repo.strongRef',
+        $type: 'com.atproto.repo.strongRef' as const,
         uri: otherPost.ref.uriStr,
         cid: otherPost.ref.cidStr,
       },
@@ -223,49 +223,126 @@ describe('account action report cascade', () => {
     })
   })
 
-  it('links reports to a scheduled account takedown', async ({
-    network,
-    cascade: { headers, fixture, report, activities },
-  }) => {
-    const mod = network.ozone.getModClient()
-    const f = await fixture()
-    const account = await report(f.account)
-    const record = await report(f.record)
-    await mod.agent.tools.ozone.moderation.scheduleAction(
-      {
-        action: {
-          $type: 'tools.ozone.moderation.scheduleAction#takedown',
-          acknowledgeAccountSubjects: true,
+  it.for([false, true])(
+    'links owned reports when the scheduled takedown executes (includeActiveReports=%s)',
+    async (
+      includeActiveReports,
+      { network, sc, cascade: { headers, fixture, activities } },
+    ) => {
+      const mod = network.ozone.getModClient()
+      const f = await fixture()
+      const unrelated = await fixture()
+      const [account, record, assigned, escalated, other] = await createReports(
+        network,
+        sc,
+        [
+          f.account,
+          f.record,
+          f.otherRecord,
+          f.otherRecord,
+          unrelated.account,
+        ].map((subject, index) => ({
+          subject,
+          reasonType:
+            index === 3
+              ? ComAtprotoModerationDefs.REASONOTHER
+              : ComAtprotoModerationDefs.REASONSPAM,
+          reportedBy: sc.dids.carol,
+        })),
+      )
+      await mod.agent.tools.ozone.report.assignModerator(
+        {
+          reportId: assigned.id,
+          did: network.ozone.moderatorAccnt.did,
+          isPermanent: true,
         },
-        subjects: [f.did],
-        createdBy: 'did:example:admin',
-        scheduling: { executeAt: new Date(Date.now() - 1000).toISOString() },
-        modTool: { name: 'test-automation' },
-      },
-      await headers(ids.ToolsOzoneModerationScheduleAction),
-    )
-    await network.ozone.daemon.ctx.scheduledActionProcessor.findAndExecuteScheduledActions()
-    const { events } = await mod.queryEvents({
-      subject: f.did,
-      types: ['tools.ozone.moderation.defs#modEventTakedown'],
-    })
-    expect(events).toHaveLength(1)
-    for (const item of [account, record]) {
-      const result = await reportForEvent(mod, item.eventId, item.key)
-      expect(result.status).toBe('closed')
-      expect(result.actionEventIds).toEqual([events[0].id])
-      expect(await activities(item.row.id)).toContainEqual(
-        expect.objectContaining({
-          activity: expect.objectContaining({
-            $type: 'tools.ozone.report.defs#closeActivity',
-          }),
-          isAutomated: true,
-          meta: expect.objectContaining({
-            resolution: 'linked',
-            actionEventId: events[0].id,
-          }),
+        await headers(ids.ToolsOzoneReportAssignModerator),
+      )
+      await mod.agent.tools.ozone.report.createActivity(
+        {
+          reportId: escalated.id,
+          activity: { $type: 'tools.ozone.report.defs#escalationActivity' },
+        },
+        await headers(ids.ToolsOzoneReportCreateActivity),
+      )
+      const { data } = await mod.agent.tools.ozone.moderation.scheduleAction(
+        {
+          action: {
+            $type: 'tools.ozone.moderation.scheduleAction#takedown',
+            acknowledgeAccountSubjects: true,
+            includeActiveReports: includeActiveReports || undefined,
+          },
+          subjects: [f.did],
+          createdBy: 'did:example:admin',
+          scheduling: { executeAt: new Date(Date.now() - 1000).toISOString() },
+          modTool: { name: 'test-automation' },
+        },
+        await headers(ids.ToolsOzoneModerationScheduleAction),
+      )
+      expect(data.succeeded).toEqual([f.did])
+
+      const owned = [account, record, assigned, escalated].map(
+        ({ eventId }) => ({
+          eventId,
+          did: f.did,
         }),
       )
-    }
-  })
+      const before = await reportsForEvents(mod, owned)
+      expect(before.map(({ status }) => status)).toEqual([
+        account.status,
+        record.status,
+        'assigned',
+        'escalated',
+      ])
+
+      await network.ozone.daemon.ctx.scheduledActionProcessor.findAndExecuteScheduledActions()
+      const { events } = await mod.queryEvents({
+        subject: f.did,
+        types: ['tools.ozone.moderation.defs#modEventTakedown'],
+      })
+      expect(events).toHaveLength(1)
+      const [takedown] = events
+      const after = await reportsForEvents(mod, owned)
+      expect(after.map(({ status }) => status)).toEqual([
+        'closed',
+        'closed',
+        includeActiveReports ? 'closed' : 'assigned',
+        includeActiveReports ? 'closed' : 'escalated',
+      ])
+      for (const item of after) {
+        if (item.status !== 'closed') {
+          expect(item.actionEventIds).toBeNull()
+          continue
+        }
+        expect(item.actionEventIds).toEqual([takedown.id])
+        expect(await activities(item.id)).toContainEqual(
+          expect.objectContaining({
+            activity: expect.objectContaining({
+              $type: 'tools.ozone.report.defs#closeActivity',
+            }),
+            isAutomated: true,
+            meta: expect.objectContaining({
+              resolution: 'linked',
+              actionEventId: takedown.id,
+            }),
+          }),
+        )
+      }
+      expect(
+        await reportForEvent(mod, other.eventId, unrelated.did),
+      ).toMatchObject({
+        status: other.status,
+        actionEventIds: null,
+      })
+
+      const { events: recordEvents } = await mod.queryEvents({
+        subject: f.record.uri,
+        types: ['tools.ozone.moderation.defs#modEventAcknowledge'],
+      })
+      expect(recordEvents).toHaveLength(1)
+      expect(recordEvents[0].event).toMatchObject({
+        comment: expect.stringContaining(`Account Event ID: ${takedown.id}`),
+      })
+    },
+  )
 })

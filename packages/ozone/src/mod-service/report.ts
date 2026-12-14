@@ -736,6 +736,7 @@ export type ProcessReportActionParams = {
   inboxStartAt?: DatetimeString
   inboxPushEnabled?: boolean
   reportAction: tools.ozone.moderation.emitEvent.ReportAction
+  includeActiveReports?: boolean
   subjects?: ModSubject[]
   metadata?: Record<string, unknown>
   subjectDid: DidString
@@ -832,8 +833,7 @@ export async function processReportAction(
   const closesReports =
     handleReportUpdate('open', { type: 'event', eventType }).nextStatus ===
     'closed'
-  // @NOTE Explicit IDs preserve deliberate review actions; broad closure must
-  // not interrupt assigned or escalated reports. Lock targets until commit.
+  // Explicit IDs and opt-in account cascades can close active reviews.
   const matchingReports = await findReportsForSubject(db, {
     subjectDid,
     subjectUri: subjectUri as AtUriString,
@@ -847,7 +847,7 @@ export async function processReportAction(
     includeOwnedRecordIds:
       closesReports &&
       params.subjectType === com.atproto.admin.defs.repoRef.$type,
-    protectActiveReview: closesReports,
+    protectActiveReview: closesReports && !params.includeActiveReports,
     lockForUpdate: closesReports,
   })
 

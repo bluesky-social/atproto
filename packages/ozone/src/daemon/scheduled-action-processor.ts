@@ -62,18 +62,18 @@ export class ScheduledActionProcessor {
   }
 
   async executeScheduledAction(actionId: number) {
-    await this.db.transaction(async (dbTxn) => {
-      const settingService = this.settingService(dbTxn)
-      const moderationTxn = this.modService(dbTxn)
-      const scheduledActionTxn = this.scheduledActionService(dbTxn)
+    try {
+      await this.db.transaction(async (dbTxn) => {
+        const settingService = this.settingService(dbTxn)
+        const moderationTxn = this.modService(dbTxn)
+        const scheduledActionTxn = this.scheduledActionService(dbTxn)
 
-      try {
-        // maybe overfetching here to get the action again within the transaction to ensure it's still pending
         const action = await dbTxn.db
           .selectFrom('scheduled_action')
           .selectAll()
           .where('id', '=', actionId)
           .where('status', '=', 'pending')
+          .forUpdate()
           .executeTakeFirst()
 
         if (!action) {
@@ -87,18 +87,18 @@ export class ScheduledActionProcessor {
           content: '',
         }
         let modTool: tools.ozone.moderation.defs.ModTool | undefined
+        let includeActiveReports: boolean | undefined
 
         // Create the appropriate moderation action based on the scheduled action type
         switch (action.action) {
           case 'takedown':
             {
               const eventData =
-                action.eventData as tools.ozone.moderation.defs.ModEventTakedown & {
+                action.eventData as tools.ozone.moderation.scheduleAction.Takedown & {
                   modTool?: tools.ozone.moderation.defs.ModTool
-                  emailSubject?: string
-                  emailContent?: string
                 }
               modTool = eventData.modTool
+              includeActiveReports = eventData.includeActiveReports
               event = tools.ozone.moderation.defs.modEventTakedown.$build({
                 comment: `[SCHEDULED_ACTION] ${eventData.comment || 'Scheduled takedown executed'}`,
                 durationInHours: eventData.durationInHours,
@@ -126,6 +126,7 @@ export class ScheduledActionProcessor {
           action,
           event,
           modTool,
+          includeActiveReports,
           moderationTxn,
           settingService,
           email,
@@ -145,22 +146,22 @@ export class ScheduledActionProcessor {
           },
           'executed scheduled action',
         )
-      } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : 'Unknown error'
+      })
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error'
 
-        // mark as failed
-        await scheduledActionTxn.markActionAsFailed(actionId, errorMessage)
+      // Record failure after rolling back the takedown and report changes.
+      await this.scheduledActionService(this.db).markActionAsFailed(
+        actionId,
+        errorMessage,
+      )
 
-        dbLogger.error(
-          {
-            scheduledActionId: actionId,
-            error: errorMessage,
-          },
-          'failed to execute scheduled action',
-        )
-      }
-    })
+      dbLogger.error(
+        { scheduledActionId: actionId, error: errorMessage },
+        'failed to execute scheduled action',
+      )
+    }
   }
 
   async performTakedown({
@@ -168,6 +169,7 @@ export class ScheduledActionProcessor {
     action,
     event,
     modTool,
+    includeActiveReports,
     moderationTxn,
     settingService,
   }: {
@@ -175,6 +177,7 @@ export class ScheduledActionProcessor {
     action: Selectable<ScheduledAction>
     event: ModEventType
     modTool: tools.ozone.moderation.defs.ModTool | undefined
+    includeActiveReports?: boolean
 
     moderationTxn: ModerationService
     settingService: SettingService
@@ -236,8 +239,14 @@ export class ScheduledActionProcessor {
         eventType: event.$type,
         createdBy: action.createdBy,
         reportAction: { allOwned: true, isAutomated: true },
+        includeActiveReports,
         metadata: getEventActivityMetadata(modTool),
       })
+      await moderationTxn.resolveSubjectsForAccount(
+        action.did,
+        action.createdBy,
+        moderationEvent.event,
+      )
     }
 
     if (email.content && email.subject) {
