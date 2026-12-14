@@ -32,13 +32,13 @@
     "node": ">=24"
   },
   "dependencies": {
-    "pg": "^8.10.0"
+    "pg": "^8.23.1"
   },
   "peerDependencies": {
     "vitest": "^5.1.1"
   },
   "devDependencies": {
-    "@types/pg": "^8.15.5",
+    "@types/pg": "^8.23.1",
     "vitest": "^5.1.1"
   },
   "scripts": {
