@@ -556,10 +556,14 @@ export class AppContext implements AsyncDisposable {
     const grantsSpaceAccess =
       overrides?.grantsSpaceAccess ?? defaultGrantsSpaceAccess
 
-    // Shared by the OAuth store and the context
+    // Shared by the OAuth store and the context, on the context's stores
     const accountDeleter =
       overrides?.accountDeleter ??
-      new AccountDeleter(accountManager, actorStore, sequencer)
+      new AccountDeleter(
+        overrides?.accountManager ?? accountManager,
+        overrides?.actorStore ?? actorStore,
+        overrides?.sequencer ?? sequencer,
+      )
 
     const oauthProvider = cfg.oauth.provider
       ? new OAuthProvider({
