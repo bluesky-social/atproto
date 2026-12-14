@@ -387,6 +387,8 @@ export class S3BlobStore implements BlobStore {
 
   // Deletes current objects only, like every delete here: in a bucket with
   // versioning, noncurrent versions are left to the bucket's lifecycle rules.
+  // It deletes every object under the DID's prefixes, so a bucket must not be
+  // shared by PDSes that may both hold the same DID.
   async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
     // The trailing slash keeps a DID from matching another that it prefixes
     for (const prefix of ['blocks', 'tmp', 'quarantine']) {
