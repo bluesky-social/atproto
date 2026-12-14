@@ -1,4 +1,4 @@
-name: Repository CI
+name: CI
 
 on:
   pull_request:
@@ -79,10 +79,10 @@ jobs:
             packages/api/src/moderation/const/labels.ts
 
   # Tests that don't need dev-infra (every vitest project but the "integration"
-  # ones). They run once here, instead of in every shard of the "test" matrix
-  # below.
+  # ones). They run once here, instead of in every shard of the
+  # "test-integration" matrix below.
   test-unit:
-    name: Test (unit)
+    name: 'Test: unit'
     # Ensure a changeset is present before we spend time testing.
     needs: [changeset, build]
     runs-on: ubuntu-latest
@@ -106,8 +106,8 @@ jobs:
 
   # The service packages' integration tests, which need dev-infra (postgres &
   # redis). Their vitest global setup reuses the containers started below.
-  test:
-    name: Test
+  test-integration:
+    name: 'Test: integration (${{ matrix.shard }})'
     # Ensure a changeset is present before we spend time testing.
     needs: [changeset, build]
     runs-on: ubuntu-latest
