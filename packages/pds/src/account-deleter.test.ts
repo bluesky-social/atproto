@@ -64,4 +64,34 @@ describe(AccountDeleter, () => {
 
     expect(removeHidden).not.toHaveBeenCalled()
   })
+
+  it('removes a store when processAll overlaps a sweep that leaves it', async () => {
+    const gate = Promise.withResolvers<void>()
+    const hiddenAt = vi.fn(async () => {
+      await gate.promise
+      return Date.now()
+    })
+    const removeHidden = vi.fn(async () => {})
+    const deleter = new AccountDeleter(
+      { getAccountAdminStatus: async () => null } as unknown as AccountManager,
+      {
+        listHidden: async () => [did],
+        hiddenAt,
+        removeHidden,
+      } as unknown as ActorStore,
+      {} as Sequencer,
+      { removalDelayMs: 60_000 },
+    )
+
+    // The periodic sweep reaches the store first, and leaves it
+    deleter.start()
+    const processed = deleter.processAll()
+    await vi.waitFor(() => expect(hiddenAt).toHaveBeenCalled())
+    gate.resolve()
+    await processed
+    await deleter.destroy()
+
+    expect(hiddenAt).toHaveBeenCalledTimes(2)
+    expect(removeHidden).toHaveBeenCalledOnce()
+  })
 })

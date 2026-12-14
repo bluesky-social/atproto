@@ -139,12 +139,19 @@ export class AccountDeleter implements AsyncDisposable {
   }
 
   // At most one removal per DID at a time in this process. Never throws.
-  private removeData(did: DidString, opts: { now?: boolean }): Promise<void> {
-    let work = this.inflight.get(did)
-    if (!work) {
-      work = this.remove(did, opts).finally(() => this.inflight.delete(did))
-      this.inflight.set(did, work)
+  private async removeData(
+    did: DidString,
+    opts: { now?: boolean },
+  ): Promise<void> {
+    // One that respects the delay may leave the store: with `now`, wait for
+    // it, then remove the store regardless
+    for (let work = this.inflight.get(did); work;) {
+      if (!opts.now) return work
+      await work
+      work = this.inflight.get(did)
     }
+    const work = this.remove(did, opts).finally(() => this.inflight.delete(did))
+    this.inflight.set(did, work)
     return work
   }
 
