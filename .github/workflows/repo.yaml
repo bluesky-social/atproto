@@ -1,4 +1,4 @@
-name: Repository CI
+name: CI
 
 on:
   pull_request:
@@ -16,8 +16,9 @@ jobs:
     name: Changeset
     runs-on: ubuntu-latest
     # The dependabot-changeset.yml workflow will trigger a new commit after
-    # Dependabot updates, which will re-trigger this workflow. Other jobs below
-    # depend on this job, and will be skipped too. If Dependabot updates non NPM
+    # Dependabot updates, which will re-trigger this workflow. The build job
+    # below shares this condition, and the other jobs depend on one of the two,
+    # so they will be skipped too. If Dependabot updates non NPM
     # dependencies (Dockerfile, GitHub Actions), this workflow should not be
     # affected (build/verify/test are not using the docker images) and can be
     # skipped. Note that in case, dependabot-changeset.yml will not trigger a
@@ -40,11 +41,14 @@ jobs:
       - if: github.head_ref != 'changeset-release/main'
         run: pnpm changeset status --since=origin/${{ github.base_ref }}
 
+  # Runs in parallel with the changeset job (the tests need both), so it
+  # shares its condition.
   build:
     name: Build
     runs-on: ubuntu-latest
-    # Ensure a changeset is present before we spend time building and testing.
-    needs: changeset
+    if: >
+      github.event.pull_request.draft == false &&
+      github.event.sender.login != 'dependabot[bot]'
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -75,11 +79,12 @@ jobs:
             packages/api/src/moderation/const/labels.ts
 
   # Tests that don't need dev-infra (every vitest project but the "integration"
-  # ones). They run once here, instead of in every shard of the "test" matrix
-  # below.
+  # ones). They run once here, instead of in every shard of the
+  # "test-integration" matrix below.
   test-unit:
-    name: Test (unit)
-    needs: build
+    name: 'Test: unit'
+    # Ensure a changeset is present before we spend time testing.
+    needs: [changeset, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -100,10 +105,11 @@ jobs:
       - run: pnpm test:unit
 
   # The service packages' integration tests, which need dev-infra (postgres &
-  # redis, started by their vitest global setup).
-  test:
-    name: Test
-    needs: build
+  # redis). Their vitest global setup reuses the containers started below.
+  test-integration:
+    name: 'Test: integration (${{ matrix.shard }})'
+    # Ensure a changeset is present before we spend time testing.
+    needs: [changeset, build]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -118,6 +124,15 @@ jobs:
       - name: Allow Chrome sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@v7
+      # Pulling, creating and health-checking postgres & redis takes 7-12s.
+      # Start them in the background so that it overlaps the setup steps below.
+      # The process outlives this step (the runner only cleans up orphan
+      # processes when the job completes).
+      - name: Start dev-infra
+        run: |
+          docker compose --file packages/dev-infra/docker-compose.yaml \
+            up --detach --wait db_test redis_test > "$RUNNER_TEMP/dev-infra.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/dev-infra.pid"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -136,6 +151,15 @@ jobs:
         with:
           name: build-artifacts
           path: packages
+      # dev-infra only reuses the containers once both are running: wait for
+      # the background start to finish, so that the vitest global setup does
+      # not start them a second time concurrently. `infra:up` is then a no-op,
+      # or retries the start (and fails this step) if the background one failed.
+      - name: Wait for dev-infra
+        run: |
+          while kill -0 "$(cat "$RUNNER_TEMP/dev-infra.pid")" 2>/dev/null; do sleep 0.5; done
+          cat "$RUNNER_TEMP/dev-infra.log"
+          pnpm infra:up
       # @NOTE A single vitest process runs every integration project, so the
       # shard's files share the workers (one per vCPU, minus one for postgres
       # & redis).
