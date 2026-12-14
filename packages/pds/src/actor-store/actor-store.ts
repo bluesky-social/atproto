@@ -551,7 +551,10 @@ const writeKemKeyNoClobber = async <K extends ExportableKeypair>(
 // A removal's claim is refreshed this often, and taken for abandoned once
 // it hasn't been for that long. Processes sharing the stores share a clock,
 // so only a removal stalled for that long can overlap with the next one: the
-// deletion by DID prefix can't check that it still holds the claim.
+// deletion by DID prefix can't check that it still holds the claim. A claim
+// is known by its path alone, so a removal that outlived its claim, or two
+// sweeps releasing the same abandoned one, can also remove a newer claim,
+// and let the DID be re-created while that removal still deletes its blobs.
 const CLAIM_REFRESH_MS = MINUTE
 const CLAIM_TIMEOUT_MS = 5 * MINUTE
 
