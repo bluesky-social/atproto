@@ -335,13 +335,6 @@ export class Views {
     return {
       ...baseView,
       website: this.profileWebsite(did, state),
-      banner: actor.profile?.banner
-        ? this.imgUriBuilder.getPresetUri(
-            'banner',
-            did,
-            getBlobCidString(actor.profile.banner),
-          )
-        : undefined,
       followersCount: profileAggs?.followers ?? 0,
       followsCount: profileAggs?.follows ?? 0,
       postsCount: profileAggs?.posts ?? 0,
@@ -460,6 +453,13 @@ export class Views {
             'avatar',
             did,
             getBlobCidString(actor.profile.avatar),
+          )
+        : undefined,
+      banner: actor.profile?.banner
+        ? this.imgUriBuilder.getPresetUri(
+            'banner',
+            did,
+            getBlobCidString(actor.profile.banner),
           )
         : undefined,
       // associated.feedgens and associated.lists info not necessarily included

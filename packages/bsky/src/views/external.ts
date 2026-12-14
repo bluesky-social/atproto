@@ -23,12 +23,7 @@ import { getRecordProviderId } from '../util/external/provider.js'
 import { buildExternalRecordUrl } from '../util/external/record-url.js'
 import { uriToDid } from '../util/uris.js'
 import type { Views } from './index.js'
-import type {
-  ExternalRecordView,
-  Label,
-  ProfileViewBasic,
-  ProfileViewDetailed,
-} from './types.js'
+import type { ExternalRecordView, Label, ProfileViewBasic } from './types.js'
 
 export const LIVESTREAM_HEARTBEAT_WINDOW_MS = 2 * MINUTE
 
@@ -134,7 +129,6 @@ function externalRecordViewOrRefs(
     if (refsOnly) return refs
     return app.bsky.embed.external.viewArticle.$build({
       ...commonFields(views, refs, state, info),
-      associatedProfiles: profilesWithBanners(views, refs, state),
       providerId: getRecordProviderId(document) ?? publisher?.providerId,
       uri: url,
       title: document.title,
@@ -327,7 +321,6 @@ function publicationView(
   const known = views.externalKnownInteractors(uri, state)
   return app.bsky.embed.external.viewArticlePublication.$build({
     ...commonFields(views, [uri], state, info),
-    associatedProfiles: profilesWithBanners(views, [uri], state),
     providerId: getRecordProviderId(record),
     uri: url,
     title: record.name,
@@ -411,7 +404,7 @@ function commonFields(
   const infoOf = (uri: AtUriString) =>
     uri === uris[0] ? root : state.externalRecords!.get(uri)!
   const refs = [...new Set(uris)]
-  const dids = refDids(refs)
+  const dids = [...new Set(refs.map(uriToDid))]
   return {
     associatedRefs: refs.map((uri) =>
       com.atproto.repo.strongRef.$build({
@@ -425,39 +418,6 @@ function commonFields(
     }),
     labels: refs.flatMap((uri) => recordLabels(uri, infoOf(uri), state)),
   }
-}
-
-function refDids(uris: AtUriString[]): DidString[] {
-  return [...new Set(uris.map(uriToDid))]
-}
-
-/**
- * `profileViewDetailed`s built from basic profile hydration only, for the
- * banner. Fields that need further lookups (counts, links, joined-via starter
- * pack) are omitted rather than defaulted, so they never read as real zeros.
- */
-function profilesWithBanners(
-  views: Views,
-  uris: AtUriString[],
-  state: HydrationState,
-): ProfileViewDetailed[] {
-  return refDids(uris).flatMap((did) => {
-    const profile = views.profile(did, state)
-    if (!profile) return []
-    const banner = state.actors?.get(did)?.profile?.banner
-    return [
-      {
-        ...profile,
-        banner: banner
-          ? views.imgUriBuilder.getPresetUri(
-              'banner',
-              did,
-              getBlobCidString(banner),
-            )
-          : undefined,
-      },
-    ]
-  })
 }
 
 function recordLabels(

@@ -300,6 +300,15 @@ describe('pds profile views', () => {
     )
 
     expect(forSnapshot(aliceForAlice.data)).toMatchSnapshot()
+
+    // Basic views, like a post's author, carry the banner too.
+    const { data } = await agent.api.app.bsky.feed.getPosts({
+      uris: [sc.posts[alice][0].ref.uriStr],
+    })
+    expect(aliceForAlice.data.banner).toBeDefined()
+    expect(data.posts[0].author).toMatchObject({
+      banner: aliceForAlice.data.banner,
+    })
   })
 
   it('fetches profile by handle', async ({ network, sc }) => {
