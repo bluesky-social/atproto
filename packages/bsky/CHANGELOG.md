@@ -1,5 +1,15 @@
 # @atproto/bsky
 
+## 0.5.38
+
+### Patch Changes
+
+- [#6157](https://github.com/bluesky-social/atproto/pull/6157) [`280ff3a`](https://github.com/bluesky-social/atproto/commit/280ff3af851e2f30d1f7f1b919177c45685d88d0) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - `app.bsky.embed.getEmbedExternalView` treats records unavailable to the viewer (blocked, taken down, or otherwise moderated) as missing in every output, including validation errors. A blocked canonical record or publication now returns the same response as a missing one.
+
+- [#6177](https://github.com/bluesky-social/atproto/pull/6177) [`0679eda`](https://github.com/bluesky-social/atproto/commit/0679eda616f01f7a6d094d4944abf5a063aace98) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Basic and standard profile views include the profile banner.
+
+- [#6177](https://github.com/bluesky-social/atproto/pull/6177) [`0679eda`](https://github.com/bluesky-social/atproto/commit/0679eda616f01f7a6d094d4944abf5a063aace98) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Publication recommendations omit publications the viewer already subscribes to.
+
 ## 0.5.37
 
 ### Patch Changes

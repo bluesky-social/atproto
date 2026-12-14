@@ -1,5 +1,19 @@
 # @atproto/dev-env
 
+## 0.9.0
+
+### Minor Changes
+
+- [#6161](https://github.com/bluesky-social/atproto/pull/6161) [`545fb4d`](https://github.com/bluesky-social/atproto/commit/545fb4dc55b768e511e34c75ab9521834f594e2b) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Services listen on a port the OS picks, or take over a socket bound before they are configured (`ReservedPort`), rather than on port numbers picked ahead of time, which another process could bind first. `TestBsky` indexes a PDS's repos once `subscribeRepos()` is called, rather than subscribing to `repoProvider` from its config, and `BskyConfig` drops `repoProvider` and `pdsPort`.
+
+### Patch Changes
+
+- [#6170](https://github.com/bluesky-social/atproto/pull/6170) [`c2aca27`](https://github.com/bluesky-social/atproto/commit/c2aca2787893b229d1df1f07a72b86a7de36a85f) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `TestNetwork` creates the DIDs of the ozone and lexicon-authority accounts on the PLC, rather than on a third-party PDS that it started to host them until they migrated to its PDS. The PDSes of `TestNetworkNoAppView` are configured with the lexicon authority's DID from the start.
+- Updated dependencies [[`280ff3a`](https://github.com/bluesky-social/atproto/commit/280ff3af851e2f30d1f7f1b919177c45685d88d0), [`7cbe6ac`](https://github.com/bluesky-social/atproto/commit/7cbe6acff087b9ab5b142e27fbc87e5369b0658f), [`0679eda`](https://github.com/bluesky-social/atproto/commit/0679eda616f01f7a6d094d4944abf5a063aace98), [`545fb4d`](https://github.com/bluesky-social/atproto/commit/545fb4dc55b768e511e34c75ab9521834f594e2b), [`6cac99b`](https://github.com/bluesky-social/atproto/commit/6cac99b3028ae08a73b13b11400405d24a631c89), [`0d3ed47`](https://github.com/bluesky-social/atproto/commit/0d3ed47675ec1cb02cc21f616656b2f9b61dd323), [`14ffd74`](https://github.com/bluesky-social/atproto/commit/14ffd74515ba171a98bdd0323c41ff6fff99ba18), [`ce1adfc`](https://github.com/bluesky-social/atproto/commit/ce1adfc4e43a80831366cbd5ff82d6fab963ab26), [`0679eda`](https://github.com/bluesky-social/atproto/commit/0679eda616f01f7a6d094d4944abf5a063aace98)]:
+  - @atproto/bsky@0.5.38
+  - @atproto/ozone@0.16.17
+  - @atproto/pds@0.7.1
+
 ## 0.8.8
 
 ### Patch Changes

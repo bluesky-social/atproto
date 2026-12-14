@@ -1,5 +1,19 @@
 # @atproto/ozone
 
+## 0.16.17
+
+### Patch Changes
+
+- [#6175](https://github.com/bluesky-social/atproto/pull/6175) [`7cbe6ac`](https://github.com/bluesky-social/atproto/commit/7cbe6acff087b9ab5b142e27fbc87e5369b0658f) Thanks [@mozzius](https://github.com/mozzius)! - Remove a label from every version of an edited post, not just the version the moderator acted on
+
+- [#6161](https://github.com/bluesky-social/atproto/pull/6161) [`545fb4d`](https://github.com/bluesky-social/atproto/commit/545fb4dc55b768e511e34c75ab9521834f594e2b) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `start()` takes a `socket` option: a server already listening on the configured port, whose socket it takes over rather than listening on the port itself.
+
+- [#6176](https://github.com/bluesky-social/atproto/pull/6176) [`0d3ed47`](https://github.com/bluesky-social/atproto/commit/0d3ed47675ec1cb02cc21f616656b2f9b61dd323) Thanks [@foysalit](https://github.com/foysalit)! - Use the same account acknowledgement cascade for immediate and scheduled takedowns, and retry scheduled actions after transient PostgreSQL locking errors.
+  Send scheduled takedown emails after the takedown transaction commits.
+  Bound database lock waits so the daemon can continue processing other scheduled actions.
+
+- [#6178](https://github.com/bluesky-social/atproto/pull/6178) [`ce1adfc`](https://github.com/bluesky-social/atproto/commit/ce1adfc4e43a80831366cbd5ff82d6fab963ab26) Thanks [@gcwill70](https://github.com/gcwill70)! - Enforce role permissions when creating, updating, or deleting Ozone instance settings.
+
 ## 0.16.16
 
 ### Patch Changes
