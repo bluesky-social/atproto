@@ -406,6 +406,19 @@ describe('actor store deletion', () => {
     await expect(store.hide(did)).resolves.toBe(hidden)
   })
 
+  it('keeps the time a store was hidden at when hidden again', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:retried' as DidString
+    await createAccountIn(store, did)
+    const hidden = await store.hide(did)
+    await fs.utimes(hidden, 0, 0)
+
+    await store.hide(did)
+
+    expect(await store.hiddenAt(did)).toBe(0)
+  })
+
   it('refuses to create a store while its deletion is pending', async ({
     destroyStore: store,
   }) => {

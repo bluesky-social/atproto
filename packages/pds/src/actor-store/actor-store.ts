@@ -241,9 +241,11 @@ export class ActorStore {
       await fs.rename(directory, hidden)
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code
-      // Already hidden, or gone. Either way, the hidden directory records
-      // that the account's blobs are left to delete.
       if (code === 'ENOENT') {
+        // Already hidden: it keeps the time it was hidden at
+        if (await fileExists(hidden)) return hidden
+        // Gone: the hidden directory still records that the account's blobs
+        // are left to delete
         await mkdir(hidden, { recursive: true })
       } else if (code === 'ENOTEMPTY' || code === 'EEXIST') {
         // Left over from an earlier deletion of this DID, then re-created by
