@@ -499,12 +499,19 @@ describe('account deletion in two phases', () => {
     expect(destroy).toHaveBeenCalledOnce()
   })
 
-  it('answers AccountNotFound when there is nothing to delete', async ({
+  it('succeeds without a tombstone when there is nothing to delete', async ({
     network,
   }) => {
-    await expect(
-      adminDelete(network, 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'),
-    ).rejects.toMatchObject({ error: 'AccountNotFound' })
+    const did = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
+
+    await adminDelete(network, did)
+
+    const events = await network.pds.ctx.sequencer.db.db
+      .selectFrom('repo_seq')
+      .select('seq')
+      .where('did', '=', did)
+      .execute()
+    expect(events).toEqual([])
   })
 })
 
