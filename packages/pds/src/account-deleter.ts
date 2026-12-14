@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { MINUTE, fileExists } from '@atproto/common'
+import { MINUTE, allFulfilled, fileExists } from '@atproto/common'
 import type { DidString } from '@atproto/syntax'
 import { AuthRequiredError, InvalidRequestError } from '@atproto/xrpc-server'
 import type { AccountManager } from './account-manager/account-manager.js'
@@ -88,14 +88,14 @@ export class AccountDeleter implements AsyncDisposable {
 
   /** Waits for the removals in flight, then removes every hidden store. */
   async processAll(): Promise<void> {
-    await Promise.all(this.inflight.values())
+    await allFulfilled(this.inflight.values())
     await this.sweep()
   }
 
   /** Stops the sweep and the removals in flight, and waits for them. */
   async destroy(): Promise<void> {
     this.abortController.abort()
-    await Promise.all([this.running, ...this.inflight.values()])
+    await allFulfilled([this.running, ...this.inflight.values()])
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
