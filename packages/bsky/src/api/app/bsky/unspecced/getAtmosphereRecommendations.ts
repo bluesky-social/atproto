@@ -52,8 +52,11 @@ const SOURCES = {
   },
   publications: {
     collection: site.standard.publication.$type,
+    // @NOTE Publications the viewer already subscribes to are not recommended.
+    // An unknown subscription state keeps the publication.
     toView: (view) =>
-      app.bsky.embed.external.viewArticlePublication.$isTypeOf(view)
+      app.bsky.embed.external.viewArticlePublication.$isTypeOf(view) &&
+      !view.viewer?.subscription
         ? view
         : undefined,
     getSkeleton: async (iris, params, options) => {

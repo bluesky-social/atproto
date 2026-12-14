@@ -2544,7 +2544,7 @@ describe('Atmosphere recommendations', () => {
     },
   )
 
-  it('populates publication subscriptions alongside article and gallery likes without preview hydration', async () => {
+  it('populates viewer states without preview hydration and omits subscribed publications', async () => {
     await using fixture = await setup()
     fixture.iris.activityResponse = {
       items: [docUri, galleryUri, doc2Uri].map((uri) => ({ uri })),
@@ -2606,7 +2606,6 @@ describe('Atmosphere recommendations', () => {
       },
       { view: { viewer: { like: favorite } } },
       { view: { viewer: {}, publisher: { viewer: { subscription } } } },
-      { view: { viewer: { subscription }, subscriptionCount: 4 } },
     ])
     expect(
       byActor.mock.calls.filter(
@@ -2624,7 +2623,7 @@ describe('Atmosphere recommendations', () => {
       { view: { viewer: {}, publisher: { viewer: {} } } },
       { view: { viewer: {} } },
       { view: { viewer: {}, publisher: { viewer: {} } } },
-      { view: { viewer: {} } },
+      { view: { viewer: {}, subscriptionCount: 4 } },
     ])
   })
 
