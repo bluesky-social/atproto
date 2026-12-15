@@ -41,6 +41,7 @@ import getSuggestedFeeds from './app/bsky/feed/getSuggestedFeeds.js'
 import getTimeline from './app/bsky/feed/getTimeline.js'
 import searchPosts from './app/bsky/feed/searchPosts.js'
 import searchPostsV2 from './app/bsky/feed/searchPostsV2.js'
+import searchTopics from './app/bsky/feed/searchTopics.js'
 import getActorStarterPacks from './app/bsky/graph/getActorStarterPacks.js'
 import getBlocks from './app/bsky/graph/getBlocks.js'
 import getFollowers from './app/bsky/graph/getFollowers.js'
@@ -158,6 +159,7 @@ export default function (server: Server, ctx: AppContext) {
   getPosts(server, ctx)
   searchPosts(server, ctx)
   searchPostsV2(server, ctx)
+  searchTopics(server, ctx)
   getActorLikes(server, ctx)
   getProfile(server, ctx)
   getProfiles(server, ctx)
