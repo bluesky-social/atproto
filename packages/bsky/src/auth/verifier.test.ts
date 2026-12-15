@@ -291,3 +291,47 @@ describe('internal service token', () => {
     await expect(verifier.internal(req)).rejects.toThrow()
   })
 })
+
+describe('roleOrInternal', () => {
+  const rolodexSecret = randomBytes(32)
+  const verifier = createVerifier(undefined, { rolodex: rolodexSecret })
+
+  const basicCtx = (password: string) =>
+    ({
+      req: {
+        url: `/xrpc/${method}`,
+        originalUrl: `/xrpc/${method}`,
+        headers: {
+          authorization: `Basic ${Buffer.from(`admin:${password}`).toString('base64')}`,
+        },
+      },
+    }) as never
+
+  it('accepts an internal service token', async () => {
+    const token = await createToken({
+      secret: rolodexSecret,
+      typ: 'internal+jwt',
+      claims: { iss: 'rolodex', scopes: undefined },
+    })
+    await expect(verifier.roleOrInternal(reqCtx(token))).resolves.toEqual({
+      credentials: { type: 'internal', iss: 'rolodex', sub: null },
+    })
+  })
+
+  it('accepts the admin password', async () => {
+    await expect(
+      verifier.roleOrInternal(basicCtx('admin-pass')),
+    ).resolves.toEqual({ credentials: { type: 'role' } })
+  })
+
+  it('rejects other credentials', async () => {
+    const bsgToken = await createToken({
+      secret: randomBytes(32),
+      claims: { sub: userDid },
+    })
+    await expect(verifier.roleOrInternal(reqCtx(bsgToken))).rejects.toThrow()
+    await expect(
+      verifier.roleOrInternal(basicCtx('wrong-pass')),
+    ).rejects.toThrow()
+  })
+})

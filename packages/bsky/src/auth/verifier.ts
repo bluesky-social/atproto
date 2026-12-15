@@ -3,7 +3,7 @@
   1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a labeler's label key when `iss` is `did:plc:x#atproto_labeler`),
       an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`). Service JWTs and entryway session tokens are accepted by all three. Used across `app.bsky.*`.
   2. `role`: called by administrators and internal services such as Rolodex. Basic auth with username `admin` and a configured admin password. Used for contact notifications and admin-capable routes.
-  3. `internal`: called by internal services such as Chat. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user. Same access as the admin password.
+  3. `internal`: called by internal services such as Chat and Rolodex. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user. Same access as the admin password.
   4. `modService`: called by Ozone. Service JWT signed with its labeler key, or its account key for legacy issuers without a fragment. Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` through `roleOrModService`.
 
   Optional variants allow anonymous requests.
@@ -300,6 +300,16 @@ export class AuthVerifier {
   internal = async (ctx: ReqCtx): Promise<InternalOutput> => {
     events.authVerifierRequest('internal')
     return this.internalService(ctx)
+  }
+
+  roleOrInternal = async (
+    ctx: ReqCtx,
+  ): Promise<RoleOutput | InternalOutput> => {
+    if (isBearerToken(ctx.req)) {
+      return this.internal(ctx)
+    } else {
+      return this.role(ctx)
+    }
   }
 
   modService = async (reqCtx: ReqCtx): Promise<ModServiceOutput> => {
