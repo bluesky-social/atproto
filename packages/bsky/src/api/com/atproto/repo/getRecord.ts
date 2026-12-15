@@ -5,7 +5,7 @@ import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.repo.getRecord, {
-    auth: ctx.authVerifier.standardReadOrRoleOptional,
+    auth: ctx.authVerifier.standardReadOptional(),
     handler: async ({ auth, params }) => {
       const { repo, collection, rkey, cid } = params
       const { includeTakedowns } = ctx.authVerifier.parseCreds(auth)

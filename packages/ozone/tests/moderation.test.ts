@@ -787,7 +787,11 @@ describe('moderation', () => {
         {
           did: sc.dids.bob,
         },
-        { headers: network.pds.adminAuthHeaders() },
+        {
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.getSubjectStatus',
+          ),
+        },
       )
       expect(bskyRes1.data.takedown?.applied).toBe(true)
 
@@ -812,7 +816,11 @@ describe('moderation', () => {
         {
           did: sc.dids.bob,
         },
-        { headers: network.bsky.adminAuthHeaders() },
+        {
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.getSubjectStatus',
+          ),
+        },
       )
       expect(bskyRes2.data.takedown?.applied).toBe(false)
 

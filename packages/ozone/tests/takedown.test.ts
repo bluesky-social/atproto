@@ -68,7 +68,11 @@ describe('moderation', () => {
       ),
       bskyAgent.com.atproto.admin.getSubjectStatus(
         { did: sc.dids.carol },
-        { headers: network.bsky.adminAuthHeaders() },
+        {
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.getSubjectStatus',
+          ),
+        },
       ),
       modClient.queryEvents({
         subject: sc.dids.carol,

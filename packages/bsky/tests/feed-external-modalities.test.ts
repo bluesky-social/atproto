@@ -358,7 +358,6 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
     reqLabelers: () => ({ dids: [labeler], redact: new Set([labeler]) }),
     authVerifier: {
       standardReadOptional: () => authenticate,
-      standardReadOrRoleOptional: authenticate,
       parseCreds: ({ credentials }) => ({
         viewer: credentials.type === 'standard' ? credentials.iss : null,
         includeTakedowns: false,
@@ -369,7 +368,7 @@ async function setup(domains = ['stream.example.com', 'grain.social']) {
       }),
     } satisfies Pick<
       AppContext['authVerifier'],
-      'standardReadOptional' | 'standardReadOrRoleOptional' | 'parseCreds'
+      'standardReadOptional' | 'parseCreds'
     >,
   } as unknown as AppContext
   const xrpc = createServer([], { validateResponse: true })

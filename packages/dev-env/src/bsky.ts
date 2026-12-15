@@ -1,6 +1,5 @@
 import type { AddressInfo } from 'node:net'
 import { Client as PlcClient } from '@did-plc/lib'
-import * as ui8 from 'uint8arrays'
 import { AtpAgent } from '@atproto/api'
 import * as bsky from '@atproto/bsky'
 import { SECOND } from '@atproto/common-web'
@@ -8,7 +7,7 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { Client } from '@atproto/lex-client'
 import type { UriString } from '@atproto/lex-schema'
 import type { DidString } from '@atproto/syntax'
-import { ADMIN_PASSWORD, EXAMPLE_LABELER } from './const.js'
+import { EXAMPLE_LABELER } from './const.js'
 import { SetupStack, disposableStack } from './setup-stack.js'
 import type { BskyConfig } from './types.js'
 export * from '@atproto/bsky'
@@ -110,7 +109,6 @@ export class TestBsky implements AsyncDisposable {
       notificationsV2MaxGroupItemsWithRelatedViews:
         cfg.notificationsV2MaxGroupItemsWithRelatedViews ?? 10,
       bskyFeedgenDids: cfg.bskyFeedgenDids ?? new Set(),
-      adminPasswords: [ADMIN_PASSWORD],
       etcdHosts: [],
     })
 
@@ -227,20 +225,6 @@ export class TestBsky implements AsyncDisposable {
     const client = new Client({ service: this.url })
     client.setLabelers([EXAMPLE_LABELER])
     return client
-  }
-
-  adminAuth(): string {
-    const [password] = this.ctx.cfg.adminPasswords
-    return (
-      'Basic ' +
-      ui8.toString(ui8.fromString(`admin:${password}`, 'utf8'), 'base64pad')
-    )
-  }
-
-  adminAuthHeaders() {
-    return {
-      authorization: this.adminAuth(),
-    }
   }
 
   async close() {

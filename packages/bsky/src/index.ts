@@ -257,7 +257,6 @@ export class BskyAppView {
       ownDid: config.serverDid,
       alternateAudienceDids: config.alternateAudienceDids,
       modServiceDid: config.modServiceDid,
-      adminPasses: config.adminPasswords,
       entrywayJwtPublicKey,
       bsgJwtSecret,
       internalServiceSecrets,
