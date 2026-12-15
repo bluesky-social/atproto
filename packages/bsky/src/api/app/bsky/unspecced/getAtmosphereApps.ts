@@ -15,6 +15,7 @@ import { resHeaders } from '../../../util.js'
 const MAX_CONFIG_BYTES = 512 * 1024
 const MAX_INPUT_ENTRIES = 100
 const MAX_FEATURED_APPS = 10
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
 const configSchema = l.object({ apps: l.optional(l.unknown()) })
 const appDidSchema = l.optional(l.nullable(l.string({ format: 'did' })))
 type AppCard = app.bsky.unspecced.getAtmosphereApps.AppCard
@@ -170,8 +171,15 @@ function parseApp(entry: unknown): AppEntry | undefined {
     }),
   )
   if (!card.success) return
+  // @NOTE The CMS avatarColor becomes overlayColor; an invalid one is dropped, not the card.
+  const avatarColor =
+    typeof raw.avatarColor === 'string' && HEX_COLOR.test(raw.avatarColor)
+      ? raw.avatarColor
+      : undefined
   return {
-    card: card.value,
+    card: avatarColor
+      ? { ...card.value, overlayColor: avatarColor }
+      : card.value,
     did: did.value ?? undefined,
     featured: raw.featured === true,
   }

@@ -980,6 +980,23 @@ describe('Atmosphere Explore', () => {
       expect(profiles).not.toHaveBeenCalled()
     })
 
+    it('returns valid avatar colors as the overlay color', async () => {
+      await using fixture = await setup({
+        apps: [
+          { id: 'a', avatarColor: '#21DD67' },
+          { id: 'b', avatarColor: 'red' },
+          { id: 'c', avatarColor: null },
+        ],
+      })
+      const { status, body } = await fixture.queryApps()
+      expect(status).toBe(200)
+      expect(body.apps).toEqual([
+        { id: 'a', overlayColor: '#21DD67' },
+        { id: 'b' },
+        { id: 'c' },
+      ])
+    })
+
     test.each([
       { category: 'Writing', expected: ['11', '10'] },
       { category: 'writing', expected: [] },
