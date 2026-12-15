@@ -18,8 +18,9 @@ const it = usersTest
       },
     },
   )
-  // Resolves the mod service's dids to this key. Every test relies on it, even
-  // one that signs with another key, hence `auto`.
+  // Resolves the mod service's dids to this key, as both the account and the
+  // labeler key. Every test relies on it, even one that signs with another key,
+  // hence `auto`.
   .extend(
     'modServiceKey',
     { scope: 'file', auto: true },
@@ -38,14 +39,12 @@ const it = usersTest
               'https://w3id.org/security/suites/secp256k1-2019/v1',
             ],
             id: did,
-            verificationMethod: [
-              {
-                id: `${did}#atproto`,
-                type: 'Multikey',
-                controller: did,
-                publicKeyMultibase: modServiceKey.did().replace('did:key:', ''),
-              },
-            ],
+            verificationMethod: ['atproto', 'atproto_label'].map((id) => ({
+              id: `${did}#${id}`,
+              type: 'Multikey',
+              controller: did,
+              publicKeyMultibase: modServiceKey.did().replace('did:key:', ''),
+            })),
           }
         }
         return origResolve.call(this, did, forceRefresh)
@@ -71,7 +70,7 @@ describe('admin auth', () => {
     const agent = network.bsky.getAgent()
     const bskyDid = network.bsky.ctx.cfg.serverDid
     const updateHeaders = await createServiceAuthHeaders({
-      iss: modServiceDid,
+      iss: `${modServiceDid}#atproto_labeler`,
       aud: bskyDid,
       lxm: ids.ComAtprotoAdminUpdateSubjectStatus,
       keypair: modServiceKey,
@@ -88,7 +87,7 @@ describe('admin auth', () => {
     )
 
     const getHeaders = await createServiceAuthHeaders({
-      iss: modServiceDid,
+      iss: `${modServiceDid}#atproto_labeler`,
       aud: bskyDid,
       lxm: ids.ComAtprotoAdminGetSubjectStatus,
       keypair: modServiceKey,
@@ -102,6 +101,32 @@ describe('admin auth', () => {
     expect(res.data.takedown?.applied).toBe(true)
   })
 
+  it('does not allow requests signed with the mod service account key', async ({
+    network,
+    modServiceKey,
+    repoSubject,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const bskyDid = network.bsky.ctx.cfg.serverDid
+    const headers = await createServiceAuthHeaders({
+      iss: modServiceDid,
+      aud: bskyDid,
+      lxm: ids.ComAtprotoAdminUpdateSubjectStatus,
+      keypair: modServiceKey,
+    })
+    const attempt = agent.api.com.atproto.admin.updateSubjectStatus(
+      {
+        subject: repoSubject,
+        takedown: { applied: true, ref: 'test-repo' },
+      },
+      {
+        ...headers,
+        encoding: 'application/json',
+      },
+    )
+    await expect(attempt).rejects.toThrow('Untrusted issuer')
+  })
+
   it('does not allow requests from another did', async ({
     network,
     modServiceKey,
@@ -110,7 +135,7 @@ describe('admin auth', () => {
     const agent = network.bsky.getAgent()
     const bskyDid = network.bsky.ctx.cfg.serverDid
     const headers = await createServiceAuthHeaders({
-      iss: altModDid,
+      iss: `${altModDid}#atproto_labeler`,
       aud: bskyDid,
       lxm: ids.ComAtprotoAdminUpdateSubjectStatus,
       keypair: modServiceKey,
@@ -163,7 +188,7 @@ describe('admin auth', () => {
     const bskyDid = network.bsky.ctx.cfg.serverDid
     const badKey = await Secp256k1Keypair.create()
     const headers = await createServiceAuthHeaders({
-      iss: modServiceDid,
+      iss: `${modServiceDid}#atproto_labeler`,
       aud: bskyDid,
       lxm: ids.ComAtprotoAdminUpdateSubjectStatus,
       keypair: badKey,
@@ -192,7 +217,7 @@ describe('admin auth', () => {
     const agent = network.bsky.getAgent()
     // repo subject is bob, so we set alice as the audience
     const headers = await createServiceAuthHeaders({
-      iss: modServiceDid,
+      iss: `${modServiceDid}#atproto_labeler`,
       aud: sc.dids.alice,
       lxm: ids.ComAtprotoAdminUpdateSubjectStatus,
       keypair: modServiceKey,

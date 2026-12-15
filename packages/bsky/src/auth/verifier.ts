@@ -4,7 +4,7 @@
       an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`). Service JWTs and entryway session tokens are accepted by all three. Used across `app.bsky.*`.
   2. `role`: called by administrators and internal services such as Rolodex. Basic auth with username `admin` and a configured admin password. Used for contact notifications and admin-capable routes.
   3. `internal`: called by internal services such as Chat. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user. Same access as the admin password.
-  4. `modService`: called by Ozone. Service JWT signed with its labeler key, or its account key for legacy issuers without a fragment. Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` through `roleOrModService`.
+  4. `modService`: called by Ozone. Service JWT with `iss` `did:plc:x#atproto_labeler`, signed with its labeler key. Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` through `roleOrModService`.
 
   Optional variants allow anonymous requests.
 */
@@ -307,7 +307,9 @@ export class AuthVerifier {
     const token = bearerTokenFromReq(reqCtx.req)
     const { iss, aud } = await this.verifyServiceJwt(reqCtx, token, {
       aud: this.ownDid,
-      iss: [this.modServiceDid, `${this.modServiceDid}#atproto_labeler`],
+      // Not the bare DID: its `#atproto` key also signs service JWTs minted by
+      // the mod service account's PDS, for any session on that account.
+      iss: [`${this.modServiceDid}#atproto_labeler`],
     })
     return { credentials: { type: 'mod_service', aud, iss } }
   }
