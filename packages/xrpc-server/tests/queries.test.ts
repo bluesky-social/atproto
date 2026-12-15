@@ -171,6 +171,73 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(res.headers['x-test-header-name']).toEqual('test-value')
     })
 
+    it.for([
+      {
+        note: 'a query with a lowercased name',
+        path: '/xrpc/io.example.pingone?message=hello',
+        status: 501,
+      },
+      {
+        note: 'a query with an uppercased name',
+        path: '/xrpc/io.example.PingOne?message=hello',
+        status: 501,
+      },
+      {
+        note: 'a procedure with a lowercased name',
+        path: '/xrpc/io.example.postping',
+        init: {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        },
+        status: 501,
+      },
+      {
+        note: 'an uppercased /XRPC/ prefix',
+        path: '/XRPC/io.example.pingOne?message=hello',
+        status: 404,
+      },
+    ])('does not route $note', async ({ path, init, status }, { url }) => {
+      const res = await fetch(new URL(path, url), init)
+      await res.body?.cancel()
+      expect(res.status).toBe(status)
+    })
+
+    it('routes a query whose authority is not lowercase', async ({ url }) => {
+      const res = await fetch(
+        new URL('/xrpc/IO.Example.pingOne?message=hello', url),
+      )
+      expect(res.status).toBe(200)
+      expect(await res.text()).toBe('hello')
+    })
+
+    it('routes a method registered with a non-lowercase authority', async () => {
+      const server = await buildServer(
+        [
+          {
+            lexicon: 1,
+            id: 'IO.Example.pingUpper',
+            defs: {
+              main: { type: 'query', output: { encoding: 'text/plain' } },
+            },
+          },
+        ],
+        {
+          'IO.Example.pingUpper': () => ({
+            encoding: 'text/plain',
+            body: 'pong',
+          }),
+        },
+      )
+      await using localServer = await createServer(server)
+      const { port } = localServer.address() as AddressInfo
+      const res = await fetch(
+        `http://localhost:${port}/xrpc/io.example.pingUpper`,
+      )
+      expect(res.status).toBe(200)
+      expect(await res.text()).toBe('pong')
+    })
+
     test('aborts the handler signal when the client disconnects', async () => {
       let handlerSignal: AbortSignal | undefined
       const started = deferred<void>()
