@@ -1,5 +1,13 @@
 # @atproto/dev-env
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [[`7a60b77`](https://github.com/bluesky-social/atproto/commit/7a60b775809eac05168c0fcce8fcf6b449a7fed0)]:
+  - @atproto/bsky@0.5.39
+  - @atproto/api@0.34.1
+
 ## 0.9.0
 
 ### Minor Changes
