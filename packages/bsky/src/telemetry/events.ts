@@ -19,7 +19,6 @@ export type AuthVerifierName =
   | 'standard'
   | 'entrywaySession'
   | 'bsg'
-  | 'role'
   | 'internal'
   | 'modService'
   | 'anonymous'

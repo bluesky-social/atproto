@@ -110,7 +110,6 @@ export interface ServerConfigValues {
   handleResolveNameservers?: string[]
   // moderation and administration
   modServiceDid: DidString
-  adminPasswords: string[]
   labelsFromIssuerDids?: DidString[]
   indexedAtEpoch?: Date
   postViewCountsStartAt?: Date
@@ -312,9 +311,6 @@ export class ServerConfig {
         `invalid hostname in BSKY_BLOB_REDIRECT_DOWNSTREAM_HOSTNAMES: ${hostname}`,
       )
     }
-    const adminPasswords = envList(
-      process.env.BSKY_ADMIN_PASSWORDS || process.env.BSKY_ADMIN_PASSWORD,
-    )
     const modServiceDid = process.env.MOD_SERVICE_DID
     assert(modServiceDid != null && isDidString(modServiceDid))
 
@@ -533,7 +529,6 @@ export class ServerConfig {
       blobRateLimitBypassKey,
       blobRateLimitBypassHostname,
       blobRedirectDownstreamHostnames,
-      adminPasswords,
       modServiceDid,
       eventProxyTrackingEndpoint,
       growthBookApiHost,
@@ -774,10 +769,6 @@ export class ServerConfig {
 
   get handleResolveNameservers() {
     return this.cfg.handleResolveNameservers
-  }
-
-  get adminPasswords() {
-    return this.cfg.adminPasswords
   }
 
   get modServiceDid() {

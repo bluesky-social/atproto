@@ -498,7 +498,9 @@ describe('pds author feed views', () => {
 
     const attemptAsAdmin = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: alice },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(ids.AppBskyFeedGetAuthorFeed),
+      },
     )
     expect(attemptAsAdmin.data.feed.length).toEqual(preBlock.feed.length)
 
@@ -542,7 +544,11 @@ describe('pds author feed views', () => {
         ),
         agent.api.app.bsky.feed.getAuthorFeed(
           { actor: alice },
-          { headers: network.bsky.adminAuthHeaders() },
+          {
+            headers: await network.modServiceHeaders(
+              ids.AppBskyFeedGetAuthorFeed,
+            ),
+          },
         ),
       ])
 

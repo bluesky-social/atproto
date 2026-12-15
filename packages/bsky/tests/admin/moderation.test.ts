@@ -70,14 +70,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         did: repoSubject.did,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoAdminDefs.isRepoRef(res.data.subject))
     expect(res.data.subject.did).toEqual(sc.dids.bob)
@@ -98,14 +104,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         did: repoSubject.did,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoAdminDefs.isRepoRef(res.data.subject))
     expect(res.data.subject.did).toEqual(sc.dids.bob)
@@ -122,14 +134,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         uri: recordSubject.uri,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoRepoStrongRef.isMain(res.data.subject))
     expect(res.data.subject.uri).toEqual(recordSubject.uri)
@@ -149,14 +167,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         uri: recordSubject.uri,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoRepoStrongRef.isMain(res.data.subject))
     expect(res.data.subject.uri).toEqual(recordSubject.uri)
@@ -174,7 +198,9 @@ describe('moderation', () => {
         },
         {
           encoding: 'application/json',
-          headers: network.bsky.adminAuthHeaders(),
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.updateSubjectStatus',
+          ),
         },
       )
       const res = await agent.api.com.atproto.admin.getSubjectStatus(
@@ -182,7 +208,11 @@ describe('moderation', () => {
           did: blobSubject.did,
           blob: blobSubject.cid,
         },
-        { headers: network.bsky.adminAuthHeaders() },
+        {
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.getSubjectStatus',
+          ),
+        },
       )
       assert(ComAtprotoAdminDefs.isRepoBlobRef(res.data.subject))
       expect(res.data.subject.did).toEqual(blobSubject.did)
@@ -212,7 +242,9 @@ describe('moderation', () => {
         },
         {
           encoding: 'application/json',
-          headers: network.bsky.adminAuthHeaders(),
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.updateSubjectStatus',
+          ),
         },
       )
 

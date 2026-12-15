@@ -9,7 +9,7 @@ import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.admin.updateSubjectStatus, {
-    auth: ctx.authVerifier.roleOrModService,
+    auth: ctx.authVerifier.modService,
     handler: async ({ input, auth }) => {
       const { canPerformTakedown } = ctx.authVerifier.parseCreds(auth)
       if (!canPerformTakedown) {

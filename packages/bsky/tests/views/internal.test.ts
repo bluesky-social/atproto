@@ -80,7 +80,7 @@ describe('internal views', () => {
   it.beforeEach(({ network }) => network.processAll())
 
   describe('getProfiles', () => {
-    it('requires internal auth, rejecting standard user auth and the admin password', async ({
+    it('requires internal auth, rejecting standard user auth', async ({
       network,
       sc,
       getProfiles,
@@ -95,11 +95,6 @@ describe('internal views', () => {
         { headers: userHeaders },
       )
       expect(user.status).toBe(401)
-      const admin = await getProfiles(
-        { dids: [dids.mix_sub_1] },
-        { headers: network.bsky.adminAuthHeaders() },
-      )
-      expect(admin.status).toBe(401)
     })
 
     it('returns all profiles, with social proof only for the requested subset', async ({

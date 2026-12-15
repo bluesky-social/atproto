@@ -270,6 +270,12 @@ export class TestNetwork
     return { authorization: `Bearer ${jwt}` }
   }
 
+  // Ozone's service JWT for the AppView, signed with its labeler key.
+  async modServiceHeaders(lxm: string) {
+    const { headers } = await this.ozone.ctx.appviewAuth(lxm)
+    return headers
+  }
+
   async adminHeaders({
     username = ADMIN_USERNAME,
     password = ADMIN_PASSWORD,

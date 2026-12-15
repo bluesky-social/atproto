@@ -2,9 +2,8 @@
   How AppView verifies auth:
   1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a labeler's label key when `iss` is `did:plc:x#atproto_labeler`),
       an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`). Service JWTs and entryway session tokens are accepted by all three. Used across `app.bsky.*`.
-  2. `role`: called by administrators and internal services such as Rolodex. Basic auth with username `admin` and a configured admin password. Used for contact notifications and admin-capable routes.
-  3. `internal`: called by internal services such as Chat and Rolodex. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user. Same access as the admin password.
-  4. `modService`: called by Ozone. Service JWT signed with its labeler key, or its account key for legacy issuers without a fragment. Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` through `roleOrModService`.
+  2. `internal`: called by internal services such as Chat and Rolodex. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
+  3. `modService`: called by Ozone. Service JWT signed with its labeler key, or its account key for legacy issuers without a fragment. Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus`.
 
   Optional variants allow anonymous requests.
 */
@@ -50,12 +49,6 @@ type ScopedStandardAuthOpts = StandardAuthOpts & {
 
 type BsgScope = 'read' | 'write:service'
 
-enum RoleStatus {
-  Valid,
-  Invalid,
-  Missing,
-}
-
 type NullOutput = {
   credentials: {
     type: 'none'
@@ -71,12 +64,6 @@ type StandardOutput = {
     iss: DidString
     /** The service JWT from the user's PDS: wrapped in BSG's token as `service_auth`, or sent directly. Undefined for entryway session tokens and for BSG tokens without `service_auth` (OAuth). */
     serviceJwt?: string
-  }
-}
-
-type RoleOutput = {
-  credentials: {
-    type: 'role'
   }
 }
 
@@ -116,7 +103,6 @@ type AuthVerifierOpts = {
   ownDid: DidString
   alternateAudienceDids: DidString[]
   modServiceDid: DidString
-  adminPasses: string[]
   entrywayJwtPublicKey?: KeyObject
   bsgJwtSecret?: Uint8Array
   internalServiceSecrets?: Record<string, Uint8Array>
@@ -126,7 +112,6 @@ export class AuthVerifier {
   public ownDid: DidString
   public standardAudienceDids: Set<DidString>
   public modServiceDid: DidString
-  private adminPasses: Set<string>
   private entrywayJwtPublicKey?: KeyObject
   private bsgJwtSecret?: Uint8Array
   private internalServiceSecrets: Map<string, Uint8Array>
@@ -141,7 +126,6 @@ export class AuthVerifier {
       ...opts.alternateAudienceDids,
     ])
     this.modServiceDid = opts.modServiceDid
-    this.adminPasses = new Set(opts.adminPasses)
     this.entrywayJwtPublicKey = opts.entrywayJwtPublicKey
     this.bsgJwtSecret = opts.bsgJwtSecret
     this.internalServiceSecrets = new Map(
@@ -267,49 +251,9 @@ export class AuthVerifier {
       requireUser: true,
     })
 
-  role = (ctx: ReqCtx): RoleOutput => {
-    events.authVerifierRequest('role')
-    if (this.checkAdminPassword(ctx.req) !== RoleStatus.Valid) {
-      throw new AuthRequiredError()
-    }
-    return { credentials: { type: 'role' } }
-  }
-
-  standardReadOrRoleOptional = async (
-    ctx: ReqCtx,
-  ): Promise<StandardOutput | RoleOutput | NullOutput> => {
-    if (isBearerToken(ctx.req)) {
-      // A bearer token can be a BSG token without `sub` (anonymous request).
-      // `standardRead` would reject it, so this uses `standardReadOptional`.
-      return await this.standardReadOptional()(ctx)
-    } else {
-      const status = this.checkAdminPassword(ctx.req)
-      events.authVerifierRequest(
-        status === RoleStatus.Missing ? 'anonymous' : 'role',
-      )
-      if (status === RoleStatus.Valid) {
-        return { credentials: { type: 'role' } }
-      } else if (status === RoleStatus.Missing) {
-        return this.nullCreds()
-      } else {
-        throw new AuthRequiredError()
-      }
-    }
-  }
-
   internal = async (ctx: ReqCtx): Promise<InternalOutput> => {
     events.authVerifierRequest('internal')
     return this.internalService(ctx)
-  }
-
-  roleOrInternal = async (
-    ctx: ReqCtx,
-  ): Promise<RoleOutput | InternalOutput> => {
-    if (isBearerToken(ctx.req)) {
-      return this.internal(ctx)
-    } else {
-      return this.role(ctx)
-    }
   }
 
   modService = async (reqCtx: ReqCtx): Promise<ModServiceOutput> => {
@@ -322,27 +266,12 @@ export class AuthVerifier {
     return { credentials: { type: 'mod_service', aud, iss } }
   }
 
-  roleOrModService = async (
-    reqCtx: ReqCtx,
-  ): Promise<RoleOutput | ModServiceOutput> => {
-    if (isBearerToken(reqCtx.req)) {
-      return this.modService(reqCtx)
-    } else {
-      return this.role(reqCtx)
-    }
-  }
-
   // #endregion
 
   // #region Credential parsing.
 
   parseCreds(
-    creds:
-      | StandardOutput
-      | RoleOutput
-      | InternalOutput
-      | ModServiceOutput
-      | NullOutput,
+    creds: StandardOutput | InternalOutput | ModServiceOutput | NullOutput,
   ): ParsedCreds {
     const viewer =
       creds.credentials.type === 'standard'
@@ -351,17 +280,16 @@ export class AuthVerifier {
           ? creds.credentials.sub
           : null
 
-    const isAdminAccess =
-      creds.credentials.type === 'role' || creds.credentials.type === 'internal'
+    const isInternal = creds.credentials.type === 'internal'
 
     const includeTakedownsAnd3pBlocks =
-      isAdminAccess ||
+      isInternal ||
       creds.credentials.type === 'mod_service' ||
       (creds.credentials.type === 'standard' &&
         this.isModService(creds.credentials.iss))
 
     const canPerformTakedown =
-      isAdminAccess || creds.credentials.type === 'mod_service'
+      isInternal || creds.credentials.type === 'mod_service'
 
     const isModService =
       creds.credentials.type === 'mod_service' ||
@@ -559,18 +487,6 @@ export class AuthVerifier {
     return payload
   }
 
-  private checkAdminPassword(req: express.Request): RoleStatus {
-    const parsed = parseBasicAuth(req.headers.authorization || '')
-    if (!parsed) {
-      return RoleStatus.Missing
-    }
-    const { username, password } = parsed
-    if (username === 'admin' && this.adminPasses.has(password)) {
-      return RoleStatus.Valid
-    }
-    return RoleStatus.Invalid
-  }
-
   private async verifyServiceJwt<
     TOptions extends {
       iss: string[] | null
@@ -671,7 +587,6 @@ export class AuthVerifier {
 }
 
 const BEARER = 'Bearer '
-const BASIC = 'Basic '
 
 const BSG_JWT_TYP = 'bsg+jwt'
 const BSG_JWT_ISSUER = 'bsg'
@@ -718,22 +633,6 @@ const claimedSession = (
   } catch {
     return {}
   }
-}
-
-const parseBasicAuth = (
-  token: string,
-): { username: string; password: string } | null => {
-  if (!token.startsWith(BASIC)) return null
-  const b64 = token.slice(BASIC.length)
-  let parsed: string[]
-  try {
-    parsed = ui8.toString(ui8.fromString(b64, 'base64pad'), 'utf8').split(':')
-  } catch (err) {
-    return null
-  }
-  const [username, password] = parsed
-  if (!username || !password) return null
-  return { username, password }
 }
 
 const createSecp256k1KeyObject = (

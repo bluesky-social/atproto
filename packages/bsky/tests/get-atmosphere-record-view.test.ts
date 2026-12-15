@@ -240,7 +240,6 @@ async function setup() {
     ownDid: 'did:web:appview.test',
     alternateAudienceDids: [],
     modServiceDid: modService,
-    adminPasses: [],
   })
   authVerifier.standardRead =
     () =>
