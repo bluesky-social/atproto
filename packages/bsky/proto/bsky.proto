@@ -1379,6 +1379,10 @@ message PostsFilters {
   // the 2-char prefix of any `langs` field values of the post record.
   // e.g. a post with langs=["en-US", "fr"] matches ["en"] or ["fr", "ja"] but not ["ja"].
   repeated string languages = 7;
+
+  // Filter posts declaring any of these Topic values. Values are canonicalized before matching.
+  // SearchPostsV2 accepts at most 10 values across filters and exclude.
+  repeated string topics = 8;
 }
 
 message SearchPostsV2Request {
@@ -1453,6 +1457,23 @@ message SearchFeedGeneratorsV2Request {
 message SearchFeedGeneratorsV2Response {
   repeated SearchRecordResult feed_generators = 1;
   PageInfo page_info = 2;
+}
+
+message SearchTopicResult {
+  // Display value selected for this canonical Topic.
+  string value = 1;
+  int64 post_count = 2;
+  // Posts declaring this Topic within the recent count window (e.g. last 24h).
+  int64 post_count_window = 3;
+}
+
+message SearchTopicsRequest {
+  // Query may be empty to return the most active Topics.
+  SearchTypeaheadParams params = 1;
+}
+
+message SearchTopicsResponse {
+  repeated SearchTopicResult topics = 1;
 }
 
 message SearchStarterPacksV2Request {
@@ -2040,6 +2061,7 @@ service Service {
   rpc SearchActorsV2(SearchActorsV2Request) returns (SearchActorsV2Response);
   rpc SearchActorsTypeahead(SearchActorsTypeaheadRequest) returns (SearchActorsTypeaheadResponse);
   rpc SearchFeedGeneratorsV2(SearchFeedGeneratorsV2Request) returns (SearchFeedGeneratorsV2Response);
+  rpc SearchTopics(SearchTopicsRequest) returns (SearchTopicsResponse);
   rpc SearchStarterPacksV2(SearchStarterPacksV2Request) returns (SearchStarterPacksV2Response);
 
   // Suggestions

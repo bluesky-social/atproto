@@ -90,6 +90,7 @@
     "app.bsky.feed.repost",
     "app.bsky.feed.searchPosts",
     "app.bsky.feed.searchPostsV2",
+    "app.bsky.feed.searchTopics",
     "app.bsky.feed.sendInteractions",
     "app.bsky.feed.threadgate",
     "app.bsky.graph.block",
@@ -761,7 +762,11 @@
     },
     "app.bsky.feed.searchPostsV2": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/searchPostsV2.json",
-      "cid": "bafyreieiif2m6k4xjii22jupbrzfwagtojcwxtnar7u6zml4pv6c6ct56u"
+      "cid": "bafyreiacatm7j64uvprsmecd4hsx7zqzsp7wmpbjjbh55i7357q77o754u"
+    },
+    "app.bsky.feed.searchTopics": {
+      "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/searchTopics.json",
+      "cid": "bafyreiaom2bimfcu25cdxnllpgifkbqsoac3e5w336fwdwsq3mzvqxucmm"
     },
     "app.bsky.feed.sendInteractions": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/feed/sendInteractions.json",

@@ -59,6 +59,16 @@
             "items": { "type": "string", "maxLength": 640, "maxGraphemes": 64 },
             "description": "Include posts tagged with any of these hashtags. Do not include the hash (#) prefix."
           },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "maxGraphemes": 100
+            },
+            "description": "Include posts whose declared topic matches any of these values."
+          },
           "excludeAuthors": {
             "type": "array",
             "items": { "type": "string", "format": "at-identifier" },

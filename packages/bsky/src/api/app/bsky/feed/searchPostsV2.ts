@@ -122,6 +122,7 @@ const skeleton = async (
           embeddedAtUris: params.embeddedAtUris ?? [],
           hashtags: params.hashtags ?? [],
           languages: params.languages ?? [],
+          topics: params.topics ?? [],
         },
         exclude: {
           authors: params.excludeAuthors ?? [],
