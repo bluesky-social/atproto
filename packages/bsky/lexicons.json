@@ -985,7 +985,7 @@
     },
     "app.bsky.unspecced.getAtmosphereApps": {
       "uri": "file://../../lexicons-overrides/app/bsky/unspecced/getAtmosphereApps.json",
-      "cid": "bafyreidi7427gg2awao3er6rpo4eyrxcbzvmzgz77smnbjkkmfvsuxrkm4"
+      "cid": "bafyreieukmhuftbbztvv2ikserhlw4ivnufoaah5iw7ae7ql4r3l3cmj5e"
     },
     "app.bsky.unspecced.getAtmosphereExploreArticleRecommendations": {
       "uri": "https://raw.githubusercontent.com/bluesky-social/bsky/refs/heads/main/lexicons/app/bsky/unspecced/getAtmosphereExploreArticleRecommendations.json",

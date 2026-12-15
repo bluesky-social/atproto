@@ -70,6 +70,11 @@
           "type": "string",
           "maxLength": 100
         },
+        "overlayColor": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Hex color (#rrggbb) to show behind the app's avatar."
+        },
         "profile": {
           "type": "ref",
           "ref": "app.bsky.actor.defs#profileViewDetailed",
