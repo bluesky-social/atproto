@@ -7,7 +7,7 @@ import { assertRolodexOrThrowUnimplemented } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.contact.sendNotification, {
-    auth: ctx.authVerifier.role,
+    auth: ctx.authVerifier.roleOrInternal,
     handler: async ({ input }) => {
       // Assert rolodex even though we don't call it, it is a proxy to whether the app is configured with contact import support.
       assertRolodexOrThrowUnimplemented(ctx)
