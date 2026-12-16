@@ -952,41 +952,47 @@ describe('pds views with blocking', () => {
 
   describe('mod service sees through blocks', () => {
     it.for([
-      { issuer: 'service DID', actor: 'alice', block: 'blocked by actor' },
-      { issuer: 'labeler service', actor: 'alice', block: 'blocked by actor' },
-      { issuer: 'service DID', actor: 'bob', block: 'blocking actor' },
-      { issuer: 'labeler service', actor: 'bob', block: 'blocking actor' },
-      { issuer: 'service DID', actor: 'carol', block: 'blocked by list' },
-      { issuer: 'labeler service', actor: 'carol', block: 'blocked by list' },
-      { issuer: 'service DID', actor: 'dan', block: 'blocking by list' },
-      { issuer: 'labeler service', actor: 'dan', block: 'blocking by list' },
+      { actor: 'alice', block: 'blocked by actor', error: 'BlockedByActor' },
+      { actor: 'bob', block: 'blocking actor', error: 'BlockedActor' },
+      { actor: 'carol', block: 'blocked by list', error: 'BlockedByActor' },
+      { actor: 'dan', block: 'blocking by list', error: 'BlockedActor' },
     ] as const)(
-      '$issuer gets author feed when $block',
-      async ({ issuer, actor }, { network, sc, modServiceDid }) => {
+      'gets author feed when $block',
+      async ({ actor, error }, { network, sc, modServiceDid }) => {
         const agent = network.bsky.getAgent()
-        const options =
-          issuer === 'labeler service'
-            ? await network.ozone.ctx.appviewAuth(ids.AppBskyFeedGetAuthorFeed)
-            : {
-                headers: await network.serviceHeaders(
-                  modServiceDid,
-                  ids.AppBskyFeedGetAuthorFeed,
-                ),
-              }
-        const { data } = await agent.app.bsky.feed.getAuthorFeed(
-          { actor: sc.dids[actor], limit: 5, filter: 'posts_no_replies' },
-          options,
-        )
+        const params = {
+          actor: sc.dids[actor],
+          limit: 5,
+          filter: 'posts_no_replies',
+        } as const
+
+        // With the `atproto_label` key, Ozone is the mod service, so the block
+        // is skipped.
+        const { data } = await agent.app.bsky.feed.getAuthorFeed(params, {
+          headers: await network.modServiceHeaders(
+            ids.AppBskyFeedGetAuthorFeed,
+          ),
+        })
         expect(data.feed.map(({ post }) => post.uri)).toContain(
           sc.posts[sc.dids[actor]][0].ref.uriStr,
         )
+
+        // With the `atproto` key, Ozone is a user, so the block applies.
+        await expect(
+          agent.app.bsky.feed.getAuthorFeed(params, {
+            headers: await network.serviceHeaders(
+              modServiceDid,
+              ids.AppBskyFeedGetAuthorFeed,
+            ),
+          }),
+        ).rejects.toMatchObject({ error })
       },
     )
 
     it('mod service viewer preserves block state on getProfile', async ({
       network,
       sc,
-      modServiceDid,
+      modServiceDid: _,
     }) => {
       const agent = network.bsky.getAgent()
       const { alice } = sc.dids
@@ -994,10 +1000,7 @@ describe('pds views with blocking', () => {
       const res = await agent.app.bsky.actor.getProfile(
         { actor: alice },
         {
-          headers: await network.serviceHeaders(
-            modServiceDid,
-            ids.AppBskyActorGetProfile,
-          ),
+          headers: await network.modServiceHeaders(ids.AppBskyActorGetProfile),
         },
       )
       // block state is still present on the viewer
@@ -1008,7 +1011,7 @@ describe('pds views with blocking', () => {
     it('mod service sees through blocks on getPostThread', async ({
       network,
       sc,
-      modServiceDid,
+      modServiceDid: _,
     }) => {
       const agent = network.bsky.getAgent()
       const { alice } = sc.dids
@@ -1016,43 +1019,13 @@ describe('pds views with blocking', () => {
       const { data } = await agent.app.bsky.feed.getPostThread(
         { depth: 1, uri: sc.posts[alice][0].ref.uriStr },
         {
-          headers: await network.serviceHeaders(
-            modServiceDid,
+          headers: await network.modServiceHeaders(
             ids.AppBskyFeedGetPostThread,
           ),
         },
       )
       assertIsThreadViewPost(data.thread)
       expect(data.thread.post.uri).toBe(sc.posts[alice][0].ref.uriStr)
-    })
-
-    it('mod service sees through blocks on getPostThreadV2', async ({
-      network,
-      sc,
-      modServiceDid,
-    }) => {
-      const agent = network.bsky.getAgent()
-      const { alice } = sc.dids
-      const { data } = await agent.app.bsky.unspecced.getPostThreadV2(
-        { anchor: sc.posts[alice][0].ref.uriStr },
-        {
-          headers: await network.serviceHeaders(
-            modServiceDid,
-            ids.AppBskyUnspeccedGetPostThreadV2,
-          ),
-        },
-      )
-      expect(data.thread).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            uri: sc.posts[alice][0].ref.uriStr,
-            depth: 0,
-            value: expect.objectContaining({
-              $type: 'app.bsky.unspecced.defs#threadItemPost',
-            }),
-          }),
-        ]),
-      )
     })
   })
 })

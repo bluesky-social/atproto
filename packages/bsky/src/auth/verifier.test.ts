@@ -325,3 +325,42 @@ describe('internal service token', () => {
     await expect(verifier.internal(req)).rejects.toThrow()
   })
 })
+
+describe('parseCreds', () => {
+  const verifier = createVerifier(undefined)
+  const modServiceDid = 'did:example:moderation'
+
+  it('gives the mod service takedowns and 3p blocks, with Ozone as the viewer', () => {
+    expect(
+      verifier.parseCreds({
+        credentials: {
+          type: 'mod_service',
+          aud: serviceDid,
+          iss: modServiceDid,
+        },
+      }),
+    ).toEqual({
+      viewer: modServiceDid,
+      includeTakedowns: true,
+      include3pBlocks: true,
+      canPerformTakedown: true,
+      isModService: true,
+      skipViewerBlocks: true,
+    })
+  })
+
+  it('treats Ozone with standard credentials as a user', () => {
+    expect(
+      verifier.parseCreds({
+        credentials: { type: 'standard', aud: serviceDid, iss: modServiceDid },
+      }),
+    ).toEqual({
+      viewer: modServiceDid,
+      includeTakedowns: false,
+      include3pBlocks: false,
+      canPerformTakedown: false,
+      isModService: false,
+      skipViewerBlocks: false,
+    })
+  })
+})

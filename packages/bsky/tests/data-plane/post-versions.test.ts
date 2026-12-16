@@ -517,8 +517,7 @@ describe('post version data plane', () => {
       const privileged = await agent.app.bsky.feed.getPostVersions(
         { uri: uri.toString() },
         {
-          headers: await network.serviceHeaders(
-            network.bsky.ctx.cfg.modServiceDid,
+          headers: await network.modServiceHeaders(
             ids.AppBskyFeedGetPostVersions,
           ),
         },
@@ -604,8 +603,13 @@ describe('post version data plane', () => {
       network.bsky.ctx.cfg.modServiceDid,
     )
     try {
-      const response = await getPostVersionsAs(
-        network.bsky.ctx.cfg.modServiceDid,
+      const response = await agent.app.bsky.feed.getPostVersions(
+        { uri: uri.toString() },
+        {
+          headers: await network.modServiceHeaders(
+            ids.AppBskyFeedGetPostVersions,
+          ),
+        },
       )
       expect(response.data.versions).toHaveLength(1)
       expect(response.data.versions[0]).toMatchObject({

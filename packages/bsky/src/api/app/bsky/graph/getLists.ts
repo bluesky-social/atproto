@@ -26,7 +26,7 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.graph.getLists, {
-    auth: ctx.authVerifier.standardReadOptional(),
+    auth: ctx.authVerifier.standardOrModServiceOptional(),
     handler: async ({ params, auth, req }) => {
       const labelers = ctx.reqLabelers(req)
       const { viewer, includeTakedowns, skipViewerBlocks } =

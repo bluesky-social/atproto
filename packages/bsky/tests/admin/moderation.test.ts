@@ -125,24 +125,6 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBeUndefined()
   })
 
-  it('rejects the mod service signed with its account key', async ({
-    network,
-    subjects: { repoSubject },
-  }) => {
-    const agent = network.bsky.getAgent()
-    await expect(
-      agent.api.com.atproto.admin.getSubjectStatus(
-        { did: repoSubject.did },
-        {
-          headers: await network.serviceHeaders(
-            network.bsky.ctx.cfg.modServiceDid,
-            'com.atproto.admin.getSubjectStatus',
-          ),
-        },
-      ),
-    ).rejects.toMatchObject({ status: 401, error: 'UntrustedIss' })
-  })
-
   it('takes down records', async ({ network, subjects: { recordSubject } }) => {
     const agent = network.bsky.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(

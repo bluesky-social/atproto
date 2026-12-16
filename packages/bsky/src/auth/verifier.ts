@@ -1,9 +1,10 @@
 /*
   How AppView verifies auth:
-  1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a labeler's label key when `iss` is `did:plc:x#atproto_labeler`),
+  1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a labeler's label key when `iss` is `did:plc:x#atproto_labeler`, except Ozone's),
       an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`). Service JWTs and entryway session tokens are accepted by all three. Used across `app.bsky.*`.
   2. `internal`: called by internal services such as Chat and Rolodex. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
   3. `modService`: called by Ozone. Service JWT signed with its labeler key (`iss` is `did:plc:x#atproto_labeler`). Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus`.
+  4. `standardOrModService`, `standardOrModServiceOptional` (deprecated): `modService` for Ozone with its labeler key, otherwise `standardRead` or `standardReadOptional`. Used on the endpoints Ozone calls.
 
   Optional variants allow anonymous requests.
 */
@@ -89,7 +90,7 @@ type ModServiceOutput = {
   credentials: {
     type: 'mod_service'
     aud: DidString
-    iss: `${DidString}#atproto_labeler`
+    iss: DidString
   }
 }
 
@@ -195,6 +196,11 @@ export class AuthVerifier {
               'BadJwtAudience',
             )
           }
+          // `standard` rejects Ozone with the `atproto_label` key. Only `modService`
+          // accepts it.
+          if (this.isModServiceIss(iss)) {
+            throw new AuthRequiredError('Untrusted issuer', 'UntrustedIss')
+          }
 
           // Direct atproto-proxy token, from the PDS. For deployments without a BSG.
           return {
@@ -263,9 +269,31 @@ export class AuthVerifier {
       aud: this.ownDid,
       // Ozone with the `atproto_label` key is the mod service.
       // Ozone with the`atproto` key is a user, and should use standard auth.
-      iss: [`${this.modServiceDid}#atproto_labeler` as const],
+      iss: [`${this.modServiceDid}#atproto_labeler`],
     })
-    return { credentials: { type: 'mod_service', aud, iss } }
+    return { credentials: { type: 'mod_service', aud, iss: issuerDid(iss) } }
+  }
+
+  /**
+   * @deprecated Mod service needs should get dedicated endpoints.
+   * They can share internal code with related app-facing endpoints.
+   */
+  standardOrModService = () => {
+    const standard = this.standardRead()
+    return (ctx: ReqCtx): Promise<StandardOutput | ModServiceOutput> =>
+      this.isModServiceToken(ctx.req) ? this.modService(ctx) : standard(ctx)
+  }
+
+  /**
+   * @deprecated Mod service needs should get dedicated endpoints.
+   * They can share internal code with related app-facing endpoints.
+   */
+  standardOrModServiceOptional = () => {
+    const standard = this.standardReadOptional()
+    return (
+      ctx: ReqCtx,
+    ): Promise<StandardOutput | ModServiceOutput | NullOutput> =>
+      this.isModServiceToken(ctx.req) ? this.modService(ctx) : standard(ctx)
   }
 
   // #endregion
@@ -275,36 +303,23 @@ export class AuthVerifier {
   parseCreds(
     creds: StandardOutput | InternalOutput | ModServiceOutput | NullOutput,
   ): ParsedCreds {
-    const viewer =
-      creds.credentials.type === 'standard'
-        ? creds.credentials.iss
-        : creds.credentials.type === 'internal'
-          ? creds.credentials.sub
-          : null
+    const { credentials } = creds
+    const isInternal = credentials.type === 'internal'
+    const isModService = credentials.type === 'mod_service'
 
-    const isInternal = creds.credentials.type === 'internal'
+    // The mod service's viewer is Ozone's DID, and the AppView skips the viewer's blocks.
+    // This is debatable: the mod service isn't a user, so it could have no viewer.
+    const viewer = isInternal ? credentials.sub : credentials.iss
 
-    const includeTakedownsAnd3pBlocks =
-      isInternal ||
-      creds.credentials.type === 'mod_service' ||
-      (creds.credentials.type === 'standard' &&
-        this.isModService(creds.credentials.iss))
-
-    const canPerformTakedown =
-      isInternal || creds.credentials.type === 'mod_service'
-
-    const isModService =
-      creds.credentials.type === 'mod_service' ||
-      (creds.credentials.type === 'standard' &&
-        this.isModService(creds.credentials.iss))
+    const privileged = isInternal || isModService
 
     return {
       viewer,
-      includeTakedowns: includeTakedownsAnd3pBlocks,
-      include3pBlocks: includeTakedownsAnd3pBlocks,
-      canPerformTakedown,
+      includeTakedowns: privileged,
+      include3pBlocks: privileged,
+      canPerformTakedown: privileged,
       isModService,
-      skipViewerBlocks: isModService && viewer !== null,
+      skipViewerBlocks: isModService,
     }
   }
 
@@ -568,13 +583,21 @@ export class AuthVerifier {
     }
   }
 
-  private isModService(
-    iss: string,
-  ): iss is DidString | `${DidString}#atproto_labeler` {
-    return [
-      this.modServiceDid,
-      `${this.modServiceDid}#atproto_labeler`,
-    ].includes(iss)
+  private isModServiceIss(iss: string): boolean {
+    return iss === `${this.modServiceDid}#atproto_labeler`
+  }
+
+  // Whether the token is from Ozone with the `atproto_label` key, read from
+  // `iss` without verifying the token. `modService` verifies it.
+  private isModServiceToken(req: express.Request): boolean {
+    const token = bearerTokenFromReq(req)
+    if (!token) return false
+    try {
+      const { iss } = jose.decodeJwt(token)
+      return typeof iss === 'string' && this.isModServiceIss(iss)
+    } catch {
+      return false
+    }
   }
 
   private nullCreds(): NullOutput {

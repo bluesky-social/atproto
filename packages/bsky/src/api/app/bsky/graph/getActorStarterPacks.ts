@@ -24,7 +24,7 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.graph.getActorStarterPacks, {
-    auth: ctx.authVerifier.standardReadOptional(),
+    auth: ctx.authVerifier.standardOrModServiceOptional(),
     handler: async ({ params, auth, req }) => {
       const { viewer, includeTakedowns, skipViewerBlocks } =
         ctx.authVerifier.parseCreds(auth)
