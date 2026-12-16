@@ -52,6 +52,15 @@ type ScopedStandardAuthOpts = StandardAuthOpts & {
 
 type BsgScope = 'read' | 'write:service'
 
+type ServiceJwtIssuer = DidString | `${DidString}#${string}`
+
+type ServiceJwtCredsBuilder<T> = (
+  iss: ServiceJwtIssuer,
+  aud: string,
+  token: string,
+  opts: StandardAuthOpts,
+) => T
+
 type NullOutput = {
   credentials: {
     type: 'none'
@@ -141,14 +150,25 @@ export class AuthVerifier {
   // `scope` is the scope required from BSG tokens. With `requireUser`, a
   // request without a user is rejected inside the try, so it's counted as a
   // failure.
-  private standardOptionalParameterized(
+  private standardOrModServiceOptionalParameterized<
+    T extends StandardOutput | ModServiceOutput,
+  >(
     opts: ScopedStandardAuthOpts & { requireUser: true },
-  ): (ctx: ReqCtx) => Promise<StandardOutput>
-  private standardOptionalParameterized(
+    buildServiceJwtCreds: ServiceJwtCredsBuilder<T>,
+  ): (ctx: ReqCtx) => Promise<StandardOutput | T>
+  private standardOrModServiceOptionalParameterized<
+    T extends StandardOutput | ModServiceOutput,
+  >(
     opts: ScopedStandardAuthOpts & { requireUser: false },
-  ): (ctx: ReqCtx) => Promise<StandardOutput | NullOutput>
-  private standardOptionalParameterized(opts: ScopedStandardAuthOpts) {
-    return async (ctx: ReqCtx): Promise<StandardOutput | NullOutput> => {
+    buildServiceJwtCreds: ServiceJwtCredsBuilder<T>,
+  ): (ctx: ReqCtx) => Promise<StandardOutput | T | NullOutput>
+  private standardOrModServiceOptionalParameterized<
+    T extends StandardOutput | ModServiceOutput,
+  >(
+    opts: ScopedStandardAuthOpts,
+    buildServiceJwtCreds: ServiceJwtCredsBuilder<T>,
+  ) {
+    return async (ctx: ReqCtx): Promise<StandardOutput | T | NullOutput> => {
       let verifier: AuthVerifierName = 'standard'
       let did: string | undefined
       let appPassword: boolean | undefined
@@ -189,31 +209,11 @@ export class AuthVerifier {
             iss: null,
             aud: null,
           })
-          if (
-            !opts.skipAudCheck &&
-            !(this.standardAudienceDids as Set<string>).has(aud)
-          ) {
-            throw new AuthRequiredError(
-              'jwt audience does not match service did',
-              'BadJwtAudience',
-            )
+          const creds = buildServiceJwtCreds(iss, aud, token, opts)
+          if (creds.credentials.type === 'mod_service') {
+            verifier = 'modService'
           }
-          // `standard` rejects Ozone with the `atproto_label` key. Only `modService`
-          // accepts it.
-          if (this.isModServiceIss(iss)) {
-            throw new AuthRequiredError('Untrusted issuer', 'UntrustedIss')
-          }
-
-          // Direct atproto-proxy token, from the PDS. For deployments without a BSG.
-          return {
-            credentials: {
-              type: 'standard',
-              // The fragment only selects the key to be used for verification.
-              iss: issuerDid(iss),
-              aud,
-              serviceJwt: token,
-            },
-          }
+          return creds
         } else {
           if (opts.requireUser) {
             throw new AuthRequiredError(undefined, 'AuthMissing')
@@ -239,25 +239,22 @@ export class AuthVerifier {
   }
 
   standardReadOptional = (opts: StandardAuthOpts = {}) =>
-    this.standardOptionalParameterized({
-      ...opts,
-      scope: 'read',
-      requireUser: false,
-    })
+    this.standardOrModServiceOptionalParameterized(
+      { ...opts, scope: 'read', requireUser: false },
+      this.standardCreds,
+    )
 
   standardRead = (opts: StandardAuthOpts = {}) =>
-    this.standardOptionalParameterized({
-      ...opts,
-      scope: 'read',
-      requireUser: true,
-    })
+    this.standardOrModServiceOptionalParameterized(
+      { ...opts, scope: 'read', requireUser: true },
+      this.standardCreds,
+    )
 
   standardWriteService = (opts: StandardAuthOpts = {}) =>
-    this.standardOptionalParameterized({
-      ...opts,
-      scope: 'write:service',
-      requireUser: true,
-    })
+    this.standardOrModServiceOptionalParameterized(
+      { ...opts, scope: 'write:service', requireUser: true },
+      this.standardCreds,
+    )
 
   internal = async (ctx: ReqCtx): Promise<InternalOutput> => {
     events.authVerifierRequest('internal')
@@ -273,30 +270,28 @@ export class AuthVerifier {
       // Ozone with the`atproto` key is a user, and should use standard auth.
       iss: [`${this.modServiceDid}#atproto_labeler`],
     })
-    return { credentials: { type: 'mod_service', aud, iss: issuerDid(iss) } }
+    return this.modServiceCreds(iss, aud)
   }
 
   /**
    * @deprecated Mod service needs should get dedicated endpoints.
    * They can share internal code with related app-facing endpoints.
    */
-  standardOrModService = () => {
-    const standard = this.standardRead()
-    return (ctx: ReqCtx): Promise<StandardOutput | ModServiceOutput> =>
-      this.isModServiceToken(ctx.req) ? this.modService(ctx) : standard(ctx)
-  }
+  standardOrModService = () =>
+    this.standardOrModServiceOptionalParameterized(
+      { scope: 'read', requireUser: true },
+      this.standardOrModServiceCreds,
+    )
 
   /**
    * @deprecated Mod service needs should get dedicated endpoints.
    * They can share internal code with related app-facing endpoints.
    */
-  standardOrModServiceOptional = () => {
-    const standard = this.standardReadOptional()
-    return (
-      ctx: ReqCtx,
-    ): Promise<StandardOutput | ModServiceOutput | NullOutput> =>
-      this.isModServiceToken(ctx.req) ? this.modService(ctx) : standard(ctx)
-  }
+  standardOrModServiceOptional = () =>
+    this.standardOrModServiceOptionalParameterized(
+      { scope: 'read', requireUser: false },
+      this.standardOrModServiceCreds,
+    )
 
   // #endregion
 
@@ -377,13 +372,7 @@ export class AuthVerifier {
       throw new AuthRequiredError('Bad token scope', 'InvalidToken')
     }
 
-    return {
-      credentials: {
-        type: 'standard',
-        aud: this.ownDid,
-        iss: sub as DidString,
-      },
-    }
+    return this.entrywaySessionCreds(sub as DidString)
   }
 
   // BSG token, issued by BSG for the requests it forwards. Without `sub`, the
@@ -420,18 +409,7 @@ export class AuthVerifier {
     if (!isDidString(payload.sub)) {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
-    return {
-      credentials: {
-        type: 'standard',
-        aud: this.ownDid,
-        iss: payload.sub,
-        // From atproto-proxy, has a service JWT. From oauth, it doesn't have a service JWT.
-        serviceJwt:
-          typeof payload.service_auth === 'string'
-            ? payload.service_auth
-            : undefined,
-      },
-    }
+    return this.bsgCreds(payload.sub, payload.service_auth)
   }
 
   // Token signed by an internal service, such as Chat, with the secret
@@ -463,13 +441,7 @@ export class AuthVerifier {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
     events.internalAuthVerified(issuer)
-    return {
-      credentials: {
-        type: 'internal',
-        iss: issuer,
-        sub: payload.sub ?? null,
-      },
-    }
+    return this.internalCreds(issuer, payload.sub ?? null)
   }
 
   // Verifies tokens signed with a shared secret.
@@ -578,7 +550,7 @@ export class AuthVerifier {
     assertLxmCheck()
 
     return {
-      iss: payload.iss as (DidString | `${DidString}#${string}`) &
+      iss: payload.iss as ServiceJwtIssuer &
         (TOptions extends { iss: ReadonlyArray<infer I> } ? I : unknown),
       aud: payload.aud as string &
         (TOptions extends { aud: infer A extends string } ? A : unknown),
@@ -589,17 +561,73 @@ export class AuthVerifier {
     return iss === `${this.modServiceDid}#atproto_labeler`
   }
 
-  // Whether the token is from Ozone with the `atproto_label` key, read from
-  // `iss` without verifying the token. `modService` verifies it.
-  private isModServiceToken(req: express.Request): boolean {
-    const token = bearerTokenFromReq(req)
-    if (!token) return false
-    try {
-      const { iss } = jose.decodeJwt(token)
-      return typeof iss === 'string' && this.isModServiceIss(iss)
-    } catch {
-      return false
+  // #endregion
+
+  // #region Credential builders.
+
+  private bsgCreds(iss: DidString, serviceAuth: unknown): StandardOutput {
+    return {
+      credentials: {
+        type: 'standard',
+        aud: this.ownDid,
+        iss,
+        // From atproto-proxy, has a service JWT. From oauth, it doesn't have a service JWT.
+        serviceJwt: typeof serviceAuth === 'string' ? serviceAuth : undefined,
+      },
     }
+  }
+
+  private entrywaySessionCreds(iss: DidString): StandardOutput {
+    return { credentials: { type: 'standard', aud: this.ownDid, iss } }
+  }
+
+  private standardCreds: ServiceJwtCredsBuilder<StandardOutput> = (
+    iss,
+    aud,
+    token,
+    opts,
+  ) => {
+    if (
+      !opts.skipAudCheck &&
+      !(this.standardAudienceDids as Set<string>).has(aud)
+    ) {
+      throw badJwtAudience()
+    }
+    if (this.isModServiceIss(iss)) {
+      throw new AuthRequiredError('Untrusted issuer', 'UntrustedIss')
+    }
+
+    return {
+      credentials: {
+        type: 'standard',
+        iss: issuerDid(iss),
+        aud,
+        serviceJwt: token,
+      },
+    }
+  }
+
+  private modServiceCreds(
+    iss: ServiceJwtIssuer,
+    aud: DidString,
+  ): ModServiceOutput {
+    return { credentials: { type: 'mod_service', aud, iss: issuerDid(iss) } }
+  }
+
+  private internalCreds(iss: string, sub: DidString | null): InternalOutput {
+    return { credentials: { type: 'internal', iss, sub } }
+  }
+
+  private standardOrModServiceCreds: ServiceJwtCredsBuilder<
+    StandardOutput | ModServiceOutput
+  > = (iss, aud, token, opts) => {
+    if (!this.isModServiceIss(iss)) {
+      return this.standardCreds(iss, aud, token, opts)
+    }
+    if (aud !== this.ownDid) {
+      throw badJwtAudience()
+    }
+    return this.modServiceCreds(iss, aud)
   }
 
   private nullCreds(): NullOutput {
@@ -612,6 +640,13 @@ export class AuthVerifier {
   }
 
   // #endregion
+}
+
+function badJwtAudience(): AuthRequiredError {
+  return new AuthRequiredError(
+    'jwt audience does not match service did',
+    'BadJwtAudience',
+  )
 }
 
 const BEARER = 'Bearer '
@@ -633,7 +668,7 @@ const bearerTokenFromReq = (req: express.Request): string | null => {
 }
 
 // service refs may look like "did:plc:example#service_id". we want to extract the did part "did:plc:example".
-const issuerDid = (iss: DidString | `${DidString}#${string}`): DidString =>
+const issuerDid = (iss: ServiceJwtIssuer): DidString =>
   iss.split('#')[0] as DidString
 
 // The service id in `iss` selects the key that signed the JWT: the account key
