@@ -207,7 +207,7 @@ export class ActorStore {
 
     const db: ActorDb = getDb(dbLocation, {
       disableWalAutoCheckpoint: this.cfg.disableWalAutoCheckpoint,
-      fileMustExist: false,
+      create: true,
     })
     try {
       await db.ensureWal()

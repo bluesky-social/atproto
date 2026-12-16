@@ -38,7 +38,7 @@ export const getAndMigrateRecoveryDb = async (
   // Created on the first recovery
   const db = Database.sqlite<RecoveryDbSchema>(location, {
     pragmas,
-    fileMustExist: false,
+    create: true,
   })
   const migrator = new Migrator(db.db, migrations)
   await migrator.migrateToLatestOrThrow()

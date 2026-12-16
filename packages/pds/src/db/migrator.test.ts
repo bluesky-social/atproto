@@ -50,7 +50,7 @@ const it = test
     const dir = await mkdtemp(path.join(tmpdir(), 'pds-migrator-'))
     stack.defer(() => rm(dir, { recursive: true, force: true }))
     const file = path.join(dir, 'test.sqlite')
-    const db = Database.sqlite(file, { fileMustExist: false })
+    const db = Database.sqlite(file, { create: true })
     await db.ensureWal()
     await db.close()
     const cleanup = stack.move()

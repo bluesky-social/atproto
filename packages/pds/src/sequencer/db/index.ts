@@ -14,7 +14,7 @@ export const getDb = (
     ? { wal_autocheckpoint: '0' }
     : {}
   // Created on first boot
-  return Database.sqlite(location, { pragmas, fileMustExist: false })
+  return Database.sqlite(location, { pragmas, create: true })
 }
 
 export const getMigrator = (db: Database<SequencerDbSchema>) => {

@@ -43,7 +43,7 @@ never by deleting account rows and calling `ActorStore.destroy()` in a route:
   store without rows may belong to an account being created.
 - Removing an account's data must not need a readable store: blobs go
   through `BlobStore.deleteAll()`. `Database.sqlite()` never creates a
-  database unless passed `fileMustExist: false`, which only first boot and
+  database unless passed `create: true`, which only first boot and
   `ActorStore.create()` do.
 
 ## Record writes parse their input strictly

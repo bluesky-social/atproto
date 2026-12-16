@@ -27,13 +27,13 @@ export class Database<Schema> implements AsyncDisposable {
     location: string,
     opts?: {
       pragmas?: Record<string, string>
-      // Unless false, throw rather than create a database that doesn't exist
-      fileMustExist?: boolean
+      // Create the database if missing, rather than throw
+      create?: boolean
     },
   ): Database<T> {
     const sqliteDb = new SqliteDB(location, {
       timeout: 0, // handled by application
-      fileMustExist: opts?.fileMustExist ?? true,
+      fileMustExist: !opts?.create,
     })
     const pragmas = {
       ...DEFAULT_PRAGMAS,
