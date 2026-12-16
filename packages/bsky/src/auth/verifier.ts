@@ -3,7 +3,7 @@
   1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a labeler's label key when `iss` is `did:plc:x#atproto_labeler`),
       an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`). Service JWTs and entryway session tokens are accepted by all three. Used across `app.bsky.*`.
   2. `internal`: called by internal services such as Chat and Rolodex. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
-  3. `modService`: called by Ozone. Service JWT signed with its labeler key, or its account key for legacy issuers without a fragment. Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus`.
+  3. `modService`: called by Ozone. Service JWT signed with its labeler key (`iss` is `did:plc:x#atproto_labeler`). Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus`.
 
   Optional variants allow anonymous requests.
 */
@@ -89,7 +89,7 @@ type ModServiceOutput = {
   credentials: {
     type: 'mod_service'
     aud: DidString
-    iss: DidString | `${DidString}#${string}`
+    iss: `${DidString}#atproto_labeler`
   }
 }
 
@@ -261,7 +261,9 @@ export class AuthVerifier {
     const token = bearerTokenFromReq(reqCtx.req)
     const { iss, aud } = await this.verifyServiceJwt(reqCtx, token, {
       aud: this.ownDid,
-      iss: [this.modServiceDid, `${this.modServiceDid}#atproto_labeler`],
+      // Ozone with the `atproto_label` key is the mod service.
+      // Ozone with the`atproto` key is a user, and should use standard auth.
+      iss: [`${this.modServiceDid}#atproto_labeler` as const],
     })
     return { credentials: { type: 'mod_service', aud, iss } }
   }
