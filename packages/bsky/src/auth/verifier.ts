@@ -1,10 +1,12 @@
 /*
   How AppView verifies auth:
   1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a labeler's label key when `iss` is `did:plc:x#atproto_labeler`, except Ozone's),
-      an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`). Service JWTs and entryway session tokens are accepted by all three. Used across `app.bsky.*`.
-  2. `internal`: called by internal services such as Chat and Rolodex. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
-  3. `modService`: called by Ozone. Service JWT signed with its labeler key (`iss` is `did:plc:x#atproto_labeler`). Accepted on `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus`.
-  4. `standardOrModService`, `standardOrModServiceOptional` (deprecated): `modService` for Ozone with its labeler key, otherwise `standardRead` or `standardReadOptional`. Used on the endpoints Ozone calls.
+      an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`).
+    - Used across `app.bsky.*`.
+  2. `internal`: called by internal services. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
+    - Used across `internal.bsky.*`, and possibly some other route that existed before the `internal.bsky.*` pattern.
+  3. `modService`: called by Ozone. Service JWT signed with its labeler key.
+    - Used in ad-hoc endpoints. Ideally, we'd have some NSID pattern for mod-service only, and separated routes from app-facing routes.
 
   Optional variants allow anonymous requests.
 */
