@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream'
 import {
   GetObjectCommand,
+  type ListObjectsV2CommandOutput,
   NoSuchKey,
   NotFound,
   S3,
@@ -388,46 +389,73 @@ export class S3BlobStore implements BlobStore {
   // Deletes current objects only, like every delete here: in a bucket with
   // versioning, noncurrent versions are left to the bucket's lifecycle rules.
   // It deletes every object under the DID's prefixes, so a bucket must not be
-  // shared by PDSes that may both hold the same DID.
+  // shared by PDSes that may both hold the same DID. A failure doesn't stop
+  // it: it deletes all it can, then throws what failed. An abort does.
   async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
+    const signal = options?.signal
+    const errors: unknown[] = []
     // The trailing slash keeps a DID from matching another that it prefixes
     for (const prefix of ['blocks', 'tmp', 'quarantine']) {
-      await this.deletePrefix(`${prefix}/${this.did}/`, options?.signal)
+      try {
+        await this.deletePrefix(`${prefix}/${this.did}/`, signal)
+      } catch (err) {
+        signal?.throwIfAborted()
+        errors.push(err)
+      }
     }
+    if (errors.length) throw aggregateErrors(errors)
   }
 
+  // Goes on past a batch it fails to delete, then throws what failed. A
+  // listing that fails ends it, since the next page can't be found without it.
   private async deletePrefix(
     prefix: string,
     signal?: AbortSignal,
   ): Promise<void> {
+    const errors: unknown[] = []
     let ContinuationToken: string | undefined
     do {
       signal?.throwIfAborted()
-      const page = await this.client.listObjectsV2(
-        { Bucket: this.bucket, Prefix: prefix, ContinuationToken },
-        { abortSignal: signal },
-      )
-      const keys = page.Contents?.flatMap(({ Key }) => (Key ? [Key] : []))
-      if (keys?.length) {
-        // A 200 can still report keys it failed to delete
-        const { Errors } = await this.client.deleteObjects(
-          {
-            Bucket: this.bucket,
-            Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
-          },
+      let page: ListObjectsV2CommandOutput
+      try {
+        page = await this.client.listObjectsV2(
+          { Bucket: this.bucket, Prefix: prefix, ContinuationToken },
           { abortSignal: signal },
         )
-        if (Errors?.length) {
-          const [first] = Errors
-          throw new Error(
-            `Failed to delete ${Errors.length} of ${keys.length} objects under ${prefix} (${first.Code}: ${first.Message})`,
+      } catch (err) {
+        signal?.throwIfAborted()
+        errors.push(err)
+        break
+      }
+      const keys = page.Contents?.flatMap(({ Key }) => (Key ? [Key] : []))
+      if (keys?.length) {
+        try {
+          // A 200 can still report keys it failed to delete
+          const { Errors } = await this.client.deleteObjects(
+            {
+              Bucket: this.bucket,
+              Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+            },
+            { abortSignal: signal },
           )
+          if (Errors?.length) {
+            const [first] = Errors
+            errors.push(
+              new Error(
+                `Failed to delete ${Errors.length} of ${keys.length} objects under ${prefix} (${first.Code}: ${first.Message})`,
+              ),
+            )
+          }
+        } catch (err) {
+          signal?.throwIfAborted()
+          errors.push(err)
         }
       }
       ContinuationToken = page.IsTruncated
         ? page.NextContinuationToken
         : undefined
     } while (ContinuationToken)
+    if (errors.length) throw aggregateErrors(errors)
   }
 
   async hasStored(cid: Cid): Promise<boolean> {
