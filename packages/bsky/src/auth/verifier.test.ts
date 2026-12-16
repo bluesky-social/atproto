@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { SignJWT } from 'jose'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { AuthRequiredError } from '@atproto/xrpc-server'
 import type { DataPlaneClient } from '../data-plane/index.js'
+import { events } from '../telemetry/events.js'
 import { AuthVerifier } from './verifier.js'
 
 const serviceDid = 'did:web:bsky.localhost'
@@ -189,6 +191,47 @@ describe('internal service token', () => {
     await expect(verifier.internal(reqCtx(token))).resolves.toEqual({
       credentials: { type: 'internal', iss: 'chat', sub: userDid },
     })
+  })
+
+  it('counts verified requests by issuer', async () => {
+    const verified = vi.spyOn(events, 'internalAuthVerified')
+    try {
+      const token = await createToken({
+        secret: chatSecret,
+        typ: 'internal+jwt',
+        claims,
+      })
+      await verifier.internal(reqCtx(token))
+      expect(verified).toHaveBeenCalledExactlyOnceWith('chat')
+
+      verified.mockClear()
+      const unverified = [
+        await createToken({
+          secret: chatSecret,
+          typ: 'internal+jwt',
+          claims: { ...claims, iss: 'unknown' },
+        }),
+        await createToken({
+          secret: otherSecret,
+          typ: 'internal+jwt',
+          claims,
+        }),
+        await createToken({
+          secret: chatSecret,
+          typ: 'internal+jwt',
+          claims,
+          expiresIn: -1,
+        }),
+      ]
+      for (const token of unverified) {
+        await expect(verifier.internal(reqCtx(token))).rejects.toThrow(
+          AuthRequiredError,
+        )
+      }
+      expect(verified).not.toHaveBeenCalled()
+    } finally {
+      verified.mockRestore()
+    }
   })
 
   it('accepts a token without sub', async () => {

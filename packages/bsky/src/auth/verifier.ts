@@ -443,6 +443,7 @@ export class AuthVerifier {
     if (payload.sub !== undefined && !isDidString(payload.sub)) {
       throw new AuthRequiredError('Malformed token', 'InvalidToken')
     }
+    events.internalAuthVerified(issuer)
     return {
       credentials: {
         type: 'internal',
