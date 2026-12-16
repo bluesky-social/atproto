@@ -6,7 +6,11 @@ import { AuthRequiredError, createServiceJwt } from '@atproto/xrpc-server'
 import type { DataPlaneClient } from '../data-plane/index.js'
 import { GetIdentityByDidResponse } from '../proto/bsky_pb.js'
 import { events } from '../telemetry/events.js'
-import { AuthVerifier } from './verifier.js'
+import {
+  AuthVerifier,
+  getServiceJwtSigningKeyId,
+  parseServiceJwtIssuer,
+} from './verifier.js'
 
 const serviceDid = 'did:web:bsky.localhost'
 const userDid = 'did:plc:abcdefghijklmnopqrstuvwx'
@@ -74,6 +78,39 @@ async function verifyAndCountPayloadParses<T>(
   ).length
   return { result, payloadParses }
 }
+
+describe(parseServiceJwtIssuer, () => {
+  const did = 'did:example:issuer'
+
+  test.each([
+    { iss: did, issuer: { did }, keyId: 'atproto' },
+    {
+      iss: `${did}#atproto`,
+      issuer: { did, fragment: 'atproto' },
+      keyId: 'atproto',
+    },
+    {
+      iss: `${did}#atproto_labeler`,
+      issuer: { did, fragment: 'atproto_labeler' },
+      keyId: 'atproto_label',
+    },
+  ])('$iss selects $keyId', ({ iss, issuer, keyId }) => {
+    const parsed = parseServiceJwtIssuer(iss)
+    expect(parsed).toEqual(issuer)
+    expect(getServiceJwtSigningKeyId(parsed)).toBe(keyId)
+  })
+
+  test.each([
+    'not-a-did#atproto',
+    `${did}#`,
+    `${did}#atproto#extra`,
+    `${did}#atproto_label`,
+  ])('rejects %s', (iss) => {
+    expect(() => parseServiceJwtIssuer(iss)).toThrow(
+      expect.objectContaining({ error: 'BadJwtIss' }),
+    )
+  })
+})
 
 describe('standard or mod-service auth', () => {
   const alternateAudience = 'did:example:alternate'
