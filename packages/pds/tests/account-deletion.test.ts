@@ -447,7 +447,7 @@ describe('account deletion in two phases', () => {
     await rm(`${dbLocation}-shm`, { force: true })
     await writeFile(dbLocation, '')
     await expect(ctx.actorStore.read(ivy.did, async () => {})).rejects.toThrow(
-      'no such table: kysely_migration',
+      'Actor store is unreadable',
     )
 
     await adminDelete(network, ivy.did)

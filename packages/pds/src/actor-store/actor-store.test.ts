@@ -2,13 +2,15 @@ import fs, { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
-import { describe, expect, test, vi } from 'vitest'
+import { assert, describe, expect, test, vi } from 'vitest'
 import { MINUTE, fileExists } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
 import type { BlobStore } from '@atproto/repo'
+import { InternalServerError } from '@atproto/xrpc-server'
 import { BackgroundQueue } from '../background.js'
 import { Migrator } from '../db/migrator.js'
+import { events } from '../events.js'
 import type { ActorStoreResources } from './actor-store-resources.js'
 import { ActorStore } from './actor-store.js'
 
@@ -374,6 +376,31 @@ describe('opening an actor store', () => {
 
     expect(await fileExists(dbLocation)).toBe(false)
     expect(await fileExists(directory)).toBe(true)
+  })
+
+  it('reports a store that has no schema, and leaves it as it is', async ({
+    migrationStore: store,
+    accounts: { createAccount, tables },
+  }) => {
+    const did = await createAccount()
+    const { dbLocation } = await store.getLocation(did)
+    await rm(`${dbLocation}-wal`, { force: true })
+    await rm(`${dbLocation}-shm`, { force: true })
+    await fs.writeFile(dbLocation, '')
+    using unreadable = vi.spyOn(events, 'actorStoreUnreadable')
+
+    await expect(store.read(did, async () => {})).rejects.toSatisfy((err) => {
+      assert(err instanceof InternalServerError)
+      expect(err.message).toBe('Actor store is unreadable')
+      expect(err.cause).toHaveProperty(
+        'message',
+        'no such table: kysely_migration',
+      )
+      return true
+    })
+
+    expect(unreadable).toHaveBeenCalledExactlyOnceWith(did)
+    expect(await tables(did)).toEqual([])
   })
 })
 

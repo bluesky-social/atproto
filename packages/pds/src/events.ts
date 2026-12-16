@@ -187,6 +187,12 @@ class EventReporter {
     },
   )
 
+  #actorStoreUnreadableCounter = meter.createCounter('actor_store.unreadable', {
+    description:
+      'Opens of an actor store that has no schema, whose account must be deleted or its store restored',
+    valueType: ValueType.INT,
+  })
+
   #spacesStoreMigratedCounter = meter.createCounter(
     'spaces_migration.store_migrated',
     {
@@ -245,14 +251,16 @@ class EventReporter {
   #log(
     eventName: string,
     attributes: Record<string, string | number | boolean | undefined>,
+    level: 'info' | 'error' = 'info',
   ) {
     try {
       logger.emit({
         eventName,
-        severityNumber: SeverityNumber.INFO,
+        severityNumber:
+          level === 'error' ? SeverityNumber.ERROR : SeverityNumber.INFO,
         attributes,
       })
-      eventsLogger.info({ eventName, ...attributes })
+      eventsLogger[level]({ eventName, ...attributes })
     } catch (err) {
       diag.error(`Failed to log event ${eventName}:`, err)
     }
@@ -368,6 +376,15 @@ class EventReporter {
 
   accountDeletionFailure() {
     this.#accountDeletionFailureCounter.add(1)
+  }
+
+  /**
+   * An actor store that has no schema: its repo is gone, so only deleting the
+   * account, or restoring its store, fixes it.
+   */
+  actorStoreUnreadable(did: DidString) {
+    this.#log('actor_store.unreadable', { did }, 'error')
+    this.#actorStoreUnreadableCounter.add(1)
   }
 
   // The spaces migration's counters. Its workers log each event themselves, on

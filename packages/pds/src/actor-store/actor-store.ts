@@ -7,9 +7,10 @@ import { MINUTE, fileExists, readIfExists, rmIfExists } from '@atproto/common'
 import * as crypto from '@atproto/crypto'
 import type { ExportableKeypair, Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
-import { InvalidRequestError } from '@atproto/xrpc-server'
+import { InternalServerError, InvalidRequestError } from '@atproto/xrpc-server'
 import type { ActorStoreConfig } from '../config/index.js'
 import { MIGRATION_TABLE, retrySqlite } from '../db/index.js'
+import { events } from '../events.js'
 import { pdsLogger } from '../logger.js'
 import { ActorStoreReader } from './actor-store-reader.js'
 import type { ActorStoreResources } from './actor-store-resources.js'
@@ -86,7 +87,7 @@ export class ActorStore {
     return crypto.Secp256k1Keypair.import(privKey)
   }
 
-  async openDb(did: string): Promise<ActorDb> {
+  async openDb(did: DidString): Promise<ActorDb> {
     const { dbLocation } = await this.getLocation(did)
     const db = await this.openExisting(dbLocation)
 
@@ -105,7 +106,14 @@ export class ActorStore {
         await getMigrator(db).migrateToLatestOrThrow()
       }
     } catch (err) {
+      const unreadable = !(await hasMigrationTable(db).catch(() => true))
       await db.close()
+      if (unreadable) {
+        events.actorStoreUnreadable(did)
+        throw new InternalServerError('Actor store is unreadable', undefined, {
+          cause: err,
+        })
+      }
       throw err
     }
 
@@ -510,6 +518,14 @@ const atLatestMigration = async (db: ActorDb): Promise<boolean> => {
     where name = ${LATEST_ACTOR_MIGRATION}
   `.execute(db.db)
   // an empty table is treated as behind, and left to the migrator
+  return result.rows.length > 0
+}
+
+const hasMigrationTable = async (db: ActorDb): Promise<boolean> => {
+  const result = await sql`
+    select 1 from sqlite_master
+    where type = 'table' and name = ${MIGRATION_TABLE}
+  `.execute(db.db)
   return result.rows.length > 0
 }
 

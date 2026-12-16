@@ -4,6 +4,7 @@ import {
   byteIterableToStream,
   coalesceByteStream,
 } from '@atproto/common'
+import type { DidString } from '@atproto/lex-schema'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import {
   RepoRootNotFoundError,
@@ -53,7 +54,7 @@ export default function (server: Server, ctx: AppContext) {
 
 export const getCarStream = async (
   ctx: AppContext,
-  did: string,
+  did: DidString,
   since?: string,
 ): Promise<stream.Readable> => {
   // @TODO *not* using "await using" so that we can manually control when the DB
