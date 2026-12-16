@@ -242,6 +242,8 @@ describe('hydration endpoint attribution', () => {
           standardReadOptional: () => () => {},
           standardRead: () => () => {},
           standardWriteService: () => () => {},
+          standardOrModService: () => () => {},
+          standardOrModServiceOptional: () => () => {},
           internal: () => {},
           parseCreds: () => ({ viewer: 'did:plc:viewer' }),
         },

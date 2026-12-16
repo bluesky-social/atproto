@@ -1,10 +1,22 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
+import { type TestNetwork, createOzoneDid } from '@atproto/dev-env'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import { usersTest } from './_fixtures.js'
 
 const it = usersTest
+
+const getSubjectStatus = (
+  network: TestNetwork,
+  did: string,
+  headers: Record<string, string>,
+) =>
+  network.bsky
+    .getAgent()
+    .api.com.atproto.admin.getSubjectStatus({ did }, { headers })
+
+const bearer = (jwt: string) => ({ authorization: `Bearer ${jwt}` })
 
 describe('auth', () => {
   it.beforeEach(({ network }) => network.processAll())
@@ -59,33 +71,45 @@ describe('auth', () => {
     sc,
   }) => {
     const agent = network.bsky.getAgent()
-    const labeler = network.bsky.ctx.cfg.modServiceDid
+    const labelKey = await Secp256k1Keypair.create()
+    const labeler = await createOzoneDid(network.plc.url, labelKey)
     await sc.follow(sc.dids.bob, labeler)
     await network.processAll()
 
     const jwt = await createServiceJwt({
       iss: `${labeler}#atproto_labeler`,
       aud: network.bsky.ctx.cfg.serverDid,
-      lxm: ids.AppBskyNotificationGetUnreadCount,
-      keypair: network.ozone.ctx.signingKey,
+      lxm: ids.AppBskyActorGetProfile,
+      keypair: labelKey,
     })
-    const { data } = await agent.api.app.bsky.notification.getUnreadCount(
-      {},
+    const { data } = await agent.api.app.bsky.actor.getProfile(
+      { actor: sc.dids.bob },
       { headers: { authorization: `Bearer ${jwt}` } },
     )
-    expect(data.count).toBe(1)
+    expect(data.viewer?.followedBy).toBeDefined()
+  })
+
+  it('rejects the mod service on standard auth', async ({ network }) => {
+    const agent = network.bsky.getAgent()
+    const { headers } = await network.ozone.ctx.appviewAuth(
+      ids.AppBskyNotificationGetUnreadCount,
+    )
+    await expect(
+      agent.api.app.bsky.notification.getUnreadCount({}, { headers }),
+    ).rejects.toMatchObject({ status: 401, error: 'UntrustedIss' })
   })
 
   it('rejects a did#atproto_labeler service JWT without lxm', async ({
     network,
   }) => {
     const agent = network.bsky.getAgent()
-    const labeler = network.bsky.ctx.cfg.modServiceDid
+    const labelKey = await Secp256k1Keypair.create()
+    const labeler = await createOzoneDid(network.plc.url, labelKey)
     const jwt = await createServiceJwt({
       iss: `${labeler}#atproto_labeler`,
       aud: network.bsky.ctx.cfg.serverDid,
       lxm: null,
-      keypair: network.ozone.ctx.signingKey,
+      keypair: labelKey,
     })
     await expect(
       agent.api.app.bsky.notification.getUnreadCount(
@@ -167,5 +191,73 @@ describe('auth', () => {
         },
       ),
     ).rejects.toThrow()
+  })
+
+  describe('modService', () => {
+    const lxm = ids.ComAtprotoAdminGetSubjectStatus
+
+    it('accepts Ozone with the atproto_label key', async ({ network, sc }) => {
+      const { data } = await getSubjectStatus(
+        network,
+        sc.dids.bob,
+        await network.modServiceHeaders(lxm),
+      )
+      expect(data.subject).toMatchObject({ did: sc.dids.bob })
+    })
+
+    it('rejects Ozone with the atproto key', async ({ network, sc }) => {
+      const headers = await network.serviceHeaders(
+        network.bsky.ctx.cfg.modServiceDid,
+        lxm,
+      )
+      await expect(
+        getSubjectStatus(network, sc.dids.bob, headers),
+      ).rejects.toMatchObject({ status: 401, error: 'UntrustedIss' })
+    })
+
+    it('rejects another labeler', async ({ network, sc }) => {
+      const labelKey = await Secp256k1Keypair.create()
+      const labeler = await createOzoneDid(network.plc.url, labelKey)
+      const jwt = await createServiceJwt({
+        iss: `${labeler}#atproto_labeler`,
+        aud: network.bsky.ctx.cfg.serverDid,
+        lxm,
+        keypair: labelKey,
+      })
+      await expect(
+        getSubjectStatus(network, sc.dids.bob, bearer(jwt)),
+      ).rejects.toMatchObject({ status: 401, error: 'UntrustedIss' })
+    })
+
+    it('rejects a user', async ({ network, sc }) => {
+      const headers = await network.serviceHeaders(sc.dids.alice, lxm)
+      await expect(
+        getSubjectStatus(network, sc.dids.bob, headers),
+      ).rejects.toMatchObject({ status: 401, error: 'UntrustedIss' })
+    })
+
+    it('rejects a bad signature', async ({ network, sc }) => {
+      const jwt = await createServiceJwt({
+        iss: `${network.bsky.ctx.cfg.modServiceDid}#atproto_labeler`,
+        aud: network.bsky.ctx.cfg.serverDid,
+        lxm,
+        keypair: await Secp256k1Keypair.create(),
+      })
+      await expect(
+        getSubjectStatus(network, sc.dids.bob, bearer(jwt)),
+      ).rejects.toThrow('jwt signature does not match jwt issuer')
+    })
+
+    it('rejects a bad aud', async ({ network, sc }) => {
+      const jwt = await createServiceJwt({
+        iss: `${network.bsky.ctx.cfg.modServiceDid}#atproto_labeler`,
+        aud: sc.dids.alice,
+        lxm,
+        keypair: network.ozone.ctx.signingKey,
+      })
+      await expect(
+        getSubjectStatus(network, sc.dids.bob, bearer(jwt)),
+      ).rejects.toThrow('jwt audience does not match service did')
+    })
   })
 })

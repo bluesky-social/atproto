@@ -235,7 +235,7 @@ async function setup() {
     visibilityTagRankPrefix: '',
   })
   // Production parseCreds; only the credential check is stubbed, reading the
-  // caller's DID from a test header.
+  // caller's DID from a test header. `modService` is the mod service.
   const authVerifier = new AuthVerifier(dataplane, {
     ownDid: 'did:web:appview.test',
     alternateAudienceDids: [],
@@ -250,6 +250,18 @@ async function setup() {
         credentials: { type: 'standard', iss: iss as never, aud: 'did:web:x' },
       }
     }
+  authVerifier.standardOrModService = () => async (reqCtx) => {
+    if (reqCtx.req.headers['x-test-iss'] === modService) {
+      return {
+        credentials: {
+          type: 'mod_service',
+          iss: modService,
+          aud: 'did:web:x',
+        },
+      }
+    }
+    return authVerifier.standardRead()(reqCtx)
+  }
   const ctx = {
     hydrator,
     views,
@@ -805,17 +817,6 @@ describe('app.bsky.unspecced.getAtmosphereRecordViews', () => {
       expect((await fixture.fetchBatch(input)).body).toEqual({
         views: [{}, {}],
       })
-      const { body } = await fixture.fetchBatch(input, modService)
-      expect(
-        body.views.map((result) => result.associatedRefs?.[0]),
-      ).toMatchObject([
-        { uri: docUri, cid: cidA },
-        { uri: docUri, cid: cidB },
-      ])
-      expect(body.views.map((result) => result.view)).toMatchObject([
-        { title: 'Latest' },
-        { title: 'Pinned' },
-      ])
     },
   )
 

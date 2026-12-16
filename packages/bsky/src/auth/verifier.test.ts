@@ -1,13 +1,20 @@
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { SignJWT } from 'jose'
-import { describe, expect, it, vi } from 'vitest'
-import { AuthRequiredError } from '@atproto/xrpc-server'
+import { describe, expect, it, test, vi } from 'vitest'
+import { Secp256k1Keypair } from '@atproto/crypto'
+import { AuthRequiredError, createServiceJwt } from '@atproto/xrpc-server'
 import type { DataPlaneClient } from '../data-plane/index.js'
+import { GetIdentityByDidResponse } from '../proto/bsky_pb.js'
 import { events } from '../telemetry/events.js'
-import { AuthVerifier } from './verifier.js'
+import {
+  AuthVerifier,
+  getServiceJwtSigningKeyId,
+  parseServiceJwtIssuer,
+} from './verifier.js'
 
 const serviceDid = 'did:web:bsky.localhost'
 const userDid = 'did:plc:abcdefghijklmnopqrstuvwx'
+const modServiceDid = 'did:example:moderation'
 const method = 'app.bsky.feed.getTimeline'
 
 function createVerifier(
@@ -17,7 +24,7 @@ function createVerifier(
   return new AuthVerifier({} as DataPlaneClient, {
     ownDid: serviceDid,
     alternateAudienceDids: [],
-    modServiceDid: 'did:example:moderation',
+    modServiceDid,
     bsgJwtSecret,
     internalServiceSecrets,
   })
@@ -58,6 +65,149 @@ function reqCtx(token: string, nsid = method) {
     },
   } as never
 }
+
+async function verifyAndCountPayloadParses<T>(
+  token: string,
+  verify: () => Promise<T>,
+) {
+  const payload = Buffer.from(token.split('.')[1], 'base64url').toString('utf8')
+  using parse = vi.spyOn(JSON, 'parse')
+  const result = await verify()
+  const payloadParses = parse.mock.calls.filter(
+    ([text]) => text === payload,
+  ).length
+  return { result, payloadParses }
+}
+
+describe(parseServiceJwtIssuer, () => {
+  const did = 'did:example:issuer'
+
+  test.each([
+    { iss: did, issuer: { did }, keyId: 'atproto' },
+    {
+      iss: `${did}#atproto`,
+      issuer: { did, fragment: 'atproto' },
+      keyId: 'atproto',
+    },
+    {
+      iss: `${did}#atproto_labeler`,
+      issuer: { did, fragment: 'atproto_labeler' },
+      keyId: 'atproto_label',
+    },
+  ])('$iss selects $keyId', ({ iss, issuer, keyId }) => {
+    const parsed = parseServiceJwtIssuer(iss)
+    expect(parsed).toEqual(issuer)
+    expect(getServiceJwtSigningKeyId(parsed)).toBe(keyId)
+  })
+
+  test.each([
+    'not-a-did#atproto',
+    `${did}#`,
+    `${did}#atproto#extra`,
+    `${did}#atproto_label`,
+  ])('rejects %s', (iss) => {
+    expect(() => parseServiceJwtIssuer(iss)).toThrow(
+      expect.objectContaining({ error: 'BadJwtIss' }),
+    )
+  })
+})
+
+describe('standard or mod-service auth', () => {
+  const alternateAudience = 'did:example:alternate'
+
+  test.each([
+    { keyId: 'atproto', iss: modServiceDid, aud: alternateAudience },
+    {
+      keyId: 'atproto_label',
+      iss: `${modServiceDid}#atproto_labeler`,
+      aud: serviceDid,
+    },
+  ])('$keyId service JWT', async ({ keyId, iss, aud }) => {
+    const keypair = await Secp256k1Keypair.create()
+    const keys = Buffer.from(
+      JSON.stringify({
+        [keyId]: {
+          Type: 'Multikey',
+          PublicKeyMultibase: keypair.did().slice('did:key:'.length),
+        },
+      }),
+    )
+    const dataplane: Pick<DataPlaneClient, 'getIdentityByDid'> = {
+      getIdentityByDid: async () => new GetIdentityByDidResponse({ keys }),
+    }
+    const auth = new AuthVerifier(dataplane as DataPlaneClient, {
+      ownDid: serviceDid,
+      modServiceDid,
+      alternateAudienceDids: [alternateAudience],
+    })
+    const token = await createServiceJwt({ iss, aud, lxm: method, keypair })
+
+    const { result, payloadParses } = await verifyAndCountPayloadParses(
+      token,
+      () => auth.standardOrModService()(reqCtx(token)),
+    )
+    expect(result.credentials).toEqual(
+      keyId === 'atproto'
+        ? { type: 'standard', iss: modServiceDid, aud, serviceJwt: token }
+        : { type: 'mod_service', iss: modServiceDid, aud },
+    )
+    expect(payloadParses).toBe(1)
+
+    if (keyId === 'atproto_label') {
+      const wrongAudience = await createServiceJwt({
+        iss,
+        aud: alternateAudience,
+        lxm: method,
+        keypair,
+      })
+      await expect(
+        auth.standardOrModServiceOptional()(reqCtx(wrongAudience)),
+      ).rejects.toMatchObject({ error: 'BadJwtAudience' })
+    }
+  })
+
+  it('parses the BSG payload only during verification', async () => {
+    const secret = randomBytes(32)
+    const auth = createVerifier(secret)
+    const token = await createToken({ secret, claims: { sub: userDid } })
+    const { result, payloadParses } = await verifyAndCountPayloadParses(
+      token,
+      () => auth.standardOrModServiceOptional()(reqCtx(token)),
+    )
+    expect(result.credentials).toMatchObject({ type: 'standard', iss: userDid })
+    expect(payloadParses).toBe(1)
+  })
+
+  it('only parses entryway payloads for logging and verification', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ec', {
+      namedCurve: 'P-256',
+    })
+    const auth = new AuthVerifier({} as DataPlaneClient, {
+      ownDid: serviceDid,
+      modServiceDid,
+      alternateAudienceDids: [],
+      entrywayJwtPublicKey: publicKey,
+    })
+    const token = await new SignJWT({
+      aud: 'did:web:entryway.bsky.network',
+      sub: userDid,
+      scope: 'com.atproto.access',
+    })
+      .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt' })
+      .setExpirationTime('1m')
+      .sign(privateKey)
+    const { result, payloadParses } = await verifyAndCountPayloadParses(
+      token,
+      () => auth.standardOrModService()(reqCtx(token)),
+    )
+    expect(result.credentials).toEqual({
+      type: 'standard',
+      iss: userDid,
+      aud: serviceDid,
+    })
+    expect(payloadParses).toBe(2)
+  })
+})
 
 describe('BSG token', () => {
   const secret = randomBytes(32)
@@ -323,5 +473,43 @@ describe('internal service token', () => {
       },
     } as never
     await expect(verifier.internal(req)).rejects.toThrow()
+  })
+})
+
+describe('parseCreds', () => {
+  const verifier = createVerifier(undefined)
+
+  it('gives the mod service takedowns and 3p blocks, with Ozone as the viewer', () => {
+    expect(
+      verifier.parseCreds({
+        credentials: {
+          type: 'mod_service',
+          aud: serviceDid,
+          iss: modServiceDid,
+        },
+      }),
+    ).toEqual({
+      viewer: modServiceDid,
+      includeTakedowns: true,
+      include3pBlocks: true,
+      canPerformTakedown: true,
+      isModService: true,
+      skipViewerBlocks: true,
+    })
+  })
+
+  it('treats Ozone with standard credentials as a user', () => {
+    expect(
+      verifier.parseCreds({
+        credentials: { type: 'standard', aud: serviceDid, iss: modServiceDid },
+      }),
+    ).toEqual({
+      viewer: modServiceDid,
+      includeTakedowns: false,
+      include3pBlocks: false,
+      canPerformTakedown: false,
+      isModService: false,
+      skipViewerBlocks: false,
+    })
   })
 })
