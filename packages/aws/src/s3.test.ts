@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import http from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { S3 } from '@aws-sdk/client-s3'
+import { S3, S3ServiceException } from '@aws-sdk/client-s3'
 import { assert, describe, expect, test, vi } from 'vitest'
 import { parseCid } from '@atproto/lex-data'
 import { BlobNotFoundError } from '@atproto/repo'
@@ -674,7 +674,7 @@ describe(S3BlobStore, () => {
     it('deletes the other prefixes when a listing fails, then throws its error', async ({
       createBlobStore,
     }) => {
-      const error = new Error('Access Denied')
+      const error = new Error('Service unavailable')
       using list = mockListing({ [`blocks/${did}/`]: error })
       using del = vi
         .spyOn(S3.prototype, 'deleteObjects')
@@ -693,6 +693,32 @@ describe(S3BlobStore, () => {
           input.Delete?.Objects?.map(({ Key }) => Key),
         ),
       ).toEqual([[`quarantine/${did}/d`]])
+    })
+
+    it('names the missing permission once a listing is denied, and stops', async ({
+      createBlobStore,
+    }) => {
+      const denied = new S3ServiceException({
+        name: 'AccessDenied',
+        $fault: 'client',
+        $metadata: { httpStatusCode: 403 },
+        message: 'Access Denied',
+      })
+      using list = mockListing({ [`blocks/${did}/`]: denied })
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+      await using store = createBlobStore({})
+
+      await expect(store.deleteAll()).rejects.toSatisfy((err) => {
+        assert(err instanceof Error)
+        expect(err.message).toContain('needs s3:ListBucket')
+        expect(err.cause).toBe(denied)
+        return true
+      })
+
+      expect(list).toHaveBeenCalledOnce()
+      expect(del).not.toHaveBeenCalled()
     })
 
     it('throws every failure at once, keys the store did not delete included', async ({

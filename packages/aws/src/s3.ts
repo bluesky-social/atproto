@@ -6,6 +6,7 @@ import {
   NotFound,
   S3,
   type S3ClientConfig,
+  S3ServiceException,
 } from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
@@ -17,6 +18,9 @@ import {
   type BlobStoreCreator,
   type Cid,
 } from '@atproto/repo'
+
+// The bucket refused to list its objects
+class ListingDeniedError extends Error {}
 
 export type S3Config = {
   bucket: string
@@ -389,8 +393,10 @@ export class S3BlobStore implements BlobStore {
   // Deletes current objects only, like every delete here: in a bucket with
   // versioning, noncurrent versions are left to the bucket's lifecycle rules.
   // It deletes every object under the DID's prefixes, so a bucket must not be
-  // shared by PDSes that may both hold the same DID. A failure doesn't stop
-  // it: it deletes all it can, then throws what failed. An abort does.
+  // shared by PDSes that may both hold the same DID. It lists them, which
+  // needs s3:ListBucket on the bucket. A failure doesn't stop it: it deletes
+  // all it can, then throws what failed. An abort stops it, and so does a
+  // listing the bucket refuses, which only granting the permission fixes.
   async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
     const signal = options?.signal
     const errors: unknown[] = []
@@ -401,6 +407,7 @@ export class S3BlobStore implements BlobStore {
       } catch (err) {
         signal?.throwIfAborted()
         errors.push(err)
+        if (err instanceof ListingDeniedError) break
       }
     }
     if (errors.length) {
@@ -429,6 +436,12 @@ export class S3BlobStore implements BlobStore {
         )
       } catch (err) {
         signal?.throwIfAborted()
+        if (err instanceof S3ServiceException && err.name === 'AccessDenied') {
+          throw new ListingDeniedError(
+            `Listing bucket ${this.bucket} was denied: deleting an account's blobs needs s3:ListBucket on it`,
+            { cause: err },
+          )
+        }
         errors.push(err)
         break
       }
