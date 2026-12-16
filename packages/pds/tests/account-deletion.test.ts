@@ -1,4 +1,4 @@
-import { rm, writeFile } from 'node:fs/promises'
+import { rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Selectable } from 'kysely'
 import { describe, expect, vi } from 'vitest'
@@ -516,6 +516,28 @@ describe('account deletion in two phases', () => {
       await ctx.accountManager.getAccountAdminStatus(nina.did),
     ).not.toBeNull()
     expect(await ctx.actorStore.isDeleting(nina.did)).toBe(false)
+  })
+
+  it('deletes a store left without an account', async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const ora = await sc.createAccount('ora', {
+      handle: 'ora.test',
+      email: 'ora@test.com',
+      password: 'ora-test',
+    })
+    await network.processAll()
+    // Its rows deleted, its store left, and unchanged since, unlike the store
+    // of an account being created
+    await ctx.accountManager.deleteAccount(ora.did)
+    const { directory } = await ctx.actorStore.getLocation(ora.did)
+    await utimes(directory, new Date(0), new Date(0))
+
+    await adminDelete(network, ora.did)
+    expect(await ctx.actorStore.isDeleting(ora.did)).toBe(true)
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(ora.did)).toBe(false)
+    expect(await fileExists(directory)).toBe(false)
   })
 
   it('keeps the error of a failed creation when removing its store fails', async ({

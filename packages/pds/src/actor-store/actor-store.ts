@@ -310,6 +310,21 @@ export class ActorStore {
     }
   }
 
+  /**
+   * When the account's store directory last changed: when the store was
+   * created, or last opened, as SQLite creates and removes its WAL files.
+   * Undefined if it has no store.
+   */
+  async changedAt(did: string): Promise<number | undefined> {
+    const { directory } = await this.getLocation(did)
+    try {
+      return (await fs.stat(directory)).mtimeMs
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+      throw err
+    }
+  }
+
   /** The DIDs whose store is hidden, with their data still to remove. */
   async listHidden(): Promise<DidString[]> {
     try {

@@ -14,7 +14,9 @@ export type AccountDeleterOptions = {
   /**
    * How long a hidden store must stay unchanged before its data is removed.
    * Longer than any request runs: one that opened the store before it was
-   * hidden may still write the account's blobs.
+   * hidden may still write the account's blobs. Also how long a store without
+   * an account must stay unchanged for a deletion to take it, since a more
+   * recent one may belong to an account being created.
    */
   removalDelayMs?: number
 }
@@ -54,9 +56,10 @@ export class AccountDeleter implements AsyncDisposable {
   /**
    * Deletes the account. Once this resolves true, no request reaches it, the
    * network has been told, and its handle is free. Its data is removed in the
-   * background. Resolves false when the DID has neither an account nor a
-   * deletion in progress here: a store without an account may belong to an
-   * account being created.
+   * background. Resolves false when the DID has neither an account, a
+   * deletion in progress, nor a store left unchanged for `removalDelayMs`
+   * here: a more recent store without an account may belong to an account
+   * being created.
    *
    * With `checkTakedown`, as the account holder asks for it: the account must
    * exist, and not be taken down.
@@ -76,7 +79,11 @@ export class AccountDeleter implements AsyncDisposable {
           'AccountTakedown',
         )
       }
-    } else if (!status && !(await this.actorStore.isDeleting(did))) {
+    } else if (
+      !status &&
+      !(await this.actorStore.isDeleting(did)) &&
+      !(await this.isLeftBehind(did))
+    ) {
       return false
     }
 
@@ -88,6 +95,15 @@ export class AccountDeleter implements AsyncDisposable {
       checkTakedown: opts.checkTakedown,
     })
     return true
+  }
+
+  // A store without an account that hasn't changed for longer than any request
+  // runs isn't one being created: it was left behind
+  private async isLeftBehind(did: DidString): Promise<boolean> {
+    const changedAt = await this.actorStore.changedAt(did)
+    return (
+      changedAt !== undefined && Date.now() - changedAt >= this.removalDelayMs
+    )
   }
 
   start(): void {

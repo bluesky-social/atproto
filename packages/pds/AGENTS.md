@@ -39,8 +39,9 @@ never by deleting account rows and calling `ActorStore.destroy()` in a route:
   it claims the DID by creating `removing/<did>`, refreshes the claim while
   it runs, and releases it when done. A claim left unrefreshed (its process
   stopped) is released by the sweep. A claim refuses creation too.
-- Deletion acts only on a DID with account rows or a deletion in progress: a
-  store without rows may belong to an account being created.
+- Deletion acts only on a DID with account rows, a deletion in progress, or a
+  store unchanged for `removalDelayMs`: a more recent store without rows may
+  belong to an account being created.
 - Removing an account's data must not need a readable store: blobs go
   through `BlobStore.deleteAll()`. `Database.sqlite()` never creates a
   database unless passed `create: true`, which only first boot and

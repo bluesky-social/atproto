@@ -403,7 +403,12 @@ export class S3BlobStore implements BlobStore {
         errors.push(err)
       }
     }
-    if (errors.length) throw aggregateErrors(errors)
+    if (errors.length) {
+      throw aggregateErrors(
+        errors,
+        `Failed to delete blobs for DID ${this.did}`,
+      )
+    }
   }
 
   // Goes on past a batch it fails to delete, then throws what failed. A
@@ -455,7 +460,9 @@ export class S3BlobStore implements BlobStore {
         ? page.NextContinuationToken
         : undefined
     } while (ContinuationToken)
-    if (errors.length) throw aggregateErrors(errors)
+    if (errors.length) {
+      throw aggregateErrors(errors, `Failed to delete prefix ${prefix}`)
+    }
   }
 
   async hasStored(cid: Cid): Promise<boolean> {
