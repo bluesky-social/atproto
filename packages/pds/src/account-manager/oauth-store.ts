@@ -61,6 +61,7 @@ import {
   AuthRequiredError as XrpcAuthRequiredError,
   InvalidRequestError as XrpcInvalidRequestError,
 } from '@atproto/xrpc-server'
+import type { AccountDeleter } from '../account-deleter.js'
 import type { ActorStore } from '../actor-store/actor-store.js'
 import type { BackgroundQueue } from '../background.js'
 import { fromDateISO } from '../db/index.js'
@@ -103,6 +104,7 @@ export class OAuthStore
     private readonly plcRotationKey: Keypair,
     private readonly publicUrl: string,
     private readonly recoveryDidKey: string | null,
+    private readonly accountDeleter: AccountDeleter,
   ) {}
 
   private get db() {
@@ -246,7 +248,14 @@ export class OAuthStore
           throw err
         }
       } catch (err) {
-        await this.actorStore.destroy(did)
+        // What this leaves hidden, the account deleter removes later. Its
+        // failure must not replace the error that undid the creation.
+        await this.actorStore.destroy(did).catch((cause) => {
+          dbLogger.error(
+            { did, err: cause },
+            'failed to remove the store of an account whose creation failed',
+          )
+        })
         throw err
       }
     } catch (err) {
@@ -874,15 +883,7 @@ export class OAuthStore
       token,
     )
 
-    // @NOTE Order matters here: first "unlink" the account by removing it
-    // from the account manager database ("source of truth"), then notify the
-    // sequencer, and finally cleanup files from the file system.
-    await this.accountManager.deleteAccount(did, { checkTakedown: true })
-    try {
-      await this.sequencer.sequenceAccountDeletion(did)
-    } finally {
-      await this.actorStore.destroy(did)
-    }
+    await this.accountDeleter.delete(did, { checkTakedown: true })
   }
 
   private async toTokenInfo(

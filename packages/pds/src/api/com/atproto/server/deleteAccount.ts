@@ -64,15 +64,7 @@ export default function (server: Server, ctx: AppContext) {
           token,
         )
 
-        // @NOTE Order matters here: first "unlink" the account by removing it
-        // from the account manager database ("source of truth"), then notify the
-        // sequencer, and finally cleanup files from the file system.
-        await ctx.accountManager.deleteAccount(did, { checkTakedown: true })
-        try {
-          await ctx.sequencer.sequenceAccountDeletion(did)
-        } finally {
-          await ctx.actorStore.destroy(did)
-        }
+        await ctx.accountDeleter.delete(did, { checkTakedown: true })
       },
     })
   }

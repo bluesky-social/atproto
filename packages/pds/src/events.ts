@@ -164,6 +164,35 @@ class EventReporter {
     valueType: ValueType.INT,
   })
 
+  #accountDeletionCompletedCounter = meter.createCounter(
+    'account.deletion.completed',
+    {
+      description: 'Account deletions whose data this PDS finished removing',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #accountDeletionStuckCounter = meter.createCounter('account.deletion.stuck', {
+    description:
+      'Sweeps that found a hidden store whose account still exists, past the removal delay',
+    valueType: ValueType.INT,
+  })
+
+  #accountDeletionFailureCounter = meter.createCounter(
+    'account.deletion.failure',
+    {
+      description:
+        'Failed removals of deleted accounts data, each retried until it succeeds',
+      valueType: ValueType.INT,
+    },
+  )
+
+  #actorStoreUnreadableCounter = meter.createCounter('actor_store.unreadable', {
+    description:
+      'Opens of an actor store that has no schema, whose account must be deleted or its store restored',
+    valueType: ValueType.INT,
+  })
+
   #spacesStoreMigratedCounter = meter.createCounter(
     'spaces_migration.store_migrated',
     {
@@ -222,14 +251,16 @@ class EventReporter {
   #log(
     eventName: string,
     attributes: Record<string, string | number | boolean | undefined>,
+    level: 'info' | 'error' = 'info',
   ) {
     try {
       logger.emit({
         eventName,
-        severityNumber: SeverityNumber.INFO,
+        severityNumber:
+          level === 'error' ? SeverityNumber.ERROR : SeverityNumber.INFO,
         attributes,
       })
-      eventsLogger.info({ eventName, ...attributes })
+      eventsLogger[level]({ eventName, ...attributes })
     } catch (err) {
       diag.error(`Failed to log event ${eventName}:`, err)
     }
@@ -330,6 +361,30 @@ class EventReporter {
     reason: 'queue_full' | 'queue_timeout'
   }) {
     this.#appViewRequestRejectedCounter.add(1, { reason })
+  }
+
+  // The account deleter's counters. It logs each event itself, on the
+  // `account-deletion` logger.
+
+  accountDeletionCompleted() {
+    this.#accountDeletionCompletedCounter.add(1)
+  }
+
+  accountDeletionStuck() {
+    this.#accountDeletionStuckCounter.add(1)
+  }
+
+  accountDeletionFailure() {
+    this.#accountDeletionFailureCounter.add(1)
+  }
+
+  /**
+   * An actor store that has no schema: its repo is gone, so only deleting the
+   * account, or restoring its store, fixes it.
+   */
+  actorStoreUnreadable(did: DidString) {
+    this.#log('actor_store.unreadable', { did }, 'error')
+    this.#actorStoreUnreadableCounter.add(1)
   }
 
   // The spaces migration's counters. Its workers log each event themselves, on

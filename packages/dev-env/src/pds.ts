@@ -140,6 +140,7 @@ export class TestPds implements AsyncDisposable {
 
   async processAll() {
     await this.ctx.backgroundQueue.processAll()
+    await this.ctx.accountDeleter.processAll()
   }
 
   async close() {

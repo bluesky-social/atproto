@@ -1,10 +1,12 @@
 import { Readable } from 'node:stream'
 import {
   GetObjectCommand,
+  type ListObjectsV2CommandOutput,
   NoSuchKey,
   NotFound,
   S3,
   type S3ClientConfig,
+  S3ServiceException,
 } from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
@@ -16,6 +18,9 @@ import {
   type BlobStoreCreator,
   type Cid,
 } from '@atproto/repo'
+
+// The bucket refused to list its objects
+class ListingDeniedError extends Error {}
 
 export type S3Config = {
   bucket: string
@@ -383,6 +388,94 @@ export class S3BlobStore implements BlobStore {
       }
     }
     if (errors.length) throw aggregateErrors(errors)
+  }
+
+  // Deletes current objects only, like every delete here: in a bucket with
+  // versioning, noncurrent versions are left to the bucket's lifecycle rules.
+  // It deletes every object under the DID's prefixes, so a bucket must not be
+  // shared by PDSes that may both hold the same DID. It lists them, which
+  // needs s3:ListBucket on the bucket. A failure doesn't stop it: it deletes
+  // all it can, then throws what failed. An abort stops it, and so does a
+  // listing the bucket refuses, which only granting the permission fixes.
+  async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
+    const signal = options?.signal
+    const errors: unknown[] = []
+    // The trailing slash keeps a DID from matching another that it prefixes
+    for (const prefix of ['blocks', 'tmp', 'quarantine']) {
+      try {
+        await this.deletePrefix(`${prefix}/${this.did}/`, signal)
+      } catch (err) {
+        signal?.throwIfAborted()
+        errors.push(err)
+        if (err instanceof ListingDeniedError) break
+      }
+    }
+    if (errors.length) {
+      throw aggregateErrors(
+        errors,
+        `Failed to delete blobs for DID ${this.did}`,
+      )
+    }
+  }
+
+  // Goes on past a batch it fails to delete, then throws what failed. A
+  // listing that fails ends it, since the next page can't be found without it.
+  private async deletePrefix(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const errors: unknown[] = []
+    let ContinuationToken: string | undefined
+    do {
+      signal?.throwIfAborted()
+      let page: ListObjectsV2CommandOutput
+      try {
+        page = await this.client.listObjectsV2(
+          { Bucket: this.bucket, Prefix: prefix, ContinuationToken },
+          { abortSignal: signal },
+        )
+      } catch (err) {
+        signal?.throwIfAborted()
+        if (err instanceof S3ServiceException && err.name === 'AccessDenied') {
+          throw new ListingDeniedError(
+            `Listing bucket ${this.bucket} was denied: deleting an account's blobs needs s3:ListBucket on it`,
+            { cause: err },
+          )
+        }
+        errors.push(err)
+        break
+      }
+      const keys = page.Contents?.flatMap(({ Key }) => (Key ? [Key] : []))
+      if (keys?.length) {
+        try {
+          // A 200 can still report keys it failed to delete
+          const { Errors } = await this.client.deleteObjects(
+            {
+              Bucket: this.bucket,
+              Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+            },
+            { abortSignal: signal },
+          )
+          if (Errors?.length) {
+            const [first] = Errors
+            errors.push(
+              new Error(
+                `Failed to delete ${Errors.length} of ${keys.length} objects under ${prefix} (${first.Code}: ${first.Message})`,
+              ),
+            )
+          }
+        } catch (err) {
+          signal?.throwIfAborted()
+          errors.push(err)
+        }
+      }
+      ContinuationToken = page.IsTruncated
+        ? page.NextContinuationToken
+        : undefined
+    } while (ContinuationToken)
+    if (errors.length) {
+      throw aggregateErrors(errors, `Failed to delete prefix ${prefix}`)
+    }
   }
 
   async hasStored(cid: Cid): Promise<boolean> {

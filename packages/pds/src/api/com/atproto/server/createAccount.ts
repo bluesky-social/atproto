@@ -168,7 +168,14 @@ export default function (server: Server, ctx: AppContext) {
           throw err
         }
       } catch (err) {
-        await ctx.actorStore.destroy(did)
+        // What this leaves hidden, the account deleter removes later. Its
+        // failure must not replace the error that undid the creation.
+        await ctx.actorStore.destroy(did).catch((cause) => {
+          req.log.error(
+            { did, err: cause },
+            'failed to remove the store of an account whose creation failed',
+          )
+        })
         throw err
       }
     },

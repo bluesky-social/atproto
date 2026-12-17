@@ -205,7 +205,7 @@ export const deleteAccount = async (
   db: AccountDb,
   did: DidString,
 ): Promise<void> => {
-  // The caller may hold the write lock to check the takedown state before unlinking.
+  // In the caller's transaction, so that the account's rows go all at once
   await db.executeWithRetry(
     db.db.deleteFrom('repo_root').where('did', '=', did),
   )

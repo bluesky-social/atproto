@@ -42,6 +42,7 @@ export const sessionLogger = createLogger('pds:session', {
 export const spaceLogger = createLogger('pds:space')
 export const lexiconResolverLogger = createLogger('pds:lexicon-resolver')
 export const spacesMigrationLogger = createLogger('pds:spaces-migration')
+export const accountDeletionLogger = createLogger('pds:account-deletion')
 
 export const loggerMiddleware = pinoHttp({
   logger: httpLogger,

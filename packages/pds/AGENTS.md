@@ -19,6 +19,34 @@ connections and interrupted runs can't leave a database half-migrated. A
 migration therefore must not use statements SQLite refuses inside a
 transaction, such as `PRAGMA journal_mode` or `VACUUM`.
 
+## Account deletion
+
+Delete accounts with `AccountDeleter.delete()` (`src/account-deleter.ts`),
+never by deleting account rows and calling `ActorStore.destroy()` in a route:
+
+- The route hides the store (an atomic rename into the actor store's
+  `deleted/`), sequences the tombstone, then deletes the account's rows. Each
+  step is idempotent, and the rows go last, so a failed deletion is finished
+  by retrying it.
+- A hidden store is the record that the account's data is left to remove: a
+  sweep removes it and the account's blobs, retrying until done, and skips a
+  DID that still has account rows. It waits until the hidden store has been
+  unchanged for longer than any request runs, since a request that opened the
+  store before it was hidden may still write blobs. `ActorStore.create()`
+  refuses a DID whose store is hidden, since its blobs are deleted by DID
+  prefix.
+- Several processes share the stores, so one removal per DID runs at a time:
+  it claims the DID by creating `removing/<did>`, refreshes the claim while
+  it runs, and releases it when done. A claim left unrefreshed (its process
+  stopped) is released by the sweep. A claim refuses creation too.
+- Deletion acts only on a DID with account rows, a deletion in progress, or a
+  store unchanged for `removalDelayMs`: a more recent store without rows may
+  belong to an account being created.
+- Removing an account's data must not need a readable store: blobs go
+  through `BlobStore.deleteAll()`. `Database.sqlite()` never creates a
+  database unless passed `create: true`, which only first boot and
+  `ActorStore.create()` do.
+
 ## Record writes parse their input strictly
 
 A procedure that takes records in its JSON body (`createRecord`, `putRecord`,

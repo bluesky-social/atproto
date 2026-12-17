@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import http from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { S3 } from '@aws-sdk/client-s3'
+import { S3, S3ServiceException } from '@aws-sdk/client-s3'
 import { assert, describe, expect, test, vi } from 'vitest'
 import { parseCid } from '@atproto/lex-data'
 import { BlobNotFoundError } from '@atproto/repo'
@@ -537,6 +537,220 @@ describe(S3BlobStore, () => {
       await released
       await expect(Promise.all(downloads)).resolves.toHaveLength(concurrency)
       expect(server.connectionCount).toBe(concurrency)
+    })
+  })
+
+  describe('deleteAll', () => {
+    const did = 'did:example:alice'
+    // Pages of keys per prefix, as listObjectsV2 returns them
+    const listing: Record<string, string[][]> = {
+      [`blocks/${did}/`]: [
+        [`blocks/${did}/a`, `blocks/${did}/b`],
+        [`blocks/${did}/c`],
+      ],
+      [`tmp/${did}/`]: [[]],
+      [`quarantine/${did}/`]: [[`quarantine/${did}/d`]],
+    }
+
+    // Listing a prefix of `failures` rejects with its error
+    const mockListing = (failures: Record<string, Error> = {}) =>
+      vi.spyOn(S3.prototype, 'listObjectsV2').mockImplementation((async ({
+        Prefix,
+        ContinuationToken,
+      }: {
+        Prefix: string
+        ContinuationToken?: string
+      }) => {
+        if (failures[Prefix]) throw failures[Prefix]
+        const pages = listing[Prefix]
+        const index = ContinuationToken ? Number(ContinuationToken) : 0
+        const next = index + 1 < pages.length ? String(index + 1) : undefined
+        return {
+          Contents: pages[index].map((Key) => ({ Key })),
+          IsTruncated: next !== undefined,
+          NextContinuationToken: next,
+          $metadata: {},
+        }
+      }) as never)
+
+    it('deletes every object under the account prefixes, page by page', async ({
+      createBlobStore,
+    }) => {
+      using list = mockListing()
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+      await using store = createBlobStore({})
+
+      await store.deleteAll()
+
+      expect(
+        list.mock.calls.map(([input]) => [
+          input.Prefix,
+          input.ContinuationToken,
+        ]),
+      ).toEqual([
+        [`blocks/${did}/`, undefined],
+        [`blocks/${did}/`, '1'],
+        [`tmp/${did}/`, undefined],
+        [`quarantine/${did}/`, undefined],
+      ])
+      expect(
+        del.mock.calls.map(([input]) =>
+          input.Delete?.Objects?.map(({ Key }) => Key),
+        ),
+      ).toEqual([
+        [`blocks/${did}/a`, `blocks/${did}/b`],
+        [`blocks/${did}/c`],
+        [`quarantine/${did}/d`],
+      ])
+    })
+
+    it('stops once its signal aborts', async ({ createBlobStore }) => {
+      using list = mockListing()
+      const controller = new AbortController()
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => {
+          controller.abort()
+          return { $metadata: {} }
+        })
+      await using store = createBlobStore({})
+
+      await expect(
+        store.deleteAll({ signal: controller.signal }),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof DOMException)
+        expect(err.name).toBe('AbortError')
+        return true
+      })
+
+      expect(del).toHaveBeenCalledOnce()
+      expect(list).toHaveBeenCalledOnce()
+      expect(list.mock.calls[0][1]).toEqual({ abortSignal: controller.signal })
+    })
+
+    it('stops once its signal aborts during a request', async ({
+      createBlobStore,
+    }) => {
+      using list = mockListing()
+      const controller = new AbortController()
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => {
+          controller.abort()
+          throw new Error('Request aborted')
+        })
+      await using store = createBlobStore({})
+
+      await expect(
+        store.deleteAll({ signal: controller.signal }),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof DOMException)
+        expect(err.name).toBe('AbortError')
+        return true
+      })
+
+      expect(del).toHaveBeenCalledOnce()
+      expect(list).toHaveBeenCalledOnce()
+    })
+
+    it('deletes the other batches when one fails, then throws its error', async ({
+      createBlobStore,
+    }) => {
+      using _list = mockListing()
+      const error = new Error('Internal error')
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+        .mockRejectedValueOnce(error)
+      await using store = createBlobStore({})
+
+      await expect(store.deleteAll()).rejects.toBe(error)
+
+      expect(del).toHaveBeenCalledTimes(3)
+    })
+
+    it('deletes the other prefixes when a listing fails, then throws its error', async ({
+      createBlobStore,
+    }) => {
+      const error = new Error('Service unavailable')
+      using list = mockListing({ [`blocks/${did}/`]: error })
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+      await using store = createBlobStore({})
+
+      await expect(store.deleteAll()).rejects.toBe(error)
+
+      expect(list.mock.calls.map(([input]) => input.Prefix)).toEqual([
+        `blocks/${did}/`,
+        `tmp/${did}/`,
+        `quarantine/${did}/`,
+      ])
+      expect(
+        del.mock.calls.map(([input]) =>
+          input.Delete?.Objects?.map(({ Key }) => Key),
+        ),
+      ).toEqual([[`quarantine/${did}/d`]])
+    })
+
+    it('names the missing permission once a listing is denied, and stops', async ({
+      createBlobStore,
+    }) => {
+      const denied = new S3ServiceException({
+        name: 'AccessDenied',
+        $fault: 'client',
+        $metadata: { httpStatusCode: 403 },
+        message: 'Access Denied',
+      })
+      using list = mockListing({ [`blocks/${did}/`]: denied })
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+      await using store = createBlobStore({})
+
+      await expect(store.deleteAll()).rejects.toSatisfy((err) => {
+        assert(err instanceof Error)
+        expect(err.message).toContain('needs s3:ListBucket')
+        expect(err.cause).toBe(denied)
+        return true
+      })
+
+      expect(list).toHaveBeenCalledOnce()
+      expect(del).not.toHaveBeenCalled()
+    })
+
+    it('throws every failure at once, keys the store did not delete included', async ({
+      createBlobStore,
+    }) => {
+      using _list = mockListing()
+      const error = new Error('Internal error')
+      using del = vi
+        .spyOn(S3.prototype, 'deleteObjects')
+        .mockImplementation(async () => ({ $metadata: {} }))
+        .mockImplementationOnce(async () => ({
+          Errors: [
+            { Key: `blocks/${did}/b`, Code: 'AccessDenied', Message: 'Denied' },
+          ],
+          $metadata: {},
+        }))
+        .mockImplementationOnce(async () => ({ $metadata: {} }))
+        .mockRejectedValueOnce(error)
+      await using store = createBlobStore({})
+
+      await expect(store.deleteAll()).rejects.toSatisfy((err) => {
+        assert(err instanceof AggregateError)
+        expect(err.errors).toHaveLength(2)
+        expect(err.errors[0]).toBeInstanceOf(Error)
+        expect(err.errors[0].message).toBe(
+          `Failed to delete 1 of 2 objects under blocks/${did}/ (AccessDenied: Denied)`,
+        )
+        expect(err.errors[1]).toBe(error)
+        return true
+      })
+
+      expect(del).toHaveBeenCalledTimes(3)
     })
   })
 

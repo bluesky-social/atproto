@@ -1,7 +1,12 @@
+import { rm, utimes, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import type { Selectable } from 'kysely'
 import { describe, expect, vi } from 'vitest'
 import { fileExists } from '@atproto/common'
+import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
+import type { TestNetworkNoAppView } from '@atproto/dev-env'
 import { BlobNotFoundError } from '@atproto/repo'
+import { InvalidRequestError } from '@atproto/xrpc-server'
 import type {
   Account,
   Actor,
@@ -234,6 +239,10 @@ describe('account deletion', () => {
     expect(walExists).toBe(false)
     const shmExists = await fileExists(`${carolLoc.dbLocation}-shm`)
     expect(shmExists).toBe(false)
+    const { actorStore } = network.pds.ctx
+    expect(await fileExists(path.join(actorStore.deletedDir, carol.did))).toBe(
+      false,
+    )
   })
 
   it('deletes relevant blobs', async ({ network, sc }) => {
@@ -323,6 +332,250 @@ describe('account deletion', () => {
       { headers: network.pds.adminAuthHeaders() },
     )
     await expect(tryGetAccountInfo).rejects.toThrow('Account not found')
+  })
+})
+
+describe('account deletion in two phases', () => {
+  const adminDelete = (network: TestNetworkNoAppView, did: string) =>
+    network.pds.getAgent().api.com.atproto.admin.deleteAccount(
+      { did },
+      {
+        headers: network.pds.adminAuthHeaders(),
+        encoding: 'application/json',
+      },
+    )
+
+  it('blocks the account before its data is removed', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const agent = network.pds.getAgent()
+    const gina = await sc.createAccount('gina', {
+      handle: 'gina.test',
+      email: 'gina@test.com',
+      password: 'gina-test',
+    })
+    await adminDelete(network, gina.did)
+
+    await expect(
+      agent.api.com.atproto.sync.getRepoStatus({ did: gina.did }),
+    ).rejects.toMatchObject({ error: 'RepoNotFound' })
+    await expect(ctx.actorStore.read(gina.did, async () => {})).rejects.toThrow(
+      'Repo not found',
+    )
+    expect(await ctx.actorStore.isDeleting(gina.did)).toBe(true)
+    // Asked again, as an entryway retries
+    await adminDelete(network, gina.did)
+    await expect(
+      ctx.actorStore.create(
+        gina.did,
+        await Secp256k1Keypair.create({ exportable: true }),
+        await P256Keypair.create({ exportable: true }),
+      ),
+    ).rejects.toThrow('This account is still being deleted')
+
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(gina.did)).toBe(false)
+    const { directory } = await ctx.actorStore.getLocation(gina.did)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('retries removing the data until it succeeds', async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const hank = await sc.createAccount('hank', {
+      handle: 'hank.test',
+      email: 'hank@test.com',
+      password: 'hank-test',
+    })
+    using removeHidden = vi
+      .spyOn(ctx.actorStore, 'removeHidden')
+      .mockRejectedValueOnce(new Error('disk on fire'))
+
+    await adminDelete(network, hank.did)
+    await network.processAll()
+    expect(await ctx.actorStore.isDeleting(hank.did)).toBe(true)
+    await network.processAll()
+
+    expect(removeHidden).toHaveBeenCalledTimes(2)
+    expect(await ctx.actorStore.isDeleting(hank.did)).toBe(false)
+    const { directory } = await ctx.actorStore.getLocation(hank.did)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('finishes a deletion that failed before deleting the rows when retried', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const kim = await sc.createAccount('kim', {
+      handle: 'kim.test',
+      email: 'kim@test.com',
+      password: 'kim-test',
+    })
+    using _deleteRows = vi
+      .spyOn(ctx.accountManager, 'deleteAccount')
+      .mockRejectedValueOnce(new Error('db on fire'))
+
+    await expect(adminDelete(network, kim.did)).rejects.toThrow()
+    await network.processAll()
+
+    // Still an account, so its data is left alone
+    expect(await ctx.accountManager.getAccountAdminStatus(kim.did)).toBeTruthy()
+    expect(await ctx.actorStore.isDeleting(kim.did)).toBe(true)
+
+    await adminDelete(network, kim.did)
+    await network.processAll()
+
+    expect(await ctx.accountManager.getAccountAdminStatus(kim.did)).toBeNull()
+    expect(await ctx.actorStore.isDeleting(kim.did)).toBe(false)
+  })
+
+  it('deletes an account whose store has no schema', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const ivy = await sc.createAccount('ivy', {
+      handle: 'ivy.test',
+      email: 'ivy@test.com',
+      password: 'ivy-test',
+    })
+    const { directory, dbLocation } = await ctx.actorStore.getLocation(ivy.did)
+    await rm(`${dbLocation}-wal`, { force: true })
+    await rm(`${dbLocation}-shm`, { force: true })
+    await writeFile(dbLocation, '')
+    await expect(ctx.actorStore.read(ivy.did, async () => {})).rejects.toThrow(
+      'Actor store is unreadable',
+    )
+
+    await adminDelete(network, ivy.did)
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(ivy.did)).toBe(false)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('keeps an account taken down during its deletion', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const mia = await sc.createAccount('mia', {
+      handle: 'mia.test',
+      email: 'mia@test.com',
+      password: 'mia-test',
+    })
+    await network.pds.getAgent().api.com.atproto.admin.updateSubjectStatus(
+      {
+        subject: { $type: 'com.atproto.admin.defs#repoRef', did: mia.did },
+        takedown: { applied: true },
+      },
+      { headers: network.pds.adminAuthHeaders() },
+    )
+    // As if the takedown landed after the deletion checked for one
+    using _status = vi
+      .spyOn(ctx.accountManager, 'getAccountAdminStatus')
+      .mockResolvedValueOnce({
+        takedown: { applied: false },
+        deactivated: { applied: false },
+      })
+
+    await expect(
+      ctx.accountDeleter.delete(mia.did, { checkTakedown: true }),
+    ).rejects.toThrow('Account has been taken down')
+
+    expect(
+      await ctx.accountManager.getAccountAdminStatus(mia.did),
+    ).toMatchObject({ takedown: { applied: true } })
+  })
+
+  it('leaves alone a DID whose account is being created', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    const sendOperation = ctx.plcClient.sendOperation.bind(ctx.plcClient)
+    // An administrator deletes the DID once its store exists, before its
+    // account rows do
+    using _send = vi
+      .spyOn(ctx.plcClient, 'sendOperation')
+      .mockImplementationOnce(async (did, op) => {
+        await sendOperation(did, op)
+        await adminDelete(network, did)
+      })
+
+    const nina = await sc.createAccount('nina', {
+      handle: 'nina.test',
+      email: 'nina@test.com',
+      password: 'nina-test',
+    })
+
+    expect(
+      await ctx.accountManager.getAccountAdminStatus(nina.did),
+    ).not.toBeNull()
+    expect(await ctx.actorStore.isDeleting(nina.did)).toBe(false)
+  })
+
+  it('deletes a store left without an account', async ({ network, sc }) => {
+    const ctx = network.pds.ctx
+    const ora = await sc.createAccount('ora', {
+      handle: 'ora.test',
+      email: 'ora@test.com',
+      password: 'ora-test',
+    })
+    await network.processAll()
+    // Its rows deleted, its store left, and unchanged since, unlike the store
+    // of an account being created
+    await ctx.accountManager.deleteAccount(ora.did)
+    const { directory } = await ctx.actorStore.getLocation(ora.did)
+    await utimes(directory, new Date(0), new Date(0))
+
+    await adminDelete(network, ora.did)
+    expect(await ctx.actorStore.isDeleting(ora.did)).toBe(true)
+    await network.processAll()
+
+    expect(await ctx.actorStore.isDeleting(ora.did)).toBe(false)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('keeps the error of a failed creation when removing its store fails', async ({
+    network,
+    sc,
+  }) => {
+    const ctx = network.pds.ctx
+    using _create = vi
+      .spyOn(ctx.accountManager, 'createAccountAndSession')
+      .mockRejectedValueOnce(new InvalidRequestError('Handle race lost'))
+    using destroy = vi
+      .spyOn(ctx.actorStore, 'destroy')
+      .mockRejectedValueOnce(new Error('blob store down'))
+
+    await expect(
+      sc.createAccount('lena', {
+        handle: 'lena.test',
+        email: 'lena@test.com',
+        password: 'lena-test',
+      }),
+    ).rejects.toThrow('Handle race lost')
+
+    expect(destroy).toHaveBeenCalledOnce()
+  })
+
+  it('succeeds without a tombstone when there is nothing to delete', async ({
+    network,
+  }) => {
+    const did = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'
+
+    await adminDelete(network, did)
+
+    const events = await network.pds.ctx.sequencer.db.db
+      .selectFrom('repo_seq')
+      .select('seq')
+      .where('did', '=', did)
+      .execute()
+    expect(events).toEqual([])
   })
 })
 

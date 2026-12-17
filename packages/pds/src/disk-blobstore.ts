@@ -169,14 +169,34 @@ export class DiskBlobStore implements BlobStore {
     if (errors.length) throw aggregateErrors(errors)
   }
 
-  async deleteAll(): Promise<void> {
-    await rmIfExists(path.join(this.location, this.did), true)
-    await rmIfExists(path.join(this.tmpLocation, this.did), true)
-    await rmIfExists(path.join(this.quarantineLocation, this.did), true)
+  async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
+    for (const location of [
+      this.location,
+      this.tmpLocation,
+      this.quarantineLocation,
+    ]) {
+      const directory = path.join(location, this.did)
+      // One blob at a time, so that the signal stops it early
+      for (const name of await readdirIfExists(directory)) {
+        options?.signal?.throwIfAborted()
+        await rmIfExists(path.join(directory, name), true)
+      }
+      options?.signal?.throwIfAborted()
+      await rmIfExists(directory, true)
+    }
   }
 
   async [Symbol.asyncDispose]() {
     // No resources to clean up for the disk blob store.
+  }
+}
+
+const readdirIfExists = async (directory: string): Promise<string[]> => {
+  try {
+    return await fs.readdir(directory)
+  } catch (err) {
+    if (isErrnoException(err) && err.code === 'ENOENT') return []
+    throw err
   }
 }
 

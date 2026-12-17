@@ -2,12 +2,15 @@ import fs, { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import SqliteDB from 'better-sqlite3'
-import { describe, expect, test, vi } from 'vitest'
+import { assert, describe, expect, test, vi } from 'vitest'
+import { MINUTE, fileExists } from '@atproto/common'
 import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import type { DidString } from '@atproto/lex-schema'
 import type { BlobStore } from '@atproto/repo'
+import { InternalServerError } from '@atproto/xrpc-server'
 import { BackgroundQueue } from '../background.js'
 import { Migrator } from '../db/migrator.js'
+import { events } from '../events.js'
 import type { ActorStoreResources } from './actor-store-resources.js'
 import { ActorStore } from './actor-store.js'
 
@@ -67,6 +70,17 @@ const it = test
       // @NOTE Readers open (and dispose of) the account's blob store
       () => ({ async [Symbol.asyncDispose]() {} }) as unknown as BlobStore,
     ),
+  )
+  // The blob store of every account in destroyStore
+  .extend('blobstore', () => ({
+    deleteAll: vi.fn(async () => {}),
+    async [Symbol.asyncDispose]() {},
+  }))
+  .extend('destroyStore', ({ backgroundQueue, blobstore }, context) =>
+    storeFixture(
+      'actor-store-destroy-',
+      () => blobstore as unknown as BlobStore,
+    )({ backgroundQueue }, context),
   )
   // Accounts in the migration store, and what their store files hold
   .extend('accounts', { scope: 'file' }, ({ migrationStore: store }) => {
@@ -340,5 +354,334 @@ describe('actor store migration on open', () => {
     )
     await store.read(did, async () => {})
     expect(await migrations(did)).toEqual(['001', '002', '999-future'])
+  })
+})
+
+describe('opening an actor store', () => {
+  it('never creates the store it opens', async ({
+    migrationStore: store,
+    accounts: { createAccount },
+  }) => {
+    const did = await createAccount()
+    const { directory, dbLocation } = await store.getLocation(did)
+    // Removed, but not its directory
+    for (const suffix of ['', '-wal', '-shm']) {
+      await rm(`${dbLocation}${suffix}`, { force: true })
+    }
+
+    await expect(store.read(did, async () => {})).rejects.toThrow(
+      'Repo not found',
+    )
+    await expect(store.isMigrated(did)).rejects.toThrow('Repo not found')
+
+    expect(await fileExists(dbLocation)).toBe(false)
+    expect(await fileExists(directory)).toBe(true)
+  })
+
+  it('reports a store that has no schema, and leaves it as it is', async ({
+    migrationStore: store,
+    accounts: { createAccount, tables },
+  }) => {
+    const did = await createAccount()
+    const { dbLocation } = await store.getLocation(did)
+    await rm(`${dbLocation}-wal`, { force: true })
+    await rm(`${dbLocation}-shm`, { force: true })
+    await fs.writeFile(dbLocation, '')
+    using unreadable = vi.spyOn(events, 'actorStoreUnreadable')
+
+    await expect(store.read(did, async () => {})).rejects.toSatisfy((err) => {
+      assert(err instanceof InternalServerError)
+      expect(err.message).toBe('Actor store is unreadable')
+      expect(err.cause).toHaveProperty(
+        'message',
+        'no such table: kysely_migration',
+      )
+      return true
+    })
+
+    expect(unreadable).toHaveBeenCalledExactlyOnceWith(did)
+    expect(await tables(did)).toEqual([])
+  })
+})
+
+// As com.atproto.server.createAccount sets up its store
+const createAccountIn = async (store: ActorStore, did: DidString) => {
+  await store.create(
+    did,
+    await Secp256k1Keypair.create({ exportable: true }),
+    await P256Keypair.create({ exportable: true }),
+  )
+  await store.transact(did, (txn) => txn.repo.createRepo([]))
+}
+
+describe('actor store deletion', () => {
+  it('hides a store from requests at once', async ({ destroyStore: store }) => {
+    const did = 'did:example:hidden' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    await fs.utimes(directory, 0, 0)
+
+    const hidden = await store.hide(did)
+
+    expect(await store.exists(did)).toBe(false)
+    await expect(store.read(did, async () => {})).rejects.toThrow(
+      'Repo not found',
+    )
+    await expect(store.keypair(did)).rejects.toThrow('ENOENT')
+    expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(true)
+    expect(await store.hiddenAt(did)).toBeGreaterThan(Date.now() - MINUTE)
+    await expect(store.hide(did)).resolves.toBe(hidden)
+  })
+
+  it('hides a store already stamped, should hiding stop after the rename', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:interrupted' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    await fs.utimes(directory, 0, 0)
+    const hidden = path.join(store.deletedDir, did)
+    const utimes = fs.utimes
+    // Stops right after the rename, as a process killed there would
+    using _utimes = vi
+      .spyOn(fs, 'utimes')
+      .mockImplementation(async (target, atime, mtime) => {
+        if (target === hidden) throw new Error('killed')
+        await utimes(target, atime, mtime)
+      })
+
+    await expect(store.hide(did)).rejects.toThrow('killed')
+
+    expect(await store.hiddenAt(did)).toBeGreaterThan(Date.now() - MINUTE)
+  })
+
+  it('makes hiding a store durable', async ({ destroyStore: store }) => {
+    const did = 'did:example:durable' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    using open = vi.spyOn(fs, 'open')
+
+    await store.hide(did)
+
+    const synced = open.mock.calls.map(([dir]) => dir)
+    expect(synced).toContain(store.deletedDir)
+    expect(synced).toContain(path.dirname(directory))
+  })
+
+  it('syncs a store hidden again, should the first hiding have stopped', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:unsynced' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    using open = vi.spyOn(fs, 'open')
+
+    await store.hide(did)
+
+    expect(open.mock.calls.map(([dir]) => dir)).toContain(store.deletedDir)
+  })
+
+  it('hides a store created while hiding found none', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:appeared' as DidString
+    const { directory, keyLocation } = await store.getLocation(did)
+    const utimes = fs.utimes
+    // The store is created right after hiding looked for it
+    using _utimes = vi
+      .spyOn(fs, 'utimes')
+      .mockImplementationOnce(async (target) => {
+        await fs.mkdir(directory, { recursive: true })
+        await fs.writeFile(keyLocation, 'new key')
+        throw Object.assign(new Error(`ENOENT: ${target}`), { code: 'ENOENT' })
+      })
+      .mockImplementation(utimes)
+    using open = vi.spyOn(fs, 'open')
+
+    const hidden = await store.hide(did)
+
+    expect(open.mock.calls.map(([dir]) => dir)).toEqual(
+      expect.arrayContaining([
+        store.deletedDir,
+        path.dirname(directory),
+        hidden,
+      ]),
+    )
+    expect(await fileExists(directory)).toBe(false)
+    const [moved] = await fs.readdir(hidden)
+    expect(await readFile(path.join(hidden, moved, 'key'), 'utf8')).toBe(
+      'new key',
+    )
+  })
+
+  it('keeps the time a store was hidden at when hidden again', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:retried' as DidString
+    await createAccountIn(store, did)
+    const hidden = await store.hide(did)
+    await fs.utimes(hidden, 0, 0)
+
+    await store.hide(did)
+
+    expect(await store.hiddenAt(did)).toBe(0)
+  })
+
+  it('refuses to create a store while its deletion is pending', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:pending' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+
+    expect(await store.isDeleting(did)).toBe(true)
+    expect(await store.listHidden()).toContain(did)
+    await expect(createAccountIn(store, did)).rejects.toThrow(
+      'This account is still being deleted',
+    )
+  })
+
+  it('refuses a store whose deletion started while it was created', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:racing' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    // As if the deletion hid it right after create() checked
+    using _check = vi.spyOn(store, 'isDeleting').mockResolvedValueOnce(false)
+
+    await expect(createAccountIn(store, did)).rejects.toThrow(
+      'This account is still being deleted',
+    )
+
+    const { directory } = await store.getLocation(did)
+    expect(await fileExists(directory)).toBe(false)
+  })
+
+  it('hides a store beside what an earlier deletion of the DID left', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:recreated' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    // As a release that ignores hidden stores re-creates it
+    const { directory, keyLocation } = await store.getLocation(did)
+    await fs.mkdir(directory)
+    await fs.writeFile(keyLocation, 'new key')
+
+    const hidden = await store.hide(did)
+
+    expect(await fileExists(directory)).toBe(false)
+    expect(await fileExists(path.join(hidden, 'store.sqlite'))).toBe(true)
+    const [moved] = (await fs.readdir(hidden, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(hidden, entry.name))
+    expect(await readFile(path.join(moved, 'key'), 'utf8')).toBe('new key')
+    await store.removeHidden(did)
+    expect(await store.isDeleting(did)).toBe(false)
+  })
+
+  it('keeps retrying the blobs of an account whose store is gone', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:gone' as DidString
+    await createAccountIn(store, did)
+    const { directory } = await store.getLocation(did)
+    await rm(directory, { recursive: true })
+    blobstore.deleteAll.mockRejectedValueOnce(new Error('blob store down'))
+
+    await store.hide(did)
+    await expect(store.destroy(did)).rejects.toThrow('blob store down')
+
+    expect(await store.listHidden()).toContain(did)
+    await store.destroy(did)
+    expect(blobstore.deleteAll).toHaveBeenCalledTimes(2)
+    expect(await store.isDeleting(did)).toBe(false)
+  })
+
+  it('never removes a store that is not hidden', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:live' as DidString
+    await createAccountIn(store, did)
+
+    await store.removeHidden(did)
+
+    expect(blobstore.deleteAll).not.toHaveBeenCalled()
+    expect(await store.exists(did)).toBe(true)
+  })
+
+  it('runs one removal of an account at a time', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:claimed' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    const gate = Promise.withResolvers<void>()
+    blobstore.deleteAll.mockImplementationOnce(() => gate.promise)
+
+    const first = store.removeHidden(did)
+    await vi.waitFor(() => expect(blobstore.deleteAll).toHaveBeenCalled())
+
+    await expect(store.removeHidden(did)).resolves.toBe(false)
+    expect(await store.isDeleting(did)).toBe(true)
+    gate.resolve()
+    await expect(first).resolves.toBe(true)
+    expect(blobstore.deleteAll).toHaveBeenCalledOnce()
+    expect(await store.isDeleting(did)).toBe(false)
+  })
+
+  it('releases its claim when a removal fails', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:failing' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    blobstore.deleteAll.mockRejectedValueOnce(new Error('blob store down'))
+
+    await expect(store.removeHidden(did)).rejects.toThrow('blob store down')
+
+    await expect(store.removeHidden(did)).resolves.toBe(true)
+  })
+
+  it('releases the claim of a removal whose process stopped', async ({
+    destroyStore: store,
+  }) => {
+    const did = 'did:example:abandoned' as DidString
+    await createAccountIn(store, did)
+    await store.hide(did)
+    // As a process killed during the removal leaves it
+    const claim = path.join(store.removingDir, did)
+    await fs.mkdir(claim, { recursive: true })
+    await expect(store.removeHidden(did)).resolves.toBe(false)
+
+    await store.releaseAbandonedClaims()
+    expect(await fileExists(claim)).toBe(true)
+    await fs.utimes(claim, 0, 0)
+    await store.releaseAbandonedClaims()
+
+    await expect(store.removeHidden(did)).resolves.toBe(true)
+  })
+
+  it('destroys an account whose store has no schema', async ({
+    destroyStore: store,
+    blobstore,
+  }) => {
+    const did = 'did:example:corrupt' as DidString
+    await createAccountIn(store, did)
+    const { directory, dbLocation } = await store.getLocation(did)
+    await rm(`${dbLocation}-wal`, { force: true })
+    await rm(`${dbLocation}-shm`, { force: true })
+    await fs.writeFile(dbLocation, '')
+
+    await store.destroy(did)
+
+    expect(blobstore.deleteAll).toHaveBeenCalledOnce()
+    expect(await fileExists(directory)).toBe(false)
+    expect(await fileExists(path.join(store.deletedDir, did))).toBe(false)
   })
 })

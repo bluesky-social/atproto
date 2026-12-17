@@ -24,6 +24,7 @@ import {
   createServiceJwt,
 } from '@atproto/xrpc-server'
 import { type Fetch, createSafeFetch } from '@atproto-labs/fetch-node'
+import { AccountDeleter } from './account-deleter.js'
 import { AccountManager } from './account-manager/account-manager.js'
 import { OAuthStore } from './account-manager/oauth-store.js'
 import { ScopeReferenceGetter } from './account-manager/scope-reference-getter.js'
@@ -108,6 +109,7 @@ export type AppContextOptions = {
    */
   grantsSpaceAccess?: GrantsSpaceAccess
   spacesMigrationProgress: SpacesMigrationProgress
+  accountDeleter: AccountDeleter
 }
 
 export type SpacesMigrationWorkers = {
@@ -146,6 +148,7 @@ export class AppContext implements AsyncDisposable {
   public plcRotationKey: crypto.Keypair
   public cfg: ServerConfig
   public spacesMigration: SpacesMigrationWorkers
+  public accountDeleter: AccountDeleter
 
   constructor(opts: AppContextOptions) {
     this.actorStore = opts.actorStore
@@ -175,6 +178,7 @@ export class AppContext implements AsyncDisposable {
     this.oauthProvider = opts.oauthProvider
     this.plcRotationKey = opts.plcRotationKey
     this.cfg = opts.cfg
+    this.accountDeleter = opts.accountDeleter
     this.spaceNotifications = new SpaceNotifications(this)
 
     // Built here rather than in fromConfig: the publisher needs the context
@@ -552,6 +556,15 @@ export class AppContext implements AsyncDisposable {
     const grantsSpaceAccess =
       overrides?.grantsSpaceAccess ?? defaultGrantsSpaceAccess
 
+    // Shared by the OAuth store and the context, on the context's stores
+    const accountDeleter =
+      overrides?.accountDeleter ??
+      new AccountDeleter(
+        overrides?.accountManager ?? accountManager,
+        overrides?.actorStore ?? actorStore,
+        overrides?.sequencer ?? sequencer,
+      )
+
     const oauthProvider = cfg.oauth.provider
       ? new OAuthProvider({
           issuer: cfg.oauth.issuer,
@@ -567,6 +580,7 @@ export class AppContext implements AsyncDisposable {
             plcRotationKey,
             cfg.service.publicUrl,
             cfg.identity.recoveryDidKey,
+            accountDeleter,
           ),
           replayStore,
           rateLimits: cfg.rateLimits.enabled
@@ -771,6 +785,7 @@ export class AppContext implements AsyncDisposable {
       plcRotationKey,
       cfg,
       spacesMigrationProgress,
+      accountDeleter,
       ...(overrides ?? {}),
     })
     return ctx
@@ -831,37 +846,39 @@ export class AppContext implements AsyncDisposable {
   async destroy(): Promise<void> {
     // @TODO Implement this using an AsyncDisposableStack when it becomes
     // widely available.
-    await this.spaceNotifications.destroy()
-    try {
-      await this.spacesMigration.publisher.destroy()
-      await this.spacesMigration.sweep.destroy()
-      await this.backgroundQueue.destroy()
-    } finally {
-      try {
-        await this.sequencer.destroy()
-      } finally {
+
+    const errors: unknown[] = []
+
+    for (const destroyer of [
+      () => this.spaceNotifications.destroy(),
+      () => this.spacesMigration.publisher.destroy(),
+      () => this.spacesMigration.sweep.destroy(),
+      () => this.accountDeleter.destroy(),
+      () => this.backgroundQueue.destroy(),
+      () => this.sequencer.destroy(),
+      () => this.accountManager.close(),
+      async () => {
+        // A Redis that doesn't answer QUIT (it times out) mustn't fail
+        // shutdown: drop the connection instead.
         try {
-          await this.accountManager.close()
-        } finally {
-          try {
-            // A Redis that doesn't answer QUIT (it times out) mustn't fail
-            // shutdown: drop the connection instead.
-            await this.redisScratch
-              ?.quit()
-              .catch(() => this.redisScratch?.disconnect())
-          } finally {
-            try {
-              await this.proxyAgent.destroy()
-            } finally {
-              try {
-                await this.appViewProxyAgent?.destroy()
-              } finally {
-                await this.blobstore[Symbol.asyncDispose]()
-              }
-            }
-          }
+          await this.redisScratch?.quit()
+        } catch {
+          await this.redisScratch?.disconnect()
         }
+      },
+      () => this.proxyAgent.destroy(),
+      () => this.appViewProxyAgent?.destroy(),
+      () => this.blobstore[Symbol.asyncDispose](),
+    ] satisfies Iterable<() => void | PromiseLike<void>>) {
+      try {
+        await destroyer()
+      } catch (err) {
+        errors.push(err)
       }
+    }
+
+    if (errors.length) {
+      throw new AggregateError(errors, 'Failed to destroy some resources')
     }
   }
 

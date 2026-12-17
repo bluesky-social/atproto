@@ -446,9 +446,14 @@ export class AccountManager {
     }
   }
 
+  /**
+   * Deletes the account's rows, all in one transaction, which also checks
+   * the takedown with `checkTakedown`. Deleting an account goes through
+   * `AccountDeleter`, which also removes its data.
+   */
   async deleteAccount(did: DidString, opts?: { checkTakedown?: boolean }) {
-    if (opts?.checkTakedown) {
-      return this.db.transaction(async (dbTxn) => {
+    await this.db.transaction(async (dbTxn) => {
+      if (opts?.checkTakedown) {
         const status = await accountHelpers.getAccountAdminStatus(dbTxn, did)
         if (!status) {
           throw new InvalidRequestError('account not found', 'AccountNotFound')
@@ -459,10 +464,9 @@ export class AccountManager {
             'AccountTakedown',
           )
         }
-        await accountHelpers.deleteAccount(dbTxn, did)
-      })
-    }
-    return accountHelpers.deleteAccount(this.db, did)
+      }
+      await accountHelpers.deleteAccount(dbTxn, did)
+    })
   }
 
   async takedownAccount(

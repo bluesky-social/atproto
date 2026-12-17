@@ -260,6 +260,7 @@ export class PDS implements AsyncDisposable {
       }
     }
     await this.ctx.sequencer.start()
+    this.ctx.accountDeleter.start()
     this.ctx.spacesMigration.publisher.start()
     this.ctx.spacesMigration.sweep.start()
     const server = this.app.listen(socket ?? this.ctx.cfg.service.port)
