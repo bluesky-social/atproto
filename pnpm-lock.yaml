@@ -1182,8 +1182,8 @@ importers:
         specifier: ^2.8.1
         version: 2.8.1
       unicode-segmenter:
-        specifier: ^0.14.0
-        version: 0.14.0
+        specifier: ^0.17.3
+        version: 0.17.3
     devDependencies:
       core-js:
         specifier: ^3.50.0
@@ -9012,6 +9012,9 @@ packages:
   unicode-segmenter@0.14.0:
     resolution: {integrity: sha512-AH4lhPCJANUnSLEKnM4byboctePJzltF4xj8b+NbNiYeAkAXGh7px2K/4NANFp7dnr6+zB3e6HLu8Jj8SKyvYg==}
 
+  unicode-segmenter@0.17.3:
+    resolution: {integrity: sha512-hKZwqBjJDmqNrq1+LjDxck1qLzJFcLLJM2Xq92ORRHOuau6GSHeELmn+uyk6zNH1CK9mogrUJGP9WJCJUQXMAw==}
+
   unpipe@1.0.0:
     resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
     engines: {node: '>= 0.8'}
@@ -16759,6 +16762,8 @@ snapshots:
   unicode-property-aliases-ecmascript@2.2.0: {}
 
   unicode-segmenter@0.14.0: {}
+
+  unicode-segmenter@0.17.3: {}
 
   unpipe@1.0.0: {}
 
