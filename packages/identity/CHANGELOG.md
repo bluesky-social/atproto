@@ -1,5 +1,12 @@
 # @atproto/identity
 
+## 0.5.32
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common-web@0.5.23
+
 ## 0.5.31
 
 ### Patch Changes

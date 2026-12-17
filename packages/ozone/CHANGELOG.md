@@ -1,5 +1,18 @@
 # @atproto/ozone
 
+## 0.16.18
+
+### Patch Changes
+
+- Updated dependencies [[`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/lex-data@0.1.13
+  - @atproto/common@0.8.17
+  - @atproto/lex-client@0.7.5
+  - @atproto/lex-schema@0.4.2
+  - @atproto/xrpc-server@0.13.24
+  - @atproto/identity@0.5.32
+  - @atproto/lex-password-session@0.4.1
+
 ## 0.16.17
 
 ### Patch Changes

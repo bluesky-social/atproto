@@ -1,5 +1,13 @@
 # @atproto/lex-builder
 
+## 0.1.26
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lex-document@0.2.2
+  - @atproto/lex-schema@0.4.2
+
 ## 0.1.25
 
 ### Patch Changes

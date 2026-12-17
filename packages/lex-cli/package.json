@@ -1,6 +1,6 @@
 {
   "name": "@atproto/lex-cli",
-  "version": "0.10.24",
+  "version": "0.10.25",
   "engines": {
     "node": ">=22"
   },

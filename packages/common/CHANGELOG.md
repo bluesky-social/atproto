@@ -1,5 +1,14 @@
 # @atproto/common
 
+## 0.8.17
+
+### Patch Changes
+
+- Updated dependencies [[`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/lex-data@0.1.13
+  - @atproto/common-web@0.5.23
+  - @atproto/lex-cbor@0.1.13
+
 ## 0.8.16
 
 ### Patch Changes

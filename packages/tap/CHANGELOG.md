@@ -1,5 +1,15 @@
 # @atproto/tap
 
+## 0.4.29
+
+### Patch Changes
+
+- Updated dependencies [[`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/lex-data@0.1.13
+  - @atproto/common@0.8.17
+  - @atproto/lex-json@0.2.1
+  - @atproto/lex-schema@0.4.2
+
 ## 0.4.28
 
 ### Patch Changes

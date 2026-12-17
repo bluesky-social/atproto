@@ -1,5 +1,12 @@
 # @atproto/lex-schema
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [[`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/lex-data@0.1.13
+
 ## 0.4.1
 
 ### Patch Changes

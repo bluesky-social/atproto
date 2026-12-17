@@ -1,5 +1,14 @@
 # @atproto/api
 
+## 0.34.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/common-web@0.5.23
+  - @atproto/lexicon@0.7.25
+  - @atproto/xrpc@0.9.1
+
 ## 0.34.1
 
 ### Patch Changes

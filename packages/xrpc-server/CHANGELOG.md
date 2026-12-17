@@ -1,5 +1,19 @@
 # @atproto/xrpc-server
 
+## 0.13.24
+
+### Patch Changes
+
+- Updated dependencies [[`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/lex-data@0.1.13
+  - @atproto/common@0.8.17
+  - @atproto/lex-cbor@0.1.13
+  - @atproto/lex-client@0.7.5
+  - @atproto/lex-json@0.2.1
+  - @atproto/lex-schema@0.4.2
+  - @atproto/lexicon@0.7.25
+  - @atproto/xrpc@0.9.1
+
 ## 0.13.23
 
 ### Patch Changes
