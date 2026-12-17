@@ -1,5 +1,13 @@
 # @atproto/oauth-client-expo
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-client@0.11.1
+  - @atproto/oauth-client-browser@0.6.1
+
 ## 0.3.0
 
 ### Minor Changes

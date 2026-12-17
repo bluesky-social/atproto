@@ -1,5 +1,13 @@
 # @atproto/lex-password-session
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lex-rpc@0.3.5
+  - @atproto/lex-schema@0.4.2
+
 ## 0.4.0
 
 ### Minor Changes

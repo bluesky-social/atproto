@@ -1,5 +1,37 @@
 # @atproto/bsky
 
+## 0.6.0
+
+### Minor Changes
+
+- [#6188](https://github.com/bluesky-social/atproto/pull/6188) [`941254a`](https://github.com/bluesky-social/atproto/commit/941254a16eff3521541b00235d0fce711bdf7b22) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` accept the mod service only with its labeler key (`iss` `did:plc:x#atproto_labeler`), not with its account key (`iss` without a fragment).
+
+- [#6188](https://github.com/bluesky-social/atproto/pull/6188) [`941254a`](https://github.com/bluesky-social/atproto/commit/941254a16eff3521541b00235d0fce711bdf7b22) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - The mod service gets takedowns and 3p blocks only with its labeler key (`iss` `did:plc:x#atproto_labeler`), on the endpoints Ozone calls. Standard auth rejects the mod service's labeler key, and treats the mod service signing with its account key as a user.
+  
+  `standardOrModService` and `standardOrModServiceOptional` use the verified issuer to select credentials after a single service JWT parse.
+
+- [#6186](https://github.com/bluesky-social/atproto/pull/6186) [`863373a`](https://github.com/bluesky-social/atproto/commit/863373a408389c45911ad5574b54a4f73877fed0) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Remove the admin password (`role`) auth and `BSKY_ADMIN_PASSWORDS`. `app.bsky.contact.sendNotification` accepts only internal service tokens, `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` only the mod service.
+
+### Patch Changes
+
+- [#6187](https://github.com/bluesky-social/atproto/pull/6187) [`a0c2f47`](https://github.com/bluesky-social/atproto/commit/a0c2f47a56d4fb335e5f93a60a6cab85a19a0b7d) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Add the `auth.verifier.internal.verified` metric, counting requests verified by the internal verifier by issuing service.
+
+- [#6185](https://github.com/bluesky-social/atproto/pull/6185) [`4284aa0`](https://github.com/bluesky-social/atproto/commit/4284aa0e86df4ee8fbfb7b9cdf5f075c02507cc5) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - `app.bsky.contact.sendNotification` accepts internal service tokens, in addition to the admin password.
+
+- [#6181](https://github.com/bluesky-social/atproto/pull/6181) [`72da22f`](https://github.com/bluesky-social/atproto/commit/72da22f9e77baa28bd1aa64f7b343940ca72d44c) Thanks [@treethought](https://github.com/treethought)! - Add AppView support for declared Topic filters and Topic search suggestions.
+- Updated dependencies [[`adc9366`](https://github.com/bluesky-social/atproto/commit/adc93663cabec350378e527c31554971ef970472), [`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/repo@0.13.0
+  - @atproto/lex-data@0.1.13
+  - @atproto/sync@0.4.39
+  - @atproto/common@0.8.17
+  - @atproto/lex-client@0.7.5
+  - @atproto/lex-json@0.2.1
+  - @atproto/lex-schema@0.4.2
+  - @atproto/xrpc-server@0.13.24
+  - @atproto/api@0.34.2
+  - @atproto/identity@0.5.32
+  - @atproto-labs/xrpc-utils@0.1.45
+
 ## 0.5.39
 
 ### Patch Changes

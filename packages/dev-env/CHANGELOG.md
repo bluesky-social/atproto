@@ -1,5 +1,30 @@
 # @atproto/dev-env
 
+## 0.10.0
+
+### Minor Changes
+
+- [#6186](https://github.com/bluesky-social/atproto/pull/6186) [`863373a`](https://github.com/bluesky-social/atproto/commit/863373a408389c45911ad5574b54a4f73877fed0) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Remove the admin password (`role`) auth and `BSKY_ADMIN_PASSWORDS`. `app.bsky.contact.sendNotification` accepts only internal service tokens, `com.atproto.admin.getSubjectStatus` and `com.atproto.admin.updateSubjectStatus` only the mod service.
+
+### Patch Changes
+
+- [#6173](https://github.com/bluesky-social/atproto/pull/6173) [`adc9366`](https://github.com/bluesky-social/atproto/commit/adc93663cabec350378e527c31554971ef970472) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **A PDS with an S3 blob store now needs `s3:ListBucket` on its bucket**, to list a deleted account's objects. Without it, account deletions still succeed, but the PDS removes none of their data, and a deleted DID can't be created on it again, until the permission is granted. Each attempt logs an error that names the permission.
+  
+  Make account deletion durable. Deleting an account hides its actor store with an atomic rename, sequences its tombstone, then deletes its rows, each step idempotent so that a failed deletion is finished by retrying it. A sweep then removes the hidden store and the account's blobs, retrying until it succeeds, and a DID can't be re-created while its store is hidden. `com.atproto.admin.deleteAccount` no longer sequences a tombstone for a DID with nothing to delete, and deletes a store without an account only once it has gone unchanged for 10 minutes, since a more recent one may belong to an account being created. Opening a SQLite database no longer creates it unless the caller passes `create: true`, as first boot and actor store creation do. Opening an actor store that has no schema fails with `Actor store is unreadable`, logs its DID and counts it in `actor_store.unreadable`: its account must be deleted, or its store restored. `BlobStore` implementations must now provide `deleteAll()`, which deletes every blob of an account without needing their CIDs; `S3BlobStore` implements it by listing the account's objects.
+- Updated dependencies [[`941254a`](https://github.com/bluesky-social/atproto/commit/941254a16eff3521541b00235d0fce711bdf7b22), [`941254a`](https://github.com/bluesky-social/atproto/commit/941254a16eff3521541b00235d0fce711bdf7b22), [`863373a`](https://github.com/bluesky-social/atproto/commit/863373a408389c45911ad5574b54a4f73877fed0), [`adc9366`](https://github.com/bluesky-social/atproto/commit/adc93663cabec350378e527c31554971ef970472), [`a0c2f47`](https://github.com/bluesky-social/atproto/commit/a0c2f47a56d4fb335e5f93a60a6cab85a19a0b7d), [`4284aa0`](https://github.com/bluesky-social/atproto/commit/4284aa0e86df4ee8fbfb7b9cdf5f075c02507cc5), [`72da22f`](https://github.com/bluesky-social/atproto/commit/72da22f9e77baa28bd1aa64f7b343940ca72d44c)]:
+  - @atproto/bsky@0.6.0
+  - @atproto/pds@0.7.2
+  - @atproto/ozone@0.16.18
+  - @atproto/sync@0.4.39
+  - @atproto/common-web@0.5.23
+  - @atproto/lex-client@0.7.5
+  - @atproto/lex-schema@0.4.2
+  - @atproto/lexicon@0.7.25
+  - @atproto/xrpc-server@0.13.24
+  - @atproto/bsync@0.1.19
+  - @atproto/api@0.34.2
+  - @atproto/identity@0.5.32
+
 ## 0.9.1
 
 ### Patch Changes

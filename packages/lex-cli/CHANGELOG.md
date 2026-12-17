@@ -1,5 +1,12 @@
 # @atproto/lex-cli
 
+## 0.10.25
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/lexicon@0.7.25
+
 ## 0.10.24
 
 ### Patch Changes

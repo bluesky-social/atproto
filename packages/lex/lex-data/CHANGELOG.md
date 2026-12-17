@@ -1,5 +1,11 @@
 # @atproto/lex-data
 
+## 0.1.13
+
+### Patch Changes
+
+- [#6189](https://github.com/bluesky-social/atproto/pull/6189) [`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1) Thanks [@mozzius](https://github.com/mozzius)! - Update `unicode-segmenter` to `^0.17.3`. Its `countGraphemes` no longer allocates a segment object per grapheme, so the `graphemeLenPonyfill` fallback (used where `Intl.Segmenter` is unavailable, such as Hermes in React Native) is several times faster.
+
 ## 0.1.12
 
 ### Patch Changes
