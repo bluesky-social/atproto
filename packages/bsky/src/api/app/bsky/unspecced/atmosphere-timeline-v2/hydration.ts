@@ -21,6 +21,7 @@ import {
   social,
 } from '../../../../../lexicons/index.js'
 import { httpLogger } from '../../../../../logger.js'
+import { getExternalRecordUrl } from '../../../../../util/external/record-url.js'
 import {
   requiresWebpageAssociations,
   validateExternalEmbedRecord,
@@ -117,8 +118,6 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     if (webpageAssociations) {
       this.state = mergeStates(this.state, { webpageAssociations })
     }
-    // @NOTE Views built while selecting lookups predate the merged state.
-    this.externalViews.clear()
   }
 
   private async hydrateAssociatedPosts(): Promise<HydrationState | undefined> {
@@ -155,7 +154,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     for (const uri of uris) {
       const subject = this.selectCandidate(uri)?.subject
       if (!subject || !requiresWebpageAssociations({ uri: subject })) continue
-      const url = this.externalView(subject)?.uri
+      const url = this.subjectUrl(subject)
       if (!url || this.seenWebpageUrls.has(url)) continue
       this.seenWebpageUrls.add(url)
       urls.push(url)
@@ -227,7 +226,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
 
   /** Validate a subject as post embeds are, against the URL its view links to. */
   private isSubjectValid(subject: AtUriString): boolean {
-    const url = this.externalView(subject)?.uri
+    const url = this.subjectUrl(subject)
     return (
       !!url &&
       validateExternalEmbedRecord({
@@ -236,6 +235,15 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         state: this.state,
         safeDomains: this.ctx.cfg.externalRecordsSafeDomains,
       })
+    )
+  }
+
+  /** The URL a subject's view links to, without building the view. */
+  private subjectUrl(subject: AtUriString) {
+    return getExternalRecordUrl(
+      subject,
+      this.state.externalRecords?.get(subject)?.record,
+      this.state.externalRecords,
     )
   }
 

@@ -9,7 +9,6 @@ import {
   type AtUriString,
   type DidString,
   type NsidString,
-  type UriString,
   isAtUriString,
   isDidString,
 } from '@atproto/lex-schema'
@@ -20,7 +19,11 @@ import { app, com, place, site, social } from '../lexicons/index.js'
 import { getPlaceStreamLivestreamUrl } from '../util/external/lexicons/place-stream.js'
 import { estimateSiteStandardReadingTimeMinutes } from '../util/external/lexicons/site-standard.js'
 import { getRecordProviderId } from '../util/external/provider.js'
-import { buildExternalRecordUrl } from '../util/external/record-url.js'
+import {
+  buildExternalRecordUrl,
+  getExternalRecordUrl,
+  httpUrl,
+} from '../util/external/record-url.js'
 import { uriToDid } from '../util/uris.js'
 import type { Views } from './index.js'
 import type { ExternalRecordView, Label, ProfileViewBasic } from './types.js'
@@ -107,24 +110,18 @@ function externalRecordViewOrRefs(
   if (document) {
     let publisher:
       $Typed<app.bsky.embed.external.ViewArticlePublication> | undefined
-    let base = document.site
     const refs = [uri]
     if (isAtUriString(document.site)) {
       const siteInfo = state.externalRecords?.get(document.site)
       if (!isRecordAvailable(siteInfo, document.site, state, views)) return
       const publication = publicationRecord(siteInfo)
       if (!publication) return
-      base = publication.url
       if (!refsOnly) {
         publisher = publicationView(views, document.site, state, publication)
       }
       refs.push(document.site)
     }
-    const url = httpUri(
-      document.path
-        ? `${base.replace(/\/$/, '')}/${document.path.replace(/^\//, '')}`
-        : base,
-    )
+    const url = getExternalRecordUrl(uri, record, state.externalRecords)
     if (!url || !document.title) return
     if (refsOnly) return refs
     return app.bsky.embed.external.viewArticle.$build({
@@ -362,7 +359,7 @@ function publicationView(
 function publicationRecord(info: ExternalRecord) {
   const record = matchPublication(info.record)
   if (!record) return
-  const url = httpUri(record.url)
+  const url = httpUrl(record.url)
   if (!url || !record.name) return
   return { record, url, info }
 }
@@ -495,17 +492,6 @@ function hexColor(
 
 function hexByte(value: number): string {
   return value.toString(16).padStart(2, '0')
-}
-
-function httpUri(value: string | undefined): UriString | undefined {
-  if (!value) return
-  try {
-    const url = new URL(value)
-    if (url.protocol === 'http:' || url.protocol === 'https:')
-      return url.href as UriString
-  } catch {
-    return
-  }
 }
 
 function compareStrings(a: string, b: string): number {
