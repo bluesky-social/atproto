@@ -289,7 +289,7 @@ describe('Atmosphere timeline V2 HTTP endpoint', () => {
     )
   })
 
-  it('returns the three newest distinct hydrated subjects and all visible actor-group activities', async () => {
+  it('returns the three newest distinct hydrated subjects and visible actor-group activities without repeats', async () => {
     using _clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     const documents = ['missing', 'first', 'second', 'third', 'fourth'].map(
       (rkey) => atUri(bob, site.standard.document.$type, rkey),
@@ -325,10 +325,11 @@ describe('Atmosphere timeline V2 HTTP endpoint', () => {
           ref: { uri, cid },
           view: { title: `Article ${i + 1}` },
         })),
-        activities: recommendations.slice(1).map(({ uri, time }, i) => ({
-          ref: { uri, cid },
-          indexedAt: toDatetimeString(time),
-          subject: documents[[1, 1, 2, 3, 4][i]],
+        // The second recommendation of the first article counts once.
+        activities: [1, 3, 4, 5].map((i) => ({
+          ref: { uri: recommendations[i].uri, cid },
+          indexedAt: toDatetimeString(recommendations[i].time),
+          subject: recommendations[i].record.document,
         })),
       },
     ])
