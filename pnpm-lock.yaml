@@ -372,6 +372,9 @@ importers:
       '@atproto/lex-json':
         specifier: workspace:^
         version: link:../lex/lex-json
+      '@atproto/lex-rpc':
+        specifier: workspace:^
+        version: link:../lex/lex-rpc
       '@atproto/lex-schema':
         specifier: workspace:^
         version: link:../lex/lex-schema

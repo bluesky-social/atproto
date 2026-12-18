@@ -14,6 +14,7 @@
     { "path": "../lex/lex-client/tsconfig.build.json" },
     { "path": "../lex/lex-data/tsconfig.build.json" },
     { "path": "../lex/lex-json/tsconfig.build.json" },
+    { "path": "../lex/lex-rpc/tsconfig.build.json" },
     { "path": "../lex/lex-schema/tsconfig.build.json" },
     { "path": "../repo/tsconfig.build.json" },
     { "path": "../sync/tsconfig.build.json" },

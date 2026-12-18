@@ -33,13 +33,13 @@ type TakedownDataPlane = Pick<
 
 /**
  * Polls the moderation events of an Ozone instance and applies them through
- * the dataplane, as the production dataplane does with those of the AppView's
- * moderation service.
+ * the dataplane.
  */
 export class ModerationEventSubscription {
   private readonly ac = new AbortController()
   private readonly ozone: Client
   private readonly dataplane: TakedownDataPlane
+  private readonly pageSize: number
   private cursor: string | undefined
   // Polls are chained, never concurrent: they share the cursor.
   private polls: Promise<void> = Promise.resolve()
@@ -50,8 +50,16 @@ export class ModerationEventSubscription {
     ozoneAdminPassword: string
     dataplane: TakedownDataPlane
     fetch?: typeof globalThis.fetch
+    pageSize?: number
   }) {
-    const { ozoneUrl, ozoneAdminPassword, dataplane, fetch } = opts
+    const {
+      ozoneUrl,
+      ozoneAdminPassword,
+      dataplane,
+      fetch,
+      pageSize = PAGE_SIZE,
+    } = opts
+    this.pageSize = pageSize
     const credentials = Buffer.from(`admin:${ozoneAdminPassword}`)
     this.ozone = new Client(
       {
@@ -115,7 +123,7 @@ export class ModerationEventSubscription {
         {
           types: EVENT_TYPES,
           sortDirection: 'asc',
-          limit: PAGE_SIZE,
+          limit: this.pageSize,
           cursor: this.cursor,
         },
         { signal },
@@ -125,7 +133,7 @@ export class ModerationEventSubscription {
       }
       // @NOTE A page without events has no cursor.
       if (page.cursor) this.cursor = page.cursor
-    } while (page.events.length === PAGE_SIZE)
+    } while (page.events.length === this.pageSize)
   }
 
   private async apply({ id, event, subject, subjectBlobCids }: ModEventView) {
