@@ -5,6 +5,7 @@ import type {
   NsidString,
 } from '@atproto/lex-schema'
 import { AtUri } from '@atproto/syntax'
+import type { ServerConfig } from '../../../../../config.js'
 import {
   type HydrateCtxWithViewer,
   type HydrationState,
@@ -20,7 +21,10 @@ import {
   social,
 } from '../../../../../lexicons/index.js'
 import { httpLogger } from '../../../../../logger.js'
-import { validateExternalEmbedRecord } from '../../../../../util/external/validation.js'
+import {
+  requiresWebpageAssociations,
+  validateExternalEmbedRecord,
+} from '../../../../../util/external/validation.js'
 import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
   isLivestreamLive,
@@ -50,15 +54,6 @@ const ACTIVITY_COLLECTIONS: ReadonlySet<string> = new Set([
   social.grain.favorite.$type,
 ])
 
-/**
- * Subject collections that pass post embeds' display checks before showing,
- * including that the webpage at the record's URL declares the record.
- */
-const VALIDATED_SUBJECT_COLLECTIONS: ReadonlySet<string> = new Set([
-  site.standard.document.$type,
-  site.standard.publication.$type,
-])
-
 /** Request-scoped hydration and visibility for incrementally fetched roots. */
 export class AtmosphereTimelineHydrator implements TimelineHydration {
   private state: HydrationState
@@ -68,7 +63,11 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   private readonly externalViews = new Map<string, $Typed<ExternalRecordView>>()
 
   constructor(
-    private readonly ctx: { hydrator: Hydrator; views: Views },
+    private readonly ctx: {
+      hydrator: Hydrator
+      views: Views
+      cfg: Pick<ServerConfig, 'externalRecordsSafeDomains'>
+    },
     private readonly hydrateCtx: HydrateCtxWithViewer,
     private readonly now: number,
     private readonly signal: AbortSignal,
@@ -147,19 +146,15 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   }
 
   /**
-   * URLs of validated subjects that new roots would otherwise show, not yet
-   * looked up. Unrequested or failed lookups leave the check unknown, which
-   * passes.
+   * URLs of subjects that new roots would otherwise show and whose display
+   * checks need webpage associations, not yet looked up. Unrequested or failed
+   * lookups leave the check unknown, which passes.
    */
   private webpageUrlsToLookUp(uris: AtUriString[]): string[] {
     const urls: string[] = []
     for (const uri of uris) {
       const subject = this.selectCandidate(uri)?.subject
-      if (
-        !subject ||
-        !VALIDATED_SUBJECT_COLLECTIONS.has(subjectCollection(subject))
-      )
-        continue
+      if (!subject || !requiresWebpageAssociations({ uri: subject })) continue
       const url = this.externalView(subject)?.uri
       if (!url || this.seenWebpageUrls.has(url)) continue
       this.seenWebpageUrls.add(url)
@@ -230,13 +225,8 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     return selected
   }
 
-  /**
-   * Validate a subject as post embeds do, against the URL its view links to.
-   * Records without a display policy, or whose webpage is unknown, pass.
-   */
+  /** Validate a subject as post embeds are, against the URL its view links to. */
   private isSubjectValid(subject: AtUriString): boolean {
-    if (!VALIDATED_SUBJECT_COLLECTIONS.has(subjectCollection(subject)))
-      return true
     const url = this.externalView(subject)?.uri
     return (
       !!url &&
@@ -244,6 +234,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
         ref: { uri: subject },
         url,
         state: this.state,
+        safeDomains: this.ctx.cfg.externalRecordsSafeDomains,
       })
     )
   }
@@ -313,10 +304,6 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
       !this.ctx.views.viewerMuteExists(did, this.state)
     )
   }
-}
-
-function subjectCollection(uri: AtUriString): string {
-  return new AtUri(uri).collection
 }
 
 /** Collect associated posts after external records and action targets load. */

@@ -2,4 +2,4 @@
 '@atproto/bsky': patch
 ---
 
-Validate Standard.site documents and publications on the Atmosphere timeline (`app.bsky.unspecced.getAtmosphereTimelineV2`) against their webpages, as post embeds already are. Activity whose document or publication webpage declares other records is omitted.
+Validate Atmosphere timeline (`app.bsky.unspecced.getAtmosphereTimelineV2`) subjects with the same display checks as post embeds, including webpage associations for Standard.site documents and publications and the external record domain allowlist for galleries and livestreams. Activity whose subject fails is omitted.

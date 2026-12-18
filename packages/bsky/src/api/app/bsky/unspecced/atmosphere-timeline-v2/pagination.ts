@@ -31,7 +31,7 @@ type Root = {
 
 /** Consume whole native batches, then group only the visible activity on this page. */
 export async function loadAtmosphereTimeline(
-  ctx: Pick<AppContext, 'hydrator' | 'views'>,
+  ctx: Pick<AppContext, 'hydrator' | 'views' | 'cfg'>,
   hydrateCtx: HydrateCtxWithViewer,
   cursor: string | undefined,
   now: number,

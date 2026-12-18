@@ -128,6 +128,7 @@ async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
   const ctx = {
     hydrator,
     views,
+    cfg: { externalRecordsSafeDomains: ['stream.example.com'] },
     featureGatesClient,
     reqLabelers: () => ({ dids: [], redact: new Set() }),
     authVerifier: {
@@ -333,7 +334,7 @@ describe('Atmosphere timeline V2 HTTP endpoint', () => {
     ])
     expect(body.relatedViews).toMatchObject([{ did: alice }])
   })
-  it('omits ended livestreams and keeps live ones standalone', async () => {
+  it('omits ended and untrusted livestreams and keeps live ones standalone', async () => {
     using _clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     const ago = (minutes: number) => toDatetimeString(now - minutes * minute)
     const streams = {
@@ -342,6 +343,10 @@ describe('Atmosphere timeline V2 HTTP endpoint', () => {
       stale: { lastSeenAt: ago(3) },
       ended: { lastSeenAt: ago(0), endedAt: ago(1) },
       noRecentHeartbeat: { createdAt: ago(3) },
+      untrusted: {
+        lastSeenAt: ago(1),
+        url: 'https://untrusted.example.com' as const,
+      },
     }
     const rows = Object.keys(streams).map((rkey, i) => ({
       uri: atUri(alice, place.stream.livestream.$type, rkey),
