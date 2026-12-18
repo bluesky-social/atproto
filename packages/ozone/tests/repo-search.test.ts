@@ -54,7 +54,7 @@ const it = ozoneTest.extend(
         did: sc.dids['cara-wiegand69.test'],
       },
     })
-    await network.ozone.processAll()
+    await network.processAll()
     return sc
   },
 )

@@ -21,6 +21,8 @@ describe('server', () => {
 
   it('healthcheck fails when database is unavailable.', async ({ network }) => {
     const { ozone } = network
+    // stop the appview polling ozone's events, which fails once the db is closed
+    await network.bsky.modEventSub.destroy()
     // destroy sequencer to release connection that would prevent the db from closing
     await ozone.ctx.sequencer.destroy()
     await ozone.ctx.db.close()

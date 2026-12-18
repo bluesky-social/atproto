@@ -7,7 +7,7 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { Client } from '@atproto/lex-client'
 import type { UriString } from '@atproto/lex-schema'
 import type { DidString } from '@atproto/syntax'
-import { EXAMPLE_LABELER } from './const.js'
+import { ADMIN_PASSWORD, EXAMPLE_LABELER } from './const.js'
 import { SetupStack, disposableStack } from './setup-stack.js'
 import type { BskyConfig } from './types.js'
 export * from '@atproto/bsky'
@@ -15,6 +15,7 @@ export * from '@atproto/bsky'
 export class TestBsky implements AsyncDisposable {
   readonly #stack = new AsyncDisposableStack()
   #sub?: bsky.RepoSubscription
+  #modEventSub?: bsky.ModerationEventSubscription
 
   constructor(
     public url: UriString,
@@ -208,6 +209,36 @@ export class TestBsky implements AsyncDisposable {
     this.#stack.use(sub)
     this.#sub = sub
     void sub.start()
+    return sub
+  }
+
+  /**
+   * The subscription that {@link subscribeModerationEvents} started.
+   */
+  get modEventSub(): bsky.ModerationEventSubscription {
+    if (!this.#modEventSub) {
+      throw new Error('Not subscribed: call subscribeModerationEvents()')
+    }
+    return this.#modEventSub
+  }
+
+  /**
+   * Applies the takedowns of the Ozone at `ozoneUrl`, as the AppView's
+   * dataplane does those of its moderation service.
+   */
+  subscribeModerationEvents(
+    ozoneUrl: string,
+  ): bsky.ModerationEventSubscription {
+    if (this.#modEventSub) throw new Error('Already subscribed')
+    const sub = new bsky.ModerationEventSubscription({
+      ozoneUrl,
+      ozoneAdminPassword: ADMIN_PASSWORD,
+      dataplane: this.ctx.dataplane,
+    })
+    // @NOTE Closed before the dataplane it writes through
+    this.#stack.use(sub)
+    this.#modEventSub = sub
+    sub.start()
     return sub
   }
 
