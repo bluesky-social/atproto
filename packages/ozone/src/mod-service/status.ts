@@ -94,10 +94,10 @@ const getSubjectStatusForModerationEvent = ({
       return {
         lastReviewedBy: createdBy,
         lastReviewedAt: createdAt,
-        // By default, mute for 24hrs
-        muteReportingUntil: toDatetimeString(
-          Date.now() + (durationInHours || 24) * HOUR,
-        ),
+        muteReportingUntil:
+          durationInHours === 0
+            ? asDatetimeString('9999-12-31T23:59:59.999Z')
+            : toDatetimeString(Date.now() + (durationInHours ?? 24) * HOUR),
         // It's not likely to receive a mute event on a subject that does not already have a status row
         // but if it does happen, default to unnecessary
         reviewState: defaultReviewState,

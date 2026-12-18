@@ -751,6 +751,24 @@ export class ModerationService {
       event,
     )
 
+    let durationInHours: number | undefined
+    if (tools.ozone.moderation.defs.modEventMuteReporter.$isTypeOf(event)) {
+      durationInHours = event.durationInHours ?? 24
+    } else if (tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)) {
+      durationInHours = event.durationInHours || 24
+    } else if ('durationInHours' in event) {
+      durationInHours = event.durationInHours || undefined
+    }
+
+    let expiresAt: DatetimeString | undefined
+    if (
+      (tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) ||
+        tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)) &&
+      durationInHours
+    ) {
+      expiresAt = toDatetimeString(addHoursToDate(durationInHours, createdAt))
+    }
+
     const modEvent = await this.db.db
       .insertInto('moderation_event')
       .values({
@@ -766,17 +784,9 @@ export class ModerationService {
         negateLabelVals,
         addedTags,
         removedTags,
-        durationInHours:
-          'durationInHours' in event && event.durationInHours
-            ? Number(event.durationInHours)
-            : null,
+        durationInHours,
         meta: Object.assign(meta, subjectInfo.meta),
-        expiresAt:
-          (tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) ||
-            tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)) &&
-          event.durationInHours
-            ? toDatetimeString(addHoursToDate(event.durationInHours, createdAt))
-            : undefined,
+        expiresAt,
         subjectType: subjectInfo.subjectType,
         subjectDid: subjectInfo.subjectDid,
         subjectUri: subjectInfo.subjectUri,
