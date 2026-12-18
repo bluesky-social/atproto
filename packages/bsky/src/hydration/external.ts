@@ -35,6 +35,7 @@ import {
 } from '../views/types.js'
 import type { Actors } from './actor.js'
 import type { Post, Posts } from './feed.js'
+import type { HydrateCtx } from './hydrator.js'
 import type { Labels } from './label.js'
 import {
   HydrationMap,
@@ -257,14 +258,21 @@ export class ExternalHydrator {
   }
 
   /**
-   * Fetch saved webpage observations for exact embed URLs. Fails open: an error
-   * or timeout returns undefined, so callers treat the evidence as unknown.
+   * Fetch saved webpage observations for exact embed URLs. Returns undefined
+   * without URLs, and fails open: the kill switch, an error, or a timeout also
+   * returns undefined, so callers treat the evidence as unknown.
    */
   async getWebpageAssociations(
     urls: string[],
+    ctx: Pick<HydrateCtx, 'features'>,
   ): Promise<WebpageAssociations | undefined> {
+    if (
+      !urls.length ||
+      ctx.features.checkGate(ctx.features.Gate.WebpageAssociationsDisable)
+    ) {
+      return
+    }
     const map: WebpageAssociations = new HydrationMap()
-    if (!urls.length) return map
     // @NOTE Share one budget across chunks and dataplane host retries.
     const signal = AbortSignal.timeout(100)
     try {

@@ -5,6 +5,7 @@ import type {
   NsidString,
 } from '@atproto/lex-schema'
 import { AtUri } from '@atproto/syntax'
+import type { ServerConfig } from '../../../../../config.js'
 import {
   type HydrateCtxWithViewer,
   type HydrationState,
@@ -20,6 +21,11 @@ import {
   social,
 } from '../../../../../lexicons/index.js'
 import { httpLogger } from '../../../../../logger.js'
+import { getExternalRecordUrl } from '../../../../../util/external/record-url.js'
+import {
+  requiresWebpageAssociations,
+  validateExternalEmbedRecord,
+} from '../../../../../util/external/validation.js'
 import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
   isLivestreamLive,
@@ -54,10 +60,15 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   private state: HydrationState
   private seen = new Set<string>()
   private readonly seenAssociatedPosts = new Set<AtUriString>()
+  private readonly seenWebpageUrls = new Set<string>()
   private readonly externalViews = new Map<string, $Typed<ExternalRecordView>>()
 
   constructor(
-    private readonly ctx: { hydrator: Hydrator; views: Views },
+    private readonly ctx: {
+      hydrator: Hydrator
+      views: Views
+      cfg: Pick<ServerConfig, 'externalRecordsSafeDomains'>
+    },
     private readonly hydrateCtx: HydrateCtxWithViewer,
     private readonly now: number,
     private readonly signal: AbortSignal,
@@ -94,31 +105,65 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     for (const key of this.state.externalRecordsByRef?.keys() ?? []) {
       this.seen.add(key)
     }
+    const [postState, webpageAssociations] = await Promise.all([
+      this.hydrateAssociatedPosts(),
+      this.ctx.hydrator.external.getWebpageAssociations(
+        this.webpageUrlsToLookUp(uris),
+        this.hydrateCtx,
+      ),
+    ])
+    if (postState) {
+      this.state = mergeStates(this.state, postState)
+    }
+    if (webpageAssociations) {
+      this.state = mergeStates(this.state, { webpageAssociations })
+    }
+  }
+
+  private async hydrateAssociatedPosts(): Promise<HydrationState | undefined> {
     const associated = getAtmospherePostUris(this.state).filter(
       (uri) => !this.seenAssociatedPosts.has(uri),
     )
-    if (associated.length) {
-      for (const uri of associated) this.seenAssociatedPosts.add(uri)
-      const postState = await this.ctx.hydrator
-        .hydratePosts(
-          associated.map((uri) => ({ uri })),
-          this.hydrateCtx,
-          // @NOTE Isolate post mutations until success.
-          { ...this.state, posts: new HydrationMap(this.state.posts) },
-          { skipExternalHydration: true },
+    if (!associated.length) return
+    for (const uri of associated) this.seenAssociatedPosts.add(uri)
+    return this.ctx.hydrator
+      .hydratePosts(
+        associated.map((uri) => ({ uri })),
+        this.hydrateCtx,
+        // @NOTE Isolate post mutations until success.
+        { ...this.state, posts: new HydrationMap(this.state.posts) },
+        { skipExternalHydration: true },
+      )
+      .catch((err) => {
+        if (this.signal.aborted) throw err
+        httpLogger.warn(
+          { err },
+          'Unable to hydrate Atmosphere timeline associated posts',
         )
-        .catch((err) => {
-          if (this.signal.aborted) throw err
-          httpLogger.warn(
-            { err },
-            'Unable to hydrate Atmosphere timeline associated posts',
-          )
-          return undefined
-        })
-      if (postState) {
-        this.state = mergeStates(this.state, postState)
-      }
+        return undefined
+      })
+  }
+
+  /**
+   * URLs of subjects that new roots would otherwise show and whose display
+   * checks need webpage associations, not yet looked up. Unrequested or failed
+   * lookups leave the check unknown, which passes.
+   */
+  private webpageUrlsToLookUp(uris: AtUriString[]): string[] {
+    const urls: string[] = []
+    for (const uri of uris) {
+      const subject = this.selectCandidate(uri)?.subject
+      if (!subject || !requiresWebpageAssociations({ uri: subject })) continue
+      const url = getExternalRecordUrl(
+        subject,
+        this.state.externalRecords?.get(subject)?.record,
+        this.state.externalRecords,
+      )
+      if (!url || this.seenWebpageUrls.has(url)) continue
+      this.seenWebpageUrls.add(url)
+      urls.push(url)
     }
+    return urls
   }
 
   /** Compose a profile for an actor whose activity is visible. */
@@ -176,7 +221,33 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     return view
   }
 
+  /** Select a visible activity whose subject passes display validation. */
   private selectActivity(uri: AtUriString) {
+    const selected = this.selectCandidate(uri)
+    if (!selected || !this.isSubjectValid(selected.subject)) return
+    return selected
+  }
+
+  /** Validate a subject as post embeds are, against the URL its view links to. */
+  private isSubjectValid(subject: AtUriString): boolean {
+    const url = getExternalRecordUrl(
+      subject,
+      this.state.externalRecords?.get(subject)?.record,
+      this.state.externalRecords,
+    )
+    return (
+      !!url &&
+      validateExternalEmbedRecord({
+        ref: { uri: subject },
+        url,
+        state: this.state,
+        safeDomains: this.ctx.cfg.externalRecordsSafeDomains,
+      })
+    )
+  }
+
+  /** Select a visible activity before webpage validation. */
+  private selectCandidate(uri: AtUriString) {
     const info = this.state.externalRecords?.get(uri)
     if (
       !isRecordAvailable(info, uri, this.state, this.ctx.views) ||
@@ -220,7 +291,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     }
     if (!isAtmosphereContentVisible(this.ctx.views, target ?? uri, this.state))
       return
-    return { info, collection, target, groupable }
+    return { info, collection, target, groupable, subject: target ?? uri }
   }
 
   private visibleAuthor(did: DidString): boolean {

@@ -7,6 +7,8 @@ import {
 } from '@connectrpc/connect'
 import { describe, expect, expectTypeOf, it, test, vi } from 'vitest'
 import { type AtUriString, lexStringify, parseCid } from '@atproto/lex'
+import { Gate } from '../feature-gates/gates.js'
+import type { ScopedFeatureGatesClient } from '../feature-gates/index.js'
 import { site } from '../lexicons/index.js'
 import { Service } from '../proto/bsky_connect.js'
 import {
@@ -780,6 +782,20 @@ describe(ExternalHydrator, () => {
 
   describe('webpage associations', () => {
     const urlOf = (i: number) => `https://Example.com/page-${i}`
+    const ctx = (killSwitch = false) => ({
+      features: {
+        Gate,
+        checkGate: (gate) =>
+          killSwitch && gate === Gate.WebpageAssociationsDisable,
+        checkGates: (gates) =>
+          new Map(
+            gates.map((gate) => [
+              gate,
+              killSwitch && gate === Gate.WebpageAssociationsDisable,
+            ]),
+          ),
+      } satisfies ScopedFeatureGatesClient,
+    })
     const mockAssociations = () =>
       vi
         .spyOn(dataplane, 'getWebpageAssociations')
@@ -802,10 +818,10 @@ describe(ExternalHydrator, () => {
     it('chunks deduped URLs and pairs results with requested URLs', async () => {
       const input = Array.from({ length: 101 }, (_, i) => urlOf(i))
       using lookup = mockAssociations()
-      const associations = await hydrator.getWebpageAssociations([
-        ...input,
-        input[0],
-      ])
+      const associations = await hydrator.getWebpageAssociations(
+        [...input, input[0]],
+        ctx(),
+      )
       const calls = lookup.mock.calls.map(([req]) => req.urls ?? [])
       expect(calls.map((chunk) => chunk.length)).toEqual([100, 1])
       expect([...(associations?.keys() ?? [])]).toEqual(input)
@@ -839,7 +855,17 @@ describe(ExternalHydrator, () => {
       using _lookup = vi
         .spyOn(dataplane, 'getWebpageAssociations')
         .mockImplementation(respond)
-      expect(await hydrator.getWebpageAssociations([urlOf(0)])).toBeUndefined()
+      expect(
+        await hydrator.getWebpageAssociations([urlOf(0)], ctx()),
+      ).toBeUndefined()
+    })
+
+    it('skips lookups as unknown when the kill switch is on', async () => {
+      using lookup = mockAssociations()
+      expect(
+        await hydrator.getWebpageAssociations([urlOf(0)], ctx(true)),
+      ).toBeUndefined()
+      expect(lookup).not.toHaveBeenCalled()
     })
   })
 
