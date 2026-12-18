@@ -150,7 +150,6 @@ export class TestNetwork
       dbPostgresUrl,
       appviewUrl: bsky.url,
       appviewDid: bsky.ctx.cfg.serverDid,
-      appviewPushEvents: true,
       pdsUrl: pds.url,
       pdsDid: pds.ctx.cfg.service.did,
       verifierDid: ozoneServiceProfile.did,
@@ -159,6 +158,7 @@ export class TestNetwork
       ...params.ozone,
     })
     stack.use(ozone)
+    bsky.subscribeModerationEvents(ozone.url)
 
     await ozoneServiceProfile.createAccount(pds)
     await ozoneServiceProfile.createRecords()
@@ -257,6 +257,8 @@ export class TestNetwork
       timeout,
     )
     await this.processFullSubscription(timeout)
+    // @NOTE After the firehose: a takedown only applies to indexed rows.
+    await this.bsky.modEventSub.processAll()
   }
 
   async serviceHeaders(did: string, lxm: string, aud?: string) {

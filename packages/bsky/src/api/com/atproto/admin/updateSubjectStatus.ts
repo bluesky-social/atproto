@@ -8,6 +8,7 @@ import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
+  // @NOTE Ozone only calls this when OZONE_APPVIEW_PUSH_EVENTS is set.
   server.add(com.atproto.admin.updateSubjectStatus, {
     auth: ctx.authVerifier.modService,
     handler: async ({ input, auth }) => {

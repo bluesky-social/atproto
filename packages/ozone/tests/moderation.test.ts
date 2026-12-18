@@ -167,7 +167,7 @@ const it = postsTest
       subject: recordSubject(post.ref),
       subjectBlobCids: [blob.image.ref.toString()],
     })
-    await network.ozone.processAll()
+    await network.processAll()
     return { post, blob, imageUri }
   })
 
@@ -766,14 +766,13 @@ describe('moderation', () => {
       sc,
       moderation: { getLabel },
     }) => {
-      const { ozone } = network
       const bskyAgent = network.bsky.getAgent()
       const pdsAgent = network.pds.getAgent()
       const modClient = network.ozone.getModClient()
       await modClient.performTakedown({
         subject: repoSubject(sc.dids.bob),
       })
-      await ozone.processAll()
+      await network.processAll()
 
       const pdsRes1 = await pdsAgent.api.com.atproto.admin.getSubjectStatus(
         {
@@ -802,7 +801,7 @@ describe('moderation', () => {
       await modClient.performReverseTakedown({
         subject: repoSubject(sc.dids.bob),
       })
-      await ozone.processAll()
+      await network.processAll()
 
       const pdsRes2 = await pdsAgent.api.com.atproto.admin.getSubjectStatus(
         {
@@ -1054,14 +1053,13 @@ describe('moderation', () => {
       sc,
       blobTakedown: { post, blob, imageUri },
     }) => {
-      const { ozone } = network
       const modClient = network.ozone.getModClient()
       await modClient.performReverseTakedown({
         subject: recordSubject(post.ref),
         subjectBlobCids: [blob.image.ref.toString()],
       })
 
-      await ozone.processAll()
+      await network.processAll()
 
       // Can resolve blob
       const blobPath = `/blob/${sc.dids.carol}/${blob.image.ref.toString()}`
