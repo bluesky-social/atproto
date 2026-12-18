@@ -894,6 +894,8 @@ export class Hydrator {
               recordLikes: state.externalRecordLikes,
             },
           ),
+      // @TODO Drop `ctx` once the webpage associations kill switch is removed;
+      // it is only passed for that gate.
       this.external.getWebpageAssociations(webpageAssociationUrls, ctx),
     ])
     if (!ctx.includeTakedowns) {
