@@ -1,5 +1,11 @@
 # @atproto/bsky
 
+## 0.6.1
+
+### Patch Changes
+
+- [#6192](https://github.com/bluesky-social/atproto/pull/6192) [`720f365`](https://github.com/bluesky-social/atproto/commit/720f365c1872319a0f77ad1b263cb25d9d95d24e) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Validate Atmosphere timeline (`app.bsky.unspecced.getAtmosphereTimelineV2`) subjects with the same display checks as post embeds, including webpage associations for Standard.site documents and publications and the external record domain allowlist for galleries and livestreams. Activity whose subject fails is omitted.
+
 ## 0.6.0
 
 ### Minor Changes
