@@ -22,7 +22,7 @@ import {
   ForbiddenError,
   type VerifySignatureWithKeyFn,
   cryptoVerifySignatureWithKey,
-  extractUrlNsid,
+  extractReqNsid,
   parseReqNsid,
   verifyJwt as verifyServiceJwt,
 } from '@atproto/xrpc-server'
@@ -226,7 +226,7 @@ export class AuthVerifier {
           did,
           appPassword,
           iat,
-          method: extractUrlNsid(ctx.req.originalUrl),
+          method: extractReqNsid(ctx.req),
           userAgent: ctx.req.headers['user-agent'],
           origin: ctx.req.headers.origin,
           err,

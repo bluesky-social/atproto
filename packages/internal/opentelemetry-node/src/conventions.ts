@@ -2,10 +2,72 @@ export * from '@opentelemetry/semantic-conventions'
 
 // @NOTE atproto-specific attribute keys, kept alongside the upstream re-export
 // so consumers have a single import site for all resource/span attribute
-// constants.
+// constants. Like the OTel ones, each means the same on every signal it is
+// used on.
 export const ATTR_XRPC_METHOD = 'xrpc.method'
-export const ATTR_XRPC_PROXIED = 'xrpc.proxied'
+/**
+ * The service an XRPC request is proxied to (`did:...#<id>`). HTTP client
+ * spans have the `atproto-proxy` header they send, as sent. A service that
+ * forwards requests reports the services it forwards them to (e.g. the PDS,
+ * whose metrics only have the known ones as is).
+ */
 export const ATTR_XRPC_PROXY = 'xrpc.proxy'
+
+// @NOTE Attributes of the XRPC server metrics. Their values are enumerated
+// below, so that they stay low-cardinality.
+export const ATTR_XRPC_INPUT = 'xrpc.input'
+export const ATTR_XRPC_OUTPUT = 'xrpc.output'
+export const ATTR_XRPC_ABORT_PHASE = 'xrpc.abort.phase'
+export const ATTR_XRPC_ABORT_BY = 'xrpc.abort.by'
+/** The step of handling a request that failed, on the requests that did. */
+export const ATTR_XRPC_PHASE = 'xrpc.phase'
+
+export const XRPC_INPUT_VALUES = Object.freeze([
+  'none',
+  'buffered',
+  'stream',
+] as const)
+export type XrpcInput = (typeof XRPC_INPUT_VALUES)[number]
+
+export const XRPC_OUTPUT_VALUES = Object.freeze([
+  'empty',
+  'buffered',
+  'stream',
+  'redirect',
+  'error',
+] as const)
+export type XrpcOutput = (typeof XRPC_OUTPUT_VALUES)[number]
+
+export const XRPC_ABORT_PHASE_VALUES = Object.freeze([
+  'before_headers',
+  'during_body',
+] as const)
+export type XrpcAbortPhase = (typeof XRPC_ABORT_PHASE_VALUES)[number]
+
+export const XRPC_ABORT_BY_VALUES = Object.freeze(['client', 'server'] as const)
+export type XrpcAbortBy = (typeof XRPC_ABORT_BY_VALUES)[number]
+
+/**
+ * The steps of handling a request to an `@atproto/xrpc-server` method (`params`,
+ * `auth`, `input`, `rate_limit`, `handler`, then `response`, which sends the
+ * handler's output) or to its catchall (`routing`, `rate_limit`, `handler`).
+ */
+export const XRPC_PHASE_VALUES = Object.freeze([
+  'routing',
+  'params',
+  'auth',
+  'input',
+  'rate_limit',
+  'handler',
+  'response',
+] as const)
+export type XrpcPhase = (typeof XRPC_PHASE_VALUES)[number]
+
+/** Time from the start of an XRPC request to its response headers (s). */
+export const METRIC_XRPC_SERVER_TIME_TO_HEADERS = 'xrpc.server.time_to_headers'
+/** XRPC responses that were closed before being fully sent. */
+export const METRIC_XRPC_SERVER_RESPONSE_ABORTED =
+  'xrpc.server.response.aborted'
 
 // @NOTE Both halves of a bsync call set these, the AppView on its client
 // metrics and bsync on its handler metrics, so that the two can be plotted on
