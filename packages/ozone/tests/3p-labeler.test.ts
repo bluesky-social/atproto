@@ -1,7 +1,6 @@
 import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import { Secp256k1Keypair } from '@atproto/crypto'
-import { TestOzone, createOzoneDid } from '@atproto/dev-env'
+import { OzoneServiceProfile, ReservedPort, TestOzone } from '@atproto/dev-env'
 import { LABELER_HEADER_NAME } from '../src/util.js'
 import { postsTest } from './_fixtures.js'
 
@@ -15,61 +14,48 @@ const it = postsTest
     'thirdPartyLabeler',
     { scope: 'file' },
     async ({ network }, { onCleanup }) => {
-      const ozoneKey = await Secp256k1Keypair.create({ exportable: true })
-      const ozoneDid = await createOzoneDid(network.plc.url, ozoneKey)
-      const thirdPartyLabeler = await TestOzone.create({
-        plcUrl: network.plc.url,
-        signingKey: ozoneKey,
-        serverDid: ozoneDid,
-        dbPostgresSchema: 'ozone_third_party',
-        dbPostgresUrl: network.ozone.ctx.cfg.db.postgresUrl,
-        appviewUrl: network.bsky.url,
-        appviewDid: network.bsky.ctx.cfg.serverDid,
-        appviewPushEvents: true,
-        pdsUrl: network.pds.url,
-        pdsDid: network.pds.ctx.cfg.service.did,
-      })
-      onCleanup(() => thirdPartyLabeler.close())
+      await using stack = new AsyncDisposableStack()
+      const socket = stack.use(await ReservedPort.create())
+      const profile = await OzoneServiceProfile.create(
+        network.plc.url,
+        socket.url,
+        {
+          email: 'third-party@test.com',
+          handle: 'third-party.test',
+          password: 'hunter2',
+        },
+      )
+      const thirdPartyLabeler = stack.use(
+        await TestOzone.create({
+          socket,
+          plcUrl: network.plc.url,
+          signingKey: profile.key,
+          serverDid: profile.did,
+          dbPostgresSchema: 'ozone_third_party',
+          dbPostgresUrl: network.ozone.ctx.cfg.db.postgresUrl,
+          appviewUrl: network.bsky.url,
+          appviewDid: network.bsky.ctx.cfg.serverDid,
+          appviewPushEvents: true,
+          pdsUrl: network.pds.url,
+          pdsDid: network.pds.ctx.cfg.service.did,
+        }),
+      )
+      await profile.createAccount(network.pds)
+      await profile.createRecords()
+      await network.processAll()
+      const cleanup = stack.move()
+      onCleanup(() => cleanup.disposeAsync())
       return thirdPartyLabeler
     },
   )
-  // Labels alice, or her first post, through a labeler, and writes the labels
-  // to the appview as that labeler's.
+  // Labels alice, or her first post, through a labeler, and waits for the
+  // labels to reach the appview.
   .extend('labeling', { scope: 'file' }, async ({ network, sc }) => {
-    const adjustLabels = async ({
-      uri,
-      cid,
-      src,
-      createLabelVals = [],
-      negateLabelVals = [],
-    }: LabelVals & {
-      uri: string
-      src: string
-      cid?: string
-    }) => {
-      const labelEntries = createLabelVals.map((val) => ({
-        uri,
-        cid: cid || '',
-        val,
-        cts: new Date().toISOString(),
-        neg: false,
-        src,
-      }))
-
-      negateLabelVals.forEach((val) => {
-        labelEntries.push({
-          uri,
-          cid: cid || '',
-          val,
-          cts: new Date().toISOString(),
-          neg: true,
-          src,
-        })
+    const waitForLabels = async (labeler: TestOzone) => {
+      await network.processAll()
+      await network.bsky.labelSub.processAll({
+        [labeler.ctx.cfg.service.did]: await labeler.ctx.sequencer.curr(),
       })
-      await network.bsky.db.db
-        .insertInto('label')
-        .values(labelEntries)
-        .execute()
     }
 
     const labelAccount = async (
@@ -92,12 +78,7 @@ const it = postsTest
         },
         'moderator',
       )
-      await adjustLabels({
-        createLabelVals,
-        negateLabelVals,
-        uri: sc.dids.alice,
-        src: labeler.ctx.cfg.service.did,
-      })
+      await waitForLabels(labeler)
     }
 
     const labelPost = async (
@@ -121,13 +102,7 @@ const it = postsTest
         },
         'moderator',
       )
-      await adjustLabels({
-        createLabelVals,
-        negateLabelVals,
-        uri: subject.uri,
-        cid: subject.cid,
-        src: labeler.ctx.cfg.service.did,
-      })
+      await waitForLabels(labeler)
     }
 
     return { labelAccount, labelPost }

@@ -45,6 +45,7 @@
     "@atproto/lex-client": "workspace:^",
     "@atproto/lex-data": "workspace:^",
     "@atproto/lex-json": "workspace:^",
+    "@atproto/lex-rpc": "workspace:^",
     "@atproto/lex-schema": "workspace:^",
     "@atproto/repo": "workspace:^",
     "@atproto/sync": "workspace:^",

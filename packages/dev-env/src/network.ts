@@ -140,6 +140,7 @@ export class TestNetwork
     // mock before any events start flowing from pds so that we don't miss e.g. any handle resolutions.
     mockNetworkUtilities(pds, bsky)
     bsky.subscribeRepos(`ws://localhost:${pds.port}`)
+    bsky.subscribeLabels()
 
     const ozone = await TestOzone.create({
       socket: ozoneSocket,
@@ -259,6 +260,14 @@ export class TestNetwork
     await this.processFullSubscription(timeout)
     // @NOTE After the firehose: a takedown only applies to indexed rows.
     await this.bsky.modEventSub.processAll()
+    // @NOTE After the firehose, which indexes the labelers.
+    if (!this.bsky.labelSub.destroyed) {
+      const ozoneSeq = await this.ozone.ctx.sequencer.curr()
+      await this.bsky.labelSub.processAll(
+        { [this.ozone.ctx.cfg.service.did]: ozoneSeq },
+        timeout,
+      )
+    }
   }
 
   async serviceHeaders(did: string, lxm: string, aud?: string) {

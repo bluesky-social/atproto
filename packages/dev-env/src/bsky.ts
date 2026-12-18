@@ -16,6 +16,7 @@ export class TestBsky implements AsyncDisposable {
   readonly #stack = new AsyncDisposableStack()
   #sub?: bsky.RepoSubscription
   #modEventSub?: bsky.ModerationEventSubscription
+  #labelSub?: bsky.LabelSubscription
 
   constructor(
     public url: UriString,
@@ -238,6 +239,32 @@ export class TestBsky implements AsyncDisposable {
     // @NOTE Closed before the dataplane it writes through
     this.#stack.use(sub)
     this.#modEventSub = sub
+    sub.start()
+    return sub
+  }
+
+  /**
+   * The subscription that {@link subscribeLabels} started.
+   */
+  get labelSub(): bsky.LabelSubscription {
+    if (!this.#labelSub)
+      throw new Error('Not subscribed: call subscribeLabels()')
+    return this.#labelSub
+  }
+
+  /**
+   * Stores the labels of every labeler that the AppView indexed, as its
+   * dataplane does.
+   */
+  subscribeLabels(): bsky.LabelSubscription {
+    if (this.#labelSub) throw new Error('Already subscribed')
+    const sub = new bsky.LabelSubscription({
+      db: this.db,
+      idResolver: this.dataplane.idResolver,
+    })
+    // @NOTE Closed before the database it writes to
+    this.#stack.use(sub)
+    this.#labelSub = sub
     sub.start()
     return sub
   }
