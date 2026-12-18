@@ -55,13 +55,16 @@ export function atmosphereWindow(ageMs: number): number {
 /**
  * Group one page of newest-first activities, by precedence: creations with
  * related activity, subject groups, actor groups, then standalone items. Each
- * entry sits at its newest activity, so the feed stays newest first.
+ * entry sits at its newest activity, so the feed stays newest first. An
+ * actor's repeats of one action on one subject, like recommending an article
+ * twice, count once, at the newest.
  */
 export function groupAtmosphereActivities(
-  activities: TimelineActivity[],
+  pageActivities: TimelineActivity[],
   now: number,
   hydration: TimelineHydration,
 ): TimelineEntry[] {
+  const activities = withoutRepeats(pageActivities)
   const consumed = new Set<number>()
   const output = new Map<number, TimelineEntry>()
 
@@ -247,6 +250,17 @@ export function referencedActors(feed: TimelineEntry[]): DidString[] {
     for (const dids of byCollection.values()) addNewest(dids)
   }
   return [...actors]
+}
+
+/** Newest-first activities without later ones repeating an earlier action. */
+function withoutRepeats(activities: TimelineActivity[]): TimelineActivity[] {
+  const seen = new Set<string>()
+  return activities.filter(({ collection, actor, subject }) => {
+    const key = `${collection}:${actor}:${subject}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function indexedAt({ sortedAt }: TimelineActivity) {

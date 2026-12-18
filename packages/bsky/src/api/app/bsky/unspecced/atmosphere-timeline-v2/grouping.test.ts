@@ -130,7 +130,10 @@ describe('groupAtmosphereActivities', () => {
         collection: site.standard.graph.recommend.$type,
         indexedAt: new Date(now).toISOString(),
         subject: { ref: { uri: doc } },
-        activities: recommendations.map(({ ref, actor }) => ({ ref, actor })),
+        // a's repeat recommendation counts once.
+        activities: recommendations
+          .slice(0, 2)
+          .map(({ ref, actor }) => ({ ref, actor })),
       },
     ])
     expect(single).toMatchObject({ $type: timeline.activityItem.$type })
@@ -149,9 +152,10 @@ describe('groupAtmosphereActivities', () => {
         atUri(author, site.standard.publication.$type, `pub${i}`),
       ),
     )
+    const otherDoc = atUri(author, site.standard.document.$type, 'other')
     const recommendations = [
       recommend('did:plc:reader', 'r1', 10 * minute),
-      recommend('did:plc:reader', 'r2', 11 * minute),
+      recommend('did:plc:reader', 'r2', 11 * minute, otherDoc),
     ]
 
     expect(
@@ -175,8 +179,11 @@ describe('groupAtmosphereActivities', () => {
       {
         $type: timeline.activityActorGroup.$type,
         collection: site.standard.graph.recommend.$type,
-        subjects: [{ ref: { uri: doc } }],
-        activities: recommendations.map(({ ref }) => ({ ref, subject: doc })),
+        subjects: [{ ref: { uri: doc } }, { ref: { uri: otherDoc } }],
+        activities: recommendations.map(({ ref, subject }) => ({
+          ref,
+          subject,
+        })),
       },
     ])
   })
@@ -223,7 +230,7 @@ describe('groupAtmosphereActivities', () => {
     },
   )
 
-  it('fills actor groups with distinct subjects without dropping duplicate activities', () => {
+  it("counts an actor's repeats of one action on one subject once, at the newest", () => {
     const documents = ['first', 'second', 'third', 'fourth'].map((rkey) =>
       atUri(author, site.standard.document.$type, rkey),
     )
@@ -236,8 +243,13 @@ describe('groupAtmosphereActivities', () => {
       [input[0], input[2], input[4]].map(hydration.subject),
     )
     expect(entry.activities.map(({ ref }) => ref)).toEqual(
-      input.map(({ ref }) => ref),
+      [input[0], input[2], input[4], input[5]].map(({ ref }) => ref),
     )
+
+    const repeats = [recommend(author, 'a', 0), recommend(author, 'b', minute)]
+    expect(group(repeats)).toMatchObject([
+      { $type: timeline.activityItem.$type, ref: repeats[0].ref },
+    ])
   })
 
   test.each([
