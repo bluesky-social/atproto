@@ -20,7 +20,7 @@ import {
   social,
 } from '../../../../../lexicons/index.js'
 import { httpLogger } from '../../../../../logger.js'
-import { validateExternalEmbed } from '../../../../../util/external/validation.js'
+import { validateExternalEmbedRecord } from '../../../../../util/external/validation.js'
 import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
   isLivestreamLive,
@@ -109,6 +109,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
       this.hydrateAssociatedPosts(),
       this.ctx.hydrator.external.getWebpageAssociations(
         this.webpageUrlsToLookUp(uris),
+        this.hydrateCtx,
       ),
     ])
     if (postState) {
@@ -148,11 +149,9 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
   /**
    * URLs of validated subjects that new roots would otherwise show, not yet
    * looked up. Unrequested or failed lookups leave the check unknown, which
-   * passes, so the kill switch and Atlantis errors fail open.
+   * passes.
    */
   private webpageUrlsToLookUp(uris: AtUriString[]): string[] {
-    const { features } = this.hydrateCtx
-    if (features.checkGate(features.Gate.WebpageAssociationsDisable)) return []
     const urls: string[] = []
     for (const uri of uris) {
       const subject = this.selectCandidate(uri)?.subject
@@ -241,12 +240,11 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     const url = this.externalView(subject)?.uri
     return (
       !!url &&
-      validateExternalEmbed({
+      validateExternalEmbedRecord({
         ref: { uri: subject },
         url,
         state: this.state,
-        surface: 'display',
-      }).status !== 'fail'
+      })
     )
   }
 

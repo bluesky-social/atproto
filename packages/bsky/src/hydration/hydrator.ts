@@ -841,10 +841,6 @@ export class Hydrator {
           postsLayer1,
           postsLayer2,
         )
-    // @NOTE Kill switch: skipped lookups leave webpage associations unknown.
-    const fetchWebpageAssociations =
-      webpageAssociationUrls.length > 0 &&
-      !ctx.features.checkGate(ctx.features.Gate.WebpageAssociationsDisable)
 
     const [
       postAggs,
@@ -898,9 +894,7 @@ export class Hydrator {
               recordLikes: state.externalRecordLikes,
             },
           ),
-      fetchWebpageAssociations
-        ? this.external.getWebpageAssociations(webpageAssociationUrls)
-        : undefined,
+      this.external.getWebpageAssociations(webpageAssociationUrls, ctx),
     ])
     if (!ctx.includeTakedowns) {
       actionTakedownLabels(allPostUris, posts, labels)
