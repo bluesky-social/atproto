@@ -130,6 +130,54 @@ describe(Agent, () => {
     })
   })
 
+  describe('com.atproto.sync.getBlob', () => {
+    const getBlobFetch = () => {
+      const getBlob = vi.fn<XrpcHandler>(
+        () => new Response(new Uint8Array([1, 2, 3])),
+      )
+      const fetch = xrpcFetch({ 'com.atproto.sync.getBlob': getBlob })
+      return Object.assign(fetch, {
+        lastHeaders: () => getBlob.mock.lastCall![0].headers,
+      })
+    }
+
+    it('omits the instance proxy and labelers.', async () => {
+      using fetch = getBlobFetch()
+      const agent = createAgent(fetch)
+      agent.configureProxy('did:plc:test1#atproto_labeler')
+      agent.configureLabelers(['did:plc:test2'])
+
+      await agent.com.atproto.sync.getBlob({ did: DID, cid: CID_1 })
+
+      expect(fetch.lastHeaders().has('atproto-proxy')).toBe(false)
+      expect(fetch.lastHeaders().has('atproto-accept-labelers')).toBe(false)
+    })
+
+    it('sends the proxy and labelers set on the call.', async () => {
+      using fetch = getBlobFetch()
+      const agent = createAgent(fetch)
+      agent.configureProxy('did:plc:test1#atproto_labeler')
+      agent.configureLabelers(['did:plc:test2'])
+
+      await agent.com.atproto.sync.getBlob(
+        { did: DID, cid: CID_1 },
+        {
+          headers: {
+            'atproto-proxy': 'did:plc:test3#atproto_pds',
+            'atproto-accept-labelers': 'did:plc:test4',
+          },
+        },
+      )
+
+      expect(fetch.lastHeaders().get('atproto-proxy')).toBe(
+        'did:plc:test3#atproto_pds',
+      )
+      expect(fetch.lastHeaders().get('atproto-accept-labelers')).toBe(
+        'did:plc:test4',
+      )
+    })
+  })
+
   describe('app', () => {
     it('should retrieve the api app', () => {
       const agent = new AtpAgent({ service: 'https://pds.test' })

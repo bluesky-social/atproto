@@ -24,7 +24,7 @@ import {
   ComNS,
   ToolsNS,
 } from './client/index.js'
-import { schemas } from './client/lexicons.js'
+import { ids, schemas } from './client/lexicons.js'
 import type { MutedWord, Nux } from './client/types/app/bsky/actor/defs.js'
 import type { $Typed, Un$Typed } from './client/util.js'
 import { BSKY_LABELER_DID } from './const.js'
@@ -56,6 +56,8 @@ import {
   validateNux,
   validateSavedFeed,
 } from './util.js'
+
+const GET_BLOB_PATH = `/xrpc/${ids.ComAtprotoSyncGetBlob}`
 
 const FEED_VIEW_PREF_DEFAULTS = {
   hideReplies: false,
@@ -123,22 +125,27 @@ export class Agent extends XrpcClient {
     super((url, init) => {
       const headers = new Headers(init?.headers)
 
-      if (this.proxy && !headers.has('atproto-proxy')) {
-        headers.set('atproto-proxy', this.proxy)
-      }
+      // @NOTE As in @atproto/lex-client, getBlob only gets the proxy and
+      // labelers set on the call: the PDS holding the blob answers it, and may
+      // redirect it to another host.
+      if (url.split('?', 1)[0] !== GET_BLOB_PATH) {
+        if (this.proxy && !headers.has('atproto-proxy')) {
+          headers.set('atproto-proxy', this.proxy)
+        }
 
-      // Merge the labelers header of this particular request with the app &
-      // instance labelers.
-      headers.set(
-        'atproto-accept-labelers',
-        [
-          ...this.appLabelers.map((l) => `${l};redact`),
-          ...this.labelers,
-          headers.get('atproto-accept-labelers')?.trim(),
-        ]
-          .filter(Boolean)
-          .join(', '),
-      )
+        // Merge the labelers header of this particular request with the app &
+        // instance labelers.
+        headers.set(
+          'atproto-accept-labelers',
+          [
+            ...this.appLabelers.map((l) => `${l};redact`),
+            ...this.labelers,
+            headers.get('atproto-accept-labelers')?.trim(),
+          ]
+            .filter(Boolean)
+            .join(', '),
+        )
+      }
 
       return this.sessionManager.fetchHandler(url, { ...init, headers })
     }, schemas)
