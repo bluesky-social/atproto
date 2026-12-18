@@ -1,5 +1,12 @@
 # @atproto/dev-env
 
+## 0.10.2
+
+### Patch Changes
+
+- Updated dependencies [[`ce2a258`](https://github.com/bluesky-social/atproto/commit/ce2a258e0690e3c1d63887c54d2707e6113c4220)]:
+  - @atproto/bsky@0.6.2
+
 ## 0.10.1
 
 ### Patch Changes
