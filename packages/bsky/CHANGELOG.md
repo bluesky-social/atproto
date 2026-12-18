@@ -1,5 +1,11 @@
 # @atproto/bsky
 
+## 0.6.2
+
+### Patch Changes
+
+- [#6194](https://github.com/bluesky-social/atproto/pull/6194) [`ce2a258`](https://github.com/bluesky-social/atproto/commit/ce2a258e0690e3c1d63887c54d2707e6113c4220) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Count an actor's repeats of one action on one subject, such as recommending an article twice, once in the Atmosphere timeline (`app.bsky.unspecced.getAtmosphereTimelineV2`), keeping the newest. Previously repeats inflated actor-group activity counts and could show as duplicate items or repeated subject-group actors.
+
 ## 0.6.1
 
 ### Patch Changes
