@@ -58,12 +58,12 @@
     "import-in-the-middle": "^3.6.0"
   },
   "devDependencies": {
-    "@opentelemetry/context-async-hooks": "^3.1.1",
-    "@opentelemetry/sdk-metrics": "^3.1.1",
-    "@opentelemetry/sdk-trace": "^3.1.1",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/sdk-metrics": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "@types/better-sqlite3": "^7.6.13",
     "better-sqlite3": "^12.9.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "test": "vitest run",

@@ -46,7 +46,7 @@
     "@atproto/lex": "workspace:^",
     "@atproto/lex-server": "workspace:^",
     "@types/ws": "^8.5.4",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "lex:build": "lex build --clear --indexFile --lib @atproto/lex-schema",

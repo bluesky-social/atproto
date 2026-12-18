@@ -44,7 +44,7 @@
     "@atproto/lex-cli": "workspace:^",
     "@atproto/lex-installer": "workspace:^",
     "prettier": "^3.9.6",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "lex:gen": "lex gen-api --yes ./src/client ./lexicons/com/atproto/*/* ./lexicons/app/bsky/*/* ./lexicons/chat/bsky/*/* ./lexicons/tools/ozone/*/* ./lexicons/com/germnetwork/*",

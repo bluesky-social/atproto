@@ -91,7 +91,7 @@
     "@atproto/bsync": "workspace:^",
     "@atproto/lex": "workspace:^",
     "@atproto/pds": "workspace:^",
-    "@bufbuild/buf": "^1.73.0",
+    "@bufbuild/buf": "^1.76.0",
     "@bufbuild/protoc-gen-es": "^1.5.0",
     "@connectrpc/protoc-gen-connect-es": "^1.7.0",
     "@did-plc/server": "^0.0.1",
@@ -101,7 +101,7 @@
     "@types/express-serve-static-core": "^4.17.36",
     "@types/pg": "^8.15.5",
     "@types/qs": "^6.15.1",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "codegen:buf": "buf generate node_modules/@atproto/bsync/proto && buf generate ./proto",
