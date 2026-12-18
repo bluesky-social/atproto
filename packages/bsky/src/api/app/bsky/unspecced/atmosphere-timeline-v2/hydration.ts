@@ -20,6 +20,7 @@ import {
   social,
 } from '../../../../../lexicons/index.js'
 import { httpLogger } from '../../../../../logger.js'
+import { validateExternalEmbed } from '../../../../../util/external/validation.js'
 import { recordUriOf, uriToDid } from '../../../../../util/uris.js'
 import {
   isLivestreamLive,
@@ -49,11 +50,21 @@ const ACTIVITY_COLLECTIONS: ReadonlySet<string> = new Set([
   social.grain.favorite.$type,
 ])
 
+/**
+ * Subject collections that pass post embeds' display checks before showing,
+ * including that the webpage at the record's URL declares the record.
+ */
+const VALIDATED_SUBJECT_COLLECTIONS: ReadonlySet<string> = new Set([
+  site.standard.document.$type,
+  site.standard.publication.$type,
+])
+
 /** Request-scoped hydration and visibility for incrementally fetched roots. */
 export class AtmosphereTimelineHydrator implements TimelineHydration {
   private state: HydrationState
   private seen = new Set<string>()
   private readonly seenAssociatedPosts = new Set<AtUriString>()
+  private readonly seenWebpageUrls = new Set<string>()
   private readonly externalViews = new Map<string, $Typed<ExternalRecordView>>()
 
   constructor(
@@ -94,31 +105,68 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     for (const key of this.state.externalRecordsByRef?.keys() ?? []) {
       this.seen.add(key)
     }
+    const [postState, webpageAssociations] = await Promise.all([
+      this.hydrateAssociatedPosts(),
+      this.ctx.hydrator.external.getWebpageAssociations(
+        this.webpageUrlsToLookUp(uris),
+      ),
+    ])
+    if (postState) {
+      this.state = mergeStates(this.state, postState)
+    }
+    if (webpageAssociations) {
+      this.state = mergeStates(this.state, { webpageAssociations })
+    }
+    // @NOTE Views built while selecting lookups predate the merged state.
+    this.externalViews.clear()
+  }
+
+  private async hydrateAssociatedPosts(): Promise<HydrationState | undefined> {
     const associated = getAtmospherePostUris(this.state).filter(
       (uri) => !this.seenAssociatedPosts.has(uri),
     )
-    if (associated.length) {
-      for (const uri of associated) this.seenAssociatedPosts.add(uri)
-      const postState = await this.ctx.hydrator
-        .hydratePosts(
-          associated.map((uri) => ({ uri })),
-          this.hydrateCtx,
-          // @NOTE Isolate post mutations until success.
-          { ...this.state, posts: new HydrationMap(this.state.posts) },
-          { skipExternalHydration: true },
+    if (!associated.length) return
+    for (const uri of associated) this.seenAssociatedPosts.add(uri)
+    return this.ctx.hydrator
+      .hydratePosts(
+        associated.map((uri) => ({ uri })),
+        this.hydrateCtx,
+        // @NOTE Isolate post mutations until success.
+        { ...this.state, posts: new HydrationMap(this.state.posts) },
+        { skipExternalHydration: true },
+      )
+      .catch((err) => {
+        if (this.signal.aborted) throw err
+        httpLogger.warn(
+          { err },
+          'Unable to hydrate Atmosphere timeline associated posts',
         )
-        .catch((err) => {
-          if (this.signal.aborted) throw err
-          httpLogger.warn(
-            { err },
-            'Unable to hydrate Atmosphere timeline associated posts',
-          )
-          return undefined
-        })
-      if (postState) {
-        this.state = mergeStates(this.state, postState)
-      }
+        return undefined
+      })
+  }
+
+  /**
+   * URLs of validated subjects that new roots would otherwise show, not yet
+   * looked up. Unrequested or failed lookups leave the check unknown, which
+   * passes, so the kill switch and Atlantis errors fail open.
+   */
+  private webpageUrlsToLookUp(uris: AtUriString[]): string[] {
+    const { features } = this.hydrateCtx
+    if (features.checkGate(features.Gate.WebpageAssociationsDisable)) return []
+    const urls: string[] = []
+    for (const uri of uris) {
+      const subject = this.selectCandidate(uri)?.subject
+      if (
+        !subject ||
+        !VALIDATED_SUBJECT_COLLECTIONS.has(subjectCollection(subject))
+      )
+        continue
+      const url = this.externalView(subject)?.uri
+      if (!url || this.seenWebpageUrls.has(url)) continue
+      this.seenWebpageUrls.add(url)
+      urls.push(url)
     }
+    return urls
   }
 
   /** Compose a profile for an actor whose activity is visible. */
@@ -176,7 +224,34 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     return view
   }
 
+  /** Select a visible activity whose subject passes display validation. */
   private selectActivity(uri: AtUriString) {
+    const selected = this.selectCandidate(uri)
+    if (!selected || !this.isSubjectValid(selected.subject)) return
+    return selected
+  }
+
+  /**
+   * Validate a subject as post embeds do, against the URL its view links to.
+   * Records without a display policy, or whose webpage is unknown, pass.
+   */
+  private isSubjectValid(subject: AtUriString): boolean {
+    if (!VALIDATED_SUBJECT_COLLECTIONS.has(subjectCollection(subject)))
+      return true
+    const url = this.externalView(subject)?.uri
+    return (
+      !!url &&
+      validateExternalEmbed({
+        ref: { uri: subject },
+        url,
+        state: this.state,
+        surface: 'display',
+      }).status !== 'fail'
+    )
+  }
+
+  /** Select a visible activity before webpage validation. */
+  private selectCandidate(uri: AtUriString) {
     const info = this.state.externalRecords?.get(uri)
     if (
       !isRecordAvailable(info, uri, this.state, this.ctx.views) ||
@@ -220,7 +295,7 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
     }
     if (!isAtmosphereContentVisible(this.ctx.views, target ?? uri, this.state))
       return
-    return { info, collection, target, groupable }
+    return { info, collection, target, groupable, subject: target ?? uri }
   }
 
   private visibleAuthor(did: DidString): boolean {
@@ -240,6 +315,10 @@ export class AtmosphereTimelineHydrator implements TimelineHydration {
       !this.ctx.views.viewerMuteExists(did, this.state)
     )
   }
+}
+
+function subjectCollection(uri: AtUriString): string {
+  return new AtUri(uri).collection
 }
 
 /** Collect associated posts after external records and action targets load. */

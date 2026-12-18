@@ -11,6 +11,7 @@ import {
   lexStringify,
   toDatetimeString,
 } from '@atproto/lex'
+import { AtUri } from '@atproto/syntax'
 import { AuthRequiredError, createServer } from '@atproto/xrpc-server'
 import register from '../src/api/app/bsky/unspecced/getAtmosphereTimelineV2.js'
 import type { AppContext } from '../src/context.js'
@@ -35,6 +36,10 @@ type Row = { uri: AtUriString; time: number }
 async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
   const muted = new Set<string>()
   const subscriptions = new Map<AtUriString, AtUriString>()
+  // @NOTE Pages absent here have no saved observation (`found: false`).
+  const webpages = new Map<string, string[]>()
+  const webpageCalls: string[][] = []
+  const gates = new Set<Gate>([Gate.AtmosphereScreenEndpointsEnable])
   let enabled = true
   const timelineCalls: string[] = []
   const dataplane = createPromiseClient(
@@ -83,6 +88,15 @@ async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
           relationships: targetDids.map((did) => ({ muted: muted.has(did) })),
         }),
         getLabels: () => ({ labels: [] }),
+        getWebpageAssociations: ({ urls }) => {
+          webpageCalls.push(urls)
+          return {
+            associations: urls.map((url) => {
+              const uris = webpages.get(url)
+              return uris ? { url, found: true, finalUrl: url, uris } : { url }
+            }),
+          }
+        },
       })
     }),
   )
@@ -107,15 +121,9 @@ async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
     .spyOn(featureGatesClient, 'scope')
     .mockImplementation(() => ({
       Gate,
-      checkGate: (gate) =>
-        enabled && gate === Gate.AtmosphereScreenEndpointsEnable,
-      checkGates: (gates) =>
-        new Map(
-          gates.map((gate) => [
-            gate,
-            enabled && gate === Gate.AtmosphereScreenEndpointsEnable,
-          ]),
-        ),
+      checkGate: (gate) => enabled && gates.has(gate),
+      checkGates: (list) =>
+        new Map(list.map((gate) => [gate, enabled && gates.has(gate)])),
     }))
   const ctx = {
     hydrator,
@@ -152,6 +160,9 @@ async function setup(rows: Row[], records: Map<AtUriString, TypedLexMap>) {
     muted,
     subscriptions,
     timelineCalls,
+    webpages,
+    webpageCalls,
+    gates,
     setEnabled(value: boolean) {
       enabled = value
     },
@@ -359,5 +370,77 @@ describe('Atmosphere timeline V2 HTTP endpoint', () => {
         subject: { view: { active: true } },
       })),
     )
+  })
+
+  describe('webpage validation', () => {
+    const declared = atUri(bob, site.standard.document.$type, 'declared')
+    const undeclared = atUri(bob, site.standard.document.$type, 'undeclared')
+    const unobserved = atUri(bob, site.standard.document.$type, 'unobserved')
+    const urlOf = (rkey: string) => `https://bob.example.com/${rkey}`
+    const rows = [
+      { uri: declared, time: now - minute },
+      recommendation('did:plc:r1', undeclared, 2),
+      { uri: undeclared, time: now - 3 * minute },
+      { uri: unobserved, time: now - 4 * minute },
+    ]
+    const records = () =>
+      new Map<AtUriString, TypedLexMap>([
+        ...[declared, undeclared, unobserved].map(
+          (uri): [AtUriString, TypedLexMap] => [
+            uri,
+            site.standard.document.$build({
+              title: new AtUri(uri).rkey,
+              site: 'https://bob.example.com',
+              path: `/${new AtUri(uri).rkey}`,
+              publishedAt: toDatetimeString(now),
+            }),
+          ],
+        ),
+        [rows[1].uri, (rows[1] as ReturnType<typeof recommendation>).record],
+      ])
+
+    it('omits documents, and activity targeting them, whose webpage declares other records', async () => {
+      using _clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+      await using fixture = await setup(rows, records())
+      fixture.webpages.set(urlOf('declared'), [declared])
+      fixture.webpages.set(urlOf('undeclared'), [unobserved])
+
+      const { status, body } = await fixture.query()
+
+      expect(status).toBe(200)
+      expect(fixture.webpageCalls).toEqual([
+        ['declared', 'undeclared', 'unobserved'].map(urlOf),
+      ])
+      expect(body.feed).toMatchObject([
+        {
+          $type: endpoint.activityActorGroup.$type,
+          actor: bob,
+          subjects: [declared, unobserved].map((uri) => ({ ref: { uri } })),
+        },
+      ])
+    })
+
+    it('shows every document when the kill switch skips lookups', async () => {
+      using _clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+      await using fixture = await setup(rows, records())
+      fixture.gates.add(Gate.WebpageAssociationsDisable)
+      fixture.webpages.set(urlOf('undeclared'), [unobserved])
+
+      const { status, body } = await fixture.query()
+
+      expect(status).toBe(200)
+      expect(fixture.webpageCalls).toEqual([])
+      expect(body.feed).toMatchObject([
+        {
+          $type: endpoint.activityActorGroup.$type,
+          subjects: [declared, unobserved].map((uri) => ({ ref: { uri } })),
+        },
+        {
+          $type: endpoint.activityItem.$type,
+          ref: { uri: undeclared },
+          relatedActivity: [{ ref: { uri: rows[1].uri } }],
+        },
+      ])
+    })
   })
 })
