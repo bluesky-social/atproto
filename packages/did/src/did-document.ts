@@ -150,10 +150,11 @@ export const didDocumentValidator = didDocumentSchema
         if (!visited.has(serviceId)) {
           visited.add(serviceId)
         } else {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+          ctx.issues.push({
+            code: 'custom',
             message: `Duplicate service id (${current.id}) found in the document`,
             path: ['service', i, 'id'],
+            input: did,
           })
         }
       }

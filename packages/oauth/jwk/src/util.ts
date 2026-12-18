@@ -1,4 +1,4 @@
-import { type RefinementCtx, ZodIssueCode } from 'zod'
+import { type RefinementCtx, z } from 'zod'
 import { decodeBase64 } from './lib/base64.js'
 
 export type Simplify<T> = { [K in keyof T]: T[K] } & {}
@@ -87,8 +87,9 @@ export const jwtCharsRefinement = (data: string, ctx: RefinementCtx): void => {
     } else {
       // Invalid char might be a surrogate pair
       const invalidChar = String.fromCodePoint(data.codePointAt(i)!)
-      return ctx.addIssue({
-        code: ZodIssueCode.custom,
+      ctx.issues.push({
+        input: data,
+        code: 'custom',
         message: `Invalid character "${invalidChar}" in JWT at position ${i}`,
       })
     }
@@ -118,11 +119,11 @@ type SegmentedString<
 /**
  * @example
  * ```ts
- * const jwtSchema = z.string().superRefine(segmentedStringRefinementFactory(3))
+ * const jwtSchema = z.string().transform(segmentedStringTransform(3))
  * type Jwt = z.infer<typeof jwtSchema> // `${string}.${string}.${string}`
  * ```
  */
-export const segmentedStringRefinementFactory = <C extends number>(
+export const segmentedStringTransform = <C extends number>(
   count: C,
   minPartLength = 2,
 ) => {
@@ -133,48 +134,53 @@ export const segmentedStringRefinementFactory = <C extends number>(
   const minTotalLength = count * minPartLength + (count - 1)
   const errorPrefix = `Invalid JWT format`
 
-  return (data: string, ctx: RefinementCtx): data is SegmentedString<C> => {
+  return (data: string, ctx: RefinementCtx) => {
     if (data.length < minTotalLength) {
-      ctx.addIssue({
-        code: ZodIssueCode.custom,
+      ctx.issues.push({
+        input: data,
+        code: 'custom',
         message: `${errorPrefix}: too short`,
       })
-      return false
+      return z.NEVER
     }
     let currentStart = 0
     for (let i = 0; i < count - 1; i++) {
       const nextDot = data.indexOf('.', currentStart)
       if (nextDot === -1) {
-        ctx.addIssue({
-          code: ZodIssueCode.custom,
+        ctx.issues.push({
+          input: data,
+          code: 'custom',
           message: `${errorPrefix}: expected ${count} segments, got ${i + 1}`,
         })
-        return false
+        return z.NEVER
       }
       if (nextDot - currentStart < minPartLength) {
-        ctx.addIssue({
-          code: ZodIssueCode.custom,
+        ctx.issues.push({
+          input: data,
+          code: 'custom',
           message: `${errorPrefix}: segment ${i + 1} is too short`,
         })
-        return false
+        return z.NEVER
       }
       currentStart = nextDot + 1
     }
     if (data.indexOf('.', currentStart) !== -1) {
-      ctx.addIssue({
-        code: ZodIssueCode.custom,
+      ctx.issues.push({
+        input: data,
+        code: 'custom',
         message: `${errorPrefix}: too many segments`,
       })
-      return false
+      return z.NEVER
     }
     if (data.length - currentStart < minPartLength) {
-      ctx.addIssue({
-        code: ZodIssueCode.custom,
+      ctx.issues.push({
+        input: data,
+        code: 'custom',
         message: `${errorPrefix}: last segment is too short`,
       })
-      return false
+      return z.NEVER
     }
-    return true
+    return data as SegmentedString<C>
   }
 }
 

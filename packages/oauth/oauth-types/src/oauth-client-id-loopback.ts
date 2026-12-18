@@ -4,6 +4,7 @@ import {
   oauthLoopbackClientRedirectUriSchema,
 } from './oauth-redirect-uri.js'
 import { type OAuthScope, oauthScopeSchema } from './oauth-scope.js'
+import { refineString } from './refine-string.js'
 
 export const LOOPBACK_CLIENT_ID_ORIGIN = 'http://localhost'
 
@@ -22,11 +23,12 @@ export type OAuthLoopbackClientIdParams = {
   redirect_uris?: [OAuthLoopbackRedirectURI, ...OAuthLoopbackRedirectURI[]]
 }
 
-export const oauthClientIdLoopbackSchema = oauthClientIdSchema.superRefine(
+export const oauthClientIdLoopbackSchema = refineString(
+  oauthClientIdSchema,
   (input, ctx): input is OAuthClientIdLoopback => {
     const result = safeParseOAuthLoopbackClientId(input)
     if (!result.success) {
-      ctx.addIssue({ code: 'custom', message: result.message })
+      ctx.issues.push({ input: input, code: 'custom', message: result.message })
     }
     return result.success
   },

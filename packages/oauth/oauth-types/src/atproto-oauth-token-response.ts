@@ -1,4 +1,4 @@
-import { type TypeOf, z } from 'zod'
+import { z } from 'zod'
 import { atprotoDidSchema } from '@atproto/did'
 import { atprotoOAuthScopeSchema } from './atproto-oauth-scope.js'
 import { oauthTokenResponseSchema } from './oauth-token-response.js'
@@ -11,6 +11,6 @@ export const atprotoOAuthTokenResponseSchema = oauthTokenResponseSchema.extend({
   id_token: z.never().optional(),
 })
 
-export type AtprotoOAuthTokenResponse = TypeOf<
+export type AtprotoOAuthTokenResponse = z.output<
   typeof atprotoOAuthTokenResponseSchema
 >

@@ -1052,7 +1052,7 @@ export function createApiMiddleware<
   >
 
   type InferValidation<S extends void | z.ZodTypeAny> = S extends z.ZodTypeAny
-    ? z.infer<S>
+    ? z.output<S>
     : void
 
   /**
@@ -1073,9 +1073,9 @@ export function createApiMiddleware<
       }[keyof ApiEndpoints],
     S extends // A schema that validates the POST input or GET params
       (ApiEndpoints[E] extends { method: 'POST'; input: infer I }
-        ? z.ZodType<I, z.ZodTypeDef, unknown>
+        ? z.ZodType<I>
         : ApiEndpoints[E] extends { method: 'GET'; params: infer P }
-          ? z.ZodType<P, z.ZodTypeDef, unknown>
+          ? z.ZodType<P>
           : void),
   >(options: {
     method: M
@@ -1095,7 +1095,10 @@ export function createApiMiddleware<
     )
   }
 
-  function apiMiddleware<C extends RouterCtx, S extends void | z.ZodTypeAny>({
+  function apiMiddleware<
+    C extends RouterCtx,
+    S extends void | z.ZodTypeAny<any, any>,
+  >({
     method,
     schema,
     rotateDeviceCookies,
@@ -1119,12 +1122,12 @@ export function createApiMiddleware<
         : method === 'POST'
           ? async function (req) {
               const body = await parseHttpRequest(req, ['json'])
-              return schema.parseAsync(body, { path: ['body'] })
+              return schema.parseAsync(body)
             }
           : async function (req) {
               await flushStream(req)
               const query = Object.fromEntries(this.url.searchParams)
-              return schema.parseAsync(query, { path: ['query'] })
+              return schema.parseAsync(query)
             }
 
     return jsonHandler<C, Req, Res>(async function (req, res) {

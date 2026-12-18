@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { join, resolve } from 'node:path'
 import chalk from 'chalk'
-import { ZodError, type ZodFormattedError } from 'zod'
+import { ZodError, type z } from 'zod'
 import { type LexiconDoc, parseLexiconDoc } from '@atproto/lexicon'
 import type { FileDiff, GeneratedAPI } from './types.js'
 
@@ -130,7 +130,10 @@ export function applyFileDiff(diff: FileDiff[]) {
   }
 }
 
-function printZodError(node: ZodFormattedError<any>, path = ''): boolean {
+function printZodError(
+  node: z.core.$ZodFormattedError<any>,
+  path = '',
+): boolean {
   if (node._errors?.length) {
     console.log(chalk.red(`Issues at ${path}:`))
     for (const err of dedup(node._errors)) {

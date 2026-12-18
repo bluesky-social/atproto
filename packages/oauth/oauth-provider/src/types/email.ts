@@ -5,7 +5,6 @@ import type { EmailString } from '@atproto/oauth-provider-api'
 
 export type { EmailString }
 export const emailSchema = z
-  .string()
   .email()
   // @NOTE Internally, `zod` uses a regexp for validating emails.. This
   // validation strategy *could* be less permissive in some (edge) cases than
@@ -20,13 +19,13 @@ export const emailSchema = z
   // an email allowed here is in a format that would be rejected by other parts
   // of our systems.
   .refine((input: string): input is EmailString => isEmailValid(input), {
-    message: 'Invalid email address',
+    error: 'Invalid email address',
   })
   .transform((value) => value.toLowerCase() as EmailString)
 
 export const newEmailSchema = emailSchema.refine(
   (input: string): input is EmailString => !isDisposableEmail(input),
   {
-    message: 'Disposable email addresses are not allowed',
+    error: 'Disposable email addresses are not allowed',
   },
 )
