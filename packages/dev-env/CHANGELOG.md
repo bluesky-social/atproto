@@ -1,5 +1,12 @@
 # @atproto/dev-env
 
+## 0.10.1
+
+### Patch Changes
+
+- Updated dependencies [[`720f365`](https://github.com/bluesky-social/atproto/commit/720f365c1872319a0f77ad1b263cb25d9d95d24e)]:
+  - @atproto/bsky@0.6.1
+
 ## 0.10.0
 
 ### Minor Changes
