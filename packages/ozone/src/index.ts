@@ -14,7 +14,7 @@ import {
   Subscription,
   walk,
 } from '@atproto/lex-schema'
-import { createServer, extractUrlNsid } from '@atproto/xrpc-server'
+import { createServer, extractReqNsid } from '@atproto/xrpc-server'
 import API, { health, wellKnown } from './api/index.js'
 import type { OzoneConfig, OzoneSecrets } from './config/index.js'
 import { AppContext, type AppContextOptions } from './context.js'
@@ -108,11 +108,11 @@ export class OzoneService {
       })
 
       app.use((req, res, next) => {
-        const nsid = extractUrlNsid(req.originalUrl)
+        const nsid = extractReqNsid(req)
         // Only record xrpc methods; non-xrpc paths (health, robots, frontend)
         // are skipped to keep the metric's label cardinality bounded.
         if (!nsid) return next()
-        // extractUrlNsid only validates path *shape*, not that the method
+        // extractReqNsid only validates path *shape*, not that the method
         // exists. A caller can hit /xrpc/<well-formed-but-bogus-nsid> (served a
         // 501), so labeling by the raw nsid lets external traffic mint unbounded
         // series and grow prom-client's memory without limit. Bucket anything
