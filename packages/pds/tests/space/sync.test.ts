@@ -596,6 +596,37 @@ describe('space sync', () => {
       ])
     })
 
+    it('moves an imported repo in the writer set to its new commit', async ({
+      sc,
+      actors: { alice, dan },
+      syncing: { listWriters },
+    }) => {
+      const space = await sc.createSpace(alice, { members: [dan] })
+      await sc.write(dan, space, { rkey: 'one' })
+      const archive = await dan.client.xrpc(com.atproto.space.getRepo, {
+        params: { space, repo: dan.did },
+        headers: dan.headers,
+      })
+      await sc.write(dan, space, { rkey: 'two' })
+
+      await dan.client.xrpc(com.atproto.space.importRepo, {
+        body: archive.body,
+        headers: dan.headers,
+      })
+
+      const commit = (await sc.latestCommit(dan, space))!
+      const cred = await sc.credentialFor(alice, space)
+      const { repos } = await listWriters(cred, space)
+      expect(repos).toEqual([
+        repoWrite.$build({
+          repo: dan.did,
+          repoRev: commit.rev,
+          data: commit.data,
+          spaceRev: expect.any(String),
+        }),
+      ])
+    })
+
     it('lists a removed writer at a new space revision, and restores it on its next write', async ({
       sc,
       actors: { alice, bob },

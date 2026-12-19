@@ -324,9 +324,12 @@ export class SpaceTransactor extends SpaceReader {
    * new rev, so a syncer finds its set hash no longer matches and resyncs from the
    * full repo. Its records are taken as they are, so the caller leaves out those the
    * PDS publishes from a space's configuration. Its blobs are uploaded afterwards,
-   * so they're associated without being checked.
+   * so they're associated without being checked. Returns the new commit.
    */
-  async importRepo(ref: SpaceRef, records: VerifiedRecord[]): Promise<void> {
+  async importRepo(
+    ref: SpaceRef,
+    records: VerifiedRecord[],
+  ): Promise<{ rev: string; setHash: Uint8Array }> {
     this.db.assertTransaction()
     await this.ensureRepo(ref)
     const space = ref.toString()
@@ -396,11 +399,13 @@ export class SpaceTransactor extends SpaceReader {
       .deleteFrom('space_record_oplog')
       .where('space', '=', space)
       .execute()
+    const setHash = repo.setHash.state()
     await this.db.db
       .updateTable('space_repo')
-      .set({ setHash: repo.setHash.state(), rev })
+      .set({ setHash, rev })
       .where('space', '=', space)
       .execute()
+    return { rev, setHash }
   }
 
   /**
