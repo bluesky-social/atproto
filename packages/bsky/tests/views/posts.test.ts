@@ -10,7 +10,11 @@ import {
 } from '@atproto/api'
 import { assetPath, basicSeed } from '@atproto/dev-env'
 import { networkTestWithSeed } from '../_fixtures.js'
-import { forSnapshot, stripViewerFromPost } from '../_util.js'
+import {
+  forSnapshot,
+  stripViewerFromPost,
+  uriWithHandleAuthority,
+} from '../_util.js'
 
 const it = networkTestWithSeed(async (sc) => {
   const { network } = sc
@@ -190,6 +194,25 @@ describe('pds posts views', () => {
       sc.posts[sc.dids.bob][0].ref.uriStr,
     ].sort()
     expect(receivedUris).toEqual(expected)
+  })
+
+  it('rejects uris with handle authorities', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const post = sc.posts[sc.dids.alice][0]
+    const handleUri = uriWithHandleAuthority(
+      post.ref.uriStr,
+      sc.accounts[sc.dids.alice].handle,
+    )
+
+    await expect(
+      agent.api.app.bsky.feed.getPosts({ uris: [handleUri] }),
+    ).rejects.toMatchObject({ status: 400, error: 'InvalidRequest' })
+
+    // DID authorities are unaffected.
+    const posts = await agent.api.app.bsky.feed.getPosts({
+      uris: [post.ref.uriStr],
+    })
+    expect(posts.data.posts.length).toBe(1)
   })
 
   it('allows for creating posts with tags', async ({ network, sc }) => {

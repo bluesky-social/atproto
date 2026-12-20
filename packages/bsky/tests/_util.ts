@@ -13,7 +13,7 @@ import {
   lexToJson,
 } from '@atproto/api'
 import { ifCid, validateCidString } from '@atproto/lex'
-import { AtUri } from '@atproto/syntax'
+import { type AtIdentifierString, AtUri } from '@atproto/syntax'
 
 type ThreadViewPost = Extract<
   AppBskyFeedGetPostThread.OutputSchema['thread'],
@@ -26,6 +26,12 @@ export function assertIsThreadViewPost(
   expect(value).toMatchObject({
     $type: 'app.bsky.feed.defs#threadViewPost',
   })
+}
+
+export const uriWithHandleAuthority = (uri: string, handle: string): string => {
+  const parsed = new AtUri(uri)
+  parsed.host = handle as AtIdentifierString
+  return parsed.toString()
 }
 
 // Swap out identifiers and dates with stable
