@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Get detailed profile views of multiple actors, hydrating social proof (known followers) only for a subset of them. Intended for internal service-to-service use.",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Get detailed profile views of multiple actors, hydrating social proof (known followers) only for a subset of them. Intended for internal service-to-service use.",
       "parameters": {
         "type": "params",
         "required": ["dids"],

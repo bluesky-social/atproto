@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Get post views for a list of posts (by AT-URI). Intended for internal service-to-service use.",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Get post views for a list of posts (by AT-URI). Intended for internal service-to-service use.",
       "parameters": {
         "type": "params",
         "required": ["uris"],

@@ -1,6 +1,9 @@
 import { SignJWT } from 'jose'
-import { describe, expect } from 'vitest'
+import { assert, describe, expect } from 'vitest'
 import type { AppBskyActorDefs, AppBskyFeedDefs } from '@atproto/api'
+import { Client } from '@atproto/lex-client'
+import { currentDatetimeString } from '@atproto/syntax'
+import { app, internal } from '../../src/lexicons/index.js'
 import { networkTestWithSeed } from '../_fixtures.js'
 import { mixKnownFollowersSeed } from '../seed/known-followers.js'
 
@@ -74,6 +77,9 @@ const it = networkTestWithSeed(async (sc) => {
         },
       }
     }
+  })
+  .extend('internalClient', { scope: 'file' }, ({ network }) => {
+    return new Client(network.bsky.url)
   })
 
 describe('internal views', () => {
@@ -229,6 +235,164 @@ describe('internal views', () => {
       const body = (await res.json()) as { posts: AppBskyFeedDefs.PostView[] }
       expect(res.status).toBe(200)
       expect(body.posts.map((p) => p.uri)).toEqual([uri])
+    })
+  })
+
+  describe('POST views', () => {
+    it.for([
+      { method: internal.bsky.actor.getProfilesV2, body: { dids: [] } },
+      { method: internal.bsky.feed.getPostsV2, body: { uris: [] } },
+    ])(
+      'requires internal auth for $method.$lxm',
+      async ({ method, body }, { network, sc }) => {
+        const headersToReject = [
+          {},
+          await network.serviceHeaders(sc.dids.mix_view, method.$lxm),
+          await internalHeaders(internal.bsky.actor.getProfiles.$lxm),
+        ]
+        for (const headers of headersToReject) {
+          const res = await fetch(`${network.bsky.url}/xrpc/${method.$lxm}`, {
+            method: 'POST',
+            headers: { ...headers, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+          await res.arrayBuffer()
+          expect(res.status).toBe(401)
+        }
+      },
+    )
+
+    it('preserves viewer state and selective social proof over POST', async ({
+      sc,
+      getProfiles,
+      internalClient,
+    }) => {
+      const { dids } = sc
+      const body = {
+        dids: [dids.mix_sub_1, dids.mix_sub_2],
+        socialProof: [dids.mix_sub_1, dids.mix_sub_3],
+      }
+      const legacy = await getProfiles(body, { viewer: dids.mix_view })
+      const profiles = await internalClient.call(
+        internal.bsky.actor.getProfilesV2,
+        body,
+        {
+          headers: await internalHeaders(
+            internal.bsky.actor.getProfilesV2.$lxm,
+            dids.mix_view,
+          ),
+        },
+      )
+      expect(profiles).toEqual(legacy.body)
+      expect(profiles.profiles[0].viewer?.knownFollowers?.count).toBe(3)
+      expect(profiles.profiles[1].viewer?.knownFollowers).toBeUndefined()
+    })
+
+    it('includes taken-down profiles only when requested in moderationOptions', async ({
+      network,
+      sc,
+      internalClient,
+      onTestFinished,
+    }) => {
+      const did = sc.dids.mix_sub_2
+      await network.bsky.ctx.dataplane.takedownActor({ did })
+      onTestFinished(async () => {
+        await network.bsky.ctx.dataplane.untakedownActor({ did })
+      })
+      const method = internal.bsky.actor.getProfilesV2
+      const headers = await internalHeaders(method.$lxm)
+      const excluded = await internalClient.call(
+        method,
+        { dids: [did] },
+        { headers },
+      )
+      expect(excluded.profiles).toEqual([])
+
+      const included = await internalClient.call(
+        method,
+        { dids: [did], moderationOptions: { includeTakedowns: true } },
+        { headers },
+      )
+      expect(included.profiles).toHaveLength(1)
+      expect(included.profiles[0].displayName).toBe('Taken Down')
+      expect(included.profiles[0].viewer).toBeUndefined()
+    })
+
+    it('includes taken-down posts only when requested in moderationOptions', async ({
+      network,
+      sc,
+      internalClient,
+      onTestFinished,
+    }) => {
+      const post = await sc.post(sc.dids.mix_sub_1, 'taken-down POST view')
+      await network.processAll()
+      const recordUri = post.ref.uriStr
+      await network.bsky.ctx.dataplane.takedownRecord({ recordUri })
+      onTestFinished(async () => {
+        await network.bsky.ctx.dataplane.untakedownRecord({ recordUri })
+      })
+      const method = internal.bsky.feed.getPostsV2
+      const headers = await internalHeaders(method.$lxm)
+      const excluded = await internalClient.call(
+        method,
+        { uris: [recordUri] },
+        { headers },
+      )
+      expect(excluded.posts).toEqual([])
+
+      const included = await internalClient.call(
+        method,
+        { uris: [recordUri], moderationOptions: { includeTakedowns: true } },
+        { headers },
+      )
+      expect(included.posts.map((post) => post.uri)).toEqual([recordUri])
+    })
+
+    it('includes third-party blocked quotes only when requested in moderationOptions', async ({
+      network,
+      sc,
+      internalClient,
+    }) => {
+      const { dids } = sc
+      const quoted = await sc.post(dids.mix_sub_3, 'quoted POST view')
+      const quote = await sc.post(
+        dids.mix_sub_1,
+        'quoting POST view',
+        undefined,
+        undefined,
+        quoted.ref,
+      )
+      await network.pds
+        .getAgent()
+        .api.app.bsky.graph.block.create(
+          { repo: dids.mix_sub_1 },
+          { subject: dids.mix_sub_3, createdAt: currentDatetimeString() },
+          sc.getHeaders(dids.mix_sub_1),
+        )
+      await network.processAll()
+      const method = internal.bsky.feed.getPostsV2
+      const headers = await internalHeaders(method.$lxm, dids.mix_view)
+      const excluded = await internalClient.call(
+        method,
+        { uris: [quote.ref.uriStr] },
+        { headers },
+      )
+      const blockedEmbed = excluded.posts[0].embed
+      assert(app.bsky.embed.record.view.$matches(blockedEmbed))
+      assert(app.bsky.embed.record.viewBlocked.$matches(blockedEmbed.record))
+
+      const included = await internalClient.call(
+        method,
+        {
+          uris: [quote.ref.uriStr],
+          moderationOptions: { include3pBlocks: true },
+        },
+        { headers },
+      )
+      const embed = included.posts[0].embed
+      assert(app.bsky.embed.record.view.$matches(embed))
+      assert(app.bsky.embed.record.viewRecord.$matches(embed.record))
+      expect(embed.record.uri).toBe(quoted.ref.uriStr)
     })
   })
 })
