@@ -1,6 +1,6 @@
 import { SignJWT } from 'jose'
 import { assert, describe, expect } from 'vitest'
-import type { AppBskyActorDefs, AppBskyFeedDefs } from '@atproto/api'
+import type { AppBskyActorDefs } from '@atproto/api'
 import { Client } from '@atproto/lex-client'
 import { currentDatetimeString } from '@atproto/syntax'
 import { app, internal } from '../../src/lexicons/index.js'
@@ -52,24 +52,17 @@ const it = networkTestWithSeed(async (sc) => {
   )
   .extend('getProfiles', { scope: 'file' }, ({ network }) => {
     return async (
-      params: {
-        dids: string[]
-        socialProof?: string[]
-        includeTakedowns?: boolean
-      },
+      body: internal.bsky.actor.getProfiles.$InputBody,
       opts: { viewer?: string; headers?: Record<string, string> } = {},
     ) => {
-      const search = new URLSearchParams()
-      params.dids.forEach((did) => search.append('dids', did))
-      params.socialProof?.forEach((did) => search.append('socialProof', did))
-      if (params.includeTakedowns) search.append('includeTakedowns', 'true')
+      const method = internal.bsky.actor.getProfiles
       const headers =
-        opts.headers ??
-        (await internalHeaders('internal.bsky.actor.getProfiles', opts.viewer))
-      const res = await fetch(
-        `${network.bsky.url}/xrpc/internal.bsky.actor.getProfiles?${search.toString()}`,
-        { headers },
-      )
+        opts.headers ?? (await internalHeaders(method.$lxm, opts.viewer))
+      const res = await fetch(`${network.bsky.url}/xrpc/${method.$lxm}`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
       return {
         status: res.status,
         body: (await res.json()) as {
@@ -86,23 +79,6 @@ describe('internal views', () => {
   it.beforeEach(({ network }) => network.processAll())
 
   describe('getProfiles', () => {
-    it('requires internal auth, rejecting standard user auth', async ({
-      network,
-      sc,
-      getProfiles,
-    }) => {
-      const { dids } = sc
-      const userHeaders = await network.serviceHeaders(
-        dids.mix_view,
-        'internal.bsky.actor.getProfiles',
-      )
-      const user = await getProfiles(
-        { dids: [dids.mix_sub_1] },
-        { headers: userHeaders },
-      )
-      expect(user.status).toBe(401)
-    })
-
     it('returns all profiles, with social proof only for the requested subset', async ({
       sc,
       getProfiles,
@@ -206,7 +182,7 @@ describe('internal views', () => {
         const { status, body } = await getProfiles(
           {
             dids: [dids.mix_sub_1, dids.mix_sub_2, dids.mix_sub_3],
-            includeTakedowns: true,
+            moderationOptions: { includeTakedowns: true },
           },
           { viewer: dids.mix_view },
         )
@@ -223,32 +199,36 @@ describe('internal views', () => {
   })
 
   describe('getPosts', () => {
-    it('returns the requested posts', async ({ network, sc }) => {
+    it('returns the requested posts', async ({
+      network,
+      sc,
+      internalClient,
+    }) => {
       const { dids } = sc
       const post = await sc.post(dids.mix_view, 'hello')
       await network.processAll()
       const uri = post.ref.uriStr
-      const res = await fetch(
-        `${network.bsky.url}/xrpc/internal.bsky.feed.getPosts?uris=${encodeURIComponent(uri)}`,
-        { headers: await internalHeaders('internal.bsky.feed.getPosts') },
+      const method = internal.bsky.feed.getPosts
+      const body = await internalClient.call(
+        method,
+        { uris: [uri] },
+        { headers: await internalHeaders(method.$lxm) },
       )
-      const body = (await res.json()) as { posts: AppBskyFeedDefs.PostView[] }
-      expect(res.status).toBe(200)
       expect(body.posts.map((p) => p.uri)).toEqual([uri])
     })
   })
 
-  describe('POST views', () => {
+  describe('moderation and authentication', () => {
     it.for([
-      { method: internal.bsky.actor.getProfilesV2, body: { dids: [] } },
-      { method: internal.bsky.feed.getPostsV2, body: { uris: [] } },
+      { method: internal.bsky.actor.getProfiles, body: { dids: [] } },
+      { method: internal.bsky.feed.getPosts, body: { uris: [] } },
     ])(
       'requires internal auth for $method.$lxm',
       async ({ method, body }, { network, sc }) => {
         const headersToReject = [
           {},
           await network.serviceHeaders(sc.dids.mix_view, method.$lxm),
-          await internalHeaders(internal.bsky.actor.getProfiles.$lxm),
+          await internalHeaders(internal.bsky.contact.sendNotification.$lxm),
         ]
         for (const headers of headersToReject) {
           const res = await fetch(`${network.bsky.url}/xrpc/${method.$lxm}`, {
@@ -262,68 +242,13 @@ describe('internal views', () => {
       },
     )
 
-    it('preserves viewer state and selective social proof over POST', async ({
-      sc,
-      getProfiles,
-      internalClient,
-    }) => {
-      const { dids } = sc
-      const body = {
-        dids: [dids.mix_sub_1, dids.mix_sub_2],
-        socialProof: [dids.mix_sub_1, dids.mix_sub_3],
-      }
-      const legacy = await getProfiles(body, { viewer: dids.mix_view })
-      const profiles = await internalClient.call(
-        internal.bsky.actor.getProfilesV2,
-        body,
-        {
-          headers: await internalHeaders(
-            internal.bsky.actor.getProfilesV2.$lxm,
-            dids.mix_view,
-          ),
-        },
-      )
-      expect(profiles).toEqual(legacy.body)
-      expect(profiles.profiles[0].viewer?.knownFollowers?.count).toBe(3)
-      expect(profiles.profiles[1].viewer?.knownFollowers).toBeUndefined()
-    })
-
-    it('includes taken-down profiles only when requested in moderationOptions', async ({
-      network,
-      sc,
-      internalClient,
-      onTestFinished,
-    }) => {
-      const did = sc.dids.mix_sub_2
-      await network.bsky.ctx.dataplane.takedownActor({ did })
-      onTestFinished(async () => {
-        await network.bsky.ctx.dataplane.untakedownActor({ did })
-      })
-      const method = internal.bsky.actor.getProfilesV2
-      const headers = await internalHeaders(method.$lxm)
-      const excluded = await internalClient.call(
-        method,
-        { dids: [did] },
-        { headers },
-      )
-      expect(excluded.profiles).toEqual([])
-
-      const included = await internalClient.call(
-        method,
-        { dids: [did], moderationOptions: { includeTakedowns: true } },
-        { headers },
-      )
-      expect(included.profiles).toHaveLength(1)
-      expect(included.profiles[0].displayName).toBe('Taken Down')
-      expect(included.profiles[0].viewer).toBeUndefined()
-    })
-
     it('includes taken-down posts only when requested in moderationOptions', async ({
       network,
       sc,
       internalClient,
       onTestFinished,
     }) => {
+      const method = internal.bsky.feed.getPosts
       const post = await sc.post(sc.dids.mix_sub_1, 'taken-down POST view')
       await network.processAll()
       const recordUri = post.ref.uriStr
@@ -331,7 +256,6 @@ describe('internal views', () => {
       onTestFinished(async () => {
         await network.bsky.ctx.dataplane.untakedownRecord({ recordUri })
       })
-      const method = internal.bsky.feed.getPostsV2
       const headers = await internalHeaders(method.$lxm)
       const excluded = await internalClient.call(
         method,
@@ -353,6 +277,7 @@ describe('internal views', () => {
       sc,
       internalClient,
     }) => {
+      const method = internal.bsky.feed.getPosts
       const { dids } = sc
       const quoted = await sc.post(dids.mix_sub_3, 'quoted POST view')
       const quote = await sc.post(
@@ -370,7 +295,6 @@ describe('internal views', () => {
           sc.getHeaders(dids.mix_sub_1),
         )
       await network.processAll()
-      const method = internal.bsky.feed.getPostsV2
       const headers = await internalHeaders(method.$lxm, dids.mix_view)
       const excluded = await internalClient.call(
         method,

@@ -3,27 +3,29 @@
   "id": "internal.bsky.actor.getProfiles",
   "defs": {
     "main": {
-      "type": "query",
-      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Get detailed profile views of multiple actors, hydrating social proof (known followers) only for a subset of them. Intended for internal service-to-service use.",
-      "parameters": {
-        "type": "params",
-        "required": ["dids"],
-        "properties": {
-          "dids": {
-            "type": "array",
-            "items": { "type": "string", "format": "did" },
-            "maxLength": 200
-          },
-          "socialProof": {
-            "type": "array",
-            "description": "DIDs to hydrate social proof (known followers) for. DIDs not also present in `dids` are ignored.",
-            "items": { "type": "string", "format": "did" },
-            "maxLength": 200
-          },
-          "includeTakedowns": {
-            "type": "boolean",
-            "default": false,
-            "description": "Include taken-down accounts in the response rather than omitting them. For service-to-service moderation use only."
+      "type": "procedure",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Get detailed profile views of multiple actors for internal services, hydrating social proof only for the requested subset.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["dids"],
+          "properties": {
+            "dids": {
+              "type": "array",
+              "items": { "type": "string", "format": "did" },
+              "maxLength": 200
+            },
+            "socialProof": {
+              "type": "array",
+              "description": "DIDs to hydrate social proof for. DIDs not also present in dids are ignored.",
+              "items": { "type": "string", "format": "did" },
+              "maxLength": 200
+            },
+            "moderationOptions": {
+              "type": "ref",
+              "ref": "internal.bsky.moderation.defs#moderationOptions"
+            }
           }
         }
       },
