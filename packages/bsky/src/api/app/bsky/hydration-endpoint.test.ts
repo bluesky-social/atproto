@@ -4,7 +4,8 @@ import type { AppContext } from '../../../context.js'
 import { Gate } from '../../../feature-gates/gates.js'
 import type { Hydrator } from '../../../hydration/hydrator.js'
 import { app, internal } from '../../../lexicons/index.js'
-import getInternalProfiles from '../../internal/bsky/actor/getProfiles.js'
+import internalGetProfiles from '../../internal/bsky/actor/getProfiles.js'
+import internalGetPosts from '../../internal/bsky/feed/getPosts.js'
 import getProfile from './actor/getProfile.js'
 import getProfiles from './actor/getProfiles.js'
 import getSuggestions from './actor/getSuggestions.js'
@@ -205,11 +206,13 @@ const routes: {
   },
   { schema: app.bsky.unspecced.getTrendingTopics, register: getTrendingTopics },
   { schema: app.bsky.unspecced.getTrends, register: getTrends },
-  { schema: internal.bsky.actor.getProfiles, register: getInternalProfiles },
+  { schema: internal.bsky.actor.getProfiles, register: internalGetProfiles },
+  { schema: internal.bsky.feed.getPosts, register: internalGetPosts },
 ]
 
 type HandlerInput = {
   params: object
+  input: { body: object }
   auth: { credentials: { iss: string } }
   req: { header: () => undefined }
 }
@@ -266,6 +269,7 @@ describe('hydration endpoint attribution', () => {
       await expect(
         handler({
           params: params ?? {},
+          input: { body: {} },
           auth: { credentials: { iss: 'did:plc:viewer' } },
           req: { header: () => undefined },
         }),
