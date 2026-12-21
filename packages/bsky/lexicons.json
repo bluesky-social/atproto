@@ -349,10 +349,8 @@
     "com.atproto.temp.revokeAccountCredentials",
     "com.germnetwork.declaration",
     "internal.bsky.actor.getProfiles",
-    "internal.bsky.actor.getProfilesV2",
     "internal.bsky.contact.sendNotification",
     "internal.bsky.feed.getPosts",
-    "internal.bsky.feed.getPostsV2",
     "place.stream.badge.defs",
     "place.stream.chat.defs",
     "place.stream.chat.pinnedRecord",
@@ -1803,10 +1801,6 @@
       "uri": "file://../../lexicons-overrides/internal/bsky/actor/getProfiles.json",
       "cid": "bafyreia7gzkdqygs7sic7sdmmh7zv6z6mg6nyqhuvesax6etkvlr2y72ia"
     },
-    "internal.bsky.actor.getProfilesV2": {
-      "uri": "file://../../lexicons-overrides/internal/bsky/actor/getProfilesV2.json",
-      "cid": "bafyreifwf2pakivnmh32oihbtzjwpqhlnml3e4i75osdnlgpwvkme7wt4i"
-    },
     "internal.bsky.contact.sendNotification": {
       "uri": "file://../../lexicons-overrides/internal/bsky/contact/sendNotification.json",
       "cid": "bafyreihelikjv2py2nzwah4w5to6isfbjszngxwla3jynxwmbamackaiyi"
@@ -1814,10 +1808,6 @@
     "internal.bsky.feed.getPosts": {
       "uri": "file://../../lexicons-overrides/internal/bsky/feed/getPosts.json",
       "cid": "bafyreic4a363ffobawy5k56y3l6tzrzq3ex6msbanpwrtpewt7q6gq572u"
-    },
-    "internal.bsky.feed.getPostsV2": {
-      "uri": "file://../../lexicons-overrides/internal/bsky/feed/getPostsV2.json",
-      "cid": "bafyreiciskdwnltphvzbbrgqkvbgzzy33j4bfw6ku2t46qfpy6xj23jwpy"
     },
     "internal.bsky.moderation.defs": {
       "uri": "file://../../lexicons-overrides/internal/bsky/moderation/defs.json",
