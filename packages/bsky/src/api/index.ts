@@ -110,7 +110,10 @@ import queryLabels from './com/atproto/label/queryLabels.js'
 import getRecord from './com/atproto/repo/getRecord.js'
 import fetchLabels from './com/atproto/temp/fetchLabels.js'
 import internalGetProfiles from './internal/bsky/actor/getProfiles.js'
+import internalGetProfilesV2 from './internal/bsky/actor/getProfilesV2.js'
+import internalSendNotification from './internal/bsky/contact/sendNotification.js'
 import internalGetPosts from './internal/bsky/feed/getPosts.js'
+import internalGetPostsV2 from './internal/bsky/feed/getPostsV2.js'
 
 export * as health from './health.js'
 
@@ -238,5 +241,8 @@ export default function (server: Server, ctx: AppContext) {
   queryLabels(server, ctx)
   // internal.bsky
   internalGetProfiles(server, ctx)
+  internalGetProfilesV2(server, ctx)
+  internalSendNotification(server, ctx)
   internalGetPosts(server, ctx)
+  internalGetPostsV2(server, ctx)
 }
