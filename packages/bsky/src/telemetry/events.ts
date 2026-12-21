@@ -16,12 +16,7 @@ const meter: Meter = metrics.getMeter('@atproto/bsky')
 const logger: Logger = logs.getLogger('@atproto/bsky')
 
 export type AuthVerifierName =
-  | 'standard'
-  | 'entrywaySession'
-  | 'bsg'
-  | 'internal'
-  | 'modService'
-  | 'anonymous'
+  'service' | 'bsg' | 'internal' | 'modService' | 'anonymous'
 
 export type HydrationSource =
   'known_likers' | 'known_followers' | 'activity_subscriptions'
@@ -279,44 +274,7 @@ class EventReporter {
     }
   }
 
-  authVerifierRequest(
-    verifier: AuthVerifierName,
-    {
-      did,
-      appPassword,
-      iat,
-      method,
-      userAgent,
-      origin,
-      err,
-    }: {
-      did?: string
-      appPassword?: boolean
-      iat?: number
-      method?: string
-      userAgent?: string
-      origin?: string
-      err?: unknown
-    } = {},
-  ) {
-    if (verifier === 'entrywaySession') {
-      this.#log('auth_verifier_request', {
-        verifier,
-        did,
-        appPassword,
-        iat,
-        method,
-        userAgent,
-        origin,
-        success: err === undefined,
-        error:
-          err === undefined
-            ? undefined
-            : err instanceof Error
-              ? err.message
-              : String(err),
-      })
-    }
+  authVerifierRequest(verifier: AuthVerifierName) {
     try {
       this.#authVerifierRequests.add(1, { verifier })
     } catch (err) {
