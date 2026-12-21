@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { SignJWT } from 'jose'
 import { describe, expect, it, test, vi } from 'vitest'
 import { Secp256k1Keypair } from '@atproto/crypto'
@@ -66,6 +66,31 @@ function reqCtx(token: string, nsid = method) {
   } as never
 }
 
+function anonymousReqCtx() {
+  return {
+    req: {
+      url: `/xrpc/${method}`,
+      originalUrl: `/xrpc/${method}`,
+      headers: {},
+    },
+  } as never
+}
+
+function dataplaneWithKey(keyId: string, keypair: Secp256k1Keypair) {
+  const keys = Buffer.from(
+    JSON.stringify({
+      [keyId]: {
+        Type: 'Multikey',
+        PublicKeyMultibase: keypair.did().slice('did:key:'.length),
+      },
+    }),
+  )
+  const dataplane: Pick<DataPlaneClient, 'getIdentityByDid'> = {
+    getIdentityByDid: async () => new GetIdentityByDidResponse({ keys }),
+  }
+  return dataplane as DataPlaneClient
+}
+
 async function verifyAndCountPayloadParses<T>(
   token: string,
   verify: () => Promise<T>,
@@ -124,18 +149,7 @@ describe('standard or mod-service auth', () => {
     },
   ])('$keyId service JWT', async ({ keyId, iss, aud }) => {
     const keypair = await Secp256k1Keypair.create()
-    const keys = Buffer.from(
-      JSON.stringify({
-        [keyId]: {
-          Type: 'Multikey',
-          PublicKeyMultibase: keypair.did().slice('did:key:'.length),
-        },
-      }),
-    )
-    const dataplane: Pick<DataPlaneClient, 'getIdentityByDid'> = {
-      getIdentityByDid: async () => new GetIdentityByDidResponse({ keys }),
-    }
-    const auth = new AuthVerifier(dataplane as DataPlaneClient, {
+    const auth = new AuthVerifier(dataplaneWithKey(keyId, keypair), {
       ownDid: serviceDid,
       modServiceDid,
       alternateAudienceDids: [alternateAudience],
@@ -177,35 +191,60 @@ describe('standard or mod-service auth', () => {
     expect(result.credentials).toMatchObject({ type: 'standard', iss: userDid })
     expect(payloadParses).toBe(1)
   })
+})
 
-  it('only parses entryway payloads for logging and verification', async () => {
-    const { privateKey, publicKey } = generateKeyPairSync('ec', {
-      namedCurve: 'P-256',
-    })
-    const auth = new AuthVerifier({} as DataPlaneClient, {
+describe('disabled auth', () => {
+  it('rejects requests without authorization when anonymous auth is disabled', async () => {
+    const enabled = createVerifier(undefined)
+    const disabled = new AuthVerifier({} as DataPlaneClient, {
       ownDid: serviceDid,
-      modServiceDid,
       alternateAudienceDids: [],
-      entrywayJwtPublicKey: publicKey,
+      modServiceDid,
+      disableAnonymous: true,
     })
-    const token = await new SignJWT({
-      aud: 'did:web:entryway.bsky.network',
-      sub: userDid,
-      scope: 'com.atproto.access',
-    })
-      .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt' })
-      .setExpirationTime('1m')
-      .sign(privateKey)
-    const { result, payloadParses } = await verifyAndCountPayloadParses(
-      token,
-      () => auth.standardOrModService()(reqCtx(token)),
-    )
-    expect(result.credentials).toEqual({
-      type: 'standard',
+
+    await expect(
+      enabled.standardReadOptional()(anonymousReqCtx()),
+    ).resolves.toEqual({ credentials: { type: 'none', iss: null } })
+    await expect(
+      disabled.standardReadOptional()(anonymousReqCtx()),
+    ).rejects.toMatchObject({ error: 'AuthMissing' })
+  })
+
+  it('rejects service JWTs when service auth is disabled, but not from the mod service', async () => {
+    const keypair = await Secp256k1Keypair.create()
+    const disabled = (keyId: string) =>
+      new AuthVerifier(dataplaneWithKey(keyId, keypair), {
+        ownDid: serviceDid,
+        alternateAudienceDids: [],
+        modServiceDid,
+        disableService: true,
+      })
+
+    const user = await createServiceJwt({
       iss: userDid,
       aud: serviceDid,
+      lxm: method,
+      keypair,
     })
-    expect(payloadParses).toBe(2)
+    await expect(
+      disabled('atproto').standardRead()(reqCtx(user)),
+    ).rejects.toThrow('Service JWT auth is disabled')
+    await expect(
+      disabled('atproto').standardOrModService()(reqCtx(user)),
+    ).rejects.toThrow('Service JWT auth is disabled')
+
+    const modService = await createServiceJwt({
+      iss: `${modServiceDid}#atproto_labeler`,
+      aud: serviceDid,
+      lxm: method,
+      keypair,
+    })
+    await expect(
+      disabled('atproto_label').standardOrModService()(reqCtx(modService)),
+    ).resolves.toEqual({
+      credentials: { type: 'mod_service', iss: modServiceDid, aud: serviceDid },
+    })
   })
 })
 

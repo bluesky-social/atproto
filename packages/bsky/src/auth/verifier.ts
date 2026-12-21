@@ -1,7 +1,7 @@
 /*
   How AppView verifies auth:
   1. `standardRead`, `standardWriteService`, `standardReadOptional`: called by app clients or 3p labelers. Service JWT signed with the user's account key (or with a third-party labeler's label key),
-      an entryway session token, or a BSG token carrying the scope in the verifier's name (`read` or `write:service`).
+      or a BSG token carrying the scope in the verifier's name (`read` or `write:service`).
     - Used across `app.bsky.*`.
   2. `internal`: called by internal services. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
     - Used across `internal.bsky.*`, and possibly some other route that existed before the `internal.bsky.*` pattern.
@@ -22,7 +22,6 @@ import {
   ForbiddenError,
   type VerifySignatureWithKeyFn,
   cryptoVerifySignatureWithKey,
-  extractUrlNsid,
   parseReqNsid,
   verifyJwt as verifyServiceJwt,
 } from '@atproto/xrpc-server'
@@ -72,7 +71,7 @@ type StandardOutput = {
     /** @note we don't validate this to be a {@link DidString} (we might want to in the future) */
     aud: string
     iss: DidString
-    /** The service JWT from the user's PDS: wrapped in BSG's token as `service_auth`, or sent directly. Undefined for entryway session tokens and for BSG tokens without `service_auth` (OAuth). */
+    /** The service JWT from the user's PDS: wrapped in BSG's token as `service_auth`, or sent directly. Undefined for BSG tokens without `service_auth` (OAuth). */
     serviceJwt?: string
   }
 }
@@ -103,28 +102,24 @@ type ModServiceOutput = {
   }
 }
 
-const ALLOWED_AUTH_SCOPES = new Set([
-  'com.atproto.access',
-  'com.atproto.appPass',
-  'com.atproto.appPassPrivileged',
-])
-
 type AuthVerifierOpts = {
   ownDid: DidString
   alternateAudienceDids: DidString[]
   modServiceDid: DidString
-  entrywayJwtPublicKey?: KeyObject
   bsgJwtSecret?: Uint8Array
   internalServiceSecrets?: Record<string, Uint8Array>
+  disableAnonymous?: boolean
+  disableService?: boolean
 }
 
 export class AuthVerifier {
   public ownDid: DidString
   public standardAudienceDids: Set<DidString>
   public modServiceDid: DidString
-  private entrywayJwtPublicKey?: KeyObject
   private bsgJwtSecret?: Uint8Array
   private internalServiceSecrets: Map<string, Uint8Array>
+  private readonly disableAnonymous: boolean
+  private readonly disableService: boolean
 
   constructor(
     public dataplane: DataPlaneClient,
@@ -136,11 +131,12 @@ export class AuthVerifier {
       ...opts.alternateAudienceDids,
     ])
     this.modServiceDid = opts.modServiceDid
-    this.entrywayJwtPublicKey = opts.entrywayJwtPublicKey
     this.bsgJwtSecret = opts.bsgJwtSecret
     this.internalServiceSecrets = new Map(
       Object.entries(opts.internalServiceSecrets ?? {}),
     )
+    this.disableAnonymous = opts.disableAnonymous ?? false
+    this.disableService = opts.disableService ?? false
   }
 
   // #region Auth-verification methods.
@@ -167,14 +163,9 @@ export class AuthVerifier {
     buildServiceJwtCreds: ServiceJwtCredsBuilder<T>,
   ) {
     return async (ctx: ReqCtx): Promise<StandardOutput | T | NullOutput> => {
-      let verifier: AuthVerifierName = 'standard'
-      let did: string | undefined
-      let appPassword: boolean | undefined
-      let iat: number | undefined
-      let err: unknown
+      let verifier: AuthVerifierName = 'service'
       try {
         if (isBearerToken(ctx.req)) {
-          // @NOTE temporarily accept entryway session tokens to shed load from PDS instances
           const token = bearerTokenFromReq(ctx.req)
           if (!token) {
             throw new AuthRequiredError('missing jwt', 'MissingJwt')
@@ -187,19 +178,7 @@ export class AuthVerifier {
           }
           if (header.typ === BSG_JWT_TYP) {
             verifier = 'bsg'
-            // await so a rejection is caught below and logged as a failure
-            return await this.bsg(ctx, token, opts.scope, opts.requireUser)
-          }
-          if (header.typ === 'at+jwt') {
-            verifier = 'entrywaySession'
-            // Claimed session, for logging. Only trusted once entrywaySession() succeeds.
-            ;({ did, appPassword, iat } = claimedSession(token))
-            // we should never use entryway session tokens in the case of flexible auth audiences (namely in the case of getFeed)
-            if (opts.skipAudCheck) {
-              throw new AuthRequiredError('Malformed token', 'InvalidToken')
-            }
-            // await so a rejection is caught below and logged as a failure
-            return await this.entrywaySession(token)
+            return this.bsg(ctx, token, opts.scope, opts.requireUser)
           }
 
           const { issuer, aud } = await this.verifyServiceJwt(ctx, token, {
@@ -209,28 +188,19 @@ export class AuthVerifier {
           const creds = buildServiceJwtCreds(issuer, aud, token, opts)
           if (creds.credentials.type === 'mod_service') {
             verifier = 'modService'
+          } else if (this.disableService) {
+            throw new AuthRequiredError('Service JWT auth is disabled')
           }
           return creds
         } else {
-          if (opts.requireUser) {
+          if (opts.requireUser || this.disableAnonymous) {
             throw new AuthRequiredError(undefined, 'AuthMissing')
           }
           verifier = 'anonymous'
           return this.nullCreds()
         }
-      } catch (e) {
-        err = e
-        throw e
       } finally {
-        events.authVerifierRequest(verifier, {
-          did,
-          appPassword,
-          iat,
-          method: extractUrlNsid(ctx.req.originalUrl),
-          userAgent: ctx.req.headers['user-agent'],
-          origin: ctx.req.headers.origin,
-          err,
-        })
+        events.authVerifierRequest(verifier)
       }
     }
   }
@@ -323,57 +293,6 @@ export class AuthVerifier {
   // #endregion
 
   // #region Helpers.
-
-  // @NOTE this auth verifier method is not recommended to be implemented by most appviews
-  // this is a short term fix to remove proxy load from Bluesky's PDS and in line with possible
-  // future plans to have the client talk directly with the appview
-  private entrywaySession = async (
-    token: string | null,
-  ): Promise<StandardOutput> => {
-    if (!token) {
-      throw new AuthRequiredError(undefined, 'AuthMissing')
-    }
-
-    // if entryway jwt key not configured then do not parsed these tokens
-    if (!this.entrywayJwtPublicKey) {
-      throw new AuthRequiredError('Malformed token', 'InvalidToken')
-    }
-
-    const res = await jose
-      .jwtVerify(token, this.entrywayJwtPublicKey)
-      .catch((err) => {
-        if (err?.['code'] === 'ERR_JWT_EXPIRED') {
-          throw new AuthRequiredError('Token has expired', 'ExpiredToken')
-        }
-        throw new AuthRequiredError(
-          'Token could not be verified',
-          'InvalidToken',
-        )
-      })
-
-    const { sub, aud, scope, cnf } = res.payload
-    if (typeof cnf !== 'undefined') {
-      // Proof-of-Possession (PoP) tokens are not allowed here
-      // https://www.rfc-editor.org/rfc/rfc7800.html
-      throw new AuthRequiredError(
-        'Malformed token: DPoP not supported',
-        'InvalidToken',
-      )
-    }
-    if (typeof sub !== 'string' || !sub.startsWith('did:')) {
-      throw new AuthRequiredError('Malformed token', 'InvalidToken')
-    } else if (
-      typeof aud !== 'string' ||
-      !aud.startsWith('did:web:') ||
-      !aud.endsWith('.bsky.network')
-    ) {
-      throw new AuthRequiredError('Bad token aud', 'InvalidToken')
-    } else if (typeof scope !== 'string' || !ALLOWED_AUTH_SCOPES.has(scope)) {
-      throw new AuthRequiredError('Bad token scope', 'InvalidToken')
-    }
-
-    return this.entrywaySessionCreds(sub as DidString)
-  }
 
   // BSG token, issued by BSG for the requests it forwards. Without `sub`, the
   // request is anonymous.
@@ -578,10 +497,6 @@ export class AuthVerifier {
     }
   }
 
-  private entrywaySessionCreds(iss: DidString): StandardOutput {
-    return { credentials: { type: 'standard', aud: this.ownDid, iss } }
-  }
-
   private standardCreds: ServiceJwtCredsBuilder<StandardOutput> = (
     issuer,
     aud,
@@ -700,24 +615,6 @@ export function getServiceJwtSigningKeyId(issuer: ServiceJwtIssuer): string {
   return SIGNING_KEY_ID_BY_FRAGMENT[issuer.fragment ?? ACCOUNT_ISSUER_FRAGMENT]
 }
 
-const claimedSession = (
-  token: string | null,
-): { did?: string; appPassword?: boolean; iat?: number } => {
-  if (!token) return {}
-  try {
-    const { sub, scope, iat } = jose.decodeJwt(token)
-    return {
-      did: typeof sub === 'string' ? sub : undefined,
-      appPassword:
-        scope === 'com.atproto.appPass' ||
-        scope === 'com.atproto.appPassPrivileged',
-      iat: typeof iat === 'number' ? iat : undefined,
-    }
-  } catch {
-    return {}
-  }
-}
-
 const createSecp256k1KeyObject = (
   publicKey: Uint8Array | string,
 ): KeyObject => {
@@ -732,10 +629,6 @@ const createSecp256k1KeyObject = (
       y: ui8.toString(point.subarray(33, 65), 'base64url'),
     },
   })
-}
-
-export const createPublicKeyObject = (publicKeyHex: string): KeyObject => {
-  return createSecp256k1KeyObject(publicKeyHex)
 }
 
 const verifySig = (
