@@ -2,9 +2,11 @@ import assert from 'node:assert'
 import { type IncomingMessage, request } from 'node:http'
 import { Readable } from 'node:stream'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { cidForCbor } from '@atproto/common'
 import { randomBytes } from '@atproto/crypto'
+import { Client } from '@atproto/lex-client'
+import { l } from '@atproto/lex-schema'
 import { type LexiconDoc, Lexicons } from '@atproto/lexicon'
 import { ResponseType, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
@@ -184,6 +186,53 @@ function createNoInputVerifier() {
   assert(def?.type === 'procedure')
   return createLexiconInputVerifier('io.example.noInput', def, {}, lexicons)
 }
+
+describe('schema-based handler inputs', () => {
+  const schema = l.procedure(
+    'io.example.defaults',
+    l.params(),
+    l.jsonPayload({
+      name: l.string(),
+      limit: l.optional(l.withDefault(l.integer(), 50)),
+      includePins: l.optional(l.withDefault(l.boolean(), false)),
+      cursor: l.optional(l.string()),
+      nested: l.object({ count: l.optional(l.withDefault(l.integer(), 1)) }),
+    }),
+    l.payload('application/json'),
+  )
+
+  const it = test.extend(
+    'url',
+    serveFixture(() => {
+      const server = xrpcServer.createServer()
+      server.add(schema, ({ input }) => {
+        expectTypeOf(input.encoding).toEqualTypeOf<'application/json'>()
+        expectTypeOf(input.body).toEqualTypeOf<{
+          name: string
+          limit: number
+          includePins: boolean
+          cursor?: string
+          nested: { count: number }
+        }>()
+        return input
+      })
+      return server
+    }),
+  )
+
+  it('fills in omitted defaults before calling the handler', async ({
+    url,
+  }) => {
+    const client = new Client(url)
+    const body = await client.call(schema, { name: 'test', nested: {} })
+    expect(body).toEqual({
+      name: 'test',
+      limit: 50,
+      includePins: false,
+      nested: { count: 1 },
+    })
+  })
+})
 
 describe('inputProcessingOptions on lexicon-based methods', () => {
   const handler = () => ({

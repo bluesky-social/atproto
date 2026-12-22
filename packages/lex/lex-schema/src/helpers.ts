@@ -59,6 +59,17 @@ export type InferMethodInput<
     ? InferPayload<TInput, B>
     : undefined
 
+/**
+ * The request input a handler receives after parsing. Callers can omit fields
+ * with defaults in {@link InferMethodInput}, but parsing fills them in.
+ */
+export type InferParsedMethodInput<
+  M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
+  B = BinaryData,
+> = M extends { input: { schema: infer S extends Schema } }
+  ? { encoding: InferMethodInputEncoding<M>; body: InferOutput<S> }
+  : InferMethodInput<M, B>
+
 export type InferMethodInputBody<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
   B = BinaryData,
