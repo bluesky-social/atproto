@@ -428,6 +428,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
           countdown = Math.min(countdown, msg.count) // Only allow forward movement
           if (msg.count <= 6 && !disconnected) {
             disconnected = true
+            // @ts-expect-error protected field
             server.subscriptions.forEach(({ wss }) => {
               wss.clients.forEach((c) => c.terminate())
             })

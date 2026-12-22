@@ -540,8 +540,17 @@ export class AppContext implements AsyncDisposable {
       bskyAppView,
     )
 
-    // An agent for performing HTTP requests based on user provided URLs.
-    const proxyAgent = buildProxyAgent(cfg.proxy)
+    // An agent for performing HTTP requests based on user provided URLs, and to
+    // the configured moderation and report services.
+    const proxyAgent = buildProxyAgent(
+      cfg.proxy,
+      undefined,
+      [
+        cfg.bskyAppView?.url,
+        cfg.modService?.url,
+        cfg.reportService?.url,
+      ].filter((url) => url != null),
+    )
     // The operator sets the AppView's URL, so unlike a DID document's service
     // endpoint, it is allowed to resolve to a private address.
     //

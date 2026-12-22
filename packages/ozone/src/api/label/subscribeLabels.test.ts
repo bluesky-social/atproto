@@ -32,7 +32,9 @@ it('disconnects a stalled label socket before its send callback completes', asyn
   await once(httpServer, 'listening')
   const { port } = httpServer.address() as AddressInfo
   const nsid = com.atproto.label.subscribeLabels.$lxm
-  const { wss } = server.subscriptions.get(nsid)!
+  // @ts-expect-error protected field
+  const { subscriptions } = server
+  const { wss } = subscriptions.get(nsid)!
   const url = `ws://127.0.0.1:${port}/xrpc/${nsid}`
   // Disposed before the last assertion, or at the end of the test if one
   // fails first (a disposed stack ignores further disposals).
@@ -97,6 +99,7 @@ it('attributes an upgraded replay connection without logging secret headers', as
   await once(httpServer, 'listening')
   const { port } = httpServer.address() as AddressInfo
   const nsid = com.atproto.label.subscribeLabels.$lxm
+  // @ts-expect-error protected field
   const { wss } = server.subscriptions.get(nsid)!
   stack.defer(() => closeServer(wss))
   const client = new WebSocket(`ws://127.0.0.1:${port}/xrpc/${nsid}?cursor=0`, {

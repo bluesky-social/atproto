@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import express, {
@@ -20,13 +20,20 @@ import {
   stringifyLex,
 } from '@atproto/lexicon'
 import {
+  authChannel,
+  handlerChannel,
+  inputChannel,
+  rateLimitChannel,
+  requestChannel,
+} from './diagnostics.js'
+import {
   InternalServerError,
   InvalidRequestError,
   MethodNotImplementedError,
   XRPCError,
   excludeErrorResult,
 } from './errors.js'
-import log, { LOGGER_NAME } from './logger.js'
+import { LOGGER_NAME, getLogger } from './logger.js'
 import { HttpRateLimiter } from './rate-limiter-http.js'
 import {
   type CalcKeyFn,
@@ -87,8 +94,9 @@ import {
   createSchemaInputVerifier,
   createSchemaOutputVerifier,
   createSchemaParamsVerifier,
-  extractUrlNsid,
+  extractReqNsid,
   setHeaders,
+  withAbortHandling,
 } from './util.js'
 
 export function createServer(lexicons?: LexiconDoc[], options?: Options) {
@@ -96,26 +104,22 @@ export function createServer(lexicons?: LexiconDoc[], options?: Options) {
 }
 
 export class Server {
-  router: Express = express()
-  routes: Router = Router()
-  subscriptions = new Map<string, XrpcStreamServer>()
-  lex = new Lexicons()
-  options: Options
-  globalRateLimiter?: HttpRateLimiter<HandlerContext>
-  sharedRateLimiters?: Map<string, RateLimiterI<HandlerContext>>
+  public readonly router: Express = express()
 
-  constructor(lexicons?: LexiconDoc[], opts: Options = {}) {
-    if (lexicons) {
-      this.addLexicons(lexicons)
-    }
-    this.router.use(this.routes)
-    this.router.use(this.catchall)
-    this.router.use(createErrorMiddleware(opts))
-    this.router.once('mount', (app: Application) => {
-      this.enableStreamingOnListen(app)
-    })
-    this.options = opts
+  protected readonly routes: Router = Router()
+  protected readonly lex: Lexicons
+  protected readonly options: Readonly<Omit<Options, 'catchall'>>
+  protected readonly subscriptions = new Map<string, XrpcStreamServer>()
+  protected readonly globalRateLimiter?: HttpRateLimiter<HandlerContext>
+  protected readonly sharedRateLimiters?: Map<
+    string,
+    RateLimiterI<HandlerContext>
+  >
 
+  constructor(
+    lexicons?: Iterable<LexiconDoc>,
+    { catchall, ...opts }: Options = {},
+  ) {
     if (opts.rateLimits) {
       const { global, shared, creator, bypass } = opts.rateLimits
 
@@ -126,7 +130,7 @@ export class Server {
         )
       }
 
-      if (shared) {
+      if (shared?.length) {
         this.sharedRateLimiters = new Map(
           shared.map((options) => [
             options.name,
@@ -135,6 +139,24 @@ export class Server {
         )
       }
     }
+
+    this.lex = new Lexicons(lexicons)
+    this.router.use(this.routes)
+    // A route rather than a middleware, so that express (and its
+    // instrumentation) records "/xrpc/:nsid" as the route of the requests the
+    // catchall serves. Registered after `this.routes`, so that methods added
+    // after construction still take precedence.
+    this.router.all(
+      '/xrpc/:nsid',
+      this.createCatchallHandler(this.globalRateLimiter, catchall),
+    )
+    this.router.use(invalidXrpcParamHandler)
+    this.router.use(invalidXrpcPathHandler)
+    this.router.use(createErrorMiddleware(opts))
+    this.router.once('mount', (app: Application) => {
+      this.enableStreamingOnListen(app)
+    })
+    this.options = opts
   }
 
   listen(port: number, callback?: () => void) {
@@ -218,6 +240,7 @@ export class Server {
         LexMethodInput<M>,
         LexMethodOutput<M>
       >(
+        schema.nsid,
         this.createAuthVerifier(config),
         this.createSchemaParamsVerifier(schema, config.opts),
         this.createSchemaInputVerifier(schema, config.opts),
@@ -247,6 +270,7 @@ export class Server {
         LexMethodInput<M>,
         LexMethodOutput<M>
       >(
+        schema.nsid,
         this.createAuthVerifier(config),
         this.createSchemaParamsVerifier(schema, config.opts),
         this.createSchemaInputVerifier(schema, config.opts),
@@ -371,56 +395,79 @@ export class Server {
     }
   }
 
-  catchall: CatchallHandler = async (req, res, next) => {
-    // catchall handler only applies to XRPC routes
-    if (!req.url.startsWith('/xrpc/')) return next()
+  protected createCatchallHandler(
+    routeLimiter: HttpRateLimiter<HandlerContext> | undefined,
+    handler: CatchallHandler | undefined,
+  ): RequestHandler {
+    const handlerAsync = handler ? makeAsync(handler) : undefined
 
-    // Validate the NSID
-    const nsid = extractUrlNsid(req.url)
-    if (!nsid) {
-      return next(new InvalidRequestError('invalid xrpc path'))
-    }
+    return withAbortHandling(async (signal, req, res, next) => {
+      const nsid = extractReqNsid(req)
 
-    if (this.globalRateLimiter) {
-      try {
-        await this.globalRateLimiter.handle({
-          req,
-          res,
-          // The rate limiter does not use the signal; supply a non-aborting one
-          // to satisfy the handler context shape.
-          signal: new AbortController().signal,
-          auth: undefined,
-          params: {},
-          input: undefined,
-          async resetRouteRateLimits() {},
-        })
-      } catch (err) {
-        return next(err)
+      requestChannel.publish({
+        req,
+        res,
+        route: 'catchall',
+        nsid,
+      })
+
+      if (!nsid) {
+        throw new InvalidRequestError('invalid xrpc path')
       }
-    }
 
-    // Ensure that known XRPC methods are only called with the correct HTTP
-    // method.
-    const def = this.lex.getDef(nsid)
-    if (def) {
-      const expectedMethod =
-        def.type === 'procedure' ? 'POST' : def.type === 'query' ? 'GET' : null
-      if (expectedMethod != null && expectedMethod !== req.method) {
-        return next(
-          new InvalidRequestError(
-            `Incorrect HTTP method (${req.method}) expected ${expectedMethod}`,
-          ),
+      if (routeLimiter) {
+        await rateLimitChannel.tracePromise(
+          routeLimiter.handle,
+          { req, res },
+          routeLimiter,
+          {
+            req,
+            res,
+            signal,
+            auth: undefined,
+            params: {}, // @NOTE we could use req.query here
+            input: undefined, // @NOTE we could use req.body here
+            resetRouteRateLimits: noopAsync,
+          },
         )
       }
-    }
 
-    if (this.options.catchall) {
-      this.options.catchall.call(null, req, res, next)
-    } else if (!def) {
-      next(new MethodNotImplementedError())
-    } else {
-      next()
-    }
+      // Ensure that known XRPC methods are only called with the correct HTTP
+      // method.
+      const def = this.lex.getDef(nsid)
+      if (def) {
+        const expectedMethod =
+          def.type === 'procedure'
+            ? 'POST'
+            : def.type === 'query'
+              ? 'GET'
+              : null
+        if (expectedMethod != null && expectedMethod !== req.method) {
+          throw new InvalidRequestError(
+            `Incorrect HTTP method (${req.method}) expected ${expectedMethod}`,
+          )
+        }
+      }
+
+      signal.throwIfAborted()
+
+      if (handlerAsync) {
+        await handlerChannel.tracePromise(
+          handlerAsync,
+          { req, res },
+          null,
+          req,
+          res,
+          next,
+        )
+      } else if (!def) {
+        throw new MethodNotImplementedError()
+      } else {
+        // Will likely result in an express 404, unless another xrpc middleware
+        // handles it.
+        next()
+      }
+    })
   }
 
   createHandler<
@@ -434,6 +481,7 @@ export class Server {
     cfg: MethodConfig<A, P, I, O>,
   ): RequestHandler {
     return this.createHandlerInternal<A, P, I, O>(
+      nsid,
       this.createAuthVerifier(cfg),
       this.createLexiconParamsVerifier<P>(nsid, def),
       this.createLexiconInputVerifier<I>(nsid, def, cfg.opts),
@@ -449,6 +497,7 @@ export class Server {
     I extends Input,
     O extends Output,
   >(
+    nsid: string,
     authVerifier: AuthVerifierInternal<MethodAuthContext<P>, A> | null,
     paramsVerifier: ParamsVerifierInternal<P>,
     inputVerifier: InputVerifierInternal<I>,
@@ -456,129 +505,120 @@ export class Server {
     handler: MethodHandler<A, P, I, O>,
     validateResOutput: null | OutputVerifierInternal<O>,
   ): RequestHandler {
-    return async function (req, res, next) {
-      const controller = new AbortController()
-      // Only queries (GET) are cancelled when the client disconnects.
-      // Procedures may modify state, so a mid-flight abort could leave it
-      // half-applied; let those run to completion.
-      const onClose =
-        req.method === 'GET'
-          ? () => {
-              if (!res.writableFinished) controller.abort()
-            }
-          : undefined
-      if (onClose) {
-        // 'close' won't replay for a late listener; if already closed, abort now.
-        if (res.destroyed) onClose()
-        else res.once('close', onClose)
+    // Wrap the handler to ensure it always returns a promise, as required by tracePromise.
+    const handlerAsync = makeAsync(handler)
+
+    return withAbortHandling(async function (signal, req, res, _next) {
+      requestChannel.publish({ req, res, route: 'method', nsid })
+
+      // parse & validate params
+      const params = paramsVerifier(req)
+
+      // authenticate request
+      const auth: A = authVerifier
+        ? await authChannel.tracePromise(authVerifier, { req, res }, null, {
+            req,
+            res,
+            params,
+          })
+        : (undefined as A)
+
+      signal.throwIfAborted()
+
+      // parse & validate input
+      const input: I = await inputChannel.tracePromise(
+        inputVerifier,
+        { req, res },
+        null,
+        req,
+        res,
+      )
+
+      signal.throwIfAborted()
+
+      const ctx: HandlerContext<A, P, I> = {
+        params,
+        input,
+        auth,
+        req,
+        res,
+        signal,
+        resetRouteRateLimits: async () => routeLimiter?.reset(ctx),
       }
-      try {
-        // parse & validate params
-        const params = paramsVerifier(req)
 
-        // authenticate request
-        const auth: A = authVerifier
-          ? await authVerifier({ req, res, params })
-          : (undefined as A)
+      // handle rate limits
+      if (routeLimiter) {
+        await rateLimitChannel.tracePromise(
+          routeLimiter.handle,
+          { req, res },
+          routeLimiter,
+          ctx,
+        )
+      }
 
-        // parse & validate input
-        const input: I = await inputVerifier(req, res)
+      signal.throwIfAborted()
 
-        const ctx: HandlerContext<A, P, I> = {
-          params,
-          input,
-          auth,
-          req,
-          res,
-          signal: controller.signal,
-          resetRouteRateLimits: async () => routeLimiter?.reset(ctx),
-        }
+      // run the handler
+      const output = (await handlerChannel.tracePromise(
+        handlerAsync,
+        { req, res },
+        null,
+        ctx,
+      )) as O
 
-        // handle rate limits
-        if (routeLimiter) await routeLimiter.handle(ctx)
+      if (!output) {
+        validateResOutput?.(output)
+        res.status(200)
+        res.end()
+      } else if (isHandlerRedirect(output)) {
+        setHeaders(res, output.headers)
+        res.status(output.status)
+        res.setHeader('Location', output.location)
+        res.end()
+      } else if (isHandlerPipeThroughStream(output)) {
+        setHeaders(res, output.headers)
+        res.status(200)
+        res.header('Content-Type', output.encoding)
+        await pipeToResponse(output.stream, res)
+      } else if (isHandlerPipeThroughBuffer(output)) {
+        setHeaders(res, output.headers)
+        res.status(200)
+        res.header('Content-Type', output.encoding)
+        res.end(output.buffer)
+      } else if (isHandlerSuccess(output)) {
+        validateResOutput?.(output)
 
-        // run the handler
-        const output = (await handler(ctx)) as O
+        res.status(200)
+        setHeaders(res, output.headers)
 
-        if (!output) {
-          validateResOutput?.(output)
-          res.status(200)
-          res.end()
-        } else if (isHandlerRedirect(output)) {
-          setHeaders(res, output.headers)
-          res.status(output.status)
-          res.setHeader('Location', output.location)
-          res.end()
-        } else if (isHandlerPipeThroughStream(output)) {
-          setHeaders(res, output.headers)
-          res.status(200)
-          res.header('Content-Type', output.encoding)
-          await pipeToResponse(output.stream, res)
-        } else if (isHandlerPipeThroughBuffer(output)) {
-          setHeaders(res, output.headers)
-          res.status(200)
-          res.header('Content-Type', output.encoding)
-          res.end(output.buffer)
-        } else if (isHandlerSuccess(output)) {
-          validateResOutput?.(output)
+        const encoding =
+          output.encoding === 'json' ? 'application/json' : output.encoding
 
-          res.status(200)
-          setHeaders(res, output.headers)
+        res.header('Content-Type', encoding)
 
-          const encoding =
-            output.encoding === 'json' ? 'application/json' : output.encoding
-
-          res.header('Content-Type', encoding)
-
-          if (output.body instanceof Readable) {
-            // The "Readable" check comes first to avoid calling "lexToJson" on
-            // a stream, which would be a bug.
-            await pipeToResponse(output.body, res)
-          } else if (encoding === 'application/json') {
-            // @NOTE using "stringifyLex" instead of
-            // "JSON.stringify(lexToJson(...))" because stringifyLex handles
-            // deeply nested LexValues better.
-            res.header('Content-Type', `${encoding}; charset=utf-8`)
-            res.send(stringifyLex(output.body))
-          } else {
-            res.send(
-              Buffer.isBuffer(output.body)
-                ? output.body
-                : output.body instanceof Uint8Array
-                  ? Buffer.from(output.body)
-                  : output.body,
-            )
-          }
+        if (output.body instanceof Readable) {
+          // The "Readable" check comes first to avoid calling "lexToJson" on
+          // a stream, which would be a bug.
+          await pipeToResponse(output.body, res)
+        } else if (encoding === 'application/json') {
+          // @NOTE using "stringifyLex" instead of
+          // "JSON.stringify(lexToJson(...))" because stringifyLex handles
+          // deeply nested LexValues better.
+          res.header('Content-Type', `${encoding}; charset=utf-8`)
+          res.send(stringifyLex(output.body))
         } else {
-          next(XRPCError.fromError(output))
-        }
-      } catch (err: unknown) {
-        // Once the client has disconnected the socket is closed and no
-        // response is deliverable, so we don't forward the rejection. We key on
-        // the abort flag rather than the error's type on purpose: cancellation
-        // surfaces in different shapes (fetch AbortError, Connect-RPC "canceled"
-        // ConnectError, ...) and matching on one would miss the others. The
-        // error is still logged so a genuine error racing with a disconnect
-        // leaves a trace rather than vanishing.
-        if (controller.signal.aborted) {
-          log.info(
-            { method: req.method, url: req.url, err },
-            'request aborted after client disconnect',
+          res.send(
+            Buffer.isBuffer(output.body)
+              ? output.body
+              : output.body instanceof Uint8Array
+                ? Buffer.from(output.body)
+                : output.body,
           )
-          return
         }
-        // Express will not call the next middleware (errorMiddleware in this case)
-        // if the value passed to next is false-y (e.g. null, undefined, 0).
-        // Hence we replace it with an InternalServerError.
-        if (!err) {
-          next(new InternalServerError())
-        } else {
-          next(err)
-        }
-      } finally {
-        if (onClose) res.off('close', onClose)
+      } else {
+        throw XRPCError.fromError(output)
       }
-    }
+    })
   }
 
   protected async addSubscription<A extends Auth = Auth>(
@@ -714,7 +754,7 @@ export class Server {
       // @ts-ignore the args spread
       const httpServer = _listen.call(app, ...args)
       httpServer.on('upgrade', (req, socket, head) => {
-        const nsid = req.url ? extractUrlNsid(req.url) : undefined
+        const nsid = extractReqNsid(req)
         const sub = nsid ? this.subscriptions.get(nsid) : undefined
         if (!sub) return socket.destroy()
         sub.wss.handleUpgrade(req, socket, head, (ws) =>
@@ -805,6 +845,36 @@ export class Server {
   }
 }
 
+/**
+ * Rejects the "/xrpc/" paths the catchall route can't match (e.g. "/xrpc/" or
+ * "/xrpc/a/b") with the same error the catchall returns for a malformed NSID.
+ * Requests the catchall passed on (valid NSID) are left untouched.
+ */
+const invalidXrpcPathHandler: RequestHandler = (req, res, next) => {
+  if (req.url.startsWith('/xrpc/') && !extractReqNsid(req)) {
+    next(new InvalidRequestError('invalid xrpc path'))
+  } else {
+    next()
+  }
+}
+
+/**
+ * Rejects the "/xrpc/" paths whose NSID express can't decode as the catchall
+ * route's parameter (e.g. "/xrpc/%E0%A4%A"), which it reports as an error
+ * rather than as a route that didn't match.
+ */
+const invalidXrpcParamHandler: ErrorRequestHandler = (err, req, res, next) => {
+  if (
+    err instanceof URIError &&
+    (err as URIError & { status?: unknown }).status === 400 &&
+    req.url.startsWith('/xrpc/')
+  ) {
+    next(new InvalidRequestError('invalid xrpc path'))
+  } else {
+    next(err)
+  }
+}
+
 // pipeline() adds 7 'close' listeners to a ServerResponse. 0 means unlimited.
 function pipeToResponse(stream: Readable, res: ServerResponse) {
   const max = res.getMaxListeners()
@@ -815,20 +885,16 @@ function pipeToResponse(stream: Readable, res: ServerResponse) {
 function createErrorMiddleware({
   errorParser = (err) => XRPCError.fromError(err),
 }: Options): ErrorRequestHandler {
-  return (err, req, res, next) => {
-    const nsid = extractUrlNsid(req.originalUrl)
+  return (err, req, res, _next) => {
+    const nsid = extractReqNsid(req)
     const xrpcError = errorParser(err)
-
-    // Use the request's logger (if available) to benefit from request context
-    // (id, timing) and logging configuration (serialization, etc.).
-    const logger = isPinoHttpRequest(req) ? req.log : log
 
     const msgError = xrpcError.error || 'Unknown'
     const msgLoc = nsid ? `xrpc method ${nsid}` : `${req.method} ${req.url}`
     const msgDetail = xrpcError.message ? ` (${xrpcError.message})` : ''
     const msg = `${msgError} error in ${msgLoc}${msgDetail}`
 
-    logger.error(
+    getLogger(req).error(
       {
         // @NOTE Computation of error stack is an expensive operation, so
         // we strip it for expected (non-server) errors.
@@ -851,18 +917,14 @@ function createErrorMiddleware({
       msg,
     )
 
-    if (res.headersSent) {
-      return next(err)
+    if (res.writableEnded || res.destroyed) {
+      // noop
+    } else if (res.headersSent) {
+      res.destroy()
+    } else {
+      res.status(xrpcError.statusCode).json(xrpcError.payload)
     }
-
-    return res.status(xrpcError.statusCode).json(xrpcError.payload)
   }
-}
-
-function isPinoHttpRequest(req: IncomingMessage): req is IncomingMessage & {
-  log: { error: (obj: unknown, msg: string) => void }
-} {
-  return typeof (req as { log?: any }).log?.error === 'function'
 }
 
 function toSimplifiedErrorLike(err: unknown): unknown {
@@ -921,12 +983,21 @@ async function rateLimiterLoggerErrorHandler(
   { limiter: { keyPrefix, points, duration } }: RateLimiterErrorHandlerDetails,
 ): Promise<null> {
   const { req } = ctx
-  const logger = isPinoHttpRequest(req) ? req.log : log
 
-  logger.error(
+  getLogger(req).error(
     { err, keyPrefix, points, duration },
     'rate limiter failed to consume points',
   )
 
   return null
+}
+
+async function noopAsync() {}
+
+function makeAsync<TThis, TArgs extends any[], TReturn>(
+  fn: (this: TThis, ...args: TArgs) => TReturn | PromiseLike<TReturn>,
+): (this: TThis, ...args: TArgs) => Promise<TReturn> {
+  return async function (this: TThis, ...args: TArgs): Promise<TReturn> {
+    return fn.apply(this, args)
+  }
 }
