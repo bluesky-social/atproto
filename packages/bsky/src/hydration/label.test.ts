@@ -215,3 +215,19 @@ describe(LabelHydrator, () => {
     }
   })
 })
+
+describe('label values', () => {
+  it('keeps ordinary values and drops reserved ones', async () => {
+    const fixture = createFixture()
+    fixture.labels.push(
+      label('spam'),
+      label('!hide'),
+      ...Object.getOwnPropertyNames(Object.prototype).map((val) => label(val)),
+    )
+    const state = await fixture.hydrate()
+    expect(state.getBySubject(subject).map((l) => l.val)).toEqual([
+      'spam',
+      '!hide',
+    ])
+  })
+})

@@ -34,7 +34,7 @@ import {
 import type { FeedItem, Like, Post, Repost } from '../hydration/feed.js'
 import type { Follow, Verification } from '../hydration/graph.js'
 import type { HydrationState } from '../hydration/hydrator.js'
-import type { Label } from '../hydration/label.js'
+import { type Label, isReservedLabelValue } from '../hydration/label.js'
 import {
   type RecordInfo,
   getStarterPackUriFromNotification,
@@ -964,9 +964,11 @@ export class Views {
       typeof record.createdAt === 'string'
         ? normalizeDatetimeAlways(record.createdAt)
         : (new Date(0).toISOString() as DatetimeString)
-    return record.labels.values.map(({ val }) => {
-      return { src, uri, cid, val, cts }
-    })
+    return record.labels.values
+      .filter(({ val }) => !isReservedLabelValue(val))
+      .map(({ val }) => {
+        return { src, uri, cid, val, cts }
+      })
   }
 
   labeler(
