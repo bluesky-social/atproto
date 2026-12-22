@@ -16,6 +16,7 @@ Prettier (`pnpm run style`) and ESLint (`pnpm run lint`) enforce what can be enf
 
 - **Files are kebab-case**: `lex-error.ts`, `write-operation-builder.ts`, `input-new-password.tsx`.
 - **Exception — XRPC route handlers.** Under `src/api/**` in the service packages, the file name mirrors the lexicon method name and is therefore camelCase: [packages/bsky/src/api/app/bsky/feed/getAuthorFeed.ts](./packages/bsky/src/api/app/bsky/feed/getAuthorFeed.ts).
+  - By extension, the shared handlers under `src/handlers/*` should also use camelCase, and be named after the last part of the NSID.
 - **Exception — React components.** A file exporting a single component may be named after it, in PascalCase (`ProfileCard.tsx`).
 
 ## TypeScript

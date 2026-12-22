@@ -5,7 +5,11 @@ import { Gate } from '../../../feature-gates/gates.js'
 import type { Hydrator } from '../../../hydration/hydrator.js'
 import { app, internal } from '../../../lexicons/index.js'
 import internalGetProfiles from '../../internal/bsky/actor/getProfiles.js'
+import internalGetAuthorFeed from '../../internal/bsky/feed/getAuthorFeed.js'
+import internalGetPostThread from '../../internal/bsky/feed/getPostThread.js'
 import internalGetPosts from '../../internal/bsky/feed/getPosts.js'
+import internalGetQuotes from '../../internal/bsky/feed/getQuotes.js'
+import internalGetTrends from '../../internal/bsky/unspecced/getTrends.js'
 import getProfile from './actor/getProfile.js'
 import getProfiles from './actor/getProfiles.js'
 import getSuggestions from './actor/getSuggestions.js'
@@ -207,7 +211,11 @@ const routes: {
   { schema: app.bsky.unspecced.getTrendingTopics, register: getTrendingTopics },
   { schema: app.bsky.unspecced.getTrends, register: getTrends },
   { schema: internal.bsky.actor.getProfiles, register: internalGetProfiles },
+  { schema: internal.bsky.feed.getAuthorFeed, register: internalGetAuthorFeed },
+  { schema: internal.bsky.feed.getPostThread, register: internalGetPostThread },
   { schema: internal.bsky.feed.getPosts, register: internalGetPosts },
+  { schema: internal.bsky.feed.getQuotes, register: internalGetQuotes },
+  { schema: internal.bsky.unspecced.getTrends, register: internalGetTrends },
 ]
 
 type HandlerInput = {

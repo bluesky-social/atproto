@@ -1,19 +1,14 @@
-import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
+import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
+import { resolveHandle } from '../../../../handlers/resolveHandle.js'
 import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.identity.resolveHandle, async ({ params }) => {
-    const [did] = await ctx.hydrator.actor.getDids([params.handle], {
-      lookupUnidirectional: true,
-    })
-    if (!did) {
-      throw new InvalidRequestError('Unable to resolve handle')
-    }
-
+    const result = await resolveHandle(params, ctx)
     return {
       encoding: 'application/json',
-      body: { did },
+      body: result,
     }
   })
 }

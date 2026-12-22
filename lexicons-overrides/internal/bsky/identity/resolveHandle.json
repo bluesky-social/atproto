@@ -1,0 +1,38 @@
+{
+  "lexicon": 1,
+  "id": "internal.bsky.identity.resolveHandle",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Resolve an atproto handle to a DID without requiring bidirectional verification.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["handle"],
+          "properties": {
+            "handle": {
+              "type": "string",
+              "format": "handle",
+              "description": "The handle to resolve."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["did"],
+          "properties": { "did": { "type": "string", "format": "did" } }
+        }
+      },
+      "errors": [
+        {
+          "name": "HandleNotFound",
+          "description": "The handle does not resolve to any DID."
+        }
+      ]
+    }
+  }
+}

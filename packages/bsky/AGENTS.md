@@ -1,4 +1,15 @@
-# AppView hydration
+# AGENTS on packages/bsky
+
+## Auth
+
+### Internal service access
+
+- Internal services must call `internal.bsky.*` POST endpoints authenticated with `ctx.authVerifier.internal`, not public endpoints anonymously or with AT Protocol service auth. Give each caller its own secret configured in `BSKY_INTERNAL_SERVICE_SECRETS`.
+- Callers send an internal JWT identifying their service as `iss`, with audience `bsky` and the target internal NSID as `lxm`. Set `sub` only when a viewer is needed; it identifies the viewer, not the calling service.
+- Existing Ozone `modService` integrations are the legacy exception. All other services, and new endpoints Ozone needs, must use internal auth; do not extend the legacy moderation-service auth pattern.
+- Add an internal endpoint when the needed operation is missing. Share behavior with its public counterpart where appropriate through [`src/handlers/`](src/handlers/README.md); keep authentication in the route handlers and pass behavioral differences explicitly. Moderation overrides must be opt-in through `moderationOptions`, not implicitly enabled by internal credentials.
+
+## AppView hydration
 
 - Endpoint-specific viewer block checks must honor `HydrateCtx.skipViewerBlocks` for the trusted moderation service, while preserving viewer block metadata and mute filtering.
 - In `hydration/external.ts`, keep shared types above `ExternalHydrator`; place helpers and their specific types below the class.
@@ -21,19 +32,21 @@
 - `hydrateEmbedExternalViewFromUris` and `hydrateEmbedExternalViewFromRefs` are thin wrappers over one pipeline and one collection dispatch. Latest lookups are identified by URI (`externalRecords`); exact versions by `genericRecordKey({ uri, cid })` (`externalRecordsByRef`). Both identities share `seenRecordKeys`, and one never implies the other; a latest fetch does not mark its returned version as an exact lookup. Dependency discovery takes `ItemRef[]` and inspects every pinned version; nested dependencies are authored URIs and always go through the URI wrapper. A successful lookup with the same URI and CID may replace an unavailable pinned version; a different CID never satisfies it.
 - External hydration takes `ExternalHydrationOptions` (`hydration`, plus shared traversal state). `'basic'` keeps renderable content (gallery items/photos, publication discovery), owner profiles/labels/moderation and backlink counts; `'detailed'` (default) adds general publication subscriber previews. `knownInteractors` independently opts into personalized social proof at either depth, sharing `knownInteractorsCache` across nested calls and incremental traversals. Never derive it from general previews. Publish results only after participant profile/block hydration succeeds; unknown outcomes stay null, successful zero counts stay explicit. Article/gallery `viewer` presence still requires a successful own-like lookup. Counts are independent of profile filtering. Keep nested known-subject profiles non-recursive. `hydratePosts` (feeds) uses detailed without known interactors. V2 associated posts skip external hydration entirely: expanding their embeds can mark modality records seen before opted-in enrichment. Neither option changes record identity, pins or latest-dependency semantics.
 
-# Editable posts and version views
+## Feature-specific
+
+### Editable posts and version views
 
 - Accept a post edit only within five minutes of the original index time and retain at most one previous version. Edits may change only text, languages, facet ranges, embed alt text, and add self-labels. Reject invalid edits inside the indexing transaction so no partial state is committed.
 - Historical version views omit `viewCount` and viewer like, repost, and bookmark state because that state cannot be attributed to a specific version.
 
-# External embed validation utilities
+### External embed validation utilities
 
 - Record-to-URL association validators in `util/external/validation.ts` and the per-lexicon helpers in `util/external/lexicons/` are pure and synchronous over hydrated records and caller-supplied domain lists: no I/O, mutation, or view construction. The registry selects required checks per compose/display surface; unregistered collections are unsupported, not implicitly trusted by a domain allowlist. Apply them when binding a record to an external embed URL, never to standalone modality views. Validate the selected root before rendering; legacy enrichment and modality `data` must not depend on each other's renderability.
 - Feed and compose share the configured domain allowlist for non-Standard.site embeds. Low-level helpers are named for their lexicons (`site.standard.*`, `social.grain.*`, `place.stream.*`); views translate them into modalities such as article, gallery and livestream. Allowlisting supplements collection-specific association checks; it never replaces them.
 - Standard.site URL eligibility uses normalized origin and path-segment prefixes for documents and publications on both compose and display. Query/fragment differences do not affect eligibility; this does not check webpage associations.
 - Display policies that include `checkWebpageAssociations` (Standard.site, Streamplace livestreams) require the embed URL's saved Atlantis observation to declare the exact record URI. Missing evidence is `unknown` and still renders; a successful observation without the URI, including an empty list, suppresses enrichment. Compose never uses webpage associations. `requiresWebpageAssociations` derives from the display policy, so hydration and validation cannot drift.
 
-# `app.bsky.embed.getEmbedExternalView`
+### `app.bsky.embed.getEmbedExternalView`
 
 - The handler normalizes the request to one record URI before hydration: an explicit `canonicalUri` always wins (ignoring `uris`, with no fallback); otherwise the legacy `uris` input selects the first `site.standard.document`, else the first `site.standard.publication`. Only the one URI is hydrated; dependencies come from existing hydration.
 - Validated records return `data` and `associatedRefs`/`associatedRecords`; failed validation returns `validationErrors` plus available `unverifiedAssociatedRefs`/`unverifiedAssociatedRecords` and builds no view. Enrichment failures remain successful XRPC responses; missing and moderated roots have the same unavailable error. The legacy `view` is returned for Standard.site records only. Both outputs and the legacy `view.external.associatedRefs` use the same index-aligned persisted subset, canonical first.

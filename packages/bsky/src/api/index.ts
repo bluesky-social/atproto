@@ -111,7 +111,13 @@ import getRecord from './com/atproto/repo/getRecord.js'
 import fetchLabels from './com/atproto/temp/fetchLabels.js'
 import internalGetProfiles from './internal/bsky/actor/getProfiles.js'
 import internalSendNotification from './internal/bsky/contact/sendNotification.js'
+import internalGetAuthorFeed from './internal/bsky/feed/getAuthorFeed.js'
+import internalGetPostThread from './internal/bsky/feed/getPostThread.js'
 import internalGetPosts from './internal/bsky/feed/getPosts.js'
+import internalGetQuotes from './internal/bsky/feed/getQuotes.js'
+import internalGetRelationships from './internal/bsky/graph/getRelationships.js'
+import internalResolveHandle from './internal/bsky/identity/resolveHandle.js'
+import internalGetTrends from './internal/bsky/unspecced/getTrends.js'
 
 export * as health from './health.js'
 
@@ -240,5 +246,11 @@ export default function (server: Server, ctx: AppContext) {
   // internal.bsky
   internalGetProfiles(server, ctx)
   internalSendNotification(server, ctx)
+  internalGetAuthorFeed(server, ctx)
+  internalGetPostThread(server, ctx)
   internalGetPosts(server, ctx)
+  internalGetQuotes(server, ctx)
+  internalGetRelationships(server, ctx)
+  internalResolveHandle(server, ctx)
+  internalGetTrends(server, ctx)
 }
