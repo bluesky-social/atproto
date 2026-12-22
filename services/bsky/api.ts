@@ -3,33 +3,66 @@ import cluster from 'node:cluster'
 import { BskyAppView, ServerConfig } from '@atproto/bsky'
 import { Secp256k1Keypair } from '@atproto/crypto'
 
+const SHUTDOWN_TIMEOUT_MS = 90_000
+
 const main = async () => {
   const env = getEnv()
   const config = ServerConfig.readEnv()
   assert(env.serviceSigningKey, 'must set BSKY_SERVICE_SIGNING_KEY')
   const signingKey = await Secp256k1Keypair.import(env.serviceSigningKey)
   const bsky = BskyAppView.create({ config, signingKey })
-  await bsky.start()
+  const startPromise = bsky.start()
+
   // Graceful shutdown (see also https://aws.amazon.com/blogs/containers/graceful-shutdowns-with-ecs/)
-  const shutdown = async () => {
-    await bsky.destroy()
+  let shutdownPromise: Promise<void> | undefined
+  const shutdown = () => {
+    if (shutdownPromise) return
+    if (!cluster.isWorker) {
+      setTimeout(() => {
+        console.error('AppView failed to stop gracefully; forcing shutdown')
+        process.kill(process.pid, 'SIGKILL')
+      }, SHUTDOWN_TIMEOUT_MS).unref()
+    }
+    shutdownPromise = startPromise
+      .catch((err) => {
+        console.error('failed to start AppView before shutdown', err)
+        process.exitCode = 1
+      })
+      .then(() => bsky.destroy())
+      .catch((err) => {
+        console.error('failed to shut down AppView cleanly', err)
+        process.exitCode = 1
+      })
+      .finally(() => {
+        if (process.connected) process.disconnect()
+      })
   }
+
   process.on('SIGTERM', shutdown)
   process.on('disconnect', shutdown) // when clustering
+
+  try {
+    await startPromise
+  } catch (err) {
+    if (!shutdownPromise) throw err
+  }
 }
 
 const getEnv = () => ({
   serviceSigningKey: process.env.BSKY_SERVICE_SIGNING_KEY || undefined,
 })
 
-const maybeParseInt = (str: string | undefined) => {
-  if (!str) return
-  const int = parseInt(str, 10)
-  if (isNaN(int)) return
-  return int
+const parseWorkerCount = (value: string | undefined) => {
+  if (!value) return
+  const workerCount = Number(value)
+  assert(
+    Number.isInteger(workerCount) && workerCount > 0,
+    'CLUSTER_WORKER_COUNT must be a positive integer',
+  )
+  return workerCount
 }
 
-const workerCount = maybeParseInt(process.env.CLUSTER_WORKER_COUNT)
+const workerCount = parseWorkerCount(process.env.CLUSTER_WORKER_COUNT)
 
 if (workerCount) {
   if (cluster.isPrimary) {
@@ -38,18 +71,30 @@ if (workerCount) {
     for (let i = 0; i < workerCount; ++i) {
       workers.add(cluster.fork())
     }
+
     let teardown = false
-    cluster.on('exit', (worker) => {
+    const shutdownWorkers = (exitCode?: number) => {
+      if (teardown) return
+      teardown = true
+      if (exitCode !== undefined) process.exitCode = exitCode
+      console.log('shutting down workers')
+      workers.forEach((worker) => worker.process.kill('SIGTERM'))
+      setTimeout(() => {
+        console.error('workers failed to stop gracefully; forcing shutdown')
+        workers.forEach((worker) => worker.process.kill('SIGKILL'))
+      }, SHUTDOWN_TIMEOUT_MS).unref()
+    }
+
+    cluster.on('exit', (worker, code, signal) => {
       workers.delete(worker)
       if (!teardown) {
-        workers.add(cluster.fork()) // restart on crash
+        console.error(
+          `worker ${worker.process.pid} exited unexpectedly (code ${code}, signal ${signal ?? 'none'}); shutting down pod`,
+        )
+        shutdownWorkers(1)
       }
     })
-    process.on('SIGTERM', () => {
-      teardown = true
-      console.log('disconnecting workers')
-      workers.forEach((w) => w.disconnect())
-    })
+    process.once('SIGTERM', () => shutdownWorkers())
   } else {
     console.log(`worker ${process.pid} is running`)
     main()
