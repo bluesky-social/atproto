@@ -59,10 +59,14 @@ export const requestObject: OAuthAuthorizationRequestQuery = {
 export async function setupProvider({
   metadata,
   policies,
+  safeFetch = globalThis.fetch,
+  ...options
 }: {
   metadata?: OAuthProviderOptions['metadata']
   policies?: RateLimitsOptions['policies']
-} = {}) {
+  /** `null` gives the provider none */
+  safeFetch?: OAuthProviderOptions['safeFetch'] | null
+} & Pick<OAuthProviderOptions, 'allowHttp' | 'fetch' | 'handleResolver'> = {}) {
   const requests = new Map<string, unknown>()
   const consumed: string[] = []
   const noop = async () => {}
@@ -138,7 +142,8 @@ export async function setupProvider({
     keyset: new Keyset([
       await JoseKey.fromKeyLike(crypto.randomBytes(32), 'k1', 'HS256'),
     ]),
-    safeFetch: globalThis.fetch,
+    ...options,
+    safeFetch: safeFetch ?? undefined,
     accessTokenMode: AccessTokenMode.stateless,
     metadata,
     rateLimits: { factory, policies },

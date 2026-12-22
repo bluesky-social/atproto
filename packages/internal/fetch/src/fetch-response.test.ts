@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, test, vi } from 'vitest'
 import {
   FetchResponseError,
   fetchJsonProcessor,
   fetchMaxSizeProcessor,
+  fetchOkTransformer,
   peekJson,
 } from './fetch-response.js'
 
@@ -25,6 +26,38 @@ function streamedJsonResponse(chunks: string[] | Uint8Array[]): Response {
     headers: { 'Content-Type': 'application/json' },
   })
 }
+
+describe(fetchOkTransformer, () => {
+  test.each([
+    { note: '200 by default', status: 200, options: undefined, ok: true },
+    { note: '204 by default', status: 204, options: undefined, ok: true },
+    { note: '404 by default', status: 404, options: undefined, ok: false },
+    {
+      note: 'a listed status',
+      status: 200,
+      options: { statusCodes: [200] },
+      ok: true,
+    },
+    {
+      note: 'an unlisted 2xx status',
+      status: 204,
+      options: { statusCodes: [200] },
+      ok: false,
+    },
+    {
+      note: 'a listed non-2xx status',
+      status: 404,
+      options: { statusCodes: [200, 404] },
+      ok: true,
+    },
+  ])('$note', async ({ status, options, ok }) => {
+    const response = new Response(status === 204 ? null : 'body', { status })
+    const result = fetchOkTransformer(response, options)
+
+    if (ok) await expect(result).resolves.toBe(response)
+    else await expect(result).rejects.toBeInstanceOf(FetchResponseError)
+  })
+})
 
 describe(peekJson, () => {
   it('parses a streamed JSON body and leaves the response readable', async () => {

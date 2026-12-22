@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { DidDocument } from '../types.js'
+import type { DidDocument } from '@atproto/common-web'
 import { DidResolver } from './did-resolver.js'
 import { MemoryCache } from './memory-cache.js'
 
@@ -26,7 +26,7 @@ describe('MemoryCache bounds', () => {
     const cache = new MemoryCache()
     const resolver = new DidResolver({
       didCache: cache,
-      fetch: async (input) => {
+      safeFetch: async (input) => {
         const did = `did:web:${new URL(String(input)).hostname}`
         return Response.json({ id: did, alsoKnownAs: ['x'.repeat(460_000)] })
       },
@@ -208,12 +208,12 @@ describe('MemoryCache bounds', () => {
 
   it('serves retained documents without fetching again', async () => {
     const cache = new MemoryCache()
-    const fetch = vi.fn(async () =>
+    const safeFetch = vi.fn(async () =>
       Response.json(document('did:web:example.com')),
     )
-    const resolver = new DidResolver({ didCache: cache, fetch })
+    const resolver = new DidResolver({ didCache: cache, safeFetch })
     await resolver.resolve('did:web:example.com')
     await resolver.resolve('did:web:example.com')
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(safeFetch).toHaveBeenCalledTimes(1)
   })
 })

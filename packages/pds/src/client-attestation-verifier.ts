@@ -1,7 +1,7 @@
 import type { Redis } from 'ioredis'
 import { createLocalJWKSet, jwtVerify } from 'jose'
 import { HOUR } from '@atproto/common'
-import { jwksPubSchema } from '@atproto/jwk'
+import { type JwksPub as Jwks, jwksPubSchema } from '@atproto/jwk'
 import type { ReplayManager } from '@atproto/oauth-provider/verifier'
 import {
   type OAuthClientMetadata,
@@ -14,12 +14,29 @@ import {
 } from '@atproto/space'
 import { type UriString, isValidUri } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
-import { type Fetch, bindFetch } from '@atproto-labs/fetch'
-import { CachedGetter, type GetterOptions } from '@atproto-labs/simple-store'
+import {
+  type Fetch,
+  fetchJsonProcessor,
+  fetchJsonValidatorProcessor,
+  fetchOkProcessor,
+} from '@atproto-labs/fetch-node'
+import { pipe } from '@atproto-labs/pipe'
+import { CachedGetter } from '@atproto-labs/simple-store'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import { SimpleStoreRedis } from '@atproto-labs/simple-store-redis'
 
-type Jwks = ReturnType<typeof jwksPubSchema.parse>
+const metadataProcessor = pipe(
+  fetchOkProcessor(),
+  // https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html#section-4.1
+  fetchJsonProcessor('application/json', true),
+  fetchJsonValidatorProcessor(oauthClientMetadataSchema),
+)
+
+const jwksProcessor = pipe(
+  fetchOkProcessor(),
+  fetchJsonProcessor('application/json', true),
+  fetchJsonValidatorProcessor(jwksPubSchema),
+)
 
 const CACHE_TTL = 1 * HOUR
 
@@ -42,12 +59,15 @@ export class ClientAttestationVerifier {
     private readonly replayManager: ReplayManager,
     redis?: Redis,
   ) {
-    const fetch = bindFetch(safeFetch)
-
     this.metadata = new CachedGetter<string, OAuthClientMetadata>(
-      async (clientId, options) => {
-        const json = await fetchJson(fetch, clientId, options)
-        return oauthClientMetadataSchema.parse(json)
+      async (clientId, { signal, noCache }) => {
+        return safeFetch(clientId, {
+          headers: { accept: 'application/json' },
+          // @ts-expect-error invalid types in "undici-types"
+          cache: noCache ? 'no-cache' : undefined,
+          signal,
+          redirect: 'error',
+        }).then(metadataProcessor)
       },
       redis
         ? new SimpleStoreRedis(redis, {
@@ -58,9 +78,14 @@ export class ClientAttestationVerifier {
     )
 
     this.jwks = new CachedGetter<string, Jwks>(
-      async (uri, options) => {
-        const json = await fetchJson(fetch, uri, options)
-        return jwksPubSchema.parse(json)
+      async (uri, { signal, noCache }) => {
+        return safeFetch(uri, {
+          headers: { accept: 'application/json' },
+          // @ts-expect-error invalid types in "undici-types"
+          cache: noCache ? 'no-cache' : undefined,
+          signal,
+          redirect: 'error',
+        }).then(jwksProcessor)
       },
       redis
         ? new SimpleStoreRedis(redis, {
@@ -157,24 +182,3 @@ const invalid =
       cause,
     })
   }
-
-async function fetchJson(
-  fetch: (req: Request) => Promise<Response>,
-  url: string,
-  options?: GetterOptions,
-): Promise<unknown> {
-  const res = await fetch(
-    new Request(url, {
-      headers: {
-        accept: 'application/json',
-        ...(options?.noCache ? { 'cache-control': 'no-cache' } : undefined),
-      },
-      signal: options?.signal,
-      redirect: 'error',
-    }),
-  )
-  if (!res.ok) {
-    throw new Error(`Unexpected status ${res.status} fetching "${url}"`)
-  }
-  return res.json()
-}

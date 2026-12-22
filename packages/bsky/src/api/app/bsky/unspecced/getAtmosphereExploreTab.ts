@@ -8,7 +8,11 @@ import {
   UpstreamFailureError,
   UpstreamTimeoutError,
 } from '@atproto/xrpc-server'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  createTimedFetch,
+  fetchMaxSizeProcessor,
+} from '@atproto-labs/fetch-node'
+import { pipe } from '@atproto-labs/pipe'
 import type { AppContext } from '../../../../context.js'
 import {
   type HydrateCtx,
@@ -28,10 +32,13 @@ import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
 import { isAtmosphereContentVisible } from './atmosphere-visibility.js'
 
-const MAX_CONFIG_BYTES = 512 * 1024
 const MAX_LIST_ITEMS = 10
 const MAX_INPUT_ENTRIES = 100
-
+// Bounds on fetching the configuration of the Atmosphere Explore service, on
+// top of those of `ctx.federatedFetch` (5 MiB, and a longer backstop timeout):
+// the configuration is small, and the service answers quickly.
+const CONFIG_TIMEOUT = 5e3
+const CONFIG_MAX_SIZE = 512 * 1024
 const groupSchema = l.object({
   canonicalUri: l.optional(l.unknown()),
   tags: l.optional(l.array(l.string({ maxLength: 128 }), { maxLength: 100 })),
@@ -49,7 +56,8 @@ const configSchema = l.object({
 
 export default function (server: Server, ctx: AppContext) {
   const getExplore = createPipeline(skeleton, hydration, noRules, presentation)
-  const fetchExploreTabSkeleton = createFetchExploreTabSkeleton()
+  const fetchExploreTabSkeleton = createFetchExploreTabSkeleton(ctx)
+
   server.add(app.bsky.unspecced.getAtmosphereExploreTab, {
     auth: ctx.authVerifier.standardReadOptional(),
     handler: async ({ auth, req, signal }) => {
@@ -192,19 +200,18 @@ function presentation({
   }
 }
 
-function createFetchExploreTabSkeleton() {
-  // @NOTE Cap decoded response bytes, including compressed bodies.
-  const fetchConfig = safeFetchWrap({
-    timeout: 5000,
-    responseMaxSize: MAX_CONFIG_BYTES,
-  })
+function createFetchExploreTabSkeleton({ federatedFetch }: AppContext) {
+  const configFetch = pipe(
+    createTimedFetch(CONFIG_TIMEOUT, federatedFetch),
+    fetchMaxSizeProcessor(CONFIG_MAX_SIZE),
+  )
 
   return async function fetchExploreTabSkeleton(
     url: URL,
     signal: AbortSignal,
   ): Promise<ExploreConfig> {
     try {
-      const response = await fetchConfig(url, {
+      const response = await configFetch(url, {
         headers: { accept: 'application/json' },
         redirect: 'error',
         signal,

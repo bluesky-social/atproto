@@ -12,7 +12,6 @@ import {
 } from '@atproto/oauth-types'
 import {
   type Fetch,
-  bindFetch,
   fetchJsonProcessor,
   fetchJsonZodProcessor,
   fetchOkProcessor,
@@ -64,10 +63,8 @@ export class ClientManager {
     clientJwksCache: SimpleStore<string, Jwks>,
     clientMetadataCache: SimpleStore<string, OAuthClientMetadata>,
   ) {
-    const fetch = bindFetch(safeFetch)
-
     this.jwks = new CachedGetter(async (uri, options) => {
-      const jwks = await fetch(buildJsonGetRequest(uri, options)).then(
+      const jwks = await safeFetch(buildJsonGetRequest(uri, options)).then(
         fetchJwksHandler,
       )
 
@@ -75,7 +72,7 @@ export class ClientManager {
     }, swallowStoreErrors(clientJwksCache))
 
     this.metadataGetter = new CachedGetter(async (uri, options) => {
-      const metadata = await fetch(buildJsonGetRequest(uri, options)).then(
+      const metadata = await safeFetch(buildJsonGetRequest(uri, options)).then(
         fetchMetadataHandler,
       )
 

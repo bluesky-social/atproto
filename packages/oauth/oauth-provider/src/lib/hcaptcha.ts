@@ -2,8 +2,6 @@ import { scrypt } from 'node:crypto'
 import { z } from 'zod'
 import {
   type Fetch,
-  type FetchBound,
-  bindFetch,
   fetchJsonProcessor,
   fetchJsonZodProcessor,
   fetchOkProcessor,
@@ -122,14 +120,11 @@ const fetchSuccessHandler = pipe(
 )
 
 export class HCaptchaClient {
-  protected readonly fetch: FetchBound
   constructor(
     readonly hostname: string,
     readonly config: HcaptchaConfig,
-    fetch: Fetch = globalThis.fetch,
-  ) {
-    this.fetch = bindFetch(fetch)
-  }
+    readonly fetch: Fetch = globalThis.fetch,
+  ) {}
 
   public async verify(
     response: string,
@@ -146,13 +141,15 @@ export class HCaptchaClient {
     if (behaviorType) body.set('behavior_type', behaviorType)
     if (clientTokens) body.set('client_tokens', JSON.stringify(clientTokens))
 
-    return this.fetch('https://api.hcaptcha.com/siteverify', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: body.toString(),
-    }).then(fetchSuccessHandler)
+    return this.fetch
+      .call(null, 'https://api.hcaptcha.com/siteverify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: body.toString(),
+      })
+      .then(fetchSuccessHandler)
   }
 
   public checkVerifyResult(

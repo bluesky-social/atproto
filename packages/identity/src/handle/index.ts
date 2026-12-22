@@ -1,24 +1,48 @@
 import * as dns from 'node:dns/promises'
 import type { Fetch } from '@atproto-labs/fetch-node'
-import { createDefaultFetch } from '../fetch.js'
-import type { HandleResolverOpts } from '../types.js'
+import { type CreateDefaultFetchOptions, createDefaultFetch } from '../fetch.js'
 
 const SUBDOMAIN = '_atproto'
 const PREFIX = 'did='
 
-export class HandleResolver {
+export type { Fetch }
+
+export type HandleResolverOpts = CreateDefaultFetchOptions & {
+  /**
+   * Used for the handle well-known endpoint. Defaults to an SSRF-protected
+   * fetch built on `fetch`, closed when the resolver is disposed of. A
+   * supplied fetch is used as is: pass `globalThis.fetch` to opt out.
+   */
+  safeFetch?: Fetch<any>
+  timeout?: number
+  backupNameservers?: string[]
+}
+
+export class HandleResolver implements AsyncDisposable {
+  readonly destroy?: () => Promise<void>
   public timeout: number
-  private fetch: Fetch
+  private safeFetch: Fetch
   private backupNameservers: string[] | undefined
   private backupNameserverIps: string[] | undefined
 
   constructor(opts: HandleResolverOpts = {}) {
     this.timeout = opts.timeout ?? 3000
     this.backupNameservers = opts.backupNameservers
+
     // @NOTE Not wrapped with bindFetch: that would normalize (url, init) into a
-    // Request, and safeFetchWrap's explicit-redirect check rejects a Request
+    // Request, and createSafeFetch's explicit-redirect check rejects a Request
     // carrying redirect: 'follow' with no init.
-    this.fetch = opts.fetch ?? createDefaultFetch()
+    if (opts.safeFetch) {
+      this.safeFetch = opts.safeFetch
+    } else {
+      const safeFetchLocal = createDefaultFetch(opts)
+      this.safeFetch = safeFetchLocal
+      this.destroy = safeFetchLocal.destroy.bind(safeFetchLocal)
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    return this.destroy?.()
   }
 
   async resolve(handle: string): Promise<string | undefined> {
@@ -57,7 +81,7 @@ export class HandleResolver {
     const url = new URL('/.well-known/atproto-did', `https://${handle}`)
     try {
       const timeoutSignal = AbortSignal.timeout(this.timeout)
-      const res = await this.fetch.call(null, url, {
+      const res = await this.safeFetch.call(null, url, {
         redirect: 'follow',
         signal: signal
           ? AbortSignal.any([signal, timeoutSignal])

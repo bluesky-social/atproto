@@ -35,7 +35,7 @@ const it = noAppViewTestWithSeed(basicSeed)
     const ctx = network.pds.ctx
     return new IdResolver({
       plcUrl: ctx.cfg.identity.plcUrl,
-      fetch: globalThis.fetch,
+      safeFetch: globalThis.fetch,
     })
   })
 

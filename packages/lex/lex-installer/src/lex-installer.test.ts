@@ -21,9 +21,20 @@ class TestInstaller extends LexInstaller {
   get lexicons() {
     return this.workingManifest.lexicons
   }
-  /** Swap the network resolver for a stub, to drive the resolve() outcome. */
-  useResolver(resolver: Pick<LexiconResolver, 'resolve'>) {
-    Object.assign(this, { resolver })
+  /**
+   * Swap the network resolver for a stub, to drive the resolve() outcome. The
+   * installer still disposes of the network resolver.
+   */
+  useResolver(stub: Pick<LexiconResolver, 'resolve'>) {
+    const { resolver } = this
+    const replacement: Pick<
+      LexiconResolver,
+      'resolve' | typeof Symbol.asyncDispose
+    > = {
+      resolve: (nsid) => stub.resolve(nsid),
+      [Symbol.asyncDispose]: () => resolver[Symbol.asyncDispose](),
+    }
+    Object.assign(this, { resolver: replacement })
   }
 }
 

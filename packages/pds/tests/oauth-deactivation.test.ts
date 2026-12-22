@@ -87,6 +87,7 @@ const it = noAppViewTest
             redirect_uris: [redirect.uri],
           }),
           allowHttp: true,
+          safeFetch: globalThis.fetch,
           handleResolver: network.pds.url,
           plcDirectoryUrl: network.plc.url,
           requestLock: requestLocalLock,

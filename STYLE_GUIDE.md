@@ -238,6 +238,12 @@ export class UserService {
 - A class owning a resource (server, subscription, DB handle) implements `async [Symbol.asyncDispose]()`, typically delegating to its existing `destroy()` / `close()`. Consumers then use `await using` instead of `try` / `finally`.
 - Tests follow the same rule. A test helper returns what it opens as an `AsyncDisposable` and never registers its own cleanup. A suite registers its resources on an `AsyncDisposableStack` created in `beforeAll` (`pds = stack.use(await TestPds.create(…))`) and returns `() => cleanup.disposeAsync()` after `const cleanup = stack.move()`; a test uses `await using`, and `onTestFinished` only for cleanup that isn't a disposable. The service packages' integration tests take their resources from vitest fixtures instead, which close them in `onCleanup`. Details in the [testing skill](.agents/skills/testing/SKILL.md#tearing-down).
 
+## Outbound requests
+
+- **A request to a host the user controls goes through a safe fetch.** That is any URL named by a DID document, a handle, OAuth or client metadata, a lexicon manifest, or any other user input. Use the `safeFetch` option, resolved with `getSafeFetch()` (`@atproto-labs/fetch`), or a fetch built with `createSafeFetch()` (`@atproto-labs/fetch-node`). Never use `globalThis.fetch` or a `fetch` option there: they are for the hosts the operator configures (e.g. the PLC directory, the AppView).
+- Code taking both options keeps them apart. Opting out of SSRF protection is explicit: `safeFetch: globalThis.fetch`.
+- The caller bounds what it reads, whatever safe fetch it is given (`createTimedFetch()`, `fetchMaxSizeProcessor()`): a `safeFetch` may be unbounded.
+
 ## Concurrent work
 
 - Never bound a wait with `Promise.race()` against a timeout: the promise that loses keeps running in the background, unobserved. Pass an `AbortSignal` to the work, have it stop early once the signal aborts, and wait for it to finish.

@@ -29,6 +29,7 @@ export type DaemonContextOptions = {
   db: Database
   cfg: OzoneConfig
   backgroundQueue: BackgroundQueue
+  idResolver: IdResolver
   signingKey: Keypair
   eventPusher: EventPusher
   eventReverser: EventReverser
@@ -61,7 +62,7 @@ export class DaemonContext {
 
     const idResolver = new IdResolver({
       plcUrl: cfg.identity.plcUrl,
-      fetch: cfg.service.devMode ? globalThis.fetch : undefined,
+      safeFetch: cfg.service.devMode ? globalThis.fetch : undefined,
     })
 
     // Trust internal services to send us well-formed responses
@@ -152,6 +153,7 @@ export class DaemonContext {
       db,
       cfg,
       backgroundQueue,
+      idResolver,
       signingKey,
       eventPusher,
       eventReverser,
@@ -176,6 +178,10 @@ export class DaemonContext {
 
   get backgroundQueue(): BackgroundQueue {
     return this.opts.backgroundQueue
+  }
+
+  get idResolver(): IdResolver {
+    return this.opts.idResolver
   }
 
   get eventPusher(): EventPusher {
@@ -249,8 +255,15 @@ export class DaemonContext {
         this.statsComputer?.destroy(),
       ])
     } finally {
-      await this.backgroundQueue.destroy()
-      await this.db.close()
+      try {
+        await this.backgroundQueue.destroy()
+      } finally {
+        try {
+          await this.idResolver[Symbol.asyncDispose]()
+        } finally {
+          await this.db.close()
+        }
+      }
     }
   }
 }

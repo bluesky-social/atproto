@@ -1,3 +1,4 @@
+import { getSafeFetch } from '@atproto-labs/fetch'
 import {
   type CreateIdentityResolverOptions,
   createIdentityResolver,
@@ -21,7 +22,6 @@ export type CreateOAuthResolverOptions = CreateIdentityResolverOptions & {
 }
 
 export function createOAuthResolver({
-  fetch = globalThis.fetch,
   allowHttp = false,
   protectedResourceMetadataCache = new SimpleStoreMemory({
     ttl: 60e3,
@@ -32,24 +32,27 @@ export function createOAuthResolver({
     max: 100,
   }),
   onCacheError,
-  ...options
+  ...options // CreateIdentityResolverOptions
 }: CreateOAuthResolverOptions): OAuthResolver {
+  const safeFetch = getSafeFetch(options)
+  const fetch = options.fetch ?? globalThis.fetch
   const identityResolver = createIdentityResolver({
     ...options,
     allowHttp,
     fetch,
+    safeFetch,
   })
   return new OAuthResolver(
     identityResolver,
-    new OAuthProtectedResourceMetadataResolver(
-      protectedResourceMetadataCache,
+    new OAuthProtectedResourceMetadataResolver(protectedResourceMetadataCache, {
+      allowHttpResource: allowHttp,
+      onCacheError,
       fetch,
-      { allowHttpResource: allowHttp, onCacheError },
-    ),
+      safeFetch,
+    }),
     new OAuthAuthorizationServerMetadataResolver(
       authorizationServerMetadataCache,
-      fetch,
-      { allowHttpIssuer: allowHttp, onCacheError },
+      { allowHttpIssuer: allowHttp, onCacheError, fetch, safeFetch },
     ),
   )
 }

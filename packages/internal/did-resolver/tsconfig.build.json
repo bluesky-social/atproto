@@ -1,6 +1,7 @@
 {
   "extends": ["../../../tsconfig/isomorphic.tsconfig.json"],
   "include": ["./src/**/*.ts"],
+  "exclude": ["./src/**/*.test.ts"],
   "references": [
     { "path": "../../did/tsconfig.build.json" },
     { "path": "../fetch/tsconfig.build.json" },

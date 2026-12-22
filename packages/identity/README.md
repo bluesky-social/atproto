@@ -10,8 +10,10 @@ TypeScript library for decentralized identities in [atproto](https://atproto.com
 Resolving a Handle and verifying against DID document:
 
 ```typescript
-const didres = new DidResolver({})
-const hdlres = new HandleResolver({})
+// Both resolvers own the SSRF-protected fetch they create, which `await using`
+// closes once they go out of scope.
+await using didres = new DidResolver({})
+await using hdlres = new HandleResolver({})
 
 const handle = 'atproto.com'
 const did = await hdlres.resolve(handle)
@@ -37,17 +39,25 @@ if (data.handle != handle) {
 
 ## SSRF protection
 
-HTTP identity resolution — the handle `/.well-known/atproto-did` endpoint,
-`did:plc`, and `did:web` — is routed through an SSRF-protected fetch by
-default. Private IPs, IP-literal hosts, `http:` URLs, custom ports, and a
-handful of forbidden domain names are refused.
+The resolvers use two fetch functions:
 
-To resolve identities against localhost or another private network — a test
-suite or a local dev stack — pass your own `fetch`. A supplied `fetch` is
-used as-is and is never re-wrapped:
+- `fetch`, for the hosts the operator trusts: the PLC directory (`did:plc`).
+  It defaults to `globalThis.fetch`.
+- `safeFetch`, for the hosts users choose: the handle
+  `/.well-known/atproto-did` endpoint and `did:web` documents. It defaults to
+  an SSRF-protected fetch built on `fetch`, which refuses private IPs,
+  IP-literal hosts, `http:` URLs, custom ports, and a handful of forbidden
+  domain names. A resolver that creates it closes it when disposed of
+  (`Symbol.asyncDispose`).
+
+A `safeFetch` is used as is and is never re-wrapped. An SSRF-protected fetch
+must be passed as `safeFetch`: passed as `fetch`, it is wrapped by the default
+`safeFetch`, and `did:web` and handle resolution fail. To resolve identities
+against localhost or another private network (a test suite or a local dev
+stack), opt out of the protection with the standard fetch:
 
 ```typescript
-const didres = new IdResolver({ plcUrl, fetch: globalThis.fetch })
+const idResolver = new IdResolver({ plcUrl, safeFetch: globalThis.fetch })
 ```
 
 ## License

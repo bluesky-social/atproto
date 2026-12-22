@@ -6,12 +6,12 @@ import cors from 'cors'
 import { Etcd3 } from 'etcd3'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { DAY, SECOND } from '@atproto/common'
+import { DAY, SECOND, allFulfilled } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
 import { IdResolver } from '@atproto/identity'
 import { Client } from '@atproto/lex-client'
 import { createServer } from '@atproto/xrpc-server'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import { createSafeFetch } from '@atproto-labs/fetch-node'
 import { createBlobDispatcher } from './api/blob-dispatcher.js'
 import API, {
   blobResolver,
@@ -95,7 +95,7 @@ export class BskyAppView {
     const idResolver = new IdResolver({
       plcUrl: config.didPlcUrl,
       backupNameservers: config.handleResolveNameservers,
-      fetch: config.disableSsrfProtection ? globalThis.fetch : undefined,
+      safeFetch: config.disableSsrfProtection ? globalThis.fetch : undefined,
     })
 
     const imgUriBuilderUrl =
@@ -265,15 +265,24 @@ export class BskyAppView {
     // the account being resolved. Same policy as blobDispatcher: https only,
     // unicast addresses only, re-checked per hop by the dispatcher. Redirects
     // stay enabled because xrpcRequestInit sets `redirect: 'follow'`.
-    const federatedFetch = (
-      config.disableSsrfProtection
-        ? globalThis.fetch
-        : safeFetchWrap({
-            allowIpHost: false,
-            allowImplicitRedirect: true,
-            responseMaxSize: 5 * 1024 * 1024,
-          })
-    ) as typeof globalThis.fetch
+    //
+    // Its users bound their own requests: feed generator skeletons with
+    // `feedGenSkeletonTimeout` (5 s by default), the Atmosphere Explore
+    // configuration with 5 s. Its timeout and response headers deadline are
+    // only backstops, well above them.
+    const federatedBackstop = Math.max(
+      30 * SECOND,
+      2 * config.feedGenSkeletonTimeout,
+    )
+    const federatedFetch = config.disableSsrfProtection
+      ? globalThis.fetch
+      : createSafeFetch({
+          allowIpHost: false,
+          allowImplicitRedirect: true,
+          responseMaxSize: 5 * 1024 * 1024,
+          timeout: federatedBackstop,
+          headersDeadline: federatedBackstop,
+        })
 
     const ctx = new AppContext({
       cfg: config,
@@ -352,6 +361,7 @@ export class BskyAppView {
   }
 
   async destroy(): Promise<void> {
+    // @TODO replace with a proper async disposable stack
     this.ctx.typeaheadProhibitedTerms?.destroy()
     try {
       await this.ctx.featureGatesClient.destroy()
@@ -362,7 +372,11 @@ export class BskyAppView {
         try {
           await this.ctx.etcd?.close()
         } finally {
-          await Promise.all(this.dispatchers.map((d) => d.close()))
+          await allFulfilled([
+            ...this.dispatchers.map((d) => d.close()),
+            this.ctx.idResolver[Symbol.asyncDispose](),
+            this.ctx.federatedFetch[Symbol.asyncDispose]?.(),
+          ])
         }
       }
     }

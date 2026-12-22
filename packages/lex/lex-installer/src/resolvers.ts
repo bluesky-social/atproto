@@ -15,18 +15,19 @@ import {
   type LexResolverOptions,
   LexResolverRecordNotFoundError,
 } from '@atproto/lex-resolver'
-import type { AgentConfig, AtIdentifierString } from '@atproto/lex-rpc'
+import type { AtIdentifierString } from '@atproto/lex-rpc'
 import {
   type AtUriString,
   type DidString,
   type NSID,
   isDidIdentifier,
 } from '@atproto/syntax'
-import type { CreateDidResolverOptions } from '@atproto-labs/did-resolver'
 import {
   DEFAULT_FORBIDDEN_DOMAIN_NAMES,
   type Fetch,
-  safeFetchWrap,
+  type GetSafeFetchOptions,
+  createSafeFetch,
+  getSafeFetch,
 } from '@atproto-labs/fetch-node'
 import type { HandleResolver } from '@atproto-labs/handle-resolver'
 import {
@@ -128,29 +129,38 @@ export class DirectoryResolver implements PartialLexiconResolver {
   }
 }
 
-type RepoResolverOptions = BuildClientFromDidOptions &
-  AtprotoHandleResolverNodeOptions & {
-    handleResolver?: HandleResolver
-  }
+type RepoResolverOptions = Partial<AtprotoHandleResolverNodeOptions> & {
+  handleResolver?: HandleResolver
+}
 
-export type BuildClientFromDidOptions = CreateDidResolverOptions &
-  Omit<AgentConfig, 'did' | 'service'>
+export class RepoResolver implements PartialLexiconResolver, AsyncDisposable {
+  readonly destroy?: () => Promise<void>
+  protected readonly handleResolver: HandleResolver
 
-export class RepoResolver implements PartialLexiconResolver {
   constructor(
     protected readonly repo: AtIdentifierString,
     protected readonly lexResolver: LexResolver,
-    protected readonly options?: RepoResolverOptions,
-  ) {}
+    options?: RepoResolverOptions,
+  ) {
+    if (options?.handleResolver) {
+      this.handleResolver = options.handleResolver
+    } else {
+      const handleResolver = new AtprotoHandleResolverNode(options)
+      this.handleResolver = handleResolver
+      this.destroy = handleResolver.destroy?.bind(handleResolver)
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    return this.destroy?.()
+  }
 
   #didPromise: Promise<DidString> | undefined
   async getDid(): Promise<DidString> {
     return (this.#didPromise ??= Promise.resolve().then(async () => {
-      const { repo, options } = this
+      const { repo } = this
       if (isDidIdentifier(repo)) return repo
-      const handleResolver =
-        options?.handleResolver ?? new AtprotoHandleResolverNode(options)
-      const did = await handleResolver.resolve(repo)
+      const did = await this.handleResolver.resolve(repo)
       if (did) return did
       throw new Error(`Unable to resolve DID for handle: ${repo}`)
     }))
@@ -171,20 +181,24 @@ export class RepoResolver implements PartialLexiconResolver {
   }
 }
 
+export type HttpResolverOptions = GetSafeFetchOptions
+
 /**
  * Resolves lexicons from a web server laid out by NSID
  * (e.g. `app.bsky.feed.post` → `<base>/app/bsky/feed/post.json`).
  *
- * `base` should be an `http(s)` URL; a trailing slash is optional. The `fetch`
- * is expected to be SSRF-safe (see {@link createResolver}) and to bound the
- * response size, so the (externally-sourced) body can be buffered safely.
+ * `base` should be an `http(s)` URL; a trailing slash is optional. It comes
+ * from a lexicon manifest, which may name any host: requests are sent with
+ * `safeFetch`, which is required outside of browsers and React Native apps. It
+ * is expected to bound the response size, so the (externally-sourced) body can
+ * be buffered safely.
  */
 export class HttpResolver implements PartialLexiconResolver {
   protected readonly base: HttpUrlString
-  constructor(
-    base: HttpUrlString,
-    protected readonly fetch: Fetch = globalThis.fetch,
-  ) {
+  protected readonly safeFetch: Fetch
+
+  constructor(base: HttpUrlString, options?: HttpResolverOptions) {
+    this.safeFetch = getSafeFetch(options)
     // Normalize to a directory URL so NSID-relative paths join correctly
     // regardless of whether the configured base carried a trailing slash.
     this.base = base.endsWith('/') ? base : `${base}/`
@@ -198,7 +212,7 @@ export class HttpResolver implements PartialLexiconResolver {
   async resolve(nsid: NSID): Promise<null | ResolvedLexicon> {
     const url = new URL(`${nsid.segments.join('/')}.json`, this.base)
 
-    const response = await this.fetch.call(null, url.href, {
+    const response = await this.safeFetch.call(null, url.href, {
       redirect: 'error',
     })
 
@@ -220,33 +234,72 @@ export class HttpResolver implements PartialLexiconResolver {
   }
 }
 
+/**
+ * `safeFetch` is used for the hosts named by the manifest or by DID documents
+ * (`http` resolvers, PDSes, `did:web` hosts), and `fetch` for the PLC directory.
+ * Without `safeFetch`, {@link LexiconResolver} creates an SSRF-protected one.
+ */
 export type CreateResolversOptions = LexResolverOptions &
   RepoResolverOptions & {
     manifest: string
   }
 
-export class LexiconResolver {
+export class LexiconResolver implements AsyncDisposable {
   protected readonly lexResolver: LexResolver
   protected readonly resolvers: PartialLexiconResolver[]
 
+  /** The resources this resolver created, in creation order */
+  readonly #disposables: AsyncDisposable[] = []
+
+  /**
+   * @note Given no `safeFetch`, it creates an SSRF-protected one, which
+   * disposing of the resolver closes.
+   */
   constructor(
     {
-      fetch = safeFetchWrap({
-        allowHttp: false,
-        allowIpHost: false,
-        ssrfProtection: true,
-        forbiddenDomainNames: [...DEFAULT_FORBIDDEN_DOMAIN_NAMES, '*.internal'],
-      }),
+      fetch = globalThis.fetch,
+      safeFetch: safeFetchInput,
       ...opts
     }: CreateResolversOptions,
     configs: Iterable<LexiconResolverConfig> = [],
   ) {
-    const options: CreateResolversOptions = { ...opts, fetch }
+    let safeFetch = safeFetchInput
+    if (!safeFetch) {
+      const safeFetchLocal = createSafeFetch({
+        fetch,
+        allowHttp: false,
+        allowIpHost: false,
+        ssrfProtection: true,
+        forbiddenDomainNames: [...DEFAULT_FORBIDDEN_DOMAIN_NAMES, '*.internal'],
+      })
+      this.#disposables.push(safeFetchLocal)
+      safeFetch = safeFetchLocal
+    }
+
+    const options: CreateResolversOptions = { ...opts, fetch, safeFetch }
     this.lexResolver = new LexResolver(options)
     this.resolvers = Array.from(configs, (config): PartialLexiconResolver => {
       const resolver = buildPartialResolver(this.lexResolver, options, config)
+      if (isAsyncDisposable(resolver)) {
+        this.#disposables.push(resolver)
+      }
       return FilteredResolver.for(resolver, config)
     })
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    const errors: unknown[] = []
+    while (this.#disposables.length) {
+      const resource = this.#disposables.pop()!
+      try {
+        await resource[Symbol.asyncDispose]()
+      } catch (err) {
+        errors.push(err)
+      }
+    }
+    if (errors.length) {
+      throw new AggregateError(errors, 'Failed to dispose of some resources')
+    }
   }
 
   /**
@@ -276,10 +329,14 @@ function buildPartialResolver(
       return new RepoResolver(config.repo, lexResolver, options)
     }
     case 'http':
-      return new HttpResolver(config.base, options.fetch)
+      return new HttpResolver(config.base, options)
     default:
       throw new Error(
         `Unsupported lexicon resolver type: ${(config as { type: string }).type}`,
       )
   }
+}
+
+function isAsyncDisposable(value: object): value is AsyncDisposable {
+  return typeof (value as AsyncDisposable)[Symbol.asyncDispose] === 'function'
 }

@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { bindFetch, timedFetch } from './fetch-wrap.js'
+import { bindFetch, createTimedFetch } from './fetch-wrap.js'
 import type { Fetch } from './fetch.js'
 
 /** Never settles unless its signal aborts, then rejects with the reason. */
@@ -13,9 +13,9 @@ function hangingFetch() {
   )
 }
 
-describe(timedFetch, () => {
+describe(createTimedFetch, () => {
   it('rejects with the reason of the request signal', async () => {
-    const fetch = timedFetch(60e3, hangingFetch())
+    const fetch = createTimedFetch(60e3, hangingFetch())
     const controller = new AbortController()
     const reason = new Error('cancelled')
 
@@ -26,7 +26,7 @@ describe(timedFetch, () => {
   })
 
   it('rejects with a TimeoutError when its own timeout elapses', async () => {
-    const fetch = timedFetch(1, hangingFetch())
+    const fetch = createTimedFetch(1, hangingFetch())
 
     await expect(fetch('https://example.com')).rejects.toMatchObject({
       name: 'TimeoutError',
@@ -35,7 +35,7 @@ describe(timedFetch, () => {
 
   it('does not send a request whose signal is already aborted', async () => {
     const inner = vi.fn(async () => new Response('ok'))
-    const fetch = timedFetch(60e3, inner)
+    const fetch = createTimedFetch(60e3, inner)
     const reason = new Error('cancelled')
 
     await expect(

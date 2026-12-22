@@ -29,7 +29,11 @@ import {
   type CreateDidResolverOptions,
   createDidResolver,
 } from '@atproto-labs/did-resolver'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  type GetSafeFetchOptions,
+  createSafeFetch,
+  getSafeFetch,
+} from '@atproto-labs/fetch-node'
 import {
   type CreateHandleResolverNodeOptions,
   type HandleResolver,
@@ -146,7 +150,7 @@ import { isPARResponseError } from './types/par-response-error.js'
 
 // Re-export dependencies that are part of the public API of this package, so
 // that consumers don't have to install them separately.
-export { safeFetchWrap } from '@atproto-labs/fetch-node'
+export { createSafeFetch } from '@atproto-labs/fetch-node'
 export type * from '@atproto/jwk'
 export { Keyset } from '@atproto/jwk'
 export type * from '@atproto/jwk-jose'
@@ -246,15 +250,6 @@ type OAuthProviderConfig = {
   lexResolver?: LexResolver
 
   /**
-   * A custom fetch function that can be used to fetch the client metadata from
-   * the internet. By default, the fetch function is a safeFetchWrap() function
-   * that protects against SSRF attacks, large responses & known bad domains. If
-   * you want to disable all protections, you can provide `globalThis.fetch` as
-   * fetch function.
-   */
-  safeFetch?: typeof globalThis.fetch
-
-  /**
    * A redis instance to use for replay protection. If not provided, replay
    * protection will use memory storage.
    */
@@ -321,9 +316,10 @@ export type OAuthProviderOptions = OAuthProviderConfig &
   CreateDidResolverOptions &
   CreateHandleResolverNodeOptions &
   DeviceManagerOptions &
+  GetSafeFetchOptions &
   CustomizationConfig
 
-export class OAuthProvider extends OAuthVerifier {
+export class OAuthProvider extends OAuthVerifier implements AsyncDisposable {
   protected readonly accessTokenMode: AccessTokenMode
   protected readonly hooks: OAuthHooks
 
@@ -343,6 +339,9 @@ export class OAuthProvider extends OAuthVerifier {
   public readonly requestManager: RequestManager
   public readonly tokenManager: TokenManager
 
+  // @TODO Replace with AsyncDisposableStack when Node 24 is the minimum
+  readonly #destroyers: (() => Promise<void>)[] = []
+
   public constructor({
     // OAuthProviderConfig
     plcDirectoryUrl,
@@ -354,18 +353,7 @@ export class OAuthProvider extends OAuthVerifier {
     loopbackMetadata = atprotoLoopbackClientMetadata,
     rateLimits,
 
-    // Services
-    fetch: unsafeFetch = globalThis.fetch, // Inherited from options
-    safeFetch = safeFetchWrap({ fetch: unsafeFetch }),
-    lexResolver = new LexResolver({
-      fetch: safeFetch,
-      plcDirectoryUrl,
-      // We let LexResolver create it's own DidResolver instance, so that it can
-      // have a separate cache. This prevents identity DIDs (accounts, space
-      // authorities) from causing lex resolver caches to expire, and vice-versa.
-      didResolver: undefined,
-      didCache: undefined, // Memory cache
-    }),
+    lexResolver = undefined,
 
     // compound store implementation
     store,
@@ -395,10 +383,21 @@ export class OAuthProvider extends OAuthVerifier {
     // CreateHandleResolverNodeOptions &
     // OAuthVerifierOptions &
     // DeviceManagerOptions &
+    // GetSafeFetchOptions &
     // Customization
     ...rest
   }: OAuthProviderOptions) {
     super({ replayStore, ...rest })
+
+    const fetch = rest.fetch ?? globalThis.fetch
+    // Only `fetch`: the provider's other options (e.g. `allowHttp`, meant for
+    // OAuth servers and DID documents) must not relax its safe fetch.
+    const safeFetchLocal = rest.safeFetch
+      ? undefined
+      : createSafeFetch({ fetch })
+    if (safeFetchLocal) this.#destroyers.push(() => safeFetchLocal.destroy())
+
+    const safeFetch = safeFetchLocal ?? getSafeFetch(rest)
 
     // @NOTE: hooks don't really need a type parser, as all zod can actually
     // check at runtime is the fact that the values are functions. The only way
@@ -441,10 +440,19 @@ export class OAuthProvider extends OAuthVerifier {
       didCache: rest.didCache,
       onDidCacheError: rest.onDidCacheError,
       plcDirectoryUrl,
-      fetch: safeFetch,
+      fetch,
+      safeFetch,
       allowHttp,
     })
-    const handleResolver = createHandleResolverNode({ ...rest, safeFetch })
+    const handleResolver = createHandleResolverNode({
+      ...rest,
+      fetch,
+      safeFetch,
+    })
+
+    // Only releases what `createHandleResolverNode()` created: a
+    // `handleResolver` given as an option belongs to the caller
+    this.#destroyers.push(async () => handleResolver[Symbol.asyncDispose]())
 
     const identityResolver = new AtprotoIdentityResolver(
       didResolver,
@@ -458,7 +466,8 @@ export class OAuthProvider extends OAuthVerifier {
       this.hooks,
       createOAuthResolver({
         identityResolver,
-        fetch: safeFetch,
+        fetch,
+        safeFetch,
         allowHttp,
       }),
       this.customization,
@@ -472,7 +481,20 @@ export class OAuthProvider extends OAuthVerifier {
       clientJwksCache,
       clientMetadataCache,
     )
-    this.lexiconManager = new LexiconManager(lexiconStore, lexResolver)
+    this.lexiconManager = new LexiconManager(
+      lexiconStore,
+      lexResolver ??
+        new LexResolver({
+          fetch,
+          safeFetch,
+          plcDirectoryUrl,
+          // We let LexResolver create it's own DidResolver instance, so that it can
+          // have a separate cache. This prevents identity DIDs (accounts, space
+          // authorities) from causing lex resolver caches to expire, and vice-versa.
+          didResolver: undefined,
+          didCache: undefined, // Memory cache
+        }),
+    )
     this.requestManager = new RequestManager(
       requestStore,
       this.lexiconManager,
@@ -487,6 +509,28 @@ export class OAuthProvider extends OAuthVerifier {
       this.accessTokenMode,
       tokenMaxAge,
     )
+  }
+
+  /**
+   * Releases the resources the provider created (its safe fetch, when given
+   * none).
+   */
+  async destroy(): Promise<void> {
+    const errors: unknown[] = []
+    while (this.#destroyers.length) {
+      try {
+        await this.#destroyers.pop()!()
+      } catch (err) {
+        errors.push(err)
+      }
+    }
+    if (errors.length) {
+      throw new AggregateError(errors, 'Failed to destroy some resources')
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.destroy()
   }
 
   get jwks() {

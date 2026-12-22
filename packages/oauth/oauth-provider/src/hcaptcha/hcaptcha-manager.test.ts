@@ -64,8 +64,8 @@ function stubSiteverify(result: { success: boolean; score?: number }) {
   const bodies: URLSearchParams[] = []
   const spy = vi
     .spyOn(globalThis, 'fetch')
-    .mockImplementation(async (input) => {
-      bodies.push(new URLSearchParams(await (input as Request).text()))
+    .mockImplementation(async (input, init) => {
+      bodies.push(new URLSearchParams(await new Request(input, init).text()))
       return Response.json({
         challenge_ts: new Date().toISOString(),
         hostname: 'pds.example.com',

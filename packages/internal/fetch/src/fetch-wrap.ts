@@ -16,11 +16,11 @@ export function loggedFetch<C = FetchContext>({
   logRequest = true as boolean | LogFn<[request: Request]>,
   logResponse = true as boolean | LogFn<[response: Response, request: Request]>,
   logError = true as boolean | LogFn<[error: unknown, request: Request]>,
-}) {
+}): Fetch<C> {
   const onRequest: undefined | LogFn<[request: Request]> =
     logRequest === true
       ? async (request) => {
-          const requestMessage = await stringifyMessage(request)
+          const requestMessage = await stringifyMessage(request.clone())
           console.info(
             `> ${request.method} ${request.url}\n${padLines(requestMessage, '  ')}`,
           )
@@ -101,28 +101,33 @@ async function stringifyBody(body: Body) {
   }
 }
 
-export const timedFetch = <C = FetchContext>(
+export {
+  /** @deprecated Use `createTimedFetch` instead */
+  createTimedFetch as timedFetch,
+}
+
+export function createTimedFetch<C = FetchContext>(
   timeout = 60e3,
   fetch: Fetch<C> = globalThis.fetch,
-): Fetch<C> => {
+): Fetch<C> {
   if (timeout === Infinity) return fetch
   if (!Number.isFinite(timeout) || timeout <= 0) {
     throw new TypeError('Timeout must be positive')
   }
-  return toRequestTransformer(async function (
-    this: C,
-    request,
-  ): Promise<Response> {
+  return async function (this: C, input, init): Promise<Response> {
+    const inputSignal =
+      init?.signal ?? (input instanceof Request ? input.signal : undefined)
+
     // The `abort` event does not fire for a signal that is already aborted, and
     // the `signal` passed to `fetch()` below replaces the request's own.
-    throwIfAborted(request.signal)
+    throwIfAborted(inputSignal)
 
     const controller = new AbortController()
     const signal = controller.signal
 
-    const onAbort = () => {
-      controller.abort(getAbortReason(request.signal))
-    }
+    const onAbort = inputSignal
+      ? () => controller.abort(getAbortReason(inputSignal))
+      : undefined
     const onTimeout = () => {
       controller.abort(
         buildAbortReason(
@@ -133,18 +138,20 @@ export const timedFetch = <C = FetchContext>(
     }
     const cleanup = () => {
       clearTimeout(timer)
-      request.signal?.removeEventListener('abort', onAbort)
+      if (onAbort) inputSignal?.removeEventListener('abort', onAbort)
     }
 
     const timer = setTimeout(onTimeout, timeout)
     if (typeof timer === 'object') timer.unref?.() // only on node
-    request.signal?.addEventListener('abort', onAbort)
+    if (onAbort) inputSignal?.addEventListener('abort', onAbort)
 
     signal.addEventListener('abort', cleanup)
 
-    const response = await fetch.call(this, request, { signal })
+    const response = await fetch.call(this, input, { ...init, signal })
 
-    if (!response.body) {
+    // React Native can't wrap the body (see TransformedResponse.canWrap): the
+    // timeout only bounds the wait for the response there.
+    if (!TransformedResponse.canWrap(response)) {
       cleanup()
       return response
     } else {
@@ -152,7 +159,7 @@ export const timedFetch = <C = FetchContext>(
       const transform = new TransformStream({ flush: cleanup })
       return new TransformedResponse(response, transform)
     }
-  })
+  }
 }
 
 /**
@@ -190,7 +197,10 @@ export const timedFetch = <C = FetchContext>(
  * ```
  */
 export function bindFetch<C = FetchContext>(
-  fetch: Fetch<C> = globalThis.fetch,
+  fetch: (
+    this: C,
+    request: Request,
+  ) => Response | PromiseLike<Response> = globalThis.fetch,
   context: C = globalThis as C,
 ): Fetch<any> {
   return toRequestTransformer(async (request) => {

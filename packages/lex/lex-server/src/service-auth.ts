@@ -51,7 +51,10 @@ export type UniqueNonceChecker = (nonce: string) => Promise<boolean>
  *   audience: 'did:web:api.example.com',
  *   unique: async (nonce) => nonceStore.checkAndAdd(nonce),
  *   maxAge: 300, // 5 minutes
- *   // Optional DID resolver options
+ *   // DID resolver options. Without a `didResolver`, a `safeFetch` (e.g.
+ *   // `createSafeFetch()` from `@atproto-labs/fetch-node`) is required outside
+ *   // of browsers and React Native apps, for `did:web` documents.
+ *   safeFetch,
  *   plcDirectoryUrl: 'https://plc.directory'
  * }
  * ```
@@ -101,7 +104,7 @@ export type ServiceAuthOptions = CreateDidResolverOptions & {
  *     console.log('Token expires:', new Date(jwt.payload.exp * 1000))
  *     return { body: { callerDid: did } }
  *   },
- *   auth: serviceAuth({ audience: myDid, unique: checkNonce })
+ *   auth: serviceAuth({ audience: myDid, unique: checkNonce, safeFetch })
  * })
  * ```
  */
@@ -140,6 +143,7 @@ export type ServiceAuthCredentials = {
  *
  * const auth = serviceAuth({
  *   audience: 'did:web:api.example.com',
+ *   safeFetch, // e.g. createSafeFetch() from @atproto-labs/fetch-node
  *   unique: async (nonce) => {
  *     // Check if nonce has been seen, return true if unique
  *     const isNew = await redis.setnx(`nonce:${nonce}`, '1')

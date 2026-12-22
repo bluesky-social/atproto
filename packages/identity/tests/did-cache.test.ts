@@ -21,7 +21,7 @@ const it = plcTest
   })
   .extend('didResolver', { scope: 'file' }, ({ plcUrl }) => {
     const didCache = new MemoryCache()
-    return new DidResolver({ plcUrl, didCache, fetch: globalThis.fetch })
+    return new DidResolver({ plcUrl, didCache, safeFetch: globalThis.fetch })
   })
 
 describe('did cache', () => {
@@ -51,7 +51,7 @@ describe('did cache', () => {
     const shortCacheResolver = new DidResolver({
       plcUrl,
       didCache,
-      fetch: globalThis.fetch,
+      safeFetch: globalThis.fetch,
     })
     const doc = await shortCacheResolver.resolve(did)
 
@@ -82,7 +82,7 @@ describe('did cache', () => {
     const shortExpireResolver = new DidResolver({
       plcUrl,
       didCache,
-      fetch: globalThis.fetch,
+      safeFetch: globalThis.fetch,
     })
     const doc = await shortExpireResolver.resolve(did)
 

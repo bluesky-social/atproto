@@ -210,15 +210,7 @@ export class OzoneService {
     try {
       await this.terminator?.terminate()
     } finally {
-      try {
-        await this.ctx.backgroundQueue.destroy()
-      } finally {
-        try {
-          await this.ctx.sequencer.destroy()
-        } finally {
-          await this.ctx.db.close()
-        }
-      }
+      await this.ctx[Symbol.asyncDispose]()
     }
   }
 }

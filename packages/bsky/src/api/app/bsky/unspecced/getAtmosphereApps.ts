@@ -7,13 +7,21 @@ import {
   UpstreamFailureError,
   UpstreamTimeoutError,
 } from '@atproto/xrpc-server'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  createTimedFetch,
+  fetchMaxSizeProcessor,
+} from '@atproto-labs/fetch-node'
+import { pipe } from '@atproto-labs/pipe'
 import type { AppContext } from '../../../../context.js'
 import { app } from '../../../../lexicons/index.js'
 import { resHeaders } from '../../../util.js'
 
-const MAX_CONFIG_BYTES = 512 * 1024
 const MAX_INPUT_ENTRIES = 100
+// Bounds on fetching the configuration of the Atmosphere Explore service, on
+// top of those of `ctx.federatedFetch` (5 MiB, and a longer backstop timeout):
+// the configuration is small, and the service answers quickly.
+const CONFIG_TIMEOUT = 5e3
+const CONFIG_MAX_SIZE = 512 * 1024
 const MAX_FEATURED_APPS = 10
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
 const configSchema = l.object({ apps: l.optional(l.unknown()) })
@@ -26,7 +34,8 @@ const titleCollator = new Intl.Collator('en', {
 })
 
 export default function (server: Server, ctx: AppContext) {
-  const fetchApps = createFetchApps()
+  const fetchApps = createFetchApps(ctx)
+
   server.add(app.bsky.unspecced.getAtmosphereApps, {
     auth: ctx.authVerifier.standardReadOptional(),
     handler: async ({ auth, params, req, signal }) => {
@@ -97,19 +106,18 @@ export default function (server: Server, ctx: AppContext) {
   })
 }
 
-function createFetchApps() {
-  // @NOTE The wrapper caps decoded response bytes, including compressed bodies.
-  const fetchConfig = safeFetchWrap({
-    timeout: 5000,
-    responseMaxSize: MAX_CONFIG_BYTES,
-  })
+function createFetchApps({ federatedFetch }: AppContext) {
+  const configFetch = pipe(
+    createTimedFetch(CONFIG_TIMEOUT, federatedFetch),
+    fetchMaxSizeProcessor(CONFIG_MAX_SIZE),
+  )
 
   return async function fetchApps(
     url: URL,
     signal: AbortSignal,
   ): Promise<AppEntry[]> {
     try {
-      const response = await fetchConfig(url, {
+      const response = await configFetch(url, {
         headers: { accept: 'application/json' },
         redirect: 'error',
         signal,

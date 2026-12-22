@@ -3,7 +3,11 @@ import type {
   AtprotoOAuthScope,
   OAuthAuthorizationServerMetadata,
 } from '@atproto/oauth-types'
-import { type Fetch, bindFetch } from '@atproto-labs/fetch'
+import {
+  type Fetch,
+  type GetSafeFetchOptions,
+  getSafeFetch,
+} from '@atproto-labs/fetch'
 import { TokenInvalidError } from './errors/token-invalid-error.js'
 import { TokenRevokedError } from './errors/token-revoked-error.js'
 import { dpopFetchWrapper } from './fetch-dpop.js'
@@ -23,19 +27,22 @@ export type TokenInfo = {
   sub: AtprotoDid
 }
 
+export type OAuthSessionOptions = GetSafeFetchOptions
+
 export class OAuthSession {
-  protected readonly fetch: Fetch<any>
-  protected readonly dpopFetch: Fetch<any>
+  protected readonly safeFetch: Fetch
+  protected readonly dpopFetch: Fetch
 
   constructor(
     public readonly server: OAuthServerAgent,
     public readonly sub: AtprotoDid,
     private readonly sessionGetter: SessionGetter,
-    fetch: Fetch = globalThis.fetch,
+    options: OAuthSessionOptions,
   ) {
-    this.fetch = bindFetch(fetch)
-    this.dpopFetch = dpopFetchWrapper<void>({
-      fetch: this.fetch,
+    this.safeFetch = getSafeFetch(options)
+    this.dpopFetch = dpopFetchWrapper({
+      fetch: options.fetch,
+      safeFetch: this.safeFetch,
       key: server.dpopKey,
       supportedAlgs: server.serverMetadata.dpop_signing_alg_values_supported,
       sha256: async (v) => server.runtime.sha256(v),
@@ -123,7 +130,7 @@ export class OAuthSession {
     // without sending sensitive headers to a different origin, while still
     // using the safe "fetch" handler that was provided to the constructor.
     if (initialUrl.origin !== serviceUrl.origin) {
-      return this.fetch(initialUrl, init)
+      return this.safeFetch.call(null, initialUrl, init)
     }
 
     const initialAuth = `${tokenSet.token_type} ${tokenSet.access_token}`
@@ -131,7 +138,7 @@ export class OAuthSession {
     const headers = new Headers(init?.headers)
     headers.set('Authorization', initialAuth)
 
-    const initialResponse = await this.dpopFetch(initialUrl, {
+    const initialResponse = await this.dpopFetch.call(null, initialUrl, {
       ...init,
       headers,
     })
@@ -170,12 +177,15 @@ export class OAuthSession {
     // the PDS changed when refreshing the session). Do not send credentials.
     if (finalUrl.origin !== serviceOriginFresh) {
       headers.delete('Authorization')
-      return this.fetch(finalUrl, { ...init, headers })
+      return this.safeFetch.call(null, finalUrl, { ...init, headers })
     }
 
     headers.set('Authorization', finalAuth)
 
-    const finalResponse = await this.dpopFetch(finalUrl, { ...init, headers })
+    const finalResponse = await this.dpopFetch.call(null, finalUrl, {
+      ...init,
+      headers,
+    })
 
     // The token was successfully refreshed, but is still not accepted by the
     // resource server. This might be due to the resource server not accepting

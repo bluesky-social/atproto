@@ -25,7 +25,7 @@ export function toRequestTransformer<C, O>(
   C,
   (input: string | URL | Request, init?: RequestInit) => O
 > {
-  return function (this: C, input, init) {
+  return function (this, input, init) {
     return requestTransformer.call(this, asRequest(input, init))
   }
 }
@@ -35,5 +35,21 @@ export function asRequest(
   init?: RequestInit,
 ): Request {
   if (!init && input instanceof Request) return input
-  return new Request(input, init)
+  const request = new Request(input, init)
+
+  // whatwg-fetch's Request (React Native) has no `redirect`, which a fetch
+  // reading the mode from the request (expo/fetch) then defaults to "follow".
+  if (!('redirect' in request)) {
+    const redirect =
+      init?.redirect ??
+      (input instanceof Request ? input.redirect : undefined) ??
+      'follow'
+
+    Object.defineProperty(request, 'redirect', {
+      value: redirect,
+      enumerable: true,
+    })
+  }
+
+  return request
 }

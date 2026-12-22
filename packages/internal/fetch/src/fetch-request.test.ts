@@ -12,7 +12,7 @@ import {
 } from './fetch-request.js'
 
 // These predicates are the security policy that `@atproto-labs/fetch-node`'s
-// safeFetchWrap applies to every request it issues, including every redirect
+// createSafeFetch() applies to every request it issues, including every redirect
 // hop. The hop cases that cannot be reached from an integration test — a
 // plaintext downgrade, a link-local address — are pinned down here.
 

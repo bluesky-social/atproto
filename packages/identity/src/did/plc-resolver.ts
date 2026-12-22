@@ -1,19 +1,17 @@
 import type { Fetch } from '@atproto-labs/fetch-node'
-import { createDefaultFetch } from '../fetch.js'
-import type { DidCache } from '../types.js'
 import { BaseResolver } from './base-resolver.js'
+import type { DidCache } from './did-cache.js'
+
+export type { DidCache, Fetch }
 
 export class DidPlcResolver extends BaseResolver {
-  private fetch: Fetch
-
   constructor(
     public plcUrl: string,
     public timeout: number,
     public cache?: DidCache,
-    fetch?: Fetch,
+    private fetch: Fetch = globalThis.fetch,
   ) {
     super(cache)
-    this.fetch = fetch ?? createDefaultFetch()
   }
 
   async resolveNoCheck(did: string): Promise<unknown> {

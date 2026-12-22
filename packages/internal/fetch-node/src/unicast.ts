@@ -10,7 +10,7 @@ import {
 } from '@atproto-labs/fetch'
 import { createDispatcherFetch } from './dispatch.js'
 import { createResolverLookup, systemDnsLookup } from './lookup.js'
-import { isUnicastIpHostname } from './util.js'
+import { asDestroyable, isUnicastIpHostname } from './util.js'
 
 const { IPv4, IPv6 } = ipaddr
 
@@ -54,7 +54,7 @@ export function checkUnicastPolicy(url: URL): UrlPolicyReason | undefined {
 export function createUnicastFetch<C = FetchContext>({
   fetch = globalThis.fetch,
   lookup = createResolverLookup(),
-}: UnicastFetchOptions<C> = {}): Fetch<C> & AsyncDisposable {
+}: UnicastFetchOptions<C> = {}) {
   const dispatchFetch = createDispatcherFetch<C>({
     fetch,
     checkUrl: checkUnicastPolicy,
@@ -82,13 +82,9 @@ export function createUnicastFetch<C = FetchContext>({
     return dispatchFetch.call(this, input, init)
   }
 
-  Object.defineProperty(wrappedFetch, Symbol.asyncDispose, {
-    value: async () => dispatchFetch[Symbol.asyncDispose](),
-    enumerable: false,
-    configurable: true,
-  })
-
-  return wrappedFetch as Fetch<C> & AsyncDisposable
+  return asDestroyable<Fetch<C>>(wrappedFetch, async () =>
+    dispatchFetch.destroy(),
+  )
 }
 
 /**

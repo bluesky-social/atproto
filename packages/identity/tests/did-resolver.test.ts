@@ -28,7 +28,7 @@ const it = plcTest
   .extend(
     'resolver',
     { scope: 'file' },
-    ({ plcUrl }) => new DidResolver({ plcUrl, fetch: globalThis.fetch }),
+    ({ plcUrl }) => new DidResolver({ plcUrl, safeFetch: globalThis.fetch }),
   )
   .extend('created', { scope: 'file' }, () => ({}) as CreatedDids)
 

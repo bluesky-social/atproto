@@ -7,10 +7,14 @@ Resolves [Lexicon](https://atproto.com/specs/lexicon) documents from the AT Prot
 
 ```typescript
 import { LexResolver } from '@atproto/lex-resolver'
+import { createSafeFetch } from '@atproto-labs/fetch-node'
 
-const resolver = new LexResolver({})
+await using safeFetch = createSafeFetch()
+const resolver = new LexResolver({ safeFetch })
 const { lexicon, uri, cid } = await resolver.get('app.bsky.feed.post')
 ```
+
+The hosts it contacts (`did:web` hosts, and the PDS a lexicon is fetched from) are named by DID documents, which anyone can publish: outside of browsers and React Native apps, `safeFetch` is required. Pass one that refuses private and loopback addresses, such as `createSafeFetch()` from `@atproto-labs/fetch-node`. `fetch` is only used for the PLC directory.
 
 Resolution looks up the `_lexicon.<authority>` DNS TXT record to find the controlling [DID](https://atproto.com/specs/did), resolves that DID to a PDS, then fetches and cryptographically verifies the Lexicon record. Hooks allow caching at the fetch layer.
 

@@ -215,7 +215,10 @@ describe(SpaceManager, () => {
     createSpace,
   }) => {
     const uri = createSpace()
-    await SpaceClient.openSpace(group, uri, { agent: bob.agent }).create(
+    await SpaceClient.openSpace(group, uri, {
+      agent: bob.agent,
+      safeFetch: net.fetch,
+    }).create(
       note.$build({
         text: 'from bob',
       }),
@@ -226,7 +229,7 @@ describe(SpaceManager, () => {
     const aliceSpace = SpaceClient.openSpace(group, uri, {
       agent: alice.agent,
       didResolver: net.didResolver,
-      fetch: net.fetch,
+      safeFetch: net.fetch,
     })
     expect(await collect(aliceSpace.writers())).toEqual([
       expect.objectContaining({

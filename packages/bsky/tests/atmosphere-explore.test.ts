@@ -425,6 +425,11 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
   const fetchMock = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async () => Response.json(workerBody(config)))
+  // Sends its requests through the spy, which stands for the network, as a
+  // Request (as the SSRF-protected fetch does)
+  const federatedFetch: typeof globalThis.fetch = (input, init) =>
+    globalThis.fetch(new Request(input, init))
+  Object.assign(ctx, { federatedFetch })
   register(xrpc, ctx)
   registerApps(xrpc, ctx)
   registerRecommendedActivity(xrpc, ctx)
@@ -2043,6 +2048,19 @@ describe('Atmosphere Explore', () => {
         expect(body.apps).toEqual([])
       })
     })
+  })
+
+  it('fetches the configuration without following redirects, with a timeout', async () => {
+    await using fixture = await setup()
+    await fixture.query()
+    await fixture.queryApps()
+
+    expect(fixture.fetchMock).toHaveBeenCalledTimes(2)
+    for (const [request] of fixture.fetchMock.mock.calls) {
+      assert(request instanceof Request)
+      expect(request.redirect).toBe('error')
+      expect(request.signal).toBeInstanceOf(AbortSignal)
+    }
   })
 
   it('rejects oversized decoded bodies even without Content-Length', async () => {

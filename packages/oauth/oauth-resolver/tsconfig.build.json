@@ -6,6 +6,7 @@
     { "path": "../../did/tsconfig.build.json" },
     { "path": "../../internal/fetch/tsconfig.build.json" },
     { "path": "../../internal/identity-resolver/tsconfig.build.json" },
+    { "path": "../../internal/pipe/tsconfig.build.json" },
     { "path": "../../internal/simple-store/tsconfig.build.json" },
     { "path": "../../internal/simple-store-memory/tsconfig.build.json" },
     { "path": "../oauth-types/tsconfig.build.json" },

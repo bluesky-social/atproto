@@ -21,7 +21,7 @@ A file's state comes from fixtures, which vitest creates when a test or hook fir
 - Tests destructure what they use from their first argument (`async ({ network, sc }) => …`) and derive cheap values in their body (`const agent = network.bsky.getAgent()`). Vitest reads that destructuring from the source up to the first `)`: no default values with calls, and no casts, in a parameter list. `it.each` handlers get no context: use `it.for(cases)('…', (item, { network }) => …)`.
 - Use the extended test's hooks (`it.beforeEach`, …), as vitest's own can't see fixtures. A `describe`-scoped `it.beforeAll` may remain for setup that must not exist before that `describe` runs.
 
-A test that resolves identities (handles, `did:plc`, `did:web`) against localhost must construct its resolver with `fetch: globalThis.fetch` — `@atproto/identity`'s default fetch is SSRF-protected and refuses localhost/private-IP targets silently.
+A test that resolves identities (handles, `did:web`) against localhost must construct its resolver with `safeFetch: globalThis.fetch` — `@atproto/identity`'s default `safeFetch` is SSRF-protected and refuses localhost/private-IP targets silently. Its `fetch` only serves `did:plc` (and is the inner fetch of the default `safeFetch`), so passing `fetch: globalThis.fetch` doesn't opt out.
 
 Snapshot assertions go through the `forSnapshot()` helper of `bsky`'s, `pds`'s and `ozone`'s `tests/_util.ts`, which swaps DIDs, CIDs, and timestamps for stable placeholders so snapshots don't churn on every run. Refresh them with `pnpm test:updateSnapshot` (defined in `bsky`, `pds`, `ozone`, `bsync`).
 

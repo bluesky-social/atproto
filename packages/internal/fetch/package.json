@@ -18,6 +18,7 @@
     "./CHANGELOG.md"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -35,6 +36,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.1",
+    "whatwg-fetch": "^3.6.20"
   }
 }

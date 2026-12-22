@@ -6,6 +6,7 @@
     { "path": "../../crypto/tsconfig.build.json" },
     { "path": "../../did/tsconfig.build.json" },
     { "path": "../../internal/did-resolver/tsconfig.build.json" },
+    { "path": "../../internal/fetch/tsconfig.build.json" },
     { "path": "../../internal/simple-store/tsconfig.build.json" },
     { "path": "../../internal/simple-store-memory/tsconfig.build.json" },
     { "path": "../../space/tsconfig.build.json" },
