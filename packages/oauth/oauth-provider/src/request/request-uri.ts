@@ -7,12 +7,11 @@ export const REQUEST_URI_PREFIX = 'urn:ietf:params:oauth:request_uri:'
 
 export const requestUriSchema = z
   .string()
-  .refinement(
+  .refine(
     (data): data is `${typeof REQUEST_URI_PREFIX}${RequestId}` =>
       data.startsWith(REQUEST_URI_PREFIX) &&
       requestIdSchema.safeParse(decodeRequestUri(data as any)).success,
     {
-      code: z.ZodIssueCode.custom,
       message: 'Invalid request_uri format',
     },
   )
@@ -32,9 +31,12 @@ export function parseRequestUri(
   requestUri: string,
   parseParams?: { path?: (string | number)[] },
 ): RequestUri {
-  const parseResult = requestUriSchema.safeParse(requestUri, parseParams)
+  const parseResult = requestUriSchema.safeParse(requestUri)
   if (!parseResult.success) {
     const err = parseResult.error
+    if (parseParams?.path) {
+      for (const issue of err.issues) issue.path.unshift(...parseParams.path)
+    }
     const msg = formatError(err, 'Invalid "request_uri" query parameter')
     throw new InvalidRequestError(msg, err)
   }

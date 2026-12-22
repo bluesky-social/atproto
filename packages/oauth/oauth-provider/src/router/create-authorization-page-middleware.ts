@@ -293,13 +293,12 @@ function parseOAuthAuthorizationRequestQuery(
 ): OAuthAuthorizationRequestQuery {
   const query = Object.fromEntries(url.searchParams)
 
-  const result = oauthAuthorizationRequestQuerySchema.safeParse(query, {
-    path: ['query'],
-  })
+  const result = oauthAuthorizationRequestQuerySchema.safeParse(query)
 
   if (!result.success) {
     const message = 'Invalid request parameters'
     const err = result.error
+    for (const issue of err.issues) issue.path.unshift('query')
     throw new InvalidRequestError(formatError(err, message), err)
   }
 

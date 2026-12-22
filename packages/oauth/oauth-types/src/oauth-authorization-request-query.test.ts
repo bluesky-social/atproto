@@ -25,12 +25,12 @@ const parameters = {
 const parse = (input: unknown) =>
   oauthAuthorizationRequestQuerySchema.safeParse(input)
 
-const messages = (error?: z.ZodError): string[] =>
-  error?.issues.flatMap((issue) =>
+const messages = (issues: z.core.$ZodIssue[] = []): string[] =>
+  issues.flatMap((issue) =>
     issue.code === 'invalid_union'
-      ? issue.unionErrors.flatMap(messages)
+      ? issue.errors.flatMap(messages)
       : [issue.message],
-  ) ?? []
+  )
 
 describe('oauthAuthorizationRequestQuerySchema', () => {
   describe('variants', () => {
@@ -99,7 +99,7 @@ describe('oauthAuthorizationRequestQuerySchema', () => {
       ({ input }) => {
         const result = parse(input)
         expect(result.success).toBe(false)
-        expect(messages(result.error)).toContain(
+        expect(messages(result.error?.issues)).toContain(
           '"request" and "request_uri" are mutually exclusive',
         )
       },

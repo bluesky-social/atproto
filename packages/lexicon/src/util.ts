@@ -1,5 +1,5 @@
 import { CID } from 'multiformats/cid'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { MAX_CID_STRING_LENGTH } from '@atproto/lex-data'
 
 /**
@@ -45,19 +45,20 @@ export function requiredPropertiesRefinement<
   }
 
   if (!Array.isArray(object.required)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.invalid_type,
-      received: typeof object.required,
+    ctx.issues.push({
+      code: 'invalid_type',
       expected: 'array',
+      input: object.required,
     })
     return
   }
 
   if (object.properties === undefined) {
     if (object.required.length > 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        code: 'custom',
         message: `Required fields defined but no properties defined`,
+        input: object,
       })
     }
     return
@@ -65,9 +66,10 @@ export function requiredPropertiesRefinement<
 
   for (const field of object.required) {
     if (object.properties[field] === undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        code: 'custom',
         message: `Required field "${field}" not defined`,
+        input: object,
       })
     }
   }

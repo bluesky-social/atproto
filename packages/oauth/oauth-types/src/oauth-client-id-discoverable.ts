@@ -1,35 +1,39 @@
-import { type TypeOf, z } from 'zod'
+import { z } from 'zod'
 import { oauthClientIdSchema } from './oauth-client-id.js'
+import { refineString } from './refine-string.js'
 import { httpsUriSchema } from './uri.js'
 import { extractUrlPath, isHostnameIP } from './util.js'
 
 /**
  * @see {@link https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html}
  */
-export const oauthClientIdDiscoverableSchema = z
-  .intersection(oauthClientIdSchema, httpsUriSchema)
-  .superRefine((value, ctx): value is `https://${string}/${string}` => {
+export const oauthClientIdDiscoverableSchema = refineString(
+  z.intersection(oauthClientIdSchema, httpsUriSchema),
+  (value, ctx): value is `https://${string}/${string}` => {
     const url = new URL(value)
 
     if (url.username || url.password) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID must not contain credentials',
       })
       return false
     }
 
     if (url.hash) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID must not contain a fragment',
       })
       return false
     }
 
     if (url.pathname === '/') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message:
           'ClientID must contain a path component (e.g. "/client-metadata.json")',
       })
@@ -37,16 +41,18 @@ export const oauthClientIdDiscoverableSchema = z
     }
 
     if (url.pathname.endsWith('/')) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID path must not end with a trailing slash',
       })
       return false
     }
 
     if (isHostnameIP(url.hostname)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'ClientID hostname must not be an IP address',
       })
       return false
@@ -56,17 +62,19 @@ export const oauthClientIdDiscoverableSchema = z
     // avoid normalization, then compare it to the normalized path to ensure
     // that the URL does not contain path traversal or other unexpected characters
     if (extractUrlPath(value) !== url.pathname) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: `ClientID must be in canonical form ("${url.href}", got "${value}")`,
       })
       return false
     }
 
     return true
-  })
+  },
+)
 
-export type OAuthClientIdDiscoverable = TypeOf<
+export type OAuthClientIdDiscoverable = z.output<
   typeof oauthClientIdDiscoverableSchema
 >
 
@@ -76,40 +84,43 @@ export function isOAuthClientIdDiscoverable(
   return oauthClientIdDiscoverableSchema.safeParse(clientId).success
 }
 
-export const conventionalOAuthClientIdSchema =
-  oauthClientIdDiscoverableSchema.superRefine(
-    (value, ctx): value is `https://${string}/oauth-client-metadata.json` => {
-      const url = new URL(value)
+export const conventionalOAuthClientIdSchema = refineString(
+  oauthClientIdDiscoverableSchema,
+  (value, ctx): value is `https://${string}/oauth-client-metadata.json` => {
+    const url = new URL(value)
 
-      if (url.port) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'ClientID must not contain a port',
-        })
-        return false
-      }
+    if (url.port) {
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
+        message: 'ClientID must not contain a port',
+      })
+      return false
+    }
 
-      if (url.search) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'ClientID must not contain a query string',
-        })
-        return false
-      }
+    if (url.search) {
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
+        message: 'ClientID must not contain a query string',
+      })
+      return false
+    }
 
-      if (url.pathname !== '/oauth-client-metadata.json') {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'ClientID must be "/oauth-client-metadata.json"',
-        })
-        return false
-      }
+    if (url.pathname !== '/oauth-client-metadata.json') {
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
+        message: 'ClientID must be "/oauth-client-metadata.json"',
+      })
+      return false
+    }
 
-      return true
-    },
-  )
+    return true
+  },
+)
 
-export type ConventionalOAuthClientId = TypeOf<
+export type ConventionalOAuthClientId = z.output<
   typeof conventionalOAuthClientIdSchema
 >
 

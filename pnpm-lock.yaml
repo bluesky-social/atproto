@@ -281,8 +281,8 @@ importers:
         specifier: ^1.234.0
         version: 1.234.0
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       '@atproto/lex-cli':
         specifier: workspace:^
@@ -496,8 +496,8 @@ importers:
         specifier: npm:undici@^8.12.2
         version: undici@8.12.3
       zod:
-        specifier: 3.23.8
-        version: 3.23.8
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       '@atproto/bsync':
         specifier: workspace:^
@@ -662,8 +662,8 @@ importers:
         specifier: workspace:^
         version: link:../syntax
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -777,8 +777,8 @@ importers:
   packages/did:
     dependencies:
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -836,8 +836,8 @@ importers:
         specifier: workspace:^
         version: link:../../did
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
 
   packages/internal/fetch:
     dependencies:
@@ -886,8 +886,8 @@ importers:
         specifier: workspace:^
         version: link:../../did
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1048,8 +1048,8 @@ importers:
         specifier: ^0.4.0
         version: 0.4.0
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1516,8 +1516,8 @@ importers:
         specifier: ^13.0.0
         version: 13.4.2
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1569,8 +1569,8 @@ importers:
   packages/oauth/jwk:
     dependencies:
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1644,8 +1644,8 @@ importers:
         specifier: ^13.0.0
         version: 13.4.2
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -1874,8 +1874,8 @@ importers:
         specifier: ^5.2.0
         version: 5.3.0
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       '@atproto-labs/rolldown-plugin-bundle-manifest':
         specifier: workspace:^
@@ -2041,8 +2041,8 @@ importers:
         specifier: workspace:^
         version: link:../oauth-types
       zod:
-        specifier: ^3.23.8
-        version: 3.23.8
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -2070,8 +2070,8 @@ importers:
         specifier: workspace:^
         version: link:../jwk
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -2366,8 +2366,8 @@ importers:
         specifier: ^8.12.2
         version: 8.12.3
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       '@atproto-labs/did-resolver':
         specifier: workspace:^
@@ -2439,8 +2439,8 @@ importers:
         specifier: workspace:^
         version: link:../syntax
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -2614,8 +2614,8 @@ importers:
         specifier: workspace:^
         version: link:../lexicon
       zod:
-        specifier: ^3.23.8
-        version: 3.24.2
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       vitest:
         specifier: ^5.1.1
@@ -4946,9 +4946,6 @@ packages:
   '@smithy/smithy-client@4.5.1':
     resolution: {integrity: sha512-PuvtnQgwpy3bb56YvHAP7eRwp862yJxtQno40UX9kTjjkgTlo//ov+e1IVCFTiELcAOiqF2++Y0e7eH/Zgv5Vw==}
     engines: {node: '>=18.0.0'}
-    deprecated: |-
-      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with
-        this version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/types@4.20.0':
     resolution: {integrity: sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A==}
@@ -9403,8 +9400,8 @@ packages:
   zod@3.25.76:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
-  zod@4.6.5:
-    resolution: {integrity: sha512-v5l/aFXZQeai4awLbOpSoHecE9UiMrnfx75tEXLjNonXVARxQ5mOeipTjROUchszUNCqnE+hqAMujRsRHsut2Q==}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
 
@@ -12889,7 +12886,7 @@ snapshots:
       jiti: 2.7.0
       magic-string: 0.30.21
       prettier: 3.9.9
-      zod: 4.6.5
+      zod: 4.6.7
     transitivePeerDependencies:
       - supports-color
 
@@ -12903,7 +12900,7 @@ snapshots:
       '@tanstack/router-utils': 1.162.3(supports-color@8.1.1)
       chokidar: 5.0.0
       unplugin: 3.4.0(rolldown@1.3.3)(vite@8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))
-      zod: 4.6.5
+      zod: 4.6.7
     optionalDependencies:
       '@tanstack/react-router': 1.170.39(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       vite: 8.3.8(@types/node@22.20.4)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1)
@@ -13855,7 +13852,7 @@ snapshots:
     dependencies:
       devtools-protocol: 0.0.1704951
       mitt: 3.0.1
-      zod: 4.6.5
+      zod: 4.6.7
 
   chromium-edge-launcher@0.3.0(supports-color@8.1.1):
     dependencies:
@@ -17039,4 +17036,4 @@ snapshots:
 
   zod@3.25.76: {}
 
-  zod@4.6.5: {}
+  zod@4.6.7: {}

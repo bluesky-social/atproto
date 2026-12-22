@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { jwkPubSchema } from './jwk.js'
-import { jwtCharsRefinement, segmentedStringRefinementFactory } from './util.js'
+import { jwtCharsRefinement, segmentedStringTransform } from './util.js'
 
 export const signedJwtSchema = z
   .string()
   .superRefine(jwtCharsRefinement)
-  .superRefine(segmentedStringRefinementFactory(3))
+  .transform(segmentedStringTransform(3))
 
 export type SignedJwt = z.infer<typeof signedJwtSchema>
 export const isSignedJwt = (data: unknown): data is SignedJwt =>
@@ -14,7 +14,7 @@ export const isSignedJwt = (data: unknown): data is SignedJwt =>
 export const unsignedJwtSchema = z
   .string()
   .superRefine(jwtCharsRefinement)
-  .superRefine(segmentedStringRefinementFactory(2))
+  .transform(segmentedStringTransform(2))
 
 export type UnsignedJwt = z.infer<typeof unsignedJwtSchema>
 export const isUnsignedJwt = (data: unknown): data is UnsignedJwt =>
@@ -28,7 +28,7 @@ export const jwtHeaderSchema = z
     /** "alg" (Algorithm) Header Parameter */
     alg: z.string(),
     /** "jku" (JWK Set URL) Header Parameter */
-    jku: z.string().url().optional(),
+    jku: z.url().optional(),
     /** "jwk" (JSON Web Key) Header Parameter */
     jwk: z
       .object({
@@ -69,40 +69,43 @@ export const htuSchema = z.string().superRefine((value, ctx) => {
   try {
     const url = new URL(value)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Only http: and https: protocols are allowed',
       })
     }
 
     if (url.username || url.password) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Credentials not allowed',
       })
     }
 
     if (url.search) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Query string not allowed',
       })
     }
 
     if (url.hash) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+      ctx.issues.push({
+        input: value,
+        code: 'custom',
         message: 'Fragment not allowed',
       })
     }
   } catch (err) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.invalid_string,
-      validation: 'url',
+    ctx.issues.push({
+      input: value,
+      code: 'invalid_format',
+      format: 'url',
     })
   }
-
-  return value
 })
 
 // https://www.iana.org/assignments/jwt/jwt.xhtml
@@ -127,7 +130,7 @@ export const jwtPayloadSchema = z
         kid: z.string().optional(), // Key ID
         jwk: jwkPubSchema.optional(), // JWK
         jwe: z.string().optional(), // Encrypted key
-        jku: z.string().url().optional(), // JWK Set URI ("kid" should also be provided)
+        jku: z.url().optional(), // JWK Set URI ("kid" should also be provided)
 
         // https://datatracker.ietf.org/doc/html/rfc9449#section-6.1
         jkt: z.string().optional(),
@@ -160,9 +163,9 @@ export const jwtPayloadSchema = z
     nickname: z.string().optional(),
     preferred_username: z.string().optional(),
     gender: z.string().optional(), // OpenID only defines "male" and "female" without forbidding other values
-    picture: z.string().url().optional(),
-    profile: z.string().url().optional(),
-    website: z.string().url().optional(),
+    picture: z.url().optional(),
+    profile: z.url().optional(),
+    website: z.url().optional(),
     birthdate: z
       .string()
       .regex(/\d{4}-\d{2}-\d{2}/) // YYYY-MM-DD

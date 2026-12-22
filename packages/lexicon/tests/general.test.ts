@@ -145,8 +145,9 @@ describe('General validation', () => {
       expect(result.error.issues).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
+            code: 'invalid_type',
+            expected: 'record',
             path: ['defs', 'main', 'properties'],
-            message: 'Required',
           }),
         ]),
       )
