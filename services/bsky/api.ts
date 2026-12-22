@@ -94,7 +94,7 @@ if (workerCount) {
         shutdownWorkers(1)
       }
     })
-    process.once('SIGTERM', () => shutdownWorkers())
+    process.on('SIGTERM', () => shutdownWorkers())
   } else {
     console.log(`worker ${process.pid} is running`)
     main()
