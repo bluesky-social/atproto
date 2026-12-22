@@ -1,5 +1,24 @@
 # @atproto/ozone
 
+## 0.16.19
+
+### Patch Changes
+
+- [#6201](https://github.com/bluesky-social/atproto/pull/6201) [`c359beb`](https://github.com/bluesky-social/atproto/commit/c359beb45a1565b88ccae524c5ba6215e45d2bff) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Store the labels of every labeler the local dataplane indexed, from each one's `com.atproto.label.subscribeLabels`, so that Ozone's labels reach the AppView in dev-env.
+
+- [#6198](https://github.com/bluesky-social/atproto/pull/6198) [`f0785b2`](https://github.com/bluesky-social/atproto/commit/f0785b2620704a3beaf272a3abbafa025052e515) Thanks [@gcwill70](https://github.com/gcwill70)! - Default omitted reporter-mute durations to 24 hours and treat only explicit zero as permanent.
+
+- [#6196](https://github.com/bluesky-social/atproto/pull/6196) [`672f724`](https://github.com/bluesky-social/atproto/commit/672f7247b3036bd4021b11c9df727da0c4deb57c) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Apply Ozone's takedowns in dev-env by polling its moderation events from the local dataplane, instead of having Ozone push them to the AppView.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Pass a `safeFetch` to the identity resolvers, and dispose of the identity resolvers and fetch functions on shutdown.
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`994e3a2`](https://github.com/bluesky-social/atproto/commit/994e3a26e833b577a173b72ab6a3ddac0c9a7ba0)]:
+  - @atproto-labs/fetch-node@0.7.0
+  - @atproto/identity@0.6.0
+  - @atproto/lex-schema@0.4.3
+  - @atproto/xrpc-server@0.13.25
+  - @atproto/lex-client@0.7.6
+  - @atproto/lex-password-session@0.4.2
+
 ## 0.16.18
 
 ### Patch Changes

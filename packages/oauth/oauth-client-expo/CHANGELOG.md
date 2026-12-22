@@ -1,5 +1,13 @@
 # @atproto/oauth-client-expo
 
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12)]:
+  - @atproto/oauth-client@0.12.0
+  - @atproto/oauth-client-browser@0.6.2
+
 ## 0.3.1
 
 ### Patch Changes

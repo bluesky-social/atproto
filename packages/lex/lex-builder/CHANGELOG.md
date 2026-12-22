@@ -1,5 +1,13 @@
 # @atproto/lex-builder
 
+## 0.1.27
+
+### Patch Changes
+
+- Updated dependencies [[`994e3a2`](https://github.com/bluesky-social/atproto/commit/994e3a26e833b577a173b72ab6a3ddac0c9a7ba0)]:
+  - @atproto/lex-schema@0.4.3
+  - @atproto/lex-document@0.2.3
+
 ## 0.1.26
 
 ### Patch Changes

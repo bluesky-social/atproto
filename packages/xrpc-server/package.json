@@ -1,6 +1,6 @@
 {
   "name": "@atproto/xrpc-server",
-  "version": "0.13.24",
+  "version": "0.13.25",
   "license": "MIT",
   "description": "atproto HTTP API (XRPC) server library",
   "keywords": [

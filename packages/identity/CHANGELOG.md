@@ -1,5 +1,16 @@
 # @atproto/identity
 
+## 0.6.0
+
+### Minor Changes
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking:** `fetch` is used for the hosts the operator trusts (`did:plc`, defaulting to `globalThis.fetch`) and as the inner fetch of the default `safeFetch`; `did:web` and handle resolution use the new `safeFetch` option, which defaults to an SSRF-protected fetch. A safe fetch must be passed as `safeFetch`: passed as `fetch`, it is wrapped by the default `safeFetch`, and `did:web` and handle resolution fail. To opt out of SSRF protection (e.g. against localhost), pass `safeFetch: globalThis.fetch`. `IdResolver`, `DidResolver`, `DidWebResolver` and `HandleResolver` are `AsyncDisposable`, closing the safe fetch they create.
+
+### Patch Changes
+
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12)]:
+  - @atproto-labs/fetch-node@0.7.0
+
 ## 0.5.32
 
 ### Patch Changes
