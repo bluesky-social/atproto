@@ -595,3 +595,29 @@ describe('Views.notificationGroup', () => {
     },
   )
 })
+
+describe('Views.selfLabels', () => {
+  it('keeps ordinary values and drops reserved ones', () => {
+    const uri = atUri(did, app.bsky.feed.post.$type, 'post')
+    const record = app.bsky.feed.post.$build({
+      text: 'hello',
+      createdAt,
+      labels: com.atproto.label.defs.selfLabels.$build({
+        values: [
+          { val: 'porn' },
+          { val: 'constructor' },
+          { val: '!no-unauthenticated' },
+          { val: 'toString' },
+          { val: 'custom-value' },
+          { val: '__proto__' },
+          { val: 'hasOwnProperty' },
+        ],
+      }),
+    })
+    expect(views.selfLabels({ uri, cid, record }).map((l) => l.val)).toEqual([
+      'porn',
+      '!no-unauthenticated',
+      'custom-value',
+    ])
+  })
+})
