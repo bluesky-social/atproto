@@ -1,6 +1,6 @@
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
-import { getPosts } from '../../../../handlers/get-posts.js'
+import { getPosts } from '../../../../handlers/getPosts.js'
 import { app } from '../../../../lexicons/index.js'
 import { resHeaders } from '../../../util.js'
 

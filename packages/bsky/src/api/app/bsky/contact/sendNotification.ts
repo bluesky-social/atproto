@@ -1,6 +1,6 @@
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
-import { sendNotification } from '../../../../handlers/send-notification.js'
+import { sendNotification } from '../../../../handlers/sendNotification.js'
 import { app } from '../../../../lexicons/index.js'
 
 /** @deprecated Use internal.bsky.contact.sendNotification instead. */

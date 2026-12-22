@@ -1,6 +1,6 @@
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
-import { getProfiles } from '../../../../handlers/get-profiles.js'
+import { getProfiles } from '../../../../handlers/getProfiles.js'
 import { app } from '../../../../lexicons/index.js'
 import { resHeaders } from '../../../util.js'
 

@@ -350,7 +350,13 @@
     "com.germnetwork.declaration",
     "internal.bsky.actor.getProfiles",
     "internal.bsky.contact.sendNotification",
+    "internal.bsky.feed.getAuthorFeed",
+    "internal.bsky.feed.getPostThread",
     "internal.bsky.feed.getPosts",
+    "internal.bsky.feed.getQuotes",
+    "internal.bsky.graph.getRelationships",
+    "internal.bsky.identity.resolveHandle",
+    "internal.bsky.unspecced.getTrends",
     "place.stream.badge.defs",
     "place.stream.chat.defs",
     "place.stream.chat.pinnedRecord",
@@ -1805,13 +1811,37 @@
       "uri": "file://../../lexicons-overrides/internal/bsky/contact/sendNotification.json",
       "cid": "bafyreihelikjv2py2nzwah4w5to6isfbjszngxwla3jynxwmbamackaiyi"
     },
+    "internal.bsky.feed.getAuthorFeed": {
+      "uri": "file://../../lexicons-overrides/internal/bsky/feed/getAuthorFeed.json",
+      "cid": "bafyreiad7bto7tudm2zywutly5szkrjcyzvqovyy24jitqckumvyodo6gu"
+    },
+    "internal.bsky.feed.getPostThread": {
+      "uri": "file://../../lexicons-overrides/internal/bsky/feed/getPostThread.json",
+      "cid": "bafyreift3lacjfeyy3vxury4c2ymvajr3dkmd7mxcu74ji6lisvyfz64m4"
+    },
     "internal.bsky.feed.getPosts": {
       "uri": "file://../../lexicons-overrides/internal/bsky/feed/getPosts.json",
       "cid": "bafyreic4a363ffobawy5k56y3l6tzrzq3ex6msbanpwrtpewt7q6gq572u"
     },
+    "internal.bsky.feed.getQuotes": {
+      "uri": "file://../../lexicons-overrides/internal/bsky/feed/getQuotes.json",
+      "cid": "bafyreiczeozqkeno2az4itsocr2ydv4a5kowdz3vnvj2kkkcfkdz4xeogm"
+    },
+    "internal.bsky.graph.getRelationships": {
+      "uri": "file://../../lexicons-overrides/internal/bsky/graph/getRelationships.json",
+      "cid": "bafyreidoza5dm2wupejghpba5l47ofbkcyzzijovvxjywj2ydf3dn2c23m"
+    },
+    "internal.bsky.identity.resolveHandle": {
+      "uri": "file://../../lexicons-overrides/internal/bsky/identity/resolveHandle.json",
+      "cid": "bafyreidnzrspydjimihrbllwua4kdbvud7yom57l7crrpgkjiz6tuqvwau"
+    },
     "internal.bsky.moderation.defs": {
       "uri": "file://../../lexicons-overrides/internal/bsky/moderation/defs.json",
       "cid": "bafyreihs5mopulskaoqihujchnrqpnxwvx7rhazhvrh764dbyu67ostytq"
+    },
+    "internal.bsky.unspecced.getTrends": {
+      "uri": "file://../../lexicons-overrides/internal/bsky/unspecced/getTrends.json",
+      "cid": "bafyreib762rzb76w53gd2tju63ipesjbt4yd77lrq5hlea5cs6o3cxf75u"
     },
     "place.stream.badge.defs": {
       "uri": "file://../../lexicons-overrides/place/stream/badge/defs.json",

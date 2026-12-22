@@ -1,6 +1,6 @@
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
-import { sendNotification } from '../../../../handlers/send-notification.js'
+import { sendNotification } from '../../../../handlers/sendNotification.js'
 import { internal } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -8,7 +8,11 @@ export default function (server: Server, ctx: AppContext) {
     auth: ctx.authVerifier.internal,
     handler: async ({ input }) => {
       await sendNotification(ctx, input.body)
-      return { encoding: 'application/json', body: {} }
+
+      return {
+        encoding: 'application/json',
+        body: {},
+      }
     },
   })
 }
