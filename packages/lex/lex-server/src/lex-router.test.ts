@@ -1857,6 +1857,7 @@ describe('Body Handling', () => {
             l.object({
               foo: l.string(),
               bar: l.optional(l.integer()),
+              limit: l.optional(l.withDefault(l.integer(), 50)),
             }),
           ),
           l.payload(
@@ -1864,6 +1865,7 @@ describe('Body Handling', () => {
             l.object({
               foo: l.string(),
               bar: l.optional(l.integer()),
+              limit: l.integer(),
             }),
           ),
         ),
@@ -1873,7 +1875,7 @@ describe('Body Handling', () => {
     const handler: LexRouterMethodHandler<
       typeof io.example.validationTest
     > = async ({ input }) => ({
-      body: input.body!,
+      body: input.body,
     })
 
     const router = new LexRouter().add(io.example.validationTest, handler)
@@ -1893,6 +1895,7 @@ describe('Body Handling', () => {
       const data = await response.json()
       expect(data.foo).toBe('hello')
       expect(data.bar).toBe(123)
+      expect(data.limit).toBe(50)
     })
 
     it('rejects missing required fields', async () => {

@@ -10,12 +10,12 @@ import { lexParseJsonBytes, lexToJson } from '@atproto/lex-json'
 import { isCausedBySignal } from '@atproto/lex-rpc'
 import {
   type DidString,
-  type InferMethodInput,
   type InferMethodMessage,
   type InferMethodOutput,
   type InferMethodOutputBody,
   type InferMethodOutputEncoding,
   type InferMethodParams,
+  type InferParsedMethodInput,
   type Main,
   type NsidString,
   type Procedure,
@@ -163,7 +163,7 @@ export type LexRouterHandlerContext<Method extends LexMethod, Credentials> = {
   /** Authentication credentials returned by the auth handler. */
   credentials: Credentials
   /** Parsed and validated request input (body for procedures, undefined for queries). */
-  input: InferMethodInput<Method, Body>
+  input: InferParsedMethodInput<Method, Body>
   /** Parsed and validated URL query parameters. */
   params: InferMethodParams<Method>
   /** The original HTTP request object. */
@@ -737,7 +737,7 @@ export class LexRouter {
       method.type === 'procedure'
         ? getProcedureInput.bind(method)
         : getQueryInput.bind(method)
-    ) as (request: Request) => Promise<InferMethodInput<Method, Body>>
+    ) as (request: Request) => Promise<InferParsedMethodInput<Method, Body>>
 
     return async (request, connection) => {
       // @NOTE CORS requests should be handled by a middleware before reaching
@@ -866,7 +866,7 @@ export class LexRouter {
             const iterable = methodHandler({
               credentials,
               params,
-              input: undefined as InferMethodInput<Method, Body>,
+              input: undefined as InferParsedMethodInput<Method, Body>,
               request,
               connection,
               signal,
@@ -1111,7 +1111,7 @@ export class LexRouter {
 async function getProcedureInput<M extends Procedure>(
   this: M,
   request: Request,
-): Promise<InferMethodInput<M, Body>> {
+): Promise<InferParsedMethodInput<M, Body>> {
   const encodingRaw = request.headers
     .get('content-type')
     ?.split(';')[0]
@@ -1152,19 +1152,19 @@ async function getProcedureInput<M extends Procedure>(
       )
     }
     const body = this.input.schema ? this.input.schema.parse(data) : data
-    return { encoding, body } as InferMethodInput<M, Body>
+    return { encoding, body } as InferParsedMethodInput<M, Body>
   } else if (this.input.encoding) {
     const body: Body = request
-    return { encoding, body } as InferMethodInput<M, Body>
+    return { encoding, body } as InferParsedMethodInput<M, Body>
   } else {
-    return undefined as InferMethodInput<M, Body>
+    return undefined as InferParsedMethodInput<M, Body>
   }
 }
 
 async function getQueryInput<M extends Query>(
   this: M,
   request: Request,
-): Promise<InferMethodInput<M, Body>> {
+): Promise<InferParsedMethodInput<M, Body>> {
   if (
     request.body ||
     request.headers.has('content-type') ||
@@ -1176,7 +1176,7 @@ async function getQueryInput<M extends Query>(
     })
   }
 
-  return undefined as InferMethodInput<M, Body>
+  return undefined as InferParsedMethodInput<M, Body>
 }
 
 function onMessage(this: WebSocket, _event: unknown) {

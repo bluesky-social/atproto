@@ -120,7 +120,7 @@ const createRecordOutput = l.jsonPayload({
   uri: l.string({ format: 'at-uri' }),
   cid: l.string({ format: 'cid' }),
 })
-export type CreateRecordOutputBody = l.InferPayloadBody<
+export type CreateRecordOutputBody = l.InferPayloadBodyOutput<
   typeof createRecordOutput,
   Uint8Array
 >
@@ -143,7 +143,7 @@ const getRecordOutput = l.jsonPayload({
   cid: l.optional(l.string({ format: 'cid' })),
   value: l.lexMap(),
 })
-export type GetRecordOutputBody = l.InferPayloadBody<
+export type GetRecordOutputBody = l.InferPayloadBodyOutput<
   typeof getRecordOutput,
   Uint8Array
 >
@@ -155,7 +155,7 @@ const getRecord = l.query(
 )
 
 const uploadBlobOutput = l.jsonPayload({ blob: l.blob() })
-export type UploadBlobOutputBody = l.InferPayloadBody<
+export type UploadBlobOutputBody = l.InferPayloadBodyOutput<
   typeof uploadBlobOutput,
   Uint8Array
 >
@@ -291,7 +291,7 @@ const applyWritesOutput = l.jsonPayload({
     ),
   ),
 })
-export type ApplyWritesOutputBody = l.InferPayloadBody<
+export type ApplyWritesOutputBody = l.InferPayloadBodyOutput<
   typeof applyWritesOutput,
   Uint8Array
 >

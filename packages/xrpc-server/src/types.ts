@@ -275,7 +275,7 @@ export type LexMethodParams<M extends l.Procedure | l.Query | l.Subscription> =
   l.InferMethodParams<M>
 
 export type LexMethodInput<M extends l.Procedure | l.Query> =
-  l.InferMethodInput<M, Readable>
+  l.InferParsedMethodInput<M, Readable>
 
 export type LexMethodOutput<M extends l.Procedure | l.Query> =
   l.InferMethodOutput<M, Readable> extends undefined
