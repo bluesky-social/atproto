@@ -1,5 +1,16 @@
 # @atproto/lex
 
+## 0.8.5
+
+### Patch Changes
+
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`994e3a2`](https://github.com/bluesky-social/atproto/commit/994e3a26e833b577a173b72ab6a3ddac0c9a7ba0)]:
+  - @atproto/lex-installer@0.3.0
+  - @atproto/lex-schema@0.4.3
+  - @atproto/lex-client@0.7.6
+  - @atproto/lex-builder@0.1.27
+  - @atproto/lex-rpc@0.3.6
+
 ## 0.8.4
 
 ### Patch Changes

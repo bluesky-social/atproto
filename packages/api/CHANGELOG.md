@@ -1,5 +1,11 @@
 # @atproto/api
 
+## 0.34.3
+
+### Patch Changes
+
+- [#6219](https://github.com/bluesky-social/atproto/pull/6219) [`fbde36c`](https://github.com/bluesky-social/atproto/commit/fbde36c25edcb2782883e1a65467ea839c016e4a) Thanks [@foysalit](https://github.com/foysalit)! - Ignore label values and label preferences that have no matching definition when computing moderation decisions.
+
 ## 0.34.2
 
 ### Patch Changes

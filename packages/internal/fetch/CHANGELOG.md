@@ -1,5 +1,28 @@
 # @atproto-labs/fetch
 
+## 0.6.0
+
+### Minor Changes
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking:** `fetchOkProcessor()` and `fetchOkTransformer()` take an options object (`{ customMessage, statusCodes }`) instead of a custom message. `statusCodes` lists the only status codes accepted (any 2xx status by default).
+
+### Patch Changes
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `bindFetch()` properly types the input fetch function to be called with a single `Request` argument instead of separate `input` and `init` arguments.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `OnCancellationError` type of `cancelBody()`.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `createTimedFetch()`, and deprecate `timedFetch` in its favor. It passes its input and init on to the fetch it wraps, without building a `Request` from them.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `getSafeFetch()`, which returns the `safeFetch` option, or throws when none is given, except on the device of the end user (in a browser window or web worker, or in a React Native app), where it defaults to `fetch`. Any fetch given as `safeFetch` is used as is: `safeFetch: globalThis.fetch` opts out of SSRF protection explicitly.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `loggedFetch()` logs a clone of the request, so that it no longer consumes the body it sends.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Keep the utilities working in React Native apps, whose `Headers`, `Request` and `Response` come from the whatwg-fetch polyfill:
+  
+  - `createTimedFetch()` and `fetchMaxSizeProcessor()` return the response as is when they can't wrap its body (whatwg-fetch's `Response` can't be built from a stream): there, `createTimedFetch()` only bounds the wait for the response, and `fetchMaxSizeProcessor()` only checks `Content-Length`.
+  - The `Request` built by `asRequest()` (and so by the request transforms, `bindFetch()` and `loggedFetch()`) keeps its `redirect` mode, which whatwg-fetch's `Request` drops, so that `expo/fetch` honors it.
+
 ## 0.5.1
 
 ### Patch Changes

@@ -1,5 +1,25 @@
 # @atproto/dev-env
 
+## 0.10.3
+
+### Patch Changes
+
+- [#6201](https://github.com/bluesky-social/atproto/pull/6201) [`c359beb`](https://github.com/bluesky-social/atproto/commit/c359beb45a1565b88ccae524c5ba6215e45d2bff) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Store the labels of every labeler the local dataplane indexed, from each one's `com.atproto.label.subscribeLabels`, so that Ozone's labels reach the AppView in dev-env.
+
+- [#6196](https://github.com/bluesky-social/atproto/pull/6196) [`672f724`](https://github.com/bluesky-social/atproto/commit/672f7247b3036bd4021b11c9df727da0c4deb57c) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Apply Ozone's takedowns in dev-env by polling its moderation events from the local dataplane, instead of having Ozone push them to the AppView.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Pass a `safeFetch` to the identity resolvers, and dispose of the identity resolvers and fetch functions on shutdown.
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`869ab2f`](https://github.com/bluesky-social/atproto/commit/869ab2fb954abd7a5b37b87c70820e5525a7a0fa), [`fbde36c`](https://github.com/bluesky-social/atproto/commit/fbde36c25edcb2782883e1a65467ea839c016e4a), [`c359beb`](https://github.com/bluesky-social/atproto/commit/c359beb45a1565b88ccae524c5ba6215e45d2bff), [`1669793`](https://github.com/bluesky-social/atproto/commit/1669793f9304c79f8293355155608eee1c46a1d4), [`88817b0`](https://github.com/bluesky-social/atproto/commit/88817b046bc391c7b768995bcde7758781618bbd), [`f0785b2`](https://github.com/bluesky-social/atproto/commit/f0785b2620704a3beaf272a3abbafa025052e515), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`3cacbcf`](https://github.com/bluesky-social/atproto/commit/3cacbcf2f13de246d727586d9dd5f89976b14e0c), [`672f724`](https://github.com/bluesky-social/atproto/commit/672f7247b3036bd4021b11c9df727da0c4deb57c), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`54aa03b`](https://github.com/bluesky-social/atproto/commit/54aa03b87e7088f42034266299f020222db7b35e), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`994e3a2`](https://github.com/bluesky-social/atproto/commit/994e3a26e833b577a173b72ab6a3ddac0c9a7ba0), [`526117a`](https://github.com/bluesky-social/atproto/commit/526117af0fba049bf19b2fc397212fa96bde4859), [`1548314`](https://github.com/bluesky-social/atproto/commit/15483147432793c93253c58397813f75c6d41a08)]:
+  - @atproto/bsky@0.7.0
+  - @atproto/api@0.34.3
+  - @atproto/ozone@0.16.19
+  - @atproto/pds@0.7.3
+  - @atproto/identity@0.6.0
+  - @atproto/lex-schema@0.4.3
+  - @atproto/xrpc-server@0.13.25
+  - @atproto/lex-client@0.7.6
+  - @atproto/sync@0.4.40
+
 ## 0.10.2
 
 ### Patch Changes
