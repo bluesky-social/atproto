@@ -94,6 +94,30 @@ describe('appview request limit config', () => {
   })
 })
 
+describe('bsky chat config', () => {
+  const baseEnv: ServerEnvironment = { blobstoreDiskLocation: '/tmp/blobs' }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('keeps the canonical DID separate from the transport URL', () => {
+    vi.stubEnv('PDS_BSKY_CHAT_DID', 'did:web:api.bsky.chat')
+    vi.stubEnv('PDS_BSKY_CHAT_URL', 'https://chat.invalid')
+
+    expect(envToCfg({ ...readEnv(), ...baseEnv }).bskyChat).toEqual({
+      did: 'did:web:api.bsky.chat',
+      url: 'https://chat.invalid',
+    })
+  })
+
+  it('requires a DID when a Chat URL is configured', () => {
+    expect(() =>
+      envToCfg({ ...baseEnv, bskyChatUrl: 'https://chat.invalid' }),
+    ).toThrow('must configure its did')
+  })
+})
+
 describe('entryway api url config', () => {
   const ENTRYWAY_URL = 'https://entryway.invalid'
   const baseEnv: ServerEnvironment = {

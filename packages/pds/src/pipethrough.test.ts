@@ -9,6 +9,7 @@ import type { ProxyConfig } from './config/config.js'
 import { envToCfg } from './config/index.js'
 import {
   buildProxyAgent,
+  computeProxyTo,
   parseProxyHeader,
   retryAfterSeconds,
 } from './pipethrough.js'
@@ -252,6 +253,47 @@ describe('retryAfterSeconds', () => {
   })
 })
 
+describe(computeProxyTo, () => {
+  const req = {
+    header: () => undefined,
+  } as unknown as Parameters<typeof computeProxyTo>[1]
+  const appView = {
+    did: 'did:web:api.bsky.app',
+    url: 'https://api.bsky.app',
+  }
+
+  it('keeps the AppView fallback when Chat is not configured', () => {
+    const ctx = {
+      cfg: envToCfg({
+        blobstoreDiskLocation: '/tmp/blobs',
+        bskyAppViewDid: appView.did,
+        bskyAppViewUrl: appView.url,
+      }),
+    } as unknown as Parameters<typeof computeProxyTo>[0]
+
+    expect(computeProxyTo(ctx, req, 'chat.bsky.convo.listConvos')).toBe(
+      `${appView.did}#bsky_appview`,
+    )
+  })
+
+  it('uses the configured Chat service for Chat methods', () => {
+    const chatDid = 'did:web:api.bsky.chat'
+    const ctx = {
+      cfg: envToCfg({
+        blobstoreDiskLocation: '/tmp/blobs',
+        bskyAppViewDid: appView.did,
+        bskyAppViewUrl: appView.url,
+        bskyChatDid: chatDid,
+        bskyChatUrl: 'https://chat.invalid',
+      }),
+    } as unknown as Parameters<typeof computeProxyTo>[0]
+
+    expect(computeProxyTo(ctx, req, 'chat.bsky.convo.listConvos')).toBe(
+      `${chatDid}#bsky_chat`,
+    )
+  })
+})
+
 describe(parseProxyHeader, () => {
   const did = 'did:plc:proxytarget'
   const url = 'https://proxy-target.invalid'
@@ -312,7 +354,38 @@ describe(parseProxyHeader, () => {
         url,
         serviceId: 'atproto_test',
         isConfiguredAppView: false,
+        isConfiguredChat: false,
       },
     )
+  })
+
+  it('uses the configured Chat URL only for the canonical Chat service', async () => {
+    const chatCtx = {
+      ...ctx,
+      cfg: envToCfg({
+        blobstoreDiskLocation: '/tmp/blobs',
+        bskyChatUrl: 'https://chat.invalid',
+        bskyChatDid: did,
+      }),
+    }
+
+    await expect(
+      parseProxyHeader(chatCtx, `${did}#bsky_chat`),
+    ).resolves.toEqual({
+      did,
+      url: 'https://chat.invalid',
+      serviceId: 'bsky_chat',
+      isConfiguredAppView: false,
+      isConfiguredChat: true,
+    })
+    await expect(
+      parseProxyHeader(chatCtx, `${did}#atproto_test`),
+    ).resolves.toEqual({
+      did,
+      url,
+      serviceId: 'atproto_test',
+      isConfiguredAppView: false,
+      isConfiguredChat: false,
+    })
   })
 })
