@@ -183,7 +183,7 @@ Handlers receive a context object with the following properties:
 ```typescript
 type LexRouterHandlerContext<Method, Credentials> = {
   credentials: Credentials // Result of auth function (undefined if no auth)
-  input: InferMethodInput<Method> // Parsed request body (procedures only)
+  input: InferParsedMethodInput<Method> // Parsed request body (procedures only)
   params: InferMethodParams<Method> // Parsed URL query parameters
   request: Request // Original Web Request object
   connection?: ConnectionInfo // Network connection info

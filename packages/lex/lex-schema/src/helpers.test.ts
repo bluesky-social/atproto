@@ -141,6 +141,10 @@ describe('InferParsedMethodInput', () => {
       encoding: 'application/json'
       body: { limit: number; cursor?: string }
     }>()
+    expectTypeOf<l.InferParsedMethodInputBody<typeof _method>>().toEqualTypeOf<{
+      limit: number
+      cursor?: string
+    }>()
   })
 
   it('preserves body types when there is no schema', () => {
@@ -173,6 +177,29 @@ describe('InferParsedMethodInput', () => {
     expectTypeOf<
       l.InferParsedMethodInput<typeof _subscription>
     >().toBeUndefined()
+  })
+})
+
+describe('InferParsedMethodOutput', () => {
+  it('requires fields with defaults only after parsing', () => {
+    const _query = l.query(
+      'com.example.query',
+      l.params(),
+      l.jsonPayload({
+        isFallback: l.optional(l.withDefault(l.boolean(), false)),
+      }),
+    )
+
+    expectTypeOf<l.InferMethodOutputBody<typeof _query>>().toEqualTypeOf<{
+      isFallback?: boolean
+    }>()
+    expectTypeOf<l.InferParsedMethodOutputBody<typeof _query>>().toEqualTypeOf<{
+      isFallback: boolean
+    }>()
+    expectTypeOf<l.InferParsedMethodOutput<typeof _query>>().toEqualTypeOf<{
+      encoding: 'application/json'
+      body: { isFallback: boolean }
+    }>()
   })
 })
 

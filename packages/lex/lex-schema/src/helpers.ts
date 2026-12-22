@@ -10,9 +10,11 @@ import {
   assertStringFormat,
 } from './core.js'
 import {
-  type InferPayload,
-  type InferPayloadBody,
+  type InferPayloadBodyInput,
+  type InferPayloadBodyOutput,
   type InferPayloadEncoding,
+  type InferPayloadInput,
+  type InferPayloadOutput,
   type InferRecordKey,
   type Procedure,
   type Query,
@@ -40,6 +42,10 @@ export function getMain<T extends object>(ns: Main<T>): T {
  */
 export type BinaryData = Restricted<'Binary data'>
 
+/**
+ * The URL query parameters of a method, **post-parse**: as the handler
+ * receives them, with defaults applied.
+ */
 export type InferMethodParams<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
 > =
@@ -51,31 +57,60 @@ export type InferMethodParams<
         ? InferOutput<TParams>
         : never
 
+/**
+ * The request payload (encoding and body) of a procedure, **pre-parse**: as
+ * the client writes it. Fields with defaults are optional.
+ *
+ * @see {@link InferParsedMethodInput} for the post-parse type
+ */
 export type InferMethodInput<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
   B = BinaryData,
 > =
   M extends Procedure<any, any, infer TInput, any, any>
-    ? InferPayload<TInput, B>
+    ? InferPayloadInput<TInput, B>
     : undefined
 
 /**
- * The request input a handler receives after parsing. Callers can omit fields
- * with defaults in {@link InferMethodInput}, but parsing fills them in.
+ * The request payload (encoding and body) of a procedure, **post-parse**: as
+ * the handler receives it, with defaults applied.
+ *
+ * @see {@link InferMethodInput} for the pre-parse type
  */
 export type InferParsedMethodInput<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
   B = BinaryData,
-> = M extends { input: { schema: infer S extends Schema } }
-  ? { encoding: InferMethodInputEncoding<M>; body: InferOutput<S> }
-  : InferMethodInput<M, B>
+> =
+  M extends Procedure<any, any, infer TInput, any, any>
+    ? InferPayloadOutput<TInput, B>
+    : undefined
 
+/**
+ * The request body of a procedure, **pre-parse**: as the client writes it.
+ * Fields with defaults are optional.
+ *
+ * @see {@link InferParsedMethodInputBody} for the post-parse type
+ */
 export type InferMethodInputBody<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
   B = BinaryData,
 > =
   M extends Procedure<any, any, infer TInput, any, any>
-    ? InferPayloadBody<TInput, B>
+    ? InferPayloadBodyInput<TInput, B>
+    : undefined
+
+/**
+ * The request body of a procedure, **post-parse**: as the handler receives
+ * it, with defaults applied.
+ *
+ * @see {@link InferMethodInputBody} for the pre-parse type
+ */
+export type InferParsedMethodInputBody<
+  M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
+  B = BinaryData,
+> =
+  M extends Procedure<any, any, infer TInput, any, any>
+    ? InferPayloadBodyOutput<TInput, B>
     : undefined
 
 export type InferMethodInputEncoding<
@@ -85,24 +120,69 @@ export type InferMethodInputEncoding<
     ? InferPayloadEncoding<TInput>
     : undefined
 
+/**
+ * The response payload (encoding and body) of a query or procedure,
+ * **pre-parse**: as the handler writes it. Fields with defaults are optional.
+ *
+ * @see {@link InferParsedMethodOutput} for the post-parse type
+ */
 export type InferMethodOutput<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
   B = BinaryData,
 > =
   M extends Procedure<any, any, any, infer TOutput, any>
-    ? InferPayload<TOutput, B>
+    ? InferPayloadInput<TOutput, B>
     : M extends Query<any, any, infer TOutput, any>
-      ? InferPayload<TOutput, B>
+      ? InferPayloadInput<TOutput, B>
       : undefined
 
+/**
+ * The response payload (encoding and body) of a query or procedure,
+ * **post-parse**: as the client receives it after validating the response,
+ * with defaults applied.
+ *
+ * @see {@link InferMethodOutput} for the pre-parse type
+ */
+export type InferParsedMethodOutput<
+  M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
+  B = BinaryData,
+> =
+  M extends Procedure<any, any, any, infer TOutput, any>
+    ? InferPayloadOutput<TOutput, B>
+    : M extends Query<any, any, infer TOutput, any>
+      ? InferPayloadOutput<TOutput, B>
+      : undefined
+
+/**
+ * The response body of a query or procedure, **pre-parse**: as the handler
+ * writes it. Fields with defaults are optional.
+ *
+ * @see {@link InferParsedMethodOutputBody} for the post-parse type
+ */
 export type InferMethodOutputBody<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
   B = BinaryData,
 > =
   M extends Procedure<any, any, any, infer TOutput, any>
-    ? InferPayloadBody<TOutput, B>
+    ? InferPayloadBodyInput<TOutput, B>
     : M extends Query<any, any, infer TOutput, any>
-      ? InferPayloadBody<TOutput, B>
+      ? InferPayloadBodyInput<TOutput, B>
+      : undefined
+
+/**
+ * The response body of a query or procedure, **post-parse**: as the client
+ * receives it after validating the response, with defaults applied.
+ *
+ * @see {@link InferMethodOutputBody} for the pre-parse type
+ */
+export type InferParsedMethodOutputBody<
+  M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
+  B = BinaryData,
+> =
+  M extends Procedure<any, any, any, infer TOutput, any>
+    ? InferPayloadBodyOutput<TOutput, B>
+    : M extends Query<any, any, infer TOutput, any>
+      ? InferPayloadBodyOutput<TOutput, B>
       : undefined
 
 export type InferMethodOutputEncoding<
@@ -114,6 +194,10 @@ export type InferMethodOutputEncoding<
       ? InferPayloadEncoding<TOutput>
       : undefined
 
+/**
+ * A subscription message, **post-parse**: as the client receives it, with
+ * defaults applied.
+ */
 export type InferMethodMessage<
   M extends Procedure | Query | Subscription = Procedure | Query | Subscription,
 > =
