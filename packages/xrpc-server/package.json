@@ -59,7 +59,7 @@
     "@types/ws": "^8.5.4",
     "jose": "^5.0.1",
     "multiformats": "^13.0.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "test": "vitest run",
