@@ -17,6 +17,16 @@ import {
 } from './types.js'
 import { ModerationUI } from './ui.js'
 
+// Reads a property set on the object itself, never an inherited one.
+function own<T>(
+  obj: { readonly [key: string]: T } | undefined,
+  key: string,
+): T | undefined {
+  return obj && Object.prototype.hasOwnProperty.call(obj, key)
+    ? obj[key]
+    : undefined
+}
+
 enum ModerationBehaviorSeverity {
   High,
   Medium,
@@ -251,11 +261,12 @@ export class ModerationDecision {
 
   addLabel(target: LabelTarget, label: Label, opts: ModerationOpts) {
     // look up the label definition
+    const knownLabelDef = own(LABELS, label.val)
     const labelDef = CUSTOM_LABEL_VALUE_RE.test(label.val)
-      ? opts.labelDefs?.[label.src]?.find(
+      ? own(opts.labelDefs, label.src)?.find(
           (def) => def.identifier === label.val,
-        ) || LABELS[label.val]
-      : LABELS[label.val]
+        ) || knownLabelDef
+      : knownLabelDef
     if (!labelDef) {
       // ignore labels we don't understand
       return
@@ -283,10 +294,11 @@ export class ModerationDecision {
       !opts.prefs.adultContentEnabled
     ) {
       labelPref = 'hide'
-    } else if (labeler?.labels[labelDef.identifier]) {
-      labelPref = labeler?.labels[labelDef.identifier]
-    } else if (opts.prefs.labels[labelDef.identifier]) {
-      labelPref = opts.prefs.labels[labelDef.identifier]
+    } else {
+      labelPref =
+        own(labeler?.labels, labelDef.identifier) ||
+        own(opts.prefs.labels, labelDef.identifier) ||
+        labelPref
     }
 
     // ignore labels the user has asked to ignore

@@ -737,3 +737,96 @@ describe('Moderation', () => {
     expect(res.ui('contentMedia')).toBeModerationResult(['blur', 'noOverride'])
   })
 })
+
+describe('Moderation: label values without a definition', () => {
+  const values = [
+    'not-a-defined-label',
+    ...Object.getOwnPropertyNames(Object.prototype),
+  ]
+  const author = 'did:web:bob.test'
+  const labeler = 'did:web:labeler.test'
+  const postUri = `at://${author}/app.bsky.feed.post/fake`
+  const profileUri = `at://${author}/app.bsky.actor.profile/self`
+
+  const opts = (labelers: string[] = []): ModerationOpts => ({
+    userDid: 'did:web:alice.test',
+    prefs: {
+      adultContentEnabled: true,
+      labels: {},
+      labelers: labelers.map((did) => ({ did, labels: {} })),
+      mutedWords: [],
+      hiddenPosts: [],
+    },
+    labelDefs: {},
+  })
+
+  const postWith = (
+    postLabels: { val: string; src: string }[],
+    profileLabels: { val: string; src: string }[] = [],
+  ) =>
+    mock.postView({
+      record: {
+        $type: 'app.bsky.feed.post',
+        text: 'Hello',
+        createdAt: new Date().toISOString(),
+      },
+      author: {
+        ...mock.profileViewBasic({ handle: 'bob.test', displayName: 'Bob' }),
+        did: author,
+        labels: profileLabels.map((l) => mock.label({ ...l, uri: profileUri })),
+      },
+      labels: postLabels.map((l) => mock.label({ ...l, uri: postUri })),
+    })
+
+  it.each(values)('ignores the self-label %j on a post', (val) => {
+    const res = moderatePost(postWith([{ val, src: author }]), opts())
+    expect(res.causes).toEqual([])
+  })
+
+  it.each(values)('ignores the self-label %j on a profile', (val) => {
+    const res = moderateProfile(
+      {
+        ...mock.profileViewBasic({ handle: 'bob.test', displayName: 'Bob' }),
+        did: author,
+        labels: [mock.label({ val, src: author, uri: profileUri })],
+      },
+      opts(),
+    )
+    expect(res.causes).toEqual([])
+  })
+
+  it.each(values)(
+    'ignores the self-label %j on the author of a post',
+    (val) => {
+      const res = moderatePost(postWith([], [{ val, src: author }]), opts())
+      expect(res.causes).toEqual([])
+    },
+  )
+
+  it.each(values)('ignores the label %j from a subscribed labeler', (val) => {
+    const res = moderatePost(postWith([{ val, src: labeler }]), opts([labeler]))
+    expect(res.causes).toEqual([])
+  })
+
+  it('uses the definition default when a custom label has no saved preference', () => {
+    const identifier = 'constructor'
+    const res = moderatePost(postWith([{ val: identifier, src: labeler }]), {
+      ...opts([labeler]),
+      labelDefs: {
+        [labeler]: [
+          interpretLabelValueDefinition(
+            {
+              identifier,
+              blurs: 'content',
+              severity: 'alert',
+              defaultSetting: 'warn',
+              locales: [],
+            },
+            labeler,
+          ),
+        ],
+      },
+    })
+    expect(res.causes).toMatchObject([{ type: 'label', setting: 'warn' }])
+  })
+})
