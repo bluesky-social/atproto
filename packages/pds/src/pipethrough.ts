@@ -138,6 +138,7 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
         did,
         serviceId,
         isConfiguredAppView,
+        isConfiguredChat,
       } = await parseProxyInfo(ctx, req, lxm)
       // Phase 1 of service auth updates: the scope check sees the combined
       // did#serviceId form (so OAuth callers' rpc:?aud=did#service scopes
@@ -187,7 +188,7 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
         headers,
       }
 
-      const agent = proxyAgentFor(ctx, isConfiguredAppView)
+      const agent = proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat)
 
       await pipethroughStream(ctx, req, agent, dispatchOptions, (upstream) => {
         res.status(upstream.statusCode)
@@ -258,6 +259,7 @@ export async function pipethrough(
     url: origin,
     did: aud,
     isConfiguredAppView,
+    isConfiguredChat,
   } = await parseProxyInfo(ctx, req, lxm)
 
   const dispatchOptions: Dispatcher.RequestOptions = {
@@ -295,7 +297,7 @@ export async function pipethrough(
   const { headers, body } = await pipethroughRequest(
     ctx,
     req,
-    proxyAgentFor(ctx, isConfiguredAppView),
+    proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat),
     dispatchOptions,
   )
 
@@ -356,6 +358,7 @@ export type ProxyInfo = {
    * set, rather than one resolved from a (user controlled) DID document.
    */
   isConfiguredAppView: boolean
+  isConfiguredChat: boolean
 }
 
 export async function parseProxyInfo(
@@ -374,6 +377,7 @@ export async function parseProxyInfo(
       ...serviceInfo,
       serviceId,
       isConfiguredAppView: serviceInfo === ctx.cfg.bskyAppView,
+      isConfiguredChat: serviceInfo === ctx.cfg.bskyChat,
     }
   }
 
@@ -420,6 +424,17 @@ export const parseProxyHeader = async (
       url: ctx.cfg.bskyAppView.url,
       serviceId,
       isConfiguredAppView: true,
+      isConfiguredChat: false,
+    }
+  }
+
+  if (ctx.cfg.bskyChat && proxyTo === `${ctx.cfg.bskyChat.did}#bsky_chat`) {
+    return {
+      did,
+      url: ctx.cfg.bskyChat.url,
+      serviceId,
+      isConfiguredAppView: false,
+      isConfiguredChat: true,
     }
   }
 
@@ -433,21 +448,32 @@ export const parseProxyHeader = async (
     throw new InvalidRequestError('could not resolve proxy did service url')
   }
 
-  return { did, url, serviceId, isConfiguredAppView: false }
+  return {
+    did,
+    url,
+    serviceId,
+    isConfiguredAppView: false,
+    isConfiguredChat: false,
+  }
 }
 
 /**
- * Only the configured AppView skips SSRF protection. Every other target,
+ * Only the configured AppView and Chat skip SSRF protection. Every other target,
  * including any URL resolved from a DID document, goes through the protected
  * {@link AppContext.proxyAgent}.
  */
 function proxyAgentFor(
   ctx: AppContext,
   isConfiguredAppView: boolean,
+  isConfiguredChat: boolean,
 ): Dispatcher {
-  return isConfiguredAppView && ctx.appViewProxyAgent
-    ? ctx.appViewProxyAgent
-    : ctx.proxyAgent
+  if (isConfiguredAppView && ctx.appViewProxyAgent) {
+    return ctx.appViewProxyAgent
+  }
+  if (isConfiguredChat && ctx.chatProxyAgent) {
+    return ctx.chatProxyAgent
+  }
+  return ctx.proxyAgent
 }
 
 /**
@@ -829,6 +855,13 @@ const defaultService = (
   serviceId: string
   serviceInfo: { url: string; did: string } | null
 } => {
+  if (CHAT_PRIVILEGED_METHODS.has(nsid) && ctx.cfg.bskyChat) {
+    return {
+      serviceId: 'bsky_chat',
+      serviceInfo: ctx.cfg.bskyChat,
+    }
+  }
+
   switch (nsid) {
     case tools.ozone.inbox.appealActionedSubject.$lxm:
     case tools.ozone.communication.createTemplate.$lxm:

@@ -95,6 +95,7 @@ export type AppContextOptions = {
   entrywayAdminClient?: Client
   proxyAgent: undici.Dispatcher
   appViewProxyAgent?: undici.Dispatcher
+  chatProxyAgent?: undici.Dispatcher
   safeFetch: Fetch
   clientAttestationVerifier: ClientAttestationVerifier
   spacePolicyManager: SpacePolicyManager
@@ -139,6 +140,7 @@ export class AppContext implements AsyncDisposable {
   public entrywayAdminClient: Client | undefined
   public proxyAgent: undici.Dispatcher
   public appViewProxyAgent: undici.Dispatcher | undefined
+  public chatProxyAgent: undici.Dispatcher | undefined
   public safeFetch: Fetch
   public clientAttestationVerifier: ClientAttestationVerifier
   public spaceNotifications: SpaceNotifications
@@ -171,6 +173,7 @@ export class AppContext implements AsyncDisposable {
     this.entrywayAdminClient = opts.entrywayAdminClient
     this.proxyAgent = opts.proxyAgent
     this.appViewProxyAgent = opts.appViewProxyAgent
+    this.chatProxyAgent = opts.chatProxyAgent
     this.safeFetch = opts.safeFetch
     this.clientAttestationVerifier = opts.clientAttestationVerifier
     this.spacePolicyManager = opts.spacePolicyManager
@@ -539,14 +542,18 @@ export class AppContext implements AsyncDisposable {
     // The operator sets the AppView's URL, so unlike a DID document's service
     // endpoint, it is allowed to resolve to a private address.
     //
-    // Only this agent is limited. The other one serves whatever service a
-    // user names in `atproto-proxy`: a shared cap there would let one user's
-    // slow service hold every slot and starve all other proxied services.
+    // Only the AppView agent is limited. The general proxy agent serves whatever
+    // service a user names in `atproto-proxy`: a shared cap there would let one
+    // user's slow service hold every slot and starve all other proxied services.
     const appViewProxyAgent = cfg.bskyAppView
       ? buildProxyAgent(
           { ...cfg.proxy, disableSsrfProtection: true },
           appViewLimiter,
         )
+      : undefined
+
+    const chatProxyAgent = cfg.bskyChat
+      ? buildProxyAgent({ ...cfg.proxy, disableSsrfProtection: true })
       : undefined
 
     // The OAuth provider's hooks prioritize accounts granted space access
@@ -777,6 +784,7 @@ export class AppContext implements AsyncDisposable {
       entrywayAdminClient,
       proxyAgent,
       appViewProxyAgent,
+      chatProxyAgent,
       safeFetch,
       clientAttestationVerifier,
       spacePolicyManager,
@@ -868,6 +876,7 @@ export class AppContext implements AsyncDisposable {
       },
       () => this.proxyAgent.destroy(),
       () => this.appViewProxyAgent?.destroy(),
+      () => this.chatProxyAgent?.destroy(),
       () => this.blobstore[Symbol.asyncDispose](),
     ] satisfies Iterable<() => void | PromiseLike<void>>) {
       try {

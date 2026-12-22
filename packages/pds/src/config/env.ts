@@ -124,6 +124,10 @@ export function readEnv() {
     ),
     bskyAppViewMaxQueueMs: envInt('PDS_BSKY_APP_VIEW_MAX_QUEUE_MS'),
 
+    // chat
+    bskyChatUrl: envStr('PDS_BSKY_CHAT_URL'),
+    bskyChatDid: envStr('PDS_BSKY_CHAT_DID'),
+
     // mod service
     modServiceUrl: envStr('PDS_MOD_SERVICE_URL'),
     modServiceDid: envStr('PDS_MOD_SERVICE_DID'),

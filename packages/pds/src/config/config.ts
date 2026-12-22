@@ -234,6 +234,18 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     )
   }
 
+  let bskyChatCfg: ServerConfig['bskyChat'] = null
+  if (env.bskyChatUrl) {
+    assert(
+      env.bskyChatDid,
+      'if bsky chat service url is configured, must configure its did as well.',
+    )
+    bskyChatCfg = {
+      url: env.bskyChatUrl,
+      did: env.bskyChatDid,
+    }
+  }
+
   let modServiceCfg: ServerConfig['modService'] = null
   if (env.modServiceUrl) {
     assert(
@@ -400,6 +412,7 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     moderationEmail: moderationEmailCfg,
     subscription: subscriptionCfg,
     bskyAppView: bskyAppViewCfg,
+    bskyChat: bskyChatCfg,
     modService: modServiceCfg,
     reportService: reportServiceCfg,
     redis: redisCfg,
@@ -426,6 +439,7 @@ export type ServerConfig = {
   moderationEmail: EmailConfig | null
   subscription: SubscriptionConfig
   bskyAppView: BksyAppViewConfig | null
+  bskyChat: BskyChatConfig | null
   modService: ModServiceConfig | null
   reportService: ReportServiceConfig | null
   redis: RedisScratchConfig | null
@@ -681,6 +695,11 @@ export type BksyAppViewConfig = {
    * for the AppView's response after the request has been sent.
    */
   maxQueueMs: number
+}
+
+export type BskyChatConfig = {
+  url: string
+  did: string
 }
 
 export type ModServiceConfig = {
