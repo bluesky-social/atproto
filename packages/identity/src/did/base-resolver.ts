@@ -1,14 +1,14 @@
-import { check } from '@atproto/common-web'
-import * as crypto from '@atproto/crypto'
+import { type DidDocument, check, didDocument } from '@atproto/common-web'
+import { verifySignature } from '@atproto/crypto'
 import { DidNotFoundError, PoorlyFormattedDidDocumentError } from '../errors.js'
 import {
   type AtprotoData,
-  type CacheResult,
-  type DidCache,
-  type DidDocument,
-  didDocument,
-} from '../types.js'
-import * as atprotoData from './atproto-data.js'
+  ensureAtpDocument,
+  ensureAtprotoKey,
+} from './atproto-data.js'
+import type { CacheResult, DidCache } from './did-cache.js'
+
+export type { DidDocument }
 
 export abstract class BaseResolver {
   constructor(public cache?: DidCache) {}
@@ -76,7 +76,7 @@ export abstract class BaseResolver {
     forceRefresh = false,
   ): Promise<AtprotoData> {
     const didDocument = await this.ensureResolve(did, forceRefresh)
-    return atprotoData.ensureAtpDocument(didDocument)
+    return ensureAtpDocument(didDocument)
   }
 
   async resolveAtprotoKey(did: string, forceRefresh = false): Promise<string> {
@@ -84,7 +84,7 @@ export abstract class BaseResolver {
       return did
     } else {
       const didDocument = await this.ensureResolve(did, forceRefresh)
-      return atprotoData.ensureAtprotoKey(didDocument)
+      return ensureAtprotoKey(didDocument)
     }
   }
 
@@ -95,6 +95,6 @@ export abstract class BaseResolver {
     forceRefresh = false,
   ): Promise<boolean> {
     const signingKey = await this.resolveAtprotoKey(did, forceRefresh)
-    return crypto.verifySignature(signingKey, data, sig)
+    return verifySignature(signingKey, data, sig)
   }
 }

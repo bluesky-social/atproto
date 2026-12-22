@@ -17,6 +17,9 @@ export type XrpcHandleResolverOptions = {
    * Fetch function to use for HTTP requests. Allows customizing the request
    * behavior, e.g. adding headers, setting a timeout, mocking, etc.
    *
+   * @note that a safe fetch implementation is not needed as the service URL is
+   * assumed to be trusted.
+   *
    * @default globalThis.fetch
    */
   fetch?: typeof globalThis.fetch

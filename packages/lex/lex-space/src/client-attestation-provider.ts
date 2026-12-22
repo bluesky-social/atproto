@@ -40,6 +40,7 @@ export type ClientAttestationOptions = {
  * @example
  * ```typescript
  * const reader = SpaceReader.openSpace(com.example.forum, spaceUri, {
+ *   safeFetch, // Required outside of browsers and React Native apps
  *   delegationTokenProvider: delegationTokenProviderFor(client.agent),
  *   clientAttestationProvider: clientAttestationProviderFor(clientId, keyset),
  * })
@@ -75,6 +76,7 @@ export function clientAttestationProviderFor(
  * @example
  * ```typescript
  * const reader = SpaceReader.openSpace(com.example.forum, spaceUri, {
+ *   safeFetch, // Required outside of browsers and React Native apps
  *   delegationTokenProvider: delegationTokenProviderFor(client.agent),
  *   clientAttestationProvider: clientAttestationProviderForOAuthClient(oauthClient),
  * })

@@ -10,6 +10,7 @@
     { "path": "../identity/tsconfig.build.json" },
     { "path": "../internal/fetch-node/tsconfig.build.json" },
     { "path": "../internal/opentelemetry-node/tsconfig.build.json" },
+    { "path": "../internal/pipe/tsconfig.build.json" },
     { "path": "../internal/xrpc-utils/tsconfig.build.json" },
     { "path": "../lex/lex-client/tsconfig.build.json" },
     { "path": "../lex/lex-data/tsconfig.build.json" },

@@ -53,7 +53,7 @@ const it = test
       SpaceClient.openSpace(group, space, {
         agent: user.agent,
         didResolver: net.didResolver,
-        fetch: net.fetch,
+        safeFetch: net.fetch,
       })
     const { uri } = await open(alice).create(
       note.$build({ text: 'from alice' }),
@@ -74,7 +74,7 @@ const it = test
         SpaceClient.openSpace(group, uri, {
           agent: user.agent,
           didResolver: net.didResolver,
-          fetch: net.fetch,
+          safeFetch: net.fetch,
           ...options,
         }),
   )
@@ -123,7 +123,7 @@ describe(SpaceClient, () => {
           skey: 'created',
           policy: com.atproto.memberspace.policy.$build({}),
         },
-        { didResolver: net.didResolver, fetch: net.fetch },
+        { didResolver: net.didResolver, safeFetch: net.fetch },
       )
       expect(created).toBeInstanceOf(SpaceClient)
       expect(created.uri).toBe(
@@ -143,9 +143,12 @@ describe(SpaceClient, () => {
     })
 
     it('defaults the key of a literal key type', async ({ net, alice }) => {
-      const created = await SpaceClient.createSpace(alice.agent, bookmarks, {
-        policy: com.atproto.personalspace.policy.$build({}),
-      })
+      const created = await SpaceClient.createSpace(
+        alice.agent,
+        bookmarks,
+        { policy: com.atproto.personalspace.policy.$build({}) },
+        { safeFetch: net.fetch },
+      )
       expect(created.ref.skey).toBe('self')
       expect(await bodyOf(net.to(createSpace)[0])).toMatchObject({
         skey: 'self',
@@ -153,14 +156,18 @@ describe(SpaceClient, () => {
     })
 
     it('lets the PDS generate any other key', async ({ net, alice }) => {
-      const created = await SpaceClient.createSpace(alice.agent, group, {
-        policy: com.atproto.memberspace.policy.$build({}),
-      })
+      const created = await SpaceClient.createSpace(
+        alice.agent,
+        group,
+        { policy: com.atproto.memberspace.policy.$build({}) },
+        { safeFetch: net.fetch },
+      )
       expect(isValidTid(created.ref.skey)).toBe(true)
       expect(await bodyOf(net.to(createSpace)[0])).not.toHaveProperty('skey')
     })
 
     it('accepts a namespace exporting the space schema as main', async ({
+      net,
       alice,
     }) => {
       const created = await SpaceClient.createSpace(
@@ -170,6 +177,7 @@ describe(SpaceClient, () => {
           skey: 'namespaced',
           policy: com.atproto.memberspace.policy.$build({}),
         },
+        { safeFetch: net.fetch },
       )
       expect(created.schema).toBe(group)
       expectTypeOf(created).toEqualTypeOf<SpaceClient<typeof group>>()
@@ -186,35 +194,44 @@ describe(SpaceClient, () => {
     })
 
     it('accepts a namespace exporting the space schema as main', ({
+      net,
       bob,
       space,
     }) => {
       const opened = SpaceClient.openSpace({ main: group }, space, {
         agent: bob.agent,
+        safeFetch: net.fetch,
       })
       expect(opened.schema).toBe(group)
       expectTypeOf(opened).toEqualTypeOf<SpaceClient<typeof group>>()
 
-      const reader = SpaceReader.openSpace({ main: group }, space)
+      const reader = SpaceReader.openSpace({ main: group }, space, {
+        safeFetch: net.fetch,
+      })
       expect(reader.schema).toBe(group)
       expectTypeOf(reader).toEqualTypeOf<SpaceReader<typeof group>>()
     })
 
-    it('opens a space by its authority and key', ({ alice, bob, space }) => {
+    it('opens a space by its authority and key', ({
+      net,
+      alice,
+      bob,
+      space,
+    }) => {
       const { skey } = SpaceRef.parse(space)
       const opened = SpaceClient.openSpace(
         group,
         { authority: alice.did, skey },
-        { agent: bob.agent },
+        { agent: bob.agent, safeFetch: net.fetch },
       )
       expect(opened.uri).toBe(space)
     })
 
-    it('defaults the key of a literal key type', ({ alice, bob }) => {
+    it('defaults the key of a literal key type', ({ net, alice, bob }) => {
       const opened = SpaceClient.openSpace(
         bookmarks,
         { authority: alice.did },
-        { agent: bob.agent },
+        { agent: bob.agent, safeFetch: net.fetch },
       )
       expect(opened.uri).toBe(
         `at:space/${alice.did}/${bookmarks.spaceType}/self`,
@@ -231,9 +248,11 @@ describe(SpaceClient, () => {
       const uri = net.createSpace(alice)
       const calls = recordCalls(net.fetch)
       // No didResolver either: resolving an identity would use `fetch`
+      // (did:plc) or `safeFetch` (did:web)
       const bobSpace = SpaceClient.openSpace(group, uri, {
         agent: bob.agent,
         fetch: calls.fetch,
+        safeFetch: calls.fetch,
       })
 
       const rkey = rkeyOf(
@@ -405,7 +424,7 @@ describe(SpaceClient, () => {
       open,
     }) => {
       const calls = recordCalls(net.fetch)
-      const bobSpace = open(bob, space, { fetch: calls.fetch })
+      const bobSpace = open(bob, space, { safeFetch: calls.fetch })
       const fromAlice = note.$build({ text: 'from alice' })
 
       const { records } = await bobSpace.list(note.$type, {
@@ -439,7 +458,7 @@ describe(SpaceClient, () => {
     }) => {
       const calls = recordCalls(net.fetch)
       expect(
-        await collect(open(bob, space, { fetch: calls.fetch }).writers()),
+        await collect(open(bob, space, { safeFetch: calls.fetch }).writers()),
       ).toEqual([
         expect.objectContaining({
           $type: defs.repoWrite.$type,
@@ -465,7 +484,7 @@ describe(SpaceClient, () => {
       open,
     }) => {
       const calls = recordCalls(net.fetch)
-      await open(bob, space, { fetch: calls.fetch }).get(note.$type, {
+      await open(bob, space, { safeFetch: calls.fetch }).get(note.$type, {
         repo: alice.did,
         rkey: aliceNoteRkey,
         headers: async () => ({ 'x-caller': 'yes' }),
@@ -515,7 +534,7 @@ describe(SpaceClient, () => {
 
         await expect(
           read(
-            open(bob, space, { fetch: calls.fetch }),
+            open(bob, space, { safeFetch: calls.fetch }),
             alice.did,
             aliceNoteRkey,
           ),
@@ -539,7 +558,7 @@ describe(SpaceClient, () => {
       const calls = recordCalls(net.fetch)
 
       const records = await collect(
-        open(alice, uri, { fetch: calls.fetch }).listAll(note.$type, {
+        open(alice, uri, { safeFetch: calls.fetch }).listAll(note.$type, {
           repo: bob.did,
           limit: 1,
         }),
@@ -595,7 +614,7 @@ describe(SpaceClient, () => {
       const calls = recordCalls(net.fetch)
 
       const records = await collect(
-        open(alice, uri, { fetch: calls.fetch }).allRecords(),
+        open(alice, uri, { safeFetch: calls.fetch }).allRecords(),
       )
       expect(records.map((r) => r.repo)).toEqual([alice.did])
       expect(calls.to(com.atproto.space.getRepo)).toEqual([])
@@ -770,7 +789,7 @@ describe(SpaceClient, () => {
       })
 
       await expect(
-        open(bob, blobSpace, { fetch: calls.fetch }).getBlob({
+        open(bob, blobSpace, { safeFetch: calls.fetch }).getBlob({
           repo: alice.did,
           cid,
         }),
@@ -787,7 +806,7 @@ describe(SpaceClient, () => {
       open,
     }) => {
       const calls = recordCalls(net.fetch)
-      const bobSpace = open(bob, space, { fetch: calls.fetch })
+      const bobSpace = open(bob, space, { safeFetch: calls.fetch })
 
       await Promise.all([
         bobSpace.list(note.$type, { repo: alice.did }),
@@ -805,7 +824,7 @@ describe(SpaceClient, () => {
       open,
     }) => {
       const calls = recordCalls(net.fetch)
-      const bobSpace = open(bob, space, { fetch: calls.fetch })
+      const bobSpace = open(bob, space, { safeFetch: calls.fetch })
 
       const credential = await bobSpace.authorize()
       expect(credential.spaceRev).toEqual(expect.any(String))
@@ -830,7 +849,7 @@ describe(SpaceClient, () => {
             )
           : net.fetch(request),
       )
-      const carolSpace = open(carol, space, { fetch: calls.fetch })
+      const carolSpace = open(carol, space, { safeFetch: calls.fetch })
 
       await expect(carolSpace.authorize()).rejects.toMatchObject({
         error: 'SpaceNotFound',
@@ -852,7 +871,7 @@ describe(SpaceClient, () => {
       const calls = recordCalls(net.fetch)
       const reader = SpaceReader.openSpace(group, space, {
         didResolver: net.didResolver,
-        fetch: calls.fetch,
+        safeFetch: calls.fetch,
         delegationTokenProvider: delegationTokenProviderFor(bob.agent),
       })
 
@@ -886,7 +905,7 @@ describe(SpaceClient, () => {
 
       const reader = SpaceReader.openSpace(group, publicSpace, {
         didResolver: net.didResolver,
-        fetch: calls.fetch,
+        safeFetch: calls.fetch,
       })
 
       const { records } = await reader.getRepoSnapshot({

@@ -14,9 +14,16 @@ const response = await safeFetch('https://api.github.com/repos/nodejs/node', {
   redirect: 'follow',
 })
 const data = await response.json()
+
+// Closes its connections once no longer needed
+await safeFetch.destroy()
 ```
 
 By default, `createSafeFetch` allows HTTPS on port 443, blocks private and reserved IP addresses and a list of forbidden domains, sets a 10-second timeout, and limits response bodies to 512 KiB. Destination checks also apply to redirects, and IP addresses are checked when connecting.
+
+The fetch functions this package creates own an undici dispatcher: dispose of them with `destroy()` (or `await using`, through `Symbol.asyncDispose`) to close its connections.
+
+Their dispatcher also guards transfers, so that a peer cannot hold a request open by dripping its response. By default, the final response headers must arrive within 30 seconds of the request upload (`headersDeadline`), a request may receive at most 10 1xx responses (`maxInformationalResponses`), and the upload and response body must sustain 1 KiB/s, with at most 10 seconds without progress (`minTransferRate`). `maxResponseSize` (bytes received, before decoding) and `maxResponsePause` (how long the consumer may keep a response body paused) are off by default. Set a guard to `false` to disable it. An invalid value throws a `TypeError`.
 
 Pass `redirect` explicitly on each call: use `'follow'`, `'manual'`, or `'error'`. Configure the wrapper with options such as `timeout` (milliseconds), `responseMaxSize` (bytes), and `forbiddenDomainNames`. If you supply a custom `fetch`, it must honor Undici's `dispatcher` option; do not pass a separate dispatcher on individual calls.
 

@@ -151,9 +151,7 @@ export class LexInstaller implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    // @NOTE This historically required a cleanup, which we might re-introduce
-    // later if needed, so we keep this to maintain the async disposal
-    // interface (future proofing + backward compatibility).
+    await this.resolver[Symbol.asyncDispose]()
   }
 
   /**

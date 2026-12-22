@@ -35,9 +35,9 @@
     "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
   },
   "dependencies": {
-    "@atproto-labs/fetch": "workspace:^",
     "@atproto-labs/fetch-node": "workspace:^",
     "@atproto-labs/opentelemetry-node": "workspace:^",
+    "@atproto-labs/pipe": "workspace:^",
     "@atproto-labs/simple-store": "workspace:^",
     "@atproto-labs/simple-store-memory": "workspace:^",
     "@atproto-labs/simple-store-redis": "workspace:^",

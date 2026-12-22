@@ -1,4 +1,5 @@
 import {
+  type DidDocument,
   getDid,
   getFeedGenEndpoint,
   getHandle,
@@ -7,7 +8,6 @@ import {
   getSigningKey,
 } from '@atproto/common-web'
 import * as crypto from '@atproto/crypto'
-import type { AtprotoData, DidDocument } from '../types.js'
 
 export {
   getDid,
@@ -15,6 +15,15 @@ export {
   getHandle,
   getNotifEndpoint as getNotif,
   getPdsEndpoint as getPds,
+}
+
+export type { DidDocument }
+
+export type AtprotoData = {
+  did: string
+  signingKey: string
+  handle: string
+  pds: string
 }
 
 export const getKey = (doc: DidDocument): string | undefined => {

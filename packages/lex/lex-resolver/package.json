@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@atproto-labs/did-resolver": "workspace:^",
+    "@atproto-labs/fetch": "workspace:^",
     "@atproto/crypto": "workspace:^",
     "@atproto/lex-data": "workspace:^",
     "@atproto/lex-document": "workspace:^",

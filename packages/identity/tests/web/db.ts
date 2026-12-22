@@ -1,4 +1,4 @@
-import type { DidDocument } from '../../src/types.js'
+import type { DidDocument } from '@atproto/common-web'
 
 interface DidStore {
   put(key: string, val: string): Promise<void>

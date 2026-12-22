@@ -26,7 +26,7 @@ export type CreateDidResolverOptions = {
 
 export function createDidResolver(
   options: CreateDidResolverOptions = {},
-): DidResolver<AtprotoIdentityDidMethods> {
+): DidResolverCached<AtprotoIdentityDidMethods> {
   const { didResolver, didCache, onDidCacheError } = options
 
   if (didResolver instanceof DidResolverCached && !didCache) {

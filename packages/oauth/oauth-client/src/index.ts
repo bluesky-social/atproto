@@ -6,6 +6,7 @@ export {
   FetchError,
   FetchRequestError,
   FetchResponseError,
+  type GetSafeFetchOptions,
 } from '@atproto-labs/fetch'
 export * from '@atproto-labs/handle-resolver'
 

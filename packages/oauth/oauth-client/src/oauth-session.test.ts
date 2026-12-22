@@ -70,7 +70,9 @@ function createSession(
   } as unknown as OAuthServerAgent
   const sessionGetter = { getSession, delStored } as unknown as SessionGetter
 
-  const session = new OAuthSession(server, DID, sessionGetter, fetch)
+  const session = new OAuthSession(server, DID, sessionGetter, {
+    safeFetch: fetch,
+  })
   const lastRequest = () => new Request(...fetch.mock.lastCall!)
 
   return { session, fetch, getSession, delStored, lastRequest }

@@ -33,6 +33,9 @@ describe('HTTP draining', () => {
       await finishRequest.promise
       res.send('complete')
     })
+    // The resources destroy() disposes of
+    const idResolver = { [Symbol.asyncDispose]: vi.fn(async () => {}) }
+    const federatedFetch = { [Symbol.asyncDispose]: vi.fn(async () => {}) }
     const ctx = {
       cfg: config,
       dataplaneHostList: undefined,
@@ -42,6 +45,8 @@ describe('HTTP draining', () => {
       },
       typeaheadProhibitedTerms: undefined,
       etcd: undefined,
+      idResolver,
+      federatedFetch,
     } as unknown as AppContext
     const bsky = new BskyAppView({ ctx, app })
     const server = await bsky.start()
@@ -63,6 +68,9 @@ describe('HTTP draining', () => {
       expect(response.status).toBe(200)
       expect(await response.text()).toBe('complete')
       await destroyPromise
+
+      expect(idResolver[Symbol.asyncDispose]).toHaveBeenCalledOnce()
+      expect(federatedFetch[Symbol.asyncDispose]).toHaveBeenCalledOnce()
     } finally {
       finishRequest.resolve()
       await destroyPromise

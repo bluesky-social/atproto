@@ -24,24 +24,39 @@ export class DataPlaneServer {
     this.terminator = createHttpTerminator({ server })
   }
 
+  /**
+   * @param safeFetch - Used for the hosts named by DID documents and handles.
+   * Defaults to an SSRF-protected fetch: pass `globalThis.fetch` to resolve
+   * identities hosted on a private network (e.g. localhost).
+   */
   static async create(
     db: Database,
     port: number,
     plcUrl?: string,
-    fetch?: Fetch,
+    safeFetch?: Fetch,
   ) {
     const app = express()
     const didCache = new MemoryCache()
-    const idResolver = new IdResolver({ plcUrl, didCache, fetch })
+    const idResolver = new IdResolver({ plcUrl, didCache, safeFetch })
     const routes = createRoutes(db, idResolver)
     app.use(expressConnectMiddleware({ routes }))
     const server = app.listen(port)
-    await events.once(server, 'listening')
+    try {
+      await events.once(server, 'listening')
+    } catch (err) {
+      // Nothing owns the resolver yet: it would otherwise leak its safe fetch
+      await idResolver[Symbol.asyncDispose]()
+      throw err
+    }
     return new DataPlaneServer(server, idResolver)
   }
 
   async destroy() {
-    await this.terminator.terminate()
+    try {
+      await this.terminator.terminate()
+    } finally {
+      await this.idResolver[Symbol.asyncDispose]()
+    }
   }
 
   async [Symbol.asyncDispose]() {

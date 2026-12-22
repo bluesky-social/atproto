@@ -211,20 +211,32 @@ export function cancelBodyOnError<T>(
   }
 }
 
+export type FetchOkProcessorOptions = FetchOkTransformerOptions
 export function fetchOkProcessor(
-  customMessage?: string | ResponseMessageGetter,
+  options?: FetchOkProcessorOptions,
 ): ResponseTransformer {
   return cancelBodyOnError((response) => {
-    return fetchOkTransformer(response, customMessage)
+    return fetchOkTransformer(response, options)
   })
 }
 
+export type FetchOkTransformerOptions = {
+  customMessage?: string | ResponseMessageGetter
+  /**
+   * The only status codes accepted.
+   * @default any 2xx status ({@link Response.ok})
+   */
+  statusCodes?: readonly number[]
+}
 export async function fetchOkTransformer(
   response: Response,
-  customMessage?: string | ResponseMessageGetter,
+  options?: FetchOkTransformerOptions,
 ) {
-  if (response.ok) return response
-  throw await FetchResponseError.from(response, customMessage)
+  const accepted = options?.statusCodes
+    ? options.statusCodes.includes(response.status)
+    : response.ok
+  if (accepted) return response
+  throw await FetchResponseError.from(response, options?.customMessage)
 }
 
 export function fetchMaxSizeProcessor(maxBytes: number): ResponseTransformer {
@@ -244,9 +256,9 @@ export function fetchResponseMaxSizeChecker(
   if (maxBytes === Infinity) return response
   checkLength(response, maxBytes)
 
-  // Some engines (react-native 👀) don't expose a body property. In that case,
-  // we will only rely on the Content-Length header.
-  if (!response.body) return response
+  // React Native can't wrap the body (see TransformedResponse.canWrap): only
+  // the Content-Length header is checked there.
+  if (!TransformedResponse.canWrap(response)) return response
 
   const transform = new MaxBytesTransformStream(
     maxBytes,

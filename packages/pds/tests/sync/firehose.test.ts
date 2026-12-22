@@ -17,7 +17,7 @@ const it = noAppViewTest
   .extend('createAndReadFirehose', { scope: 'file' }, ({ network }) => {
     const idResolver = new IdResolver({
       plcUrl: network.plc.url,
-      fetch: globalThis.fetch,
+      safeFetch: globalThis.fetch,
     })
     mockResolvers(idResolver, network.pds)
 

@@ -33,6 +33,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@atproto-labs/fetch": "workspace:^",
     "@atproto-labs/simple-store": "workspace:^",
     "@atproto-labs/simple-store-memory": "workspace:^",
     "@atproto/did": "workspace:^",

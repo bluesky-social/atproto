@@ -1,5 +1,5 @@
 import { Transform, type TransformCallback } from 'node:stream'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import { createSafeFetch as createSsrfSafeFetch } from '@atproto-labs/fetch-node'
 
 const DEFAULT_RESPONSE_MAX_SIZE = 10 * 1024 * 1024
 
@@ -16,7 +16,7 @@ export const createSafeFetch = ({
    */
   followRedirects?: boolean
 } = {}) => {
-  const safeFetch = safeFetchWrap({
+  const safeFetch = createSsrfSafeFetch({
     allowCustomPort: true,
     allowImplicitRedirect: true,
     allowIpHost: false,

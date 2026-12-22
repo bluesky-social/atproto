@@ -4,7 +4,8 @@ import { XrpcResponseError, buildAgent, xrpc } from '@atproto/lex-client'
 import { SPACE_CREDENTIAL_MAX_AGE_SEC, spaceHostAud } from '@atproto/space'
 import { SpaceRef, type SpaceRefString } from '@atproto/syntax'
 import { createDidResolver } from '@atproto-labs/did-resolver'
-import type { AtprotoDidResolver } from '@atproto-labs/did-resolver'
+import type { CreateDidResolverOptions } from '@atproto-labs/did-resolver'
+import { getSafeFetch } from '@atproto-labs/fetch'
 import { CachedGetter, type Getter } from '@atproto-labs/simple-store'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import type { ClientAttestationProvider } from './client-attestation-provider.js'
@@ -48,7 +49,7 @@ export type SpaceCredentialProvider = (
   options?: SpaceCredentialProviderOptions,
 ) => Promise<SpaceCredential>
 
-export type BuildSpaceCredentialProviderOptions = {
+export type BuildSpaceCredentialProviderOptions = CreateDidResolverOptions & {
   /**
    * Provides the delegation tokens exchanged for space credentials. Only
    * spaces with public read access can be read without.
@@ -67,29 +68,17 @@ export type BuildSpaceCredentialProviderOptions = {
    * endpoint does not confirm the registration.
    */
   notifyRegistrationProvider?: NotifyRegistrationProvider
-
-  /**
-   * Resolves the space authority and the space's members to their PDS and
-   * `#atproto_kem` key.
-   */
-  didResolver?: AtprotoDidResolver
-
-  /**
-   * Used for all requests. Defaults to `globalThis.fetch`. On a server, pass
-   * one that refuses private and loopback addresses (e.g. `safeFetchWrap()`
-   * from `@atproto-labs/fetch-node`): the hosts requested are named by DID
-   * documents.
-   */
-  fetch?: typeof globalThis.fetch
 }
 
 export function buildSpaceCredentialProvider({
-  fetch = globalThis.fetch,
-  didResolver = createDidResolver({ fetch }),
   clientAttestationProvider,
   delegationTokenProvider,
   notifyRegistrationProvider,
+  ...options // CreateDidResolverOptions
 }: BuildSpaceCredentialProviderOptions): SpaceCredentialProvider {
+  const safeFetch = getSafeFetch(options)
+  const didResolver = createDidResolver({ ...options, safeFetch })
+
   return async (space, { signal, renew } = {}) => {
     const [service, delegationToken, clientAttestation, notify] =
       await Promise.all([
@@ -107,7 +96,7 @@ export function buildSpaceCredentialProvider({
 
     signal?.throwIfAborted?.()
 
-    const agent = buildAgent({ fetch, service })
+    const agent = buildAgent({ fetch: safeFetch, service })
     const res = await xrpc(agent, authorizeSpaceSync, {
       signal,
       body: {

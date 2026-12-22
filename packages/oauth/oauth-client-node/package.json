@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@atproto-labs/did-resolver": "workspace:^",
+    "@atproto-labs/fetch-node": "workspace:^",
     "@atproto-labs/handle-resolver-node": "workspace:^",
     "@atproto-labs/simple-store": "workspace:^",
     "@atproto/did": "workspace:^",

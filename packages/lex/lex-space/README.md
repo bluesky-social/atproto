@@ -39,6 +39,7 @@ for await (const { repo, collection, record } of space.allRecords()) {
   - [The policy](#the-policy)
   - [The lifecycle](#the-lifecycle)
 - [Building a sync service](#building-a-sync-service)
+  - [Running on a server](#running-on-a-server)
   - [Obtaining credentials](#obtaining-credentials)
   - [Syncing repos](#syncing-repos)
   - [Notifications](#notifications)
@@ -332,18 +333,25 @@ A sync service keeps its own copy of spaces, e.g. to index them for the users of
 
 ### Running on a server
 
-The hosts a reader contacts are named by DID documents (the space authority's PDS, each writer's PDS, a `did:web` host), which anyone can publish, and its requests carry space credentials. The default `fetch` is `globalThis.fetch`, so on a server, pass one that refuses private and loopback addresses, such as `safeFetchWrap()` from `@atproto-labs/fetch-node`. It is used for DID resolution too, unless you pass your own `didResolver`, which must then be built with it:
+The hosts a reader contacts are named by DID documents (the space authority's PDS, each writer's PDS, a `did:web` host), which anyone can publish, and its requests carry space credentials. They are sent with `safeFetch`, which is required outside of browsers and React Native apps: on a server, pass one that refuses private and loopback addresses, such as `createSafeFetch()` from `@atproto-labs/fetch-node`. It is used for `did:web` resolution too, unless you pass your own `didResolver`, which must then be built with it. `fetch` is only used for the PLC directory.
 
 ```typescript
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import { Spaces } from '@atproto/lex-space'
+import { createSafeFetch } from '@atproto-labs/fetch-node'
 
-const fetch = safeFetchWrap({
+await using safeFetch = createSafeFetch({
   // The defaults (512 kB, 10 s) are too tight to pull whole repos
   responseMaxSize: 64 * 1024 * 1024,
   timeout: 60_000,
 })
-const reader = SpaceReader.openSpace(com.example.forum, spaceUri, {
-  fetch,
+
+// Set up once, and share between the spaces the service opens
+const spaces = new Spaces({
+  // fetch, // Defaults to "globalThis.fetch", used only for calls to trusted services (PLC)
+  safeFetch,
+})
+
+const reader = spaces.openReader(com.example.forum, spaceUri, {
   delegationTokenProvider,
 })
 ```
@@ -442,7 +450,10 @@ const space = SpaceClient.openSpace(com.example.forum, spaceUri, {
   // Resolves the space authority and members to their PDS and keys. Defaults
   // to a new caching resolver for did:plc (through plc.directory) and did:web:
   // pass one to share its cache between instances.
-  didResolver: createDidResolver({ plcDirectoryUrl: 'http://localhost:2582' }),
+  didResolver: createDidResolver({
+    plcDirectoryUrl: 'http://localhost:2582',
+    safeFetch,
+  }),
 
   // For spaces that only grant access to specific apps. Signs with the keyset
   // of a confidential OAuth client. `clientAttestationProviderFor(clientId,
@@ -453,9 +464,26 @@ const space = SpaceClient.openSpace(com.example.forum, spaceUri, {
   // Registers for notifications of updates to the space (see Notifications)
   notifyRegistrationProvider,
 
-  // Used for every request to hosts other than the user's PDS (e.g. to
-  // enforce your own network policy)
-  fetch,
+  // Used for every request to hosts other than the user's PDS and the PLC
+  // directory (e.g. to enforce your own network policy). Required outside of
+  // browsers and React Native apps.
+  safeFetch,
+})
+```
+
+To set the options shared by an app (all of the above but `agent`) once, create a `Spaces`. Its `openSpace()`, `createSpace()` and `openReader()` take the options of the methods above, which override the shared ones, and the spaces they open share its DID resolver, and so its cache:
+
+```typescript
+import { Spaces } from '@atproto/lex-space'
+
+const spaces = new Spaces({ safeFetch, clientAttestationProvider })
+
+const space = spaces.openSpace(com.example.forum, spaceUri, {
+  agent: client.agent,
+})
+const created = await spaces.createSpace(client.agent, com.example.forum, {
+  skey: 'general',
+  policy: memberspace.policy.$build({}),
 })
 ```
 

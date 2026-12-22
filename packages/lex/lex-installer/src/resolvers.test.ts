@@ -113,7 +113,9 @@ describe('HttpResolver', () => {
     const fetch = vi.fn<Fetch>(async () =>
       Response.json(lexiconDoc('app.bsky.unspecced.defs')),
     )
-    const resolver = new HttpResolver('https://example.com/lexicons/', fetch)
+    const resolver = new HttpResolver('https://example.com/lexicons/', {
+      safeFetch: fetch,
+    })
 
     const resolved = await resolver.resolve(
       NSID.from('app.bsky.unspecced.defs'),
@@ -132,7 +134,9 @@ describe('HttpResolver', () => {
     const fetch = vi.fn<Fetch>(async () =>
       Response.json(lexiconDoc('com.example.foo')),
     )
-    const resolver = new HttpResolver('https://example.com/lexicons', fetch)
+    const resolver = new HttpResolver('https://example.com/lexicons', {
+      safeFetch: fetch,
+    })
 
     await resolver.resolve(NSID.from('com.example.foo'))
     expect(fetch).toHaveBeenCalledWith(
@@ -143,16 +147,27 @@ describe('HttpResolver', () => {
 
   it('returns null on a 404 (falls through to the next resolver)', async () => {
     const fetch = vi.fn<Fetch>(async () => new Response(null, { status: 404 }))
-    const resolver = new HttpResolver('https://example.com/', fetch)
+    const resolver = new HttpResolver('https://example.com/', {
+      safeFetch: fetch,
+    })
 
     expect(await resolver.resolve(NSID.from('com.example.foo'))).toBeNull()
+  })
+
+  it('requires a safeFetch outside of a browser', () => {
+    expect(
+      () =>
+        new HttpResolver('https://example.com/', { fetch: globalThis.fetch }),
+    ).toThrow(TypeError)
   })
 
   it('throws on a non-404 error status', async () => {
     const fetch = vi.fn<Fetch>(
       async () => new Response('oops', { status: 500 }),
     )
-    const resolver = new HttpResolver('https://example.com/', fetch)
+    const resolver = new HttpResolver('https://example.com/', {
+      safeFetch: fetch,
+    })
 
     await expect(
       resolver.resolve(NSID.from('com.example.foo')),
@@ -170,7 +185,7 @@ describe(LexiconResolver, () => {
   }) => {
     await writeLexicon(join(dir, 'nested'), 'com.example.foo')
 
-    const resolver = new LexiconResolver(options(dir), [
+    await using resolver = new LexiconResolver(options(dir), [
       { type: 'directory', path: './nested' },
     ])
 
@@ -178,27 +193,62 @@ describe(LexiconResolver, () => {
     expect(resolved?.lexicon.id).toBe('com.example.foo')
   })
 
-  it('builds an http resolver and routes the shared fetch through it', async ({
+  it('builds an http resolver that sends its requests with safeFetch', async ({
     dir,
   }) => {
-    const fetch = vi.fn<Fetch>(async () =>
+    const fetch = vi.fn<Fetch>(async () => new Response(null, { status: 500 }))
+    const safeFetch = vi.fn<Fetch>(async () =>
       Response.json(lexiconDoc('app.bsky.internal.foo')),
     )
 
-    const resolver = new LexiconResolver({ ...options(dir), fetch }, [
-      {
-        type: 'http',
-        base: 'https://example.com/lexicons/',
-        include: ['app.bsky.internal.*'],
-      },
-    ])
+    await using resolver = new LexiconResolver(
+      { ...options(dir), fetch, safeFetch },
+      [
+        {
+          type: 'http',
+          base: 'https://example.com/lexicons/',
+          include: ['app.bsky.internal.*'],
+        },
+      ],
+    )
 
     const resolved = await resolver.resolve(NSID.from('app.bsky.internal.foo'))
     expect(resolved?.lexicon.id).toBe('app.bsky.internal.foo')
-    expect(fetch).toHaveBeenCalledWith(
+    expect(safeFetch).toHaveBeenCalledWith(
       'https://example.com/lexicons/app/bsky/internal/foo.json',
       { redirect: 'error' },
     )
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('refuses an http resolver base on a private address by default', async ({
+    dir,
+  }) => {
+    const fetch = vi.fn<Fetch>(async () =>
+      Response.json(lexiconDoc('com.example.foo')),
+    )
+
+    await using resolver = new LexiconResolver({ ...options(dir), fetch }, [
+      { type: 'http', base: 'https://127.0.0.1/lexicons/' },
+    ])
+
+    await expect(
+      resolver.resolve(NSID.from('com.example.foo')),
+    ).rejects.toThrow()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('does not dispose of the safeFetch it is given', async ({ dir }) => {
+    const dispose = vi.fn(async () => {})
+    const safeFetch = Object.assign(
+      vi.fn<Fetch>(async () => new Response(null, { status: 404 })),
+      { [Symbol.asyncDispose]: dispose },
+    )
+
+    const resolver = new LexiconResolver({ ...options(dir), safeFetch }, [])
+    await resolver[Symbol.asyncDispose]()
+
+    expect(dispose).not.toHaveBeenCalled()
   })
 
   it('throws on an unsupported resolver type', ({ dir }) => {

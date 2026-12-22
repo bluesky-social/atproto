@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { JoseKey } from '@atproto/oauth-provider/provider'
 import { ReplayManager } from '@atproto/oauth-provider/verifier'
 import { buildClientAttestation } from '@atproto/space'
+import { toRequestTransformer } from '@atproto-labs/fetch-node'
 import { ClientAttestationVerifier } from './client-attestation-verifier.js'
 
 const CLIENT_ID = 'https://app.example.com/client-metadata.json'
@@ -23,12 +24,12 @@ const metadata = (keys: { jwks?: unknown; jwks_uri?: string } = {}) => ({
 
 /** A verifier whose fetch serves `routes` by URL, with its own replay store. */
 const verifierFor = (routes: Record<string, unknown>) => {
-  const fetch = async (input: Request) => {
-    const body = routes[input.url]
+  const safeFetch = toRequestTransformer(async (request) => {
+    const body = routes[request.url]
     return body
       ? Response.json(body)
       : new Response('not found', { status: 404 })
-  }
+  })
   const seen = new Set<string>()
   const replayManager = new ReplayManager({
     unique: (namespace, nonce) => {
@@ -38,7 +39,7 @@ const verifierFor = (routes: Record<string, unknown>) => {
       return true
     },
   })
-  return new ClientAttestationVerifier(fetch as never, replayManager)
+  return new ClientAttestationVerifier(safeFetch, replayManager)
 }
 
 const it = test

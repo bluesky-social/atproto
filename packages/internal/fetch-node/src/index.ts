@@ -7,6 +7,7 @@ export * from './dispatch.js'
 export * from './lookup.js'
 export * from './safe.js'
 export * from './unicast.js'
+export * from './transfer-guard.js'
 
 export {
   /** @deprecated use {@link DispatcherFetchOptions} instead */

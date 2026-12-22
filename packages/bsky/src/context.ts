@@ -47,7 +47,7 @@ export class AppContext {
       authVerifier: AuthVerifier
       featureGatesClient: FeatureGatesClient
       blobDispatcher: Dispatcher
-      federatedFetch: typeof globalThis.fetch
+      federatedFetch: typeof globalThis.fetch & Partial<AsyncDisposable>
       kwsClient: KwsClient | undefined
     },
   ) {}
@@ -136,7 +136,7 @@ export class AppContext {
     return this.opts.blobDispatcher
   }
 
-  get federatedFetch(): typeof globalThis.fetch {
+  get federatedFetch(): typeof globalThis.fetch & Partial<AsyncDisposable> {
     return this.opts.federatedFetch
   }
 

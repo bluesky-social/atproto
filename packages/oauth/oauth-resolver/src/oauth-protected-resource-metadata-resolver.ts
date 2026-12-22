@@ -4,10 +4,12 @@ import {
 } from '@atproto/oauth-types'
 import {
   type Fetch,
-  FetchResponseError,
-  bindFetch,
   cancelBody,
+  fetchJsonProcessor,
+  fetchJsonValidatorProcessor,
+  fetchOkProcessor,
 } from '@atproto-labs/fetch'
+import { pipe } from '@atproto-labs/pipe'
 import {
   CachedGetter,
   type GetCachedOptions,
@@ -15,7 +17,7 @@ import {
   type StoreErrorHandler,
   swallowStoreErrors,
 } from '@atproto-labs/simple-store'
-import { contentMime } from './util.js'
+import { type BoundedSafeFetchOptions, boundedSafeFetch } from './fetch.js'
 
 export type { GetCachedOptions, OAuthProtectedResourceMetadata }
 
@@ -24,16 +26,24 @@ export type ProtectedResourceMetadataCache = SimpleStore<
   OAuthProtectedResourceMetadata | null
 >
 
-export type OAuthProtectedResourceMetadataResolverConfig = {
-  allowHttpResource?: boolean
+export type OAuthProtectedResourceMetadataResolverOptions =
+  BoundedSafeFetchOptions & {
+    allowHttpResource?: boolean
 
-  /**
-   * Called when the metadata cache throws. The cache is best-effort: failures
-   * are logged (by default) and degrade to a cache miss + refetch, rather than
-   * being propagated.
-   */
-  onCacheError?: StoreErrorHandler<string>
-}
+    /**
+     * Called when the metadata cache throws. The cache is best-effort: failures
+     * are logged (by default) and degrade to a cache miss + refetch, rather than
+     * being propagated.
+     */
+    onCacheError?: StoreErrorHandler<string>
+  }
+
+const oauthProtectedResourceResponseProcessor = pipe(
+  // https://www.rfc-editor.org/rfc/rfc9728.html#section-3.2
+  fetchOkProcessor({ statusCodes: [200] }),
+  fetchJsonProcessor('application/json', true),
+  fetchJsonValidatorProcessor(oauthProtectedResourceMetadataSchema),
+)
 
 /**
  * @see {@link https://www.rfc-editor.org/rfc/rfc9728.html}
@@ -42,21 +52,20 @@ export class OAuthProtectedResourceMetadataResolver extends CachedGetter<
   string,
   OAuthProtectedResourceMetadata | null
 > {
-  private readonly fetch: Fetch<unknown>
+  private readonly safeFetch: Fetch
   private readonly allowHttpResource: boolean
 
   constructor(
     cache: ProtectedResourceMetadataCache,
-    fetch: Fetch = globalThis.fetch,
-    config?: OAuthProtectedResourceMetadataResolverConfig,
+    options?: OAuthProtectedResourceMetadataResolverOptions,
   ) {
     super(
       async (origin, options) => this.fetchMetadata(origin, options),
-      swallowStoreErrors(cache, config?.onCacheError),
+      swallowStoreErrors(cache, options?.onCacheError),
     )
 
-    this.fetch = bindFetch(fetch)
-    this.allowHttpResource = config?.allowHttpResource === true
+    this.safeFetch = boundedSafeFetch(options)
+    this.allowHttpResource = options?.allowHttpResource === true
   }
 
   async get(
@@ -85,44 +94,21 @@ export class OAuthProtectedResourceMetadataResolver extends CachedGetter<
     options?: GetCachedOptions,
   ): Promise<OAuthProtectedResourceMetadata | null> {
     const url = new URL(`/.well-known/oauth-protected-resource`, origin)
-    const request = new Request(url, {
+
+    const response = await this.safeFetch.call(null, url, {
       signal: options?.signal,
       headers: { accept: 'application/json' },
       cache: options?.noCache ? 'no-cache' : undefined,
-      redirect: 'manual', // response must be 200 OK
+      redirect: 'error', // response must be 200 OK
     })
 
-    const response = await this.fetch(request)
-
+    // Positively not found (404) means the resource metadata does not exist
     if (response.status === 404) {
       await cancelBody(response, 'log')
       return null
     }
 
-    // https://www.rfc-editor.org/rfc/rfc9728.html#section-3.2
-    if (response.status !== 200) {
-      await cancelBody(response, 'log')
-      throw await FetchResponseError.from(
-        response,
-        `Unexpected status code ${response.status} for "${url}"`,
-        undefined,
-        { cause: request },
-      )
-    }
-
-    if (contentMime(response.headers) !== 'application/json') {
-      await cancelBody(response, 'log')
-      throw await FetchResponseError.from(
-        response,
-        `Unexpected content type for "${url}"`,
-        undefined,
-        { cause: request },
-      )
-    }
-
-    const metadata = oauthProtectedResourceMetadataSchema.parse(
-      await response.json(),
-    )
+    const metadata = await oauthProtectedResourceResponseProcessor(response)
 
     // https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3
     if (metadata.resource !== origin) {

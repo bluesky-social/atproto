@@ -257,6 +257,16 @@ export class AppContext implements AsyncDisposable {
 
     const moderationMailer = new ModerationMailer(modMailTransport, cfg)
 
+    const fetch: Fetch = function (input, init) {
+      const method =
+        init?.method ?? (input instanceof Request ? input.method : 'GET')
+      const uri = input instanceof Request ? input.url : String(input)
+
+      fetchLogger.info({ method, uri }, 'fetch')
+
+      return globalThis.fetch.call(this, input, init)
+    }
+
     /**
      * A fetch() function that protects against SSRF attacks, large responses &
      * known bad domains. This function can safely be used to fetch user
@@ -277,16 +287,7 @@ export class AppContext implements AsyncDisposable {
         cfg.fetch.useSystemDnsLookup && !cfg.fetch.disableSsrfProtection
           ? safeSystemDnsLookup
           : undefined,
-
-      fetch: function (input, init) {
-        const method =
-          init?.method ?? (input instanceof Request ? input.method : 'GET')
-        const uri = input instanceof Request ? input.url : String(input)
-
-        fetchLogger.info({ method, uri }, 'fetch')
-
-        return globalThis.fetch.call(this, input, init)
-      },
+      fetch,
     })
 
     const didCache = new DidSqliteCache(
@@ -302,7 +303,8 @@ export class AppContext implements AsyncDisposable {
       didCache,
       timeout: cfg.identity.resolverTimeout,
       backupNameservers: cfg.identity.handleBackupNameservers,
-      fetch: safeFetch,
+      fetch,
+      safeFetch,
     })
     const plcClient = new plc.Client(cfg.identity.plcUrl)
 
@@ -454,7 +456,8 @@ export class AppContext implements AsyncDisposable {
     // created with the "validate" option. Before doing so, ensure that 1) a
     // didCache is provided, and 2) that nsid->lexicon are cached.
     const lexResolver = new LexResolver({
-      fetch: safeFetch,
+      fetch,
+      safeFetch,
       didCache: undefined, // @TODO provide a dedicated cache
       plcDirectoryUrl: cfg.identity.plcUrl,
       hooks: {
@@ -627,6 +630,7 @@ export class AppContext implements AsyncDisposable {
               await didCache.clearEntry(did)
             },
           },
+          fetch,
           safeFetch,
           lexResolver,
           metadata: {
@@ -858,6 +862,9 @@ export class AppContext implements AsyncDisposable {
     const errors: unknown[] = []
 
     for (const destroyer of [
+      // @NOTE Function are in reverse order of initialization to ensure proper
+      // teardown.
+      () => this.oauthProvider?.destroy(),
       () => this.spaceNotifications.destroy(),
       () => this.spacesMigration.publisher.destroy(),
       () => this.spacesMigration.sweep.destroy(),
@@ -878,6 +885,8 @@ export class AppContext implements AsyncDisposable {
       () => this.appViewProxyAgent?.destroy(),
       () => this.chatProxyAgent?.destroy(),
       () => this.blobstore[Symbol.asyncDispose](),
+      () => this.idResolver[Symbol.asyncDispose](),
+      () => this.safeFetch[Symbol.asyncDispose](),
     ] satisfies Iterable<() => void | PromiseLike<void>>) {
       try {
         await destroyer()

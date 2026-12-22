@@ -3,6 +3,7 @@
   "include": ["./src"],
   "references": [
     { "path": "../../did/tsconfig.build.json" },
+    { "path": "../fetch/tsconfig.build.json" },
     { "path": "../simple-store-memory/tsconfig.build.json" },
     { "path": "../simple-store/tsconfig.build.json" },
   ],

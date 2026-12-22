@@ -9,7 +9,11 @@ import {
   type UrlPolicyReason,
   asRequest,
 } from '@atproto-labs/fetch'
-import { compareVersions, parseVersion } from './util.js'
+import {
+  type TransferGuardOptions,
+  transferGuardInterceptor,
+} from './transfer-guard.js'
+import { asDestroyable, compareVersions, parseVersion } from './util.js'
 
 export type UrlCheck = (url: URL) => UrlPolicyReason | undefined
 
@@ -20,42 +24,21 @@ export type UrlCheck = (url: URL) => UrlPolicyReason | undefined
  */
 type DispatchOptions = {
   origin: string | URL
+  body?: unknown
 }
-type Dispatch = (opts: DispatchOptions, handler: unknown) => boolean
+type Dispatch = (opts: DispatchOptions, handler: object) => boolean
 type DispatchInterceptor = (dispatch: Dispatch) => Dispatch
 interface UnknownAgent {
-  compose(dispatchers: DispatchInterceptor[]): UnknownAgent
-  compose(...dispatchers: DispatchInterceptor[]): UnknownAgent
+  // https://github.com/nodejs/undici/pull/5443
+  compose(dispatchers: (DispatchInterceptor | undefined | null)[]): UnknownAgent
 
   destroy(): Promise<void>
 }
 
-export type DispatcherFetchOptions<C = FetchContext> = {
-  fetch?: Fetch<C>
-
-  /**
-   * Invoked for **every** request issued through the returned fetch, including
-   * every redirect hop, before a connection is attempted.
-   *
-   * This is the only place a redirect hop can be vetoed: `fetch()` follows
-   * redirects internally, above the dispatcher, so request-level transforms
-   * only ever observe the initial url.
-   *
-   * @note The {@link URL} it receives carries the dispatched **origin** only —
-   * its path and query are always empty. The dispatcher cannot report them
-   * soundly (see {@link urlCheckInterceptor}), so a policy must not depend on
-   * them.
-   */
-  checkUrl?: UrlCheck
-
-  /**
-   * Connect-time DNS guard. Catches hostnames that *resolve* to a forbidden
-   * address, which {@link checkUrl} cannot see. Note that NodeJS does not
-   * resolve literal-IP hosts, so this is never called for them — those must be
-   * caught by {@link checkUrl}.
-   */
-  lookup?: LookupFunction
-}
+export type DispatcherFetchOptions<C = FetchContext> =
+  BuildDispatcherOptions & {
+    fetch?: Fetch<C>
+  }
 
 /**
  * Wraps a fetch function so that every request it issues — including every
@@ -63,10 +46,9 @@ export type DispatcherFetchOptions<C = FetchContext> = {
  */
 export function createDispatcherFetch<C = FetchContext>({
   fetch = globalThis.fetch,
-  checkUrl,
-  lookup,
-}: DispatcherFetchOptions<C> = {}): Fetch<C> & AsyncDisposable {
-  const dispatcher = buildDispatcher({ checkUrl, lookup })
+  ...options
+}: DispatcherFetchOptions<C> = {}) {
+  const dispatcher = buildDispatcher(options)
 
   const wrappedFetch: Fetch<C> = async function dispatcherFetch(
     input,
@@ -94,19 +76,41 @@ export function createDispatcherFetch<C = FetchContext>({
     })
   }
 
-  Object.defineProperty(wrappedFetch, Symbol.asyncDispose, {
-    value: async () => dispatcher.destroy(),
-    enumerable: false,
-    configurable: true,
+  return asDestroyable<Fetch<C>>(wrappedFetch, async () => {
+    return dispatcher.destroy()
   })
-
-  return wrappedFetch as Fetch<C> & AsyncDisposable
 }
 
-function buildDispatcher({
+export type BuildDispatcherOptions = TransferGuardOptions & {
+  /**
+   * Invoked for **every** request issued through the returned fetch, including
+   * every redirect hop, before a connection is attempted.
+   *
+   * This is the only place a redirect hop can be vetoed: `fetch()` follows
+   * redirects internally, above the dispatcher, so request-level transforms
+   * only ever observe the initial url.
+   *
+   * @note The {@link URL} it receives carries the dispatched **origin** only —
+   * its path and query are always empty. The dispatcher cannot report them
+   * soundly (see {@link urlCheckInterceptor}), so a policy must not depend on
+   * them.
+   */
+  checkUrl?: UrlCheck
+
+  /**
+   * Connect-time DNS guard. Catches hostnames that *resolve* to a forbidden
+   * address, which {@link checkUrl} cannot see. Note that NodeJS does not
+   * resolve literal-IP hosts, so this is never called for them — those must be
+   * caught by {@link checkUrl}.
+   */
+  lookup?: LookupFunction
+}
+
+export function buildDispatcher({
   checkUrl,
   lookup,
-}: DispatcherFetchOptions): UnknownAgent {
+  ...options
+}: BuildDispatcherOptions): UnknownAgent {
   // @NOTE we parse here instead of top-level to allow version mocking in tests.
   const nodeUndiciVersion = parseVersion(process.versions.undici)
 
@@ -145,19 +149,27 @@ function buildDispatcher({
 
   const composable = agent as unknown as UnknownAgent
 
-  if (!checkUrl) return composable
+  const interceptors = [
+    transferGuardInterceptor(options),
+    checkUrl ? urlCheckInterceptor(checkUrl) : undefined,
+  ]
 
   // @NOTE Feature-detected rather than gated on a version number: `compose()`
-  // landed partway through the undici 6.x line, and guessing the exact release
-  // would risk either rejecting a capable runtime or, worse, silently skipping
-  // the redirect hop checks on an incapable one. Fail loudly instead.
+  // landed partway through the undici 6.x line, and guessing the exact
+  // release would risk either rejecting a capable runtime or, worse, silently
+  // skipping the redirect hop checks or transfer guards on an incapable one.
+  // Fail loudly instead.
   if (typeof composable.compose !== 'function') {
-    throw new Error(
-      `The undici version bundled with this NodeJS release (${process.versions.undici}) does not support dispatcher interceptors, which are required to validate redirect hops. Please upgrade NodeJS.`,
-    )
+    if (interceptors.some(Boolean)) {
+      throw new Error(
+        `The undici version bundled with this NodeJS release (${process.versions.undici}) does not support dispatcher interceptors, which are required to validate redirect hops and guard transfers. Please upgrade NodeJS.`,
+      )
+    }
+
+    return composable
   }
 
-  return composable.compose(urlCheckInterceptor(checkUrl))
+  return composable.compose(interceptors)
 }
 
 /**

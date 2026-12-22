@@ -88,7 +88,7 @@ function stubSpace(
     return route(request)
   })
   const reader = SpaceReader.openSpace(group, SPACE, {
-    fetch: calls.fetch,
+    safeFetch: calls.fetch,
     didResolver: { resolve } as unknown as AtprotoDidResolver,
     ...options,
   })

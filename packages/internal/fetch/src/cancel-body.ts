@@ -1,5 +1,7 @@
 import { logCancellationError } from './util.js'
 
+export type OnCancellationError = 'log' | ((err: unknown) => void)
+
 /**
  * @param [onCancellationError] - Callback that will trigger to asynchronously
  * handle any error that occurs while cancelling the response body. Providing
@@ -33,7 +35,7 @@ import { logCancellationError } from './util.js'
  */
 export async function cancelBody(
   body: Body,
-  onCancellationError?: 'log' | ((err: unknown) => void),
+  onCancellationError?: OnCancellationError,
 ): Promise<void> {
   if (
     body.body &&

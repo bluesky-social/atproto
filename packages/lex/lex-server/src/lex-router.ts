@@ -382,7 +382,11 @@ export type LexRouterAuthContext<Method extends LexMethod = LexMethod> = {
  *
  * // Using with serviceAuth for AT Protocol service authentication
  * import { serviceAuth } from '@atproto/lex-server'
- * const auth = serviceAuth({ audience: 'did:web:example.com', unique: checkNonce })
+ * const auth = serviceAuth({
+ *   audience: 'did:web:example.com',
+ *   safeFetch, // e.g. createSafeFetch() from @atproto-labs/fetch-node
+ *   unique: checkNonce,
+ * })
  * ```
  */
 export type LexRouterAuth<
@@ -578,6 +582,7 @@ export type LexRouterOptions = {
  *
  * const auth = serviceAuth({
  *   audience: 'did:web:api.example.com',
+ *   safeFetch, // e.g. createSafeFetch() from @atproto-labs/fetch-node
  *   unique: async (nonce) => {
  *     // Check and record nonce uniqueness
  *     return await nonceStore.checkAndAdd(nonce)

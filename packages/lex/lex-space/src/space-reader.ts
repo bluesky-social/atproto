@@ -63,6 +63,7 @@ import {
   type AtprotoDidResolver,
   createDidResolver,
 } from '@atproto-labs/did-resolver'
+import { type Fetch, getSafeFetch } from '@atproto-labs/fetch'
 import { RepoGapError } from './errors.js'
 import {
   type RepoRemoved,
@@ -130,14 +131,6 @@ export declare namespace SpaceReader {
      * of a space.
      */
     credentialProvider?: SpaceCredentialProvider
-
-    /**
-     * Used for all requests. Defaults to `globalThis.fetch`. On a server, pass
-     * one that refuses private and loopback addresses (e.g. `safeFetchWrap()`
-     * from `@atproto-labs/fetch-node`): the hosts requested are named by DID
-     * documents.
-     */
-    fetch?: typeof globalThis.fetch
   }
 
   /** The account whose repo, within the space, a request targets. */
@@ -385,6 +378,7 @@ export declare namespace SpaceReader {
  * @example
  * ```typescript
  * const reader = SpaceReader.openSpace(com.example.forum, spaceUri, {
+ *   safeFetch, // Required outside of browsers and React Native apps
  *   delegationTokenProvider: async (space) => requestDelegationToken(space),
  * })
  *
@@ -394,10 +388,8 @@ export declare namespace SpaceReader {
  * ```
  */
 export class SpaceReader<S extends Space = Space> {
-  readonly uri: SpaceRefString
-
   readonly #resolver: AtprotoDidResolver
-  readonly #fetch: typeof globalThis.fetch
+  readonly #safeFetch: Fetch
   readonly #credentialProvider: SpaceCredentialProviderCache
   /** The space type's record schemas, by collection. */
   readonly #collectionSchemas: ReadonlyMap<NsidString, RecordSchema>
@@ -436,33 +428,45 @@ export class SpaceReader<S extends Space = Space> {
     readonly schema: S,
     readonly ref: SpaceRef,
     {
-      fetch = globalThis.fetch,
-      didResolver = createDidResolver({ fetch }),
-      clientAttestationProvider = undefined,
-      delegationTokenProvider = undefined,
-      notifyRegistrationProvider = undefined,
-      credentialProvider = buildSpaceCredentialProvider({
-        didResolver,
-        fetch,
-        clientAttestationProvider,
-        delegationTokenProvider,
-        notifyRegistrationProvider,
-      }),
+      credentialProvider = undefined,
+      // BuildSpaceCredentialProviderOptions
+      ...options
     }: SpaceReader.Options = {},
   ) {
     if (ref.spaceType !== schema.spaceType) {
       throw new TypeError(`${ref} is not a ${schema.spaceType} space`)
     }
-    this.uri = ref.toString()
+
+    // @NOTE Throws in environments that require an explicit safeFetch
+    // implementation.
+    const safeFetch = getSafeFetch(options)
+
+    // @NOTE The SpaceCredentialProvider does not expose its internal
+    // didResolver, when it creates one internally. Since we also need a
+    // didResolver for other purposes, we create a single one explicitly here.
+    const didResolver = createDidResolver({ ...options, safeFetch })
+
+    credentialProvider ??= buildSpaceCredentialProvider({
+      ...options,
+      safeFetch,
+      didResolver,
+      // Already cache wrapped by createDidResolver
+      didCache: undefined,
+      onDidCacheError: undefined,
+    })
 
     this.#collectionSchemas = new Map(
       schema.collections.map((c): [NsidString, RecordSchema] => [c.$type, c]),
     )
     this.#classify = recordClassifier(this.#collectionSchemas)
     this.#resolver = didResolver
-    this.#fetch = fetch
+    this.#safeFetch = safeFetch
     this.#credentialProvider =
       SpaceCredentialProviderCache.for(credentialProvider)
+  }
+
+  get uri(): SpaceRefString {
+    return this.ref.toString()
   }
 
   /**
@@ -1109,7 +1113,7 @@ export class SpaceReader<S extends Space = Space> {
 
     const headers = await credential.headers(audience)
 
-    return buildAgent({ service, headers, fetch: this.#fetch })
+    return buildAgent({ service, headers, fetch: this.#safeFetch })
   }
 
   /**

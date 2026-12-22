@@ -108,7 +108,7 @@ export class MockEntryway {
     const pdsClient = new Client({ service: opts.pdsUrl })
     const idResolver = new IdResolver({
       plcUrl: opts.plcUrl,
-      fetch: globalThis.fetch,
+      safeFetch: globalThis.fetch,
     })
 
     const accounts = new Map<string, Account>()

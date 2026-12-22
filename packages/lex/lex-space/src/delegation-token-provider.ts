@@ -21,6 +21,7 @@ export type DelegationTokenProvider = (
  * @example
  * ```typescript
  * const reader = SpaceReader.openSpace(com.example.forum, spaceUri, {
+ *   safeFetch, // Required outside of browsers and React Native apps
  *   delegationTokenProvider: delegationTokenProviderFor(client.agent),
  * })
  * ```

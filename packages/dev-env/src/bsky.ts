@@ -72,7 +72,7 @@ export class TestBsky implements AsyncDisposable {
       db,
       0, // A port the OS picks
       cfg.plcUrl,
-      // Resolves against an in-process PLC on localhost.
+      // The PDSes and did:web hosts of the dev env run on localhost
       globalThis.fetch,
     )
     stack.use(dataplane)

@@ -2,9 +2,21 @@
  * @note Requires a global `Response` that accepts a `ReadableStream` body,
  * which react-native's whatwg-fetch polyfill does not. Code that may run there
  * (even if `fetch()` itself returns responses with a body stream, as Expo's
- * does) must not construct one.
+ * does) must check {@link TransformedResponse.canWrap} before constructing one.
  */
 export class TransformedResponse extends Response {
+  /**
+   * Whether `response` can be wrapped: it has a body stream, and the `Response`
+   * this class extends exposes a `body` (whatwg-fetch's has none, and can't be
+   * built from a stream).
+   */
+  static canWrap(response: Response): boolean {
+    return (
+      response.body != null &&
+      'body' in Object.getPrototypeOf(TransformedResponse.prototype)
+    )
+  }
+
   #response: Response
 
   constructor(response: Response, transform: TransformStream) {
