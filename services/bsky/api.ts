@@ -17,12 +17,10 @@ const main = async () => {
   let shutdownPromise: Promise<void> | undefined
   const shutdown = () => {
     if (shutdownPromise) return
-    if (!cluster.isWorker) {
-      setTimeout(() => {
-        console.error('AppView failed to stop gracefully; forcing shutdown')
-        process.kill(process.pid, 'SIGKILL')
-      }, SHUTDOWN_TIMEOUT_MS).unref()
-    }
+    setTimeout(() => {
+      console.error('AppView failed to stop gracefully; forcing shutdown')
+      process.kill(process.pid, 'SIGKILL')
+    }, SHUTDOWN_TIMEOUT_MS).unref()
     shutdownPromise = startPromise
       .catch((err) => {
         console.error('failed to start AppView before shutdown', err)
@@ -87,12 +85,16 @@ if (workerCount) {
 
     cluster.on('exit', (worker, code, signal) => {
       workers.delete(worker)
-      if (!teardown) {
-        console.error(
-          `worker ${worker.process.pid} exited unexpectedly (code ${code}, signal ${signal ?? 'none'}); shutting down pod`,
-        )
-        shutdownWorkers(1)
+
+      if (teardown) {
+        if (code !== 0 || signal) process.exitCode = 1
+        return
       }
+
+      console.error(
+        `worker ${worker.process.pid} exited unexpectedly (code ${code}, signal ${signal ?? 'none'}); shutting down pod`,
+      )
+      shutdownWorkers(1)
     })
     process.on('SIGTERM', () => shutdownWorkers())
   } else {
