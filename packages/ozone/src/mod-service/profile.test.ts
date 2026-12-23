@@ -7,9 +7,13 @@ import { ModerationServiceProfile } from './profile.js'
 
 const cfg = {
   service: { did: 'did:plc:ozone', serviceRecordCacheTTL: 0 },
+  appview: { did: 'did:plc:appview' },
 } as unknown as OzoneConfig
 
 function stubAppview(reasonTypes: { current: string[] }) {
+  const createAuthHeaders = vi.fn(async () => ({
+    headers: { authorization: 'Bearer test-token' },
+  }))
   const call = vi.fn(async () => ({
     views: [
       {
@@ -18,7 +22,7 @@ function stubAppview(reasonTypes: { current: string[] }) {
       },
     ],
   }))
-  return { call, client: { call } as unknown as Client }
+  return { call, client: { call } as unknown as Client, createAuthHeaders }
 }
 
 describe(ModerationServiceProfile, () => {
@@ -32,6 +36,7 @@ describe(ModerationServiceProfile, () => {
     const moderationServiceProfile = new ModerationServiceProfile(
       cfg,
       appview.client,
+      appview.createAuthHeaders,
       cacheTTL,
     )
 
@@ -72,11 +77,25 @@ describe(ModerationServiceProfile, () => {
     }
 
     expect(appview.call).toHaveBeenCalledTimes(2)
+    expect(appview.createAuthHeaders).toHaveBeenCalledTimes(2)
+    expect(appview.createAuthHeaders).toHaveBeenCalledWith(
+      cfg.appview.did,
+      app.bsky.labeler.getServices.$lxm,
+    )
+    expect(appview.call).toHaveBeenCalledWith(
+      app.bsky.labeler.getServices,
+      { dids: [cfg.service.did], detailed: true },
+      { headers: { authorization: 'Bearer test-token' } },
+    )
   })
 
   it('does not collect rejections without an opted-in registry', async () => {
     const appview = stubAppview({ current: [] })
-    const createProfile = ModerationServiceProfile.creator(cfg, appview.client)
+    const createProfile = ModerationServiceProfile.creator(
+      cfg,
+      appview.client,
+      appview.createAuthHeaders,
+    )
 
     await expect(
       createProfile().validateReasonType(

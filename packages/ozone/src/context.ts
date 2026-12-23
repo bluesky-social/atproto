@@ -185,6 +185,7 @@ export class AppContext implements AsyncDisposable {
     const moderationServiceProfile = ModerationServiceProfile.creator(
       cfg,
       appviewClient,
+      createAuthHeaders,
       register,
     )
     const modService = ModerationService.creator(
