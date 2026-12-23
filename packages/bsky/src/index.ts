@@ -47,11 +47,7 @@ import {
   createRolodexClient,
 } from './rolodex.js'
 import { createStashClient } from './stash.js'
-import {
-  type UndiciAgent,
-  createUndiciAgent,
-  dispatcherFetch,
-} from './undici.js'
+import { createUndiciAgent, dispatcherFetch } from './undici.js'
 import { Views } from './views/index.js'
 import { VideoUriBuilder } from './views/util.js'
 
@@ -68,12 +64,12 @@ export class BskyAppView {
   public app: express.Application
   public server?: http.Server
   private terminator?: HttpTerminator
-  private dispatchers: UndiciAgent[]
+  private dispatchers: Array<{ close(): Promise<void> }>
 
   constructor(opts: {
     ctx: AppContext
     app: express.Application
-    dispatchers?: UndiciAgent[]
+    dispatchers?: Array<{ close(): Promise<void> }>
   }) {
     this.ctx = opts.ctx
     this.app = opts.app
@@ -337,7 +333,7 @@ export class BskyAppView {
     return new BskyAppView({
       ctx,
       app,
-      dispatchers: [irisDispatcher],
+      dispatchers: [irisDispatcher, blobDispatcher],
     })
   }
 
@@ -373,7 +369,7 @@ export class BskyAppView {
           await this.ctx.etcd?.close()
         } finally {
           await allFulfilled([
-            ...this.dispatchers.map((d) => d.close()),
+            ...this.dispatchers.map((dispatcher) => dispatcher.close()),
             this.ctx.idResolver[Symbol.asyncDispose](),
             this.ctx.federatedFetch[Symbol.asyncDispose]?.(),
           ])
