@@ -11,13 +11,6 @@ type LabelVals = {
 
 const it = postsTest
   .extend(
-    'networkOptions',
-    { scope: 'file' },
-    {
-      bsky: { authDisableAnonymous: true },
-    },
-  )
-  .extend(
     'thirdPartyLabeler',
     { scope: 'file' },
     async ({ network }, { onCleanup }) => {

@@ -32,7 +32,15 @@ const it = usersTest
           { actor: sc.dids.alice },
           { headers: await ozone.modHeaders(ids.AppBskyGraphGetLists) },
         ),
-        appviewAgent.api.app.bsky.graph.getLists({ actor: sc.dids.alice }),
+        appviewAgent.api.app.bsky.graph.getLists(
+          { actor: sc.dids.alice },
+          {
+            headers: await network.serviceHeaders(
+              sc.dids.bob,
+              ids.AppBskyGraphGetLists,
+            ),
+          },
+        ),
       ])
 
       return { fromOzone, fromAppview }
