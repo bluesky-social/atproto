@@ -35,7 +35,7 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.feed.searchPosts, {
-    auth: ctx.authVerifier.standardOrModServiceOptional(),
+    auth: ctx.authVerifier.standardReadOrModServiceOptional(),
     handler: async ({ auth, params, req, signal }) => {
       const { viewer, isModService, skipViewerBlocks } =
         ctx.authVerifier.parseCreds(auth)

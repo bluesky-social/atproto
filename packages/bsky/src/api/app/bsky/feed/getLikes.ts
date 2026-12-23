@@ -22,7 +22,7 @@ import { clearlyBadCursor, fillPage, resHeaders } from '../../../util.js'
 export default function (server: Server, ctx: AppContext) {
   const getLikes = createPipeline(skeleton, hydration, noBlocks, presentation)
   server.add(app.bsky.feed.getLikes, {
-    auth: ctx.authVerifier.standardOrModServiceOptional(),
+    auth: ctx.authVerifier.standardReadOrModServiceOptional(),
     handler: async ({ params, auth, req }) => {
       const { viewer, includeTakedowns, skipViewerBlocks } =
         ctx.authVerifier.parseCreds(auth)
