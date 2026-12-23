@@ -250,7 +250,7 @@ async function setup() {
         credentials: { type: 'standard', iss: iss as never, aud: 'did:web:x' },
       }
     }
-  authVerifier.standardOrModService = () => async (reqCtx) => {
+  authVerifier.standardReadOrModService = () => async (reqCtx) => {
     if (reqCtx.req.headers['x-test-iss'] === modService) {
       return {
         credentials: {

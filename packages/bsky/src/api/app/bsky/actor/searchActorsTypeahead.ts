@@ -27,7 +27,7 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.actor.searchActorsTypeahead, {
-    auth: ctx.authVerifier.standardOrModServiceOptional(),
+    auth: ctx.authVerifier.standardReadOrModServiceOptional(),
     handler: async ({ params, auth, req, signal }) => {
       const viewer = auth.credentials.iss
       const labelers = ctx.reqLabelers(req)

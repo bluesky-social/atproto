@@ -247,7 +247,7 @@ export class AuthVerifier {
    * @deprecated Mod service needs should get dedicated endpoints.
    * They can share internal code with related app-facing endpoints.
    */
-  standardOrModService = () =>
+  standardReadOrModService = () =>
     this.standardOrModServiceOptionalParameterized(
       { scope: 'read', requireUser: true },
       this.standardOrModServiceCreds,
@@ -257,7 +257,7 @@ export class AuthVerifier {
    * @deprecated Mod service needs should get dedicated endpoints.
    * They can share internal code with related app-facing endpoints.
    */
-  standardOrModServiceOptional = () =>
+  standardReadOrModServiceOptional = () =>
     this.standardOrModServiceOptionalParameterized(
       { scope: 'read', requireUser: false },
       this.standardOrModServiceCreds,

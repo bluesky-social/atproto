@@ -6,7 +6,7 @@ import { fillPage, resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.feed.getAuthorFeed, {
-    auth: ctx.authVerifier.standardOrModServiceOptional(),
+    auth: ctx.authVerifier.standardReadOrModServiceOptional(),
     handler: async ({ params, auth, req }) => {
       const { viewer, includeTakedowns, skipViewerBlocks } =
         ctx.authVerifier.parseCreds(auth)

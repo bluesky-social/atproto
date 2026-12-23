@@ -6,7 +6,7 @@ import { resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.labeler.getServices, {
-    auth: ctx.authVerifier.standardOrModServiceOptional(),
+    auth: ctx.authVerifier.standardReadOrModServiceOptional(),
     handler: async ({ params, auth, req }) => {
       const { dids, detailed } = params
       const viewer = auth.credentials.iss

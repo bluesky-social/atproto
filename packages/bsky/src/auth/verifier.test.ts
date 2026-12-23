@@ -137,7 +137,7 @@ describe(parseServiceJwtIssuer, () => {
   })
 })
 
-describe('standard or mod-service auth', () => {
+describe('standard read or mod-service auth', () => {
   const alternateAudience = 'did:example:alternate'
 
   test.each([
@@ -158,7 +158,7 @@ describe('standard or mod-service auth', () => {
 
     const { result, payloadParses } = await verifyAndCountPayloadParses(
       token,
-      () => auth.standardOrModService()(reqCtx(token)),
+      () => auth.standardReadOrModService()(reqCtx(token)),
     )
     expect(result.credentials).toEqual(
       keyId === 'atproto'
@@ -175,7 +175,7 @@ describe('standard or mod-service auth', () => {
         keypair,
       })
       await expect(
-        auth.standardOrModServiceOptional()(reqCtx(wrongAudience)),
+        auth.standardReadOrModServiceOptional()(reqCtx(wrongAudience)),
       ).rejects.toMatchObject({ error: 'BadJwtAudience' })
     }
   })
@@ -186,7 +186,7 @@ describe('standard or mod-service auth', () => {
     const token = await createToken({ secret, claims: { sub: userDid } })
     const { result, payloadParses } = await verifyAndCountPayloadParses(
       token,
-      () => auth.standardOrModServiceOptional()(reqCtx(token)),
+      () => auth.standardReadOrModServiceOptional()(reqCtx(token)),
     )
     expect(result.credentials).toMatchObject({ type: 'standard', iss: userDid })
     expect(payloadParses).toBe(1)
@@ -231,7 +231,7 @@ describe('disabled auth', () => {
       disabled('atproto').standardRead()(reqCtx(user)),
     ).rejects.toThrow('Service JWT auth is disabled')
     await expect(
-      disabled('atproto').standardOrModService()(reqCtx(user)),
+      disabled('atproto').standardReadOrModService()(reqCtx(user)),
     ).rejects.toThrow('Service JWT auth is disabled')
 
     const modService = await createServiceJwt({
@@ -241,7 +241,7 @@ describe('disabled auth', () => {
       keypair,
     })
     await expect(
-      disabled('atproto_label').standardOrModService()(reqCtx(modService)),
+      disabled('atproto_label').standardReadOrModService()(reqCtx(modService)),
     ).resolves.toEqual({
       credentials: { type: 'mod_service', iss: modServiceDid, aud: serviceDid },
     })
