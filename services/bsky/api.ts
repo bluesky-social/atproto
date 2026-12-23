@@ -3,11 +3,12 @@ import cluster from 'node:cluster'
 import { BskyAppView, ServerConfig } from '@atproto/bsky'
 import { Secp256k1Keypair } from '@atproto/crypto'
 
-const SHUTDOWN_TIMEOUT_MS = 90_000
+const SHUTDOWN_TIMEOUT_BUFFER_MS = 90_000
+const config = ServerConfig.readEnv()
+const shutdownTimeoutMs = config.httpDrainTimeoutMs + SHUTDOWN_TIMEOUT_BUFFER_MS
 
 const main = async () => {
   const env = getEnv()
-  const config = ServerConfig.readEnv()
   assert(env.serviceSigningKey, 'must set BSKY_SERVICE_SIGNING_KEY')
   const signingKey = await Secp256k1Keypair.import(env.serviceSigningKey)
   const bsky = BskyAppView.create({ config, signingKey })
@@ -20,7 +21,7 @@ const main = async () => {
     setTimeout(() => {
       console.error('AppView failed to stop gracefully; forcing shutdown')
       process.kill(process.pid, 'SIGKILL')
-    }, SHUTDOWN_TIMEOUT_MS).unref()
+    }, shutdownTimeoutMs).unref()
     shutdownPromise = startPromise
       .catch((err) => {
         console.error('failed to start AppView before shutdown', err)
@@ -80,7 +81,7 @@ if (workerCount) {
       setTimeout(() => {
         console.error('workers failed to stop gracefully; forcing shutdown')
         workers.forEach((worker) => worker.process.kill('SIGKILL'))
-      }, SHUTDOWN_TIMEOUT_MS).unref()
+      }, shutdownTimeoutMs).unref()
     }
 
     cluster.on('exit', (worker, code, signal) => {

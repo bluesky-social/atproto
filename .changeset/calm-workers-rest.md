@@ -2,4 +2,4 @@
 "@atproto/bsky": patch
 ---
 
-Harden AppView worker and resource shutdown behavior.
+Harden AppView worker lifecycle, resource shutdown, and telemetry behavior.
