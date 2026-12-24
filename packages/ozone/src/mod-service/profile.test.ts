@@ -7,7 +7,12 @@ import { ModerationServiceProfile } from './profile.js'
 
 const cfg = {
   service: { did: 'did:plc:ozone', serviceRecordCacheTTL: 0 },
+  appview: { did: 'did:plc:appview' },
 } as unknown as OzoneConfig
+
+async function createAuthHeaders() {
+  return { headers: { authorization: 'Bearer test-token' } }
+}
 
 function stubAppview(reasonTypes: { current: string[] }) {
   const call = vi.fn(async () => ({
@@ -32,6 +37,7 @@ describe(ModerationServiceProfile, () => {
     const moderationServiceProfile = new ModerationServiceProfile(
       cfg,
       appview.client,
+      createAuthHeaders,
       cacheTTL,
     )
 
@@ -76,7 +82,11 @@ describe(ModerationServiceProfile, () => {
 
   it('does not collect rejections without an opted-in registry', async () => {
     const appview = stubAppview({ current: [] })
-    const createProfile = ModerationServiceProfile.creator(cfg, appview.client)
+    const createProfile = ModerationServiceProfile.creator(
+      cfg,
+      appview.client,
+      createAuthHeaders,
+    )
 
     await expect(
       createProfile().validateReasonType(

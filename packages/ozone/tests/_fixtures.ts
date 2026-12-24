@@ -25,7 +25,13 @@ export const ozoneTest = test
   .extend('dbUrl', { scope: 'file' }, dbFromTemplateFixture)
   .extend('dbCopies', { scope: 'file' }, dbCopiesFixture)
   .extend('networkOptions', { scope: 'file' }, {} as NetworkOptions)
-  .extend('network', { scope: 'file' }, networkFixture)
+  .extend('network', { scope: 'file' }, ({ dbUrl, networkOptions }, api) => {
+    const options = {
+      ...networkOptions,
+      bsky: { ...networkOptions.bsky, authDisableAnonymous: true },
+    }
+    return networkFixture({ dbUrl, networkOptions: options }, api)
+  })
   .extend('createNetwork', { scope: 'file' }, createNetworkFixture)
 
 export function ozoneTestWithSeed(seed: Seed) {

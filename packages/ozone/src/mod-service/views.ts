@@ -577,9 +577,11 @@ export class ModerationViews {
     const results = new Map<string, com.atproto.label.defs.Label[]>()
     if (!labelers?.dids.length && !labelers?.redact.size) return results
     try {
+      const auth = await this.appviewAuth(com.atproto.label.queryLabels.$lxm)
       const { labels } = await this.appviewClient.call(
         com.atproto.label.queryLabels,
         { uriPatterns: subjects, sources: labelers.dids },
+        auth,
       )
       labels.forEach((label) => {
         if (!results.has(label.uri)) {

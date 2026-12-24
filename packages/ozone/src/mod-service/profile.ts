@@ -6,6 +6,7 @@ import { isAppealReport } from '../api/util.js'
 import type { OzoneConfig } from '../config/index.js'
 import { app, com, tools } from '../lexicons/index.js'
 import { httpLogger } from '../logger.js'
+import type { AuthHeaders } from './views.js'
 
 type ReportMethod =
   | typeof com.atproto.moderation.createReport.$lxm
@@ -34,6 +35,10 @@ export class ModerationServiceProfile {
   constructor(
     private cfg: OzoneConfig,
     private appviewClient: Client,
+    private createAuthHeaders: (
+      aud: string,
+      method: string,
+    ) => Promise<AuthHeaders>,
     cacheTTL?: number,
     private reasonRejections?: Counter<'nsid' | 'reason_type'>,
   ) {
@@ -43,6 +48,7 @@ export class ModerationServiceProfile {
   static creator(
     cfg: OzoneConfig,
     appviewClient: Client,
+    createAuthHeaders: (aud: string, method: string) => Promise<AuthHeaders>,
     register?: Registry,
   ): ModerationServiceProfileCreator {
     const reasonRejections = register
@@ -70,6 +76,7 @@ export class ModerationServiceProfile {
       new ModerationServiceProfile(
         cfg,
         appviewClient,
+        createAuthHeaders,
         undefined,
         reasonRejections,
       )
@@ -83,6 +90,10 @@ export class ModerationServiceProfile {
         const body = await this.appviewClient.call(
           app.bsky.labeler.getServices,
           { dids: [this.cfg.service.did], detailed: true },
+          await this.createAuthHeaders(
+            this.cfg.appview.did,
+            app.bsky.labeler.getServices.$lxm,
+          ),
         )
 
         if (

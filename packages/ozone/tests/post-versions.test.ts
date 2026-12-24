@@ -150,6 +150,7 @@ describe('post versions', () => {
   // Mutates the post, so it runs last.
   it('serves versions of a taken-down post', async ({
     network,
+    sc,
     versions: { uri, v1Cid, v2Cid, getRecord },
   }) => {
     const { ozone } = network
@@ -164,9 +165,15 @@ describe('post versions', () => {
 
     // The post is hidden from regular viewers...
     const bskyAgent = network.bsky.getAgent()
-    const { data: posts } = await bskyAgent.app.bsky.feed.getPosts({
-      uris: [uri],
-    })
+    const { data: posts } = await bskyAgent.app.bsky.feed.getPosts(
+      { uris: [uri] },
+      {
+        headers: await network.serviceHeaders(
+          sc.dids.bob,
+          ids.AppBskyFeedGetPosts,
+        ),
+      },
+    )
     expect(posts.posts).toEqual([])
 
     // ...but moderators still see the reported version.

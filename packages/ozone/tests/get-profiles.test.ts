@@ -1,4 +1,5 @@
 import { describe, expect } from 'vitest'
+import { app } from '../src/lexicons/index.js'
 import { usersTest } from './_fixtures.js'
 
 const it = usersTest
@@ -44,9 +45,15 @@ describe('get profiles through ozone', () => {
     const appviewAgent = network.bsky.getAgent()
     const {
       data: { profiles: profilesFromAppview },
-    } = await appviewAgent.app.bsky.actor.getProfiles({
-      actors: [sc.dids.bob, sc.dids.carol],
-    })
+    } = await appviewAgent.app.bsky.actor.getProfiles(
+      { actors: [sc.dids.bob, sc.dids.carol] },
+      {
+        headers: await network.serviceHeaders(
+          sc.dids.alice,
+          app.bsky.actor.getProfiles.$lxm,
+        ),
+      },
+    )
 
     expect(profilesBefore.length).toEqual(profilesAfterFromOzone.length)
     expect(
