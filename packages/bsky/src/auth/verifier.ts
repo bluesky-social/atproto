@@ -6,7 +6,7 @@
   2. `internal`: called by internal services. Token signed with the secret configured for the service named by `iss`. `sub` is the user's DID, when the call is for a user.
     - Used across `internal.bsky.*`, and possibly some other route that existed before the `internal.bsky.*` pattern.
   3. `modService`: called by Ozone. Service JWT signed with its labeler key.
-    - Used in ad-hoc endpoints. Ideally, we'd have some NSID pattern for mod-service only, and separated routes from app-facing routes.
+    - Used in ad-hoc endpoints.
 
   Optional variants allow anonymous requests.
 */
@@ -33,7 +33,7 @@ import {
   unpackIdentityKeys,
 } from '../data-plane/index.js'
 import type { GetIdentityByDidResponse } from '../proto/bsky_pb.js'
-import { type AuthVerifierName, events } from '../telemetry/events.js'
+import { type AuthenticationMethod, events } from '../telemetry/events.js'
 
 type ReqCtx = {
   req: express.Request
@@ -163,7 +163,7 @@ export class AuthVerifier {
     buildServiceJwtCreds: ServiceJwtCredsBuilder<T>,
   ) {
     return async (ctx: ReqCtx): Promise<StandardOutput | T | NullOutput> => {
-      let verifier: AuthVerifierName = 'service'
+      let method: AuthenticationMethod = 'service'
       try {
         if (isBearerToken(ctx.req)) {
           const token = bearerTokenFromReq(ctx.req)
@@ -177,7 +177,7 @@ export class AuthVerifier {
             throw new AuthRequiredError('Malformed token', 'InvalidToken')
           }
           if (header.typ === BSG_JWT_TYP) {
-            verifier = 'bsg'
+            method = 'bsg'
             return this.bsg(ctx, token, opts.scope, opts.requireUser)
           }
 
@@ -187,7 +187,7 @@ export class AuthVerifier {
           })
           const creds = buildServiceJwtCreds(issuer, aud, token, opts)
           if (creds.credentials.type === 'mod_service') {
-            verifier = 'modService'
+            method = 'modService'
           } else if (this.disableService) {
             throw new AuthRequiredError('Service JWT auth is disabled')
           }
@@ -196,11 +196,11 @@ export class AuthVerifier {
           if (opts.requireUser || this.disableAnonymous) {
             throw new AuthRequiredError(undefined, 'AuthMissing')
           }
-          verifier = 'anonymous'
+          method = 'anonymous'
           return this.nullCreds()
         }
       } finally {
-        events.authVerifierRequest(verifier)
+        events.authVerifierRequest(method)
       }
     }
   }
@@ -243,20 +243,12 @@ export class AuthVerifier {
     return this.modServiceCreds(issuer.did, aud)
   }
 
-  /**
-   * @deprecated Mod service needs should get dedicated endpoints.
-   * They can share internal code with related app-facing endpoints.
-   */
   standardReadOrModService = () =>
     this.standardOrModServiceOptionalParameterized(
       { scope: 'read', requireUser: true },
       this.standardOrModServiceCreds,
     )
 
-  /**
-   * @deprecated Mod service needs should get dedicated endpoints.
-   * They can share internal code with related app-facing endpoints.
-   */
   standardReadOrModServiceOptional = () =>
     this.standardOrModServiceOptionalParameterized(
       { scope: 'read', requireUser: false },
