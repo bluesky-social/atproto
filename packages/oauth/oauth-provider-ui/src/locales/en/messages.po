@@ -41,24 +41,24 @@ msgid "<0/> spaces"
 msgstr "<0/> spaces"
 
 #: src/components/utils/scope-description.tsx
-msgid "<0/> spaces named <1/>"
-msgstr "<0/> spaces named <1/>"
+msgid "<0/> spaces named <1>{skey}</1>"
+msgstr "<0/> spaces named <1>{skey}</1>"
 
 #: src/components/utils/scope-description.tsx
 msgid "<0/> spaces on <1/>"
 msgstr "<0/> spaces on <1/>"
 
 #: src/components/utils/scope-description.tsx
-msgid "<0/> spaces on <1/> named <2/>"
-msgstr "<0/> spaces on <1/> named <2/>"
+msgid "<0/> spaces on <1/> named <2>{skey}</2>"
+msgstr "<0/> spaces on <1/> named <2>{skey}</2>"
 
 #: src/components/utils/scope-description.tsx
 msgid "<0/> spaces you own"
 msgstr "<0/> spaces you own"
 
 #: src/components/utils/scope-description.tsx
-msgid "<0/> spaces you own named <1/>"
-msgstr "<0/> spaces you own named <1/>"
+msgid "<0/> spaces you own named <1>{skey}</1>"
+msgstr "<0/> spaces you own named <1>{skey}</1>"
 
 #: src/routes/account/u/$accountId/-about/en.tsx
 msgid "<0>AT Protocol</0> — Technical documentation for developers"
@@ -1290,24 +1290,24 @@ msgid "Spaces can hold personal data"
 msgstr "Spaces can hold personal data"
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces named <0/>"
-msgstr "Spaces named <0/>"
+msgid "Spaces named <0>{skey}</0>"
+msgstr "Spaces named <0>{skey}</0>"
 
 #: src/components/utils/scope-description.tsx
 msgid "Spaces on <0/>"
 msgstr "Spaces on <0/>"
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces on <0/> named <1/>"
-msgstr "Spaces on <0/> named <1/>"
+msgid "Spaces on <0/> named <1>{skey}</1>"
+msgstr "Spaces on <0/> named <1>{skey}</1>"
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces on the network named <0/>"
-msgstr "Spaces on the network named <0/>"
+msgid "Spaces on the network named <0>{skey}</0>"
+msgstr "Spaces on the network named <0>{skey}</0>"
 
 #: src/components/utils/scope-description.tsx
-msgid "Spaces you own named <0/>"
-msgstr "Spaces you own named <0/>"
+msgid "Spaces you own named <0>{skey}</0>"
+msgstr "Spaces you own named <0>{skey}</0>"
 
 #: src/components/feedback/error-details.tsx
 msgctxt "Error"

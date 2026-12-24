@@ -1241,7 +1241,8 @@ function SpaceLabel({
       </Trans>
     ) : (
       <Trans>
-        All spaces on <SpaceAuthority did={authority} handle={authorityHandle} />
+        All spaces on{' '}
+        <SpaceAuthority did={authority} handle={authorityHandle} />
       </Trans>
     )
   }
