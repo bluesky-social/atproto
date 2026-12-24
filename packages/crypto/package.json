@@ -31,6 +31,7 @@
   "dependencies": {
     "@noble/curves": "^1.7.0",
     "@noble/hashes": "^1.6.1",
+    "@noble/post-quantum": "^0.7.1",
     "uint8arrays": "^5.0.0"
   },
   "devDependencies": {

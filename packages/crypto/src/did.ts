@@ -6,7 +6,8 @@ import {
   SECP256K1_JWT_ALG,
 } from './const.js'
 import { multibaseToBytes } from './multibase.js'
-import { plugins } from './plugins.js'
+import { plugins as defaultPlugins } from './plugins.js'
+import type { DidKeyOptions, DidKeyPlugin } from './types.js'
 import { extractMultikey, extractPrefixedBytes, hasPrefix } from './utils.js'
 
 export type ParsedMultikey = {
@@ -14,8 +15,20 @@ export type ParsedMultikey = {
   keyBytes: Uint8Array
 }
 
-export const parseMultikey = (multikey: string): ParsedMultikey => {
-  const prefixedBytes = extractPrefixedBytes(multikey)
+const maxBase58KeyLength = (plugins: DidKeyPlugin[]): number | undefined => {
+  const lengths = plugins.flatMap((p) => p.maxBase58KeyLength ?? [])
+  return lengths.length > 0 ? Math.max(...lengths) : undefined
+}
+
+export const parseMultikey = (
+  multikey: string,
+  opts?: DidKeyOptions,
+): ParsedMultikey => {
+  const plugins = opts?.plugins ?? defaultPlugins
+  const prefixedBytes = extractPrefixedBytes(
+    multikey,
+    maxBase58KeyLength(plugins),
+  )
   const plugin = plugins.find((p) => hasPrefix(prefixedBytes, p.prefix))
   if (!plugin) {
     throw new Error('Unsupported key type')
@@ -32,7 +45,9 @@ export const parseMultikey = (multikey: string): ParsedMultikey => {
 export const formatMultikey = (
   jwtAlg: string,
   keyBytes: Uint8Array,
+  opts?: DidKeyOptions,
 ): string => {
+  const plugins = opts?.plugins ?? defaultPlugins
   const plugin = plugins.find((p) => p.jwtAlg === jwtAlg)
   if (!plugin) {
     throw new Error('Unsupported key type')
@@ -46,14 +61,21 @@ export const formatMultikey = (
   )
 }
 
-export const parseDidKey = (did: string): ParsedMultikey => {
+export const parseDidKey = (
+  did: string,
+  opts?: DidKeyOptions,
+): ParsedMultikey => {
   const multikey = extractMultikey(did)
-  return parseMultikey(multikey)
+  return parseMultikey(multikey, opts)
 }
 
 export type DidKey = `did:key:${string}`
-export function formatDidKey(jwtAlg: string, keyBytes: Uint8Array): DidKey {
-  return `${DID_KEY_PREFIX}${formatMultikey(jwtAlg, keyBytes)}` as const
+export function formatDidKey(
+  jwtAlg: string,
+  keyBytes: Uint8Array,
+  opts?: DidKeyOptions,
+): DidKey {
+  return `${DID_KEY_PREFIX}${formatMultikey(jwtAlg, keyBytes, opts)}` as const
 }
 
 export function formatDidVerificationMethod(key: {
