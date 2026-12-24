@@ -10,6 +10,9 @@ describe('isValidUri', () => {
     'content-type:text/plan',
     'microsoft.windows.camera:thing',
     'did:plc:xyz',
+    'ni:///sha-256;AZJa97fjWRX4B3a91XoU6NzHamoXcfRE4PmniMp1-tE',
+    'file:///etc/hosts',
+    'ni://example.org/sha-256;AZJa97fjWRX4B3a91XoU6NzHamoXcfRE4PmniMp1-tE',
   ])('accepts %s', (uri) => {
     expect(isValidUri(uri)).toBe(true)
   })
@@ -23,6 +26,8 @@ describe('isValidUri', () => {
     'not a uri',
     '',
     'http://',
+    'https://',
+    'file:///etc/ hosts',
     'foo bar:baz',
   ])('rejects %s', (uri) => {
     expect(isValidUri(uri)).toBe(false)
