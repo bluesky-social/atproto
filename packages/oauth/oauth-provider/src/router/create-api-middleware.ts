@@ -392,6 +392,36 @@ export function createApiMiddleware<
   router.use(
     apiRoute({
       method: 'POST',
+      endpoint: '/confirm-email',
+      schema: z
+        .object({
+          token: emailOtpSchema,
+          hcaptchaToken: hcaptchaTokenSchema.optional(),
+        })
+        .strict(),
+      async handler() {
+        const { deviceId, deviceMetadata, input } = this
+
+        await server.rateLimitManager.consume('confirm-email', {
+          kind: 'device',
+          deviceId,
+          deviceMetadata,
+          data: { action: 'confirm-email', input },
+        })
+
+        await server.accountManager.confirmEmail(
+          deviceId,
+          deviceMetadata,
+          input,
+        )
+        return { json: { success: true } }
+      },
+    }),
+  )
+
+  router.use(
+    apiRoute({
+      method: 'POST',
       endpoint: '/enable-email-otp',
       schema: z
         .object({
