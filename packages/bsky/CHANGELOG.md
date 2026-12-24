@@ -1,5 +1,15 @@
 # @atproto/bsky
 
+## 0.7.1
+
+### Patch Changes
+
+- [#6221](https://github.com/bluesky-social/atproto/pull/6221) [`45b0677`](https://github.com/bluesky-social/atproto/commit/45b0677f574d144b4b3f35668c5d730343791576) Thanks [@treethought](https://github.com/treethought)! - Harden AppView worker lifecycle, resource shutdown, and telemetry behavior.
+
+- [#6224](https://github.com/bluesky-social/atproto/pull/6224) [`ffb1c16`](https://github.com/bluesky-social/atproto/commit/ffb1c16a9db8ce50130efab334747d501015afb2) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Verify credentials on `com.atproto.label.queryLabels` using the same optional read and moderation service authentication as other AppView queries.
+
+- [#6230](https://github.com/bluesky-social/atproto/pull/6230) [`3fb4b98`](https://github.com/bluesky-social/atproto/commit/3fb4b98ddbe6fbc20a445b4fcd15eaf74883dc5a) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Document the AppView authentication methods, and stop deprecating `standardReadOrModService` and `standardReadOrModServiceOptional`.
+
 ## 0.7.0
 
 ### Minor Changes

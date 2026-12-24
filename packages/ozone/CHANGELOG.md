@@ -1,5 +1,11 @@
 # @atproto/ozone
 
+## 0.16.20
+
+### Patch Changes
+
+- [#6225](https://github.com/bluesky-social/atproto/pull/6225) [`b1d1880`](https://github.com/bluesky-social/atproto/commit/b1d1880b0c8803bc02a11e3cbf0e8c9dfe625c59) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Use Ozone’s service token for `app.bsky.labeler.getServices` and `com.atproto.label.queryLabels` requests to AppView.
+
 ## 0.16.19
 
 ### Patch Changes
