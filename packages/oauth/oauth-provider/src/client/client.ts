@@ -35,6 +35,7 @@ import type { Awaitable } from '../lib/util/type.js'
 import {
   CLIENT_ASSERTION_MAX_AGE,
   JAR_MAX_AGE,
+  JWT_CLOCK_TOLERANCE,
   REFRESH_LIFETIME,
   REFRESH_LIFETIME_EXTENDED,
   SESSION_LIFETIME,
@@ -277,6 +278,7 @@ export class Client {
           // >    authorization server may reject JWTs with an "iat" claim value
           // >    that is unreasonably far in the past.
           maxTokenAge: CLIENT_ASSERTION_MAX_AGE / 1000,
+          clockTolerance: JWT_CLOCK_TOLERANCE,
         }).catch((err) => {
           const msg =
             err instanceof JOSEError
