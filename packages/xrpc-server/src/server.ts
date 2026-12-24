@@ -97,7 +97,7 @@ export function createServer(lexicons?: LexiconDoc[], options?: Options) {
 
 export class Server {
   router: Express = express()
-  routes: Router = Router()
+  routes: Router = Router({ caseSensitive: true })
   subscriptions = new Map<string, XrpcStreamServer>()
   lex = new Lexicons()
   options: Options
@@ -108,6 +108,7 @@ export class Server {
     if (lexicons) {
       this.addLexicons(lexicons)
     }
+    this.router.use(normalizeNsidAuthority)
     this.router.use(this.routes)
     this.router.use(this.catchall)
     this.router.use(createErrorMiddleware(opts))
@@ -203,7 +204,8 @@ export class Server {
     schema: M,
     config: LexMethodConfig<M, A>,
   ): void {
-    this.routes.get(`/xrpc/${schema.nsid}`, (req, res, next) => {
+    const path = `/xrpc/${normalizeNsid(schema.nsid)}`
+    this.routes.get(path, (req, res, next) => {
       next(
         new InvalidRequestError(
           `Incorrect HTTP method (${req.method}) expected POST`,
@@ -211,7 +213,7 @@ export class Server {
       )
     })
     this.routes.post(
-      `/xrpc/${schema.nsid}`,
+      path,
       this.createHandlerInternal<
         A,
         LexMethodParams<M>,
@@ -232,7 +234,8 @@ export class Server {
     schema: M,
     config: LexMethodConfig<M, A>,
   ): void {
-    this.routes.post(`/xrpc/${schema.nsid}`, (req, res, next) => {
+    const path = `/xrpc/${normalizeNsid(schema.nsid)}`
+    this.routes.post(path, (req, res, next) => {
       next(
         new InvalidRequestError(
           `Incorrect HTTP method (${req.method}) expected GET`,
@@ -240,7 +243,7 @@ export class Server {
       )
     })
     this.routes.get(
-      `/xrpc/${schema.nsid}`,
+      path,
       this.createHandlerInternal<
         A,
         LexMethodParams<M>,
@@ -361,7 +364,7 @@ export class Server {
     def: LexXrpcQuery | LexXrpcProcedure,
     config: MethodConfig<A>,
   ) {
-    const path = `/xrpc/${nsid}`
+    const path = `/xrpc/${normalizeNsid(nsid)}`
     const handler = this.createHandler(nsid, def, config)
 
     if (def.type === 'procedure') {
@@ -803,6 +806,36 @@ export class Server {
       bypass,
     })
   }
+}
+
+/**
+ * Lowercases the domain authority of an NSID. Only its name segment is
+ * case-sensitive.
+ */
+function normalizeNsid(nsid: string): string {
+  const nameStart = nsid.lastIndexOf('.')
+  if (nameStart === -1) return nsid
+  return nsid.slice(0, nameStart).toLowerCase() + nsid.slice(nameStart)
+}
+
+/**
+ * Normalizes the NSID of an XRPC path, so that the case-sensitive method routes
+ * (registered with normalized NSIDs) match it.
+ */
+function normalizeNsidAuthority(
+  req: IncomingMessage,
+  _res: ServerResponse,
+  next: () => void,
+): void {
+  const { url = '' } = req
+  const nsid = extractUrlNsid(url)
+  if (nsid) {
+    const normalized = normalizeNsid(nsid)
+    if (normalized !== nsid) {
+      req.url = `/xrpc/${normalized}${url.slice(6 + nsid.length)}`
+    }
+  }
+  next()
 }
 
 // pipeline() adds 7 'close' listeners to a ServerResponse. 0 means unlimited.
