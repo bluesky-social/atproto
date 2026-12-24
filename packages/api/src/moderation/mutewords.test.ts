@@ -548,6 +548,18 @@ describe(`matchMuteWords`, () => {
 
         expect(match).toBeUndefined()
       })
+
+      it(`match: word after and/or`, () => {
+        const match = matchMuteWords({
+          mutedWords: [
+            { value: `pencil`, targets: ['content'], actorTarget: 'all' },
+          ],
+          text: `You can use a pen and/or pencil.`,
+          outlineTags: [],
+        })
+
+        expect(match).toBeTruthy()
+      })
     })
 
     describe(`super-bad`, () => {
