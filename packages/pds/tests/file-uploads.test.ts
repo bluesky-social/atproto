@@ -6,7 +6,6 @@ import { gzipSync } from 'node:zlib'
 import * as uint8arrays from 'uint8arrays'
 import { assert, describe, expect, onTestFinished, vi } from 'vitest'
 import { S3BlobStore } from '@atproto/aws'
-import { randomBytes } from '@atproto/crypto'
 import { assetPath } from '@atproto/dev-env'
 import {
   type TypedBlobRef,
@@ -512,7 +511,8 @@ describe('file uploads', () => {
   it('handles unknown mimetypes', async ({ network, sc, aliceDb }) => {
     const client = network.pds.getClient()
     const { alice } = sc.dids
-    const file = await randomBytes(20000)
+    // @NOTE zeros sniff as no type, while random bytes sometimes sniff as one
+    const file = new Uint8Array(20000)
     const res = await client.uploadBlob(file, {
       headers: sc.getHeaders(alice),
       encoding: 'test/fake',

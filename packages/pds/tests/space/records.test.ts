@@ -26,11 +26,15 @@ const createOp = (rkey: string, text = rkey) =>
     value: record(TEST_COLLECTION, text),
   })
 
+// @NOTE the PDS stores the mime type it sniffs over the declared one, and
+// random bytes can sniff as one a profile avatar refuses, like audio/mpeg
+const JPEG_HEADER = [0xff, 0xd8, 0xff, 0xe0]
+
 const upload = async (actor: Actor) => {
-  const bytes = new Uint8Array(randomBytes(16))
+  const bytes = new Uint8Array([...JPEG_HEADER, ...randomBytes(16)])
   const { body } = await actor.client.uploadBlob(bytes, {
     headers: actor.headers,
-    encoding: 'image/png',
+    encoding: 'image/jpeg',
   })
   return { blob: body.blob, cid: getBlobCidString(body.blob), bytes }
 }
