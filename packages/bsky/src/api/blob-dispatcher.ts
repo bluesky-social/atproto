@@ -1,5 +1,9 @@
 import { Agent, type Dispatcher, Pool, interceptors } from 'undici'
-import { isUnicastIp, unicastLookup } from '@atproto-labs/fetch-node'
+import {
+  isUnicastIp,
+  unicastLookup,
+  untrustedDestinationInterceptor,
+} from '@atproto-labs/fetch-node'
 import type { ServerConfig } from '../config.js'
 import { RETRYABLE_HTTP_STATUS_CODES } from '../util/retry.js'
 
@@ -32,6 +36,13 @@ export function createBlobDispatcher(cfg: ServerConfig): Dispatcher {
   })
 
   return baseDispatcher.compose(
+    // compose() wraps in list order, so the first interceptor is the innermost
+    // one: the requests the redirect and retry interceptors dispatch again are
+    // reported too. The PDSes blobs are fetched from are named in DID
+    // documents.
+    cfg.disableSsrfProtection
+      ? noopInterceptor
+      : untrustedDestinationInterceptor,
     interceptors.redirect({
       maxRedirections: 10,
       throwOnMaxRedirect: true,
@@ -54,3 +65,7 @@ export function createBlobDispatcher(cfg: ServerConfig): Dispatcher {
     }),
   )
 }
+
+// https://github.com/nodejs/undici/pull/5443
+const noopInterceptor: Dispatcher.DispatcherComposeInterceptor = (dispatch) =>
+  dispatch

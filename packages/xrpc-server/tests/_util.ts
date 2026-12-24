@@ -6,7 +6,7 @@ import {
   LexiconIterableIndexer,
   LexiconSchemaBuilder,
 } from '@atproto/lex-document'
-import type { LexiconDoc } from '@atproto/lexicon'
+import { type LexiconDoc, Lexicons } from '@atproto/lexicon'
 import {
   AuthRequiredError,
   type MethodConfigOrHandler,
@@ -69,9 +69,10 @@ export async function buildMethodLexicons(
   handlers: Record<string, MethodConfigOrHandler | StreamConfigOrHandler>,
   options?: Options,
 ) {
-  const server = new Server(structuredClone(lexicons), options)
+  const lex = new Lexicons(structuredClone(lexicons))
+  const server = new Server(lex, options)
   for (const [id, handler] of Object.entries(handlers)) {
-    const def = server.lex.getDef(id)
+    const def = lex.getDef(id)
     if (def?.type === 'subscription') {
       server.addStreamMethod(id, handler as StreamConfigOrHandler)
     } else {

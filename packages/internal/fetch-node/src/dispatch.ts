@@ -13,6 +13,7 @@ import {
   type TransferGuardOptions,
   transferGuardInterceptor,
 } from './transfer-guard.js'
+import { untrustedDestinationInterceptor } from './untrusted-destination.js'
 import { asDestroyable, compareVersions, parseVersion } from './util.js'
 
 export type UrlCheck = (url: URL) => UrlPolicyReason | undefined
@@ -149,6 +150,7 @@ export function buildDispatcher({
 
   const composable = agent as unknown as UnknownAgent
 
+  // Whoever guards a dispatcher does not trust where its requests go
   const interceptors = [
     transferGuardInterceptor(options),
     checkUrl ? urlCheckInterceptor(checkUrl) : undefined,
@@ -169,7 +171,11 @@ export function buildDispatcher({
     return composable
   }
 
-  return composable.compose(interceptors)
+  return composable.compose([
+    // @NOTE Needs to be first
+    untrustedDestinationInterceptor,
+    ...interceptors,
+  ])
 }
 
 /**

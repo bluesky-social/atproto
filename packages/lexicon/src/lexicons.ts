@@ -22,14 +22,21 @@ import { object as validateObject } from './validators/complex.js'
  * A collection of compiled lexicons.
  */
 export class Lexicons implements Iterable<LexiconDoc> {
-  docs: Map<string, LexiconDoc> = new Map()
-  defs: Map<string, LexUserType> = new Map()
+  docs: Map<string, LexiconDoc>
+  defs: Map<string, LexUserType>
 
+  /**
+   * @note mutates the input docs by resolving ref URIs
+   */
   constructor(docs?: Iterable<LexiconDoc>) {
-    if (docs) {
-      for (const doc of docs) {
-        this.add(doc)
-      }
+    if (docs instanceof Lexicons) {
+      // Optimization: no need to process input if already a Lexicons instance
+      this.docs = new Map(docs.docs)
+      this.defs = new Map(docs.defs)
+    } else {
+      this.docs = new Map()
+      this.defs = new Map()
+      if (docs) for (const doc of docs) this.add(doc)
     }
   }
 

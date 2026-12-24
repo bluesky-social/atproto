@@ -8,23 +8,24 @@ import {
   ExpressInstrumentation,
   ExpressLayerType,
 } from '@opentelemetry/instrumentation-express'
+import { HttpInstrumentation } from '@opentelemetry/instrumentation-http'
 import { PinoInstrumentation } from '@opentelemetry/instrumentation-pino'
 import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node'
 import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici'
-import { ATTR_XRPC_METHOD } from './conventions.js'
-import {
-  XrpcHttpInstrumentation,
-  extractUrlXrpcMethodName,
-} from './instrumentations/xrpc-http-instrumentation.js'
+import { createUntrustedDestinationHooks } from './untrusted-destination.js'
+import { setXrpcProxyAttribute } from './xrpc/client-proxy.js'
+import { LexRpcInstrumentation } from './xrpc/lex-rpc-instrumentation.js'
+import { setGenericXrpcRoute } from './xrpc/routes.js'
+import { XrpcInstrumentation } from './xrpc/xrpc-instrumentation.js'
+import { XrpcServerInstrumentation } from './xrpc/xrpc-server-instrumentation.js'
 
-export type BuildInstrumentationsOptions =
-  DefaultAtprotoInstrumentationsOptions & {
-    instrumentations?: Instrumentation[]
-  }
+export type BuildInstrumentationsOptions = {
+  instrumentations?: Instrumentation[]
+}
 
 export function buildInstrumentations(options: BuildInstrumentationsOptions) {
   const instrumentations = [
-    ...getDefaultAtprotoInstrumentations(options),
+    ...getDefaultAtprotoInstrumentations(),
     ...(options.instrumentations ?? []),
   ]
   assertSharedInstrumentationBase(instrumentations)
@@ -75,37 +76,42 @@ export function getInstrumentedModules(
   )
 }
 
-type DefaultAtprotoInstrumentationsOptions = {
-  xrpcMethods?: Iterable<string>
-}
-
 /**
  * Default instrumentations for atproto Node.js services. Includes the runtime,
- * HTTP, Express, Undici, and Pino instrumentations, with XRPC-specific span
- * naming and attributes.
+ * HTTP, Express, Undici, and Pino instrumentations, and the instrumentations
+ * of the XRPC server and clients.
  *
  * @note Not using getNodeAutoInstrumentations: it pulls in many
  * instrumentations we don't need, with no easy way to filter them out.
  */
-function getDefaultAtprotoInstrumentations(
-  options?: DefaultAtprotoInstrumentationsOptions,
-): Instrumentation[] {
+function getDefaultAtprotoInstrumentations(): Instrumentation[] {
+  // @NOTE Subscribed for the life of the process, like the instrumentations
+  const untrustedDestinations = createUntrustedDestinationHooks()
+
   return [
     new RuntimeNodeInstrumentation({
       captureUncaughtException: true,
     }),
-    new XrpcHttpInstrumentation({
-      xrpcMethods: options?.xrpcMethods,
+    new HttpInstrumentation({
+      // Gives the XRPC requests nothing routed a generic route, which names
+      // their spans
+      responseHook: setGenericXrpcRoute,
     }),
+    // @NOTE Even with `xrpcMetrics: false`, which only drops the metrics (see
+    // buildViews()): it also records XRPC spans, span attributes and routes.
+    new XrpcServerInstrumentation(),
+    new XrpcInstrumentation(),
+    new LexRpcInstrumentation(),
     new ExpressInstrumentation({
       ignoreLayersType: [ExpressLayerType.MIDDLEWARE],
     }),
     new UndiciInstrumentation({
+      // Reports the hosts users choose as `_OTHER` on the client metric
+      startSpanHook: untrustedDestinations.startSpanHook,
       requestHook: (span, request) => {
-        const lxm = extractUrlXrpcMethodName(request.path)
-        if (!lxm) return // Not an XRPC request
-
-        span.setAttribute(ATTR_XRPC_METHOD, lxm)
+        untrustedDestinations.requestHook(span, request)
+        // Gives the requests sent to be proxied their `xrpc.proxy`
+        setXrpcProxyAttribute(span, request)
       },
     }),
     // @NOTE Keep log correlation (trace_id/span_id injected into pino records)

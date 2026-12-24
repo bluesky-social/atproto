@@ -1,8 +1,10 @@
+import diagnosticsChannel, { tracingChannel } from 'node:diagnostics_channel'
 import { once } from 'node:events'
 import { type RequestListener, type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { request } from 'undici'
 import { describe, expect, it } from 'vitest'
+import { UNTRUSTED_DESTINATION_CHANNEL } from '@atproto-labs/fetch-node'
 import type { ServerConfig } from '../config.js'
 import {
   RATE_LIMIT_BYPASS_HEADER,
@@ -106,4 +108,72 @@ describe(createBlobDispatcher, () => {
   it('strips the rate limit bypass header on cross-origin redirects', async () => {
     expect(await bypassHeaderAfterRedirect(true)).toBeUndefined()
   })
+
+  it('reports the requests it sends as sent to an untrusted destination', async () => {
+    using requests = recordCreatedRequests()
+    const dispatcher = createBlobDispatcher({
+      ...createConfig(0),
+      disableSsrfProtection: false,
+    } as ServerConfig)
+    try {
+      // The connect-time lookup refuses the loopback address: nothing is
+      // dialed, but the request is created.
+      await expect(
+        request('https://localhost/blob', { dispatcher }),
+      ).rejects.toThrow()
+    } finally {
+      await dispatcher.close()
+    }
+
+    expect(requests.created).toEqual([['/blob', true]])
+  })
+
+  it('does not report the requests it sends without SSRF protection', async () => {
+    using requests = recordCreatedRequests()
+    await using server = createServer((_req, res) => res.writeHead(200).end())
+    const origin = await listen(server)
+    const dispatcher = createBlobDispatcher(createConfig(0))
+    try {
+      const res = await request(`${origin}/blob`, { dispatcher })
+      await res.body.dump()
+    } finally {
+      await dispatcher.close()
+    }
+
+    expect(requests.created).toEqual([['/blob', false]])
+  })
 })
+
+/**
+ * Records the path of every request undici creates, and whether it was created
+ * during a dispatch reported as sent to an untrusted destination.
+ */
+function recordCreatedRequests() {
+  const channel = tracingChannel(UNTRUSTED_DESTINATION_CHANNEL)
+  let depth = 0
+  const subscribers = {
+    start: () => {
+      depth++
+    },
+    end: () => {
+      depth--
+    },
+    asyncStart: () => {},
+    asyncEnd: () => {},
+    error: () => {},
+  }
+  const created: Array<[path: string, untrusted: boolean]> = []
+  const onCreate = (message: unknown) => {
+    const { request } = message as { request: { path: string } }
+    created.push([request.path, depth > 0])
+  }
+  channel.subscribe(subscribers)
+  diagnosticsChannel.subscribe('undici:request:create', onCreate)
+  return {
+    created,
+    [Symbol.dispose]() {
+      diagnosticsChannel.unsubscribe('undici:request:create', onCreate)
+      channel.unsubscribe(subscribers)
+    },
+  }
+}
