@@ -202,3 +202,80 @@ describe('WellKnownHandleResolver bounds', () => {
     expect(onError.mock.calls[0][0]).toMatchObject({ name: 'TimeoutError' })
   })
 })
+
+/**
+ * A `fetch` that handles redirects the way the Fetch Standard requires: a 3xx
+ * response is followed under `redirect: 'follow'`, up to 20 hops, and rejects
+ * under `redirect: 'error'`.
+ */
+function fetchThroughRedirects(
+  routes: Record<string, { location: string } | { body: string }>,
+): typeof globalThis.fetch {
+  return (async (input: unknown, init?: RequestInit) => {
+    let url = new URL(String(input))
+    for (let hops = 0; ; hops++) {
+      if (init?.signal?.aborted) {
+        throw new DOMException('aborted', 'AbortError')
+      }
+      const route = routes[url.href]
+      if (!route) return new Response('Not Found', { status: 404 })
+      if ('body' in route) return new Response(route.body)
+      if (init?.redirect === 'error') {
+        throw new TypeError('unexpected redirect')
+      }
+      if (hops >= 20) throw new TypeError('redirect count exceeded')
+      url = new URL(route.location, url)
+    }
+  }) as typeof globalThis.fetch
+}
+
+describe('WellKnownHandleResolver redirects (#6206)', () => {
+  it('follows redirects to the well-known document', async () => {
+    const onError = vi.fn()
+    const resolver = new WellKnownHandleResolver({
+      safeFetch: fetchThroughRedirects({
+        'https://alice.test/.well-known/atproto-did': {
+          location: '/atproto-did',
+        },
+        'https://alice.test/atproto-did': {
+          location: 'https://cdn.alice.test/atproto-did',
+        },
+        'https://cdn.alice.test/atproto-did': { body: `${DID}\n` },
+      }),
+      onError,
+    })
+
+    await expect(resolver.resolve('alice.test')).resolves.toBe(DID)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('follows redirects on the well-known leg of AtprotoHandleResolver', async () => {
+    const resolver = new AtprotoHandleResolver({
+      resolveTxt: async () => null,
+      safeFetch: fetchThroughRedirects({
+        'https://alice.test/.well-known/atproto-did': {
+          location: 'https://alice.test/atproto-did',
+        },
+        'https://alice.test/atproto-did': { body: DID },
+      }),
+    })
+
+    await expect(resolver.resolve('alice.test')).resolves.toBe(DID)
+  })
+
+  it('gives up on a redirect loop and reports it through onError', async () => {
+    const onError = vi.fn()
+    const resolver = new WellKnownHandleResolver({
+      safeFetch: fetchThroughRedirects({
+        'https://alice.test/.well-known/atproto-did': {
+          location: '/.well-known/atproto-did',
+        },
+      }),
+      onError,
+    })
+
+    await expect(resolver.resolve('alice.test')).resolves.toBeNull()
+    expect(onError).toHaveBeenCalledOnce()
+    expect(String(onError.mock.calls[0][0])).toContain('redirect')
+  })
+})

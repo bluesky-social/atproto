@@ -30,9 +30,9 @@ const checkResponseSize = fetchMaxSizeProcessor(WELL_KNOWN_HANDLE_MAX_SIZE)
 export type WellKnownHandleResolverOptions = GetSafeFetchOptions & {
   /**
    * Optional observability hook, invoked when resolution fails for a non-abort
-   * reason (network error, SSRF block, non-2xx response, redirect, etc.). The
-   * resolver still returns `null` per its contract; this only exposes the cause
-   * for logging, telemetry, or surfacing a specific failure to end users.
+   * reason (network error, SSRF block, non-2xx response, redirect loop, etc.).
+   * The resolver still returns `null` per its contract; this only exposes the
+   * cause for logging, telemetry, or surfacing a specific failure to end users.
    *
    * Configuring it on the instance (rather than per call) means it also covers
    * resolution performed internally on your behalf, e.g. by an OAuth client.
@@ -59,11 +59,14 @@ export class WellKnownHandleResolver implements HandleResolver {
     const url = new URL('/.well-known/atproto-did', `https://${handle}`)
 
     try {
+      // The handle spec allows HTTP redirects on the well-known method. The
+      // safe fetch applies its URL policy to every hop, the Fetch Standard
+      // stops following after 20 hops, and the timeout bounds the whole chain.
       const response = await this.safeFetch
         .call(null, url, {
           cache: options?.noCache ? 'no-cache' : undefined,
           signal: options?.signal,
-          redirect: 'error',
+          redirect: 'follow',
         })
         .then(checkResponseSize)
 
@@ -86,9 +89,10 @@ export class WellKnownHandleResolver implements HandleResolver {
     } catch (err) {
       // If the abort signal fired, propagate that to the caller. Otherwise the
       // request failed for a reason that prevents resolution (network error,
-      // SSRF block, 5xx, redirect, etc.). We still return null per the resolver
-      // contract, but expose the cause through onError so callers can tell "no
-      // .well-known endpoint exists" apart from operational failures.
+      // SSRF block, 5xx, too many redirects, etc.). We still return null per
+      // the resolver contract, but expose the cause through onError so callers
+      // can tell "no .well-known endpoint exists" apart from operational
+      // failures.
       options?.signal?.throwIfAborted()
 
       // Observational only: a throwing handler must not change the return
