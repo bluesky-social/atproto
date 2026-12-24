@@ -15,7 +15,7 @@ import { isAbortError, isTimeoutError } from './util.js'
 const meter: Meter = metrics.getMeter('@atproto/bsky')
 const logger: Logger = logs.getLogger('@atproto/bsky')
 
-export type AuthVerifierName =
+export type AuthenticationMethod =
   'service' | 'bsg' | 'internal' | 'modService' | 'anonymous'
 
 export type HydrationSource =
@@ -98,10 +98,10 @@ export type ExternalHydrationWork = {
  */
 class EventReporter {
   #authVerifierRequests = meter.createCounter<{
-    verifier: AuthVerifierName
+    verifier: AuthenticationMethod
   }>('auth.verifier.requests', {
     description:
-      'Requests by selected authentication verifier, including failed attempts; wrapper verifiers are not counted separately',
+      'Requests by selected authentication method (formerly called verifier), including failed attempts; wrapper verifiers are not counted separately',
     valueType: ValueType.INT,
   })
 
@@ -274,9 +274,9 @@ class EventReporter {
     }
   }
 
-  authVerifierRequest(verifier: AuthVerifierName) {
+  authVerifierRequest(method: AuthenticationMethod) {
     try {
-      this.#authVerifierRequests.add(1, { verifier })
+      this.#authVerifierRequests.add(1, { verifier: method })
     } catch (err) {
       diag.error('Failed to record auth_verifier_request:', err)
     }

@@ -2,12 +2,35 @@
 
 ## Auth
 
-### Internal service access
+### Authentication methods
 
-- Internal services must call `internal.bsky.*` POST endpoints authenticated with `ctx.authVerifier.internal`, not public endpoints anonymously or with AT Protocol service auth. Give each caller its own secret configured in `BSKY_INTERNAL_SERVICE_SECRETS`.
-- Callers send an internal JWT identifying their service as `iss`, with audience `bsky` and the target internal NSID as `lxm`. Set `sub` only when a viewer is needed; it identifies the viewer, not the calling service.
-- Existing Ozone `modService` integrations are the legacy exception. All other services, and new endpoints Ozone needs, must use internal auth; do not extend the legacy moderation-service auth pattern.
-- Add an internal endpoint when the needed operation is missing. Share behavior with its public counterpart where appropriate through [`src/handlers/`](src/handlers/README.md); keep authentication in the route handlers and pass behavioral differences explicitly. Moderation overrides must be opt-in through `moderationOptions`, not implicitly enabled by internal credentials.
+There are 5 authentication methods:
+
+1. `bsg`: verifies authentication for end-user or 3p labeler. For AppView deployments that sit behind a BSG.
+2. `service`: verifies authentication for end-user or 3p labeler. For AppView deployments that expose AppView API directly, not behind BSG.
+3. `internal`: verifies authentication for internal services that call the AppView as the service itself (not in the name of a user), calling AppView directly, even if there is a BSG in place for external callers. Internal callers MUST NOT use anonymous auth.
+4. `modService`: verifies authentication for the trusted moderation service (our trusted Ozone instance). Mod service MUST NOT use anonymous auth.
+5. `anonymous`: allows unauthenticated requests when applicable.
+
+AppView deployments that have a BSG in front might disable `service` and `anonymous` authentication to enforce internal calls through `internal` and `modService`, while getting all external calls through `bsg`.
+
+`service` and `bsg` together are called internally "standard auth".
+
+### Auth verifiers
+
+Auth verifiers are code constructs that enforce one or more authentication methods, together with other options (like scopes).
+
+### Internal services
+
+1. Give each caller its own secret configured in `BSKY_INTERNAL_SERVICE_SECRETS`, choosing an issuer name for that service (e.g., `chat` for the chat service).
+2. Callers send an internal JWT identifying their service as `iss`, with audience `bsky` and the target internal NSID as `lxm`. Set `sub` only when a viewer is needed; it identifies the viewer, not the calling service.
+3. Internal services must always use `internal.*` NSIDs, with HTTP method `POST`. That endpoint should share behavior with its public counterpart where appropriate through [`src/handlers/`](src/handlers/README.md); keep authentication in the route handlers and pass behavioral differences explicitly. Moderation overrides must be opt-in through `moderationOptions`, not implicitly enabled by internal credentials.
+4. `internal.*` endpoints should always use the `internal` auth method, only.
+
+### Mod service
+
+1. AppView supports 1 configurable trusted moderation server, which can bypass certain things like blocks, etc. This is implicitly enabled by the credentials.
+2. Endpoints that it needs to call should allow the `modService` auth method, together with `standard` where applicable, so that 3p labelers can also access that endpoint. If it is desirable that only the trusted one can access that endpoint, then use only `modService`.
 
 ## AppView hydration
 
