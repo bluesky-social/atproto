@@ -71,6 +71,13 @@ export const JAR_MAX_AGE = 59 * SECOND
 /** 1 minute */
 export const CLIENT_ASSERTION_MAX_AGE = 1 * MINUTE
 
+/**
+ * Leeway (seconds) for JWT `iat` / `nbf` / `exp` clock skew during verification.
+ *
+ * @see {@link https://github.com/bluesky-social/atproto/issues/4474}
+ */
+export const JWT_CLOCK_TOLERANCE = 30
+
 /** 3 minutes */
 export const DPOP_NONCE_MAX_AGE = 3 * MINUTE
 
