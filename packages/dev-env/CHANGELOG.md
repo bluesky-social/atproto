@@ -1,5 +1,13 @@
 # @atproto/dev-env
 
+## 0.10.4
+
+### Patch Changes
+
+- Updated dependencies [[`45b0677`](https://github.com/bluesky-social/atproto/commit/45b0677f574d144b4b3f35668c5d730343791576), [`ffb1c16`](https://github.com/bluesky-social/atproto/commit/ffb1c16a9db8ce50130efab334747d501015afb2), [`3fb4b98`](https://github.com/bluesky-social/atproto/commit/3fb4b98ddbe6fbc20a445b4fcd15eaf74883dc5a), [`b1d1880`](https://github.com/bluesky-social/atproto/commit/b1d1880b0c8803bc02a11e3cbf0e8c9dfe625c59)]:
+  - @atproto/bsky@0.7.1
+  - @atproto/ozone@0.16.20
+
 ## 0.10.3
 
 ### Patch Changes
