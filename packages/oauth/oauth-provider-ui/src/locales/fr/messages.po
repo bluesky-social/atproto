@@ -41,12 +41,24 @@ msgid "<0/> spaces"
 msgstr "Espaces <0/>"
 
 #: src/components/utils/scope-description.tsx
+msgid "<0/> spaces named <1>{skey}</1>"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "<0/> spaces on <1/>"
 msgstr "Espaces <0/> sur <1/>"
 
 #: src/components/utils/scope-description.tsx
+msgid "<0/> spaces on <1/> named <2>{skey}</2>"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "<0/> spaces you own"
 msgstr "Vos espaces <0/>"
+
+#: src/components/utils/scope-description.tsx
+msgid "<0/> spaces you own named <1>{skey}</1>"
+msgstr ""
 
 #: src/routes/account/u/$accountId/-about/en.tsx
 msgid "<0>AT Protocol</0> — Technical documentation for developers"
@@ -1278,8 +1290,24 @@ msgid "Spaces can hold personal data"
 msgstr "Les espaces peuvent contenir des données personnelles"
 
 #: src/components/utils/scope-description.tsx
+msgid "Spaces named <0>{skey}</0>"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
 msgid "Spaces on <0/>"
 msgstr "Espaces sur <0/>"
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces on <0/> named <1>{skey}</1>"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces on the network named <0>{skey}</0>"
+msgstr ""
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces you own named <0>{skey}</0>"
+msgstr ""
 
 #: src/components/feedback/error-details.tsx
 msgctxt "Error"
