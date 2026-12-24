@@ -118,6 +118,10 @@ const it = test
     endpoint: server.endpoint,
     forcePathStyle: true,
     credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+    // @NOTE Explicit, to override ~/.aws/config and AWS_* variables: the SDK
+    // refuses a dual-stack or FIPS endpoint combined with a custom endpoint
+    useDualstackEndpoint: false,
+    useFipsEndpoint: false,
     ...cfg,
   }))
   .extend('createBlobStore', ({ createConfig }) => (cfg: StoreOptions) => {
@@ -797,6 +801,8 @@ describe(S3BlobStore, () => {
         endpoint: server.endpoint,
         forcePathStyle: true,
         credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+        useDualstackEndpoint: false,
+        useFipsEndpoint: false,
       })
       try {
         const destroySpy = vi.spyOn(client, 'destroy')

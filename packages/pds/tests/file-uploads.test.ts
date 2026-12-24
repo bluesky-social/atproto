@@ -192,6 +192,10 @@ describe('file uploads', () => {
         region: 'auto',
         forcePathStyle: true,
         credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+        // @NOTE Explicit, to override ~/.aws/config and AWS_* variables: the
+        // SDK refuses a dual-stack or FIPS endpoint combined with a custom one
+        useDualstackEndpoint: false,
+        useFipsEndpoint: false,
         presignedDownloads: true,
       })
       using _blobstore = vi
@@ -249,6 +253,8 @@ describe('file uploads', () => {
         region: 'auto',
         forcePathStyle: true,
         credentials: { accessKeyId: 'key', secretAccessKey: 'secret' },
+        useDualstackEndpoint: false,
+        useFipsEndpoint: false,
         presignedDownloads: false,
       })
       using _blobstore = vi
