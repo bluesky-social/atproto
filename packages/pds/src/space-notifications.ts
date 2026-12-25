@@ -12,6 +12,7 @@ import type {
 } from './account-manager/db/index.js'
 import {
   SYNCER_NOTIFY_CONCURRENCY,
+  isSpaceAuthorityHost,
   processNotifyRepoUpdate,
   resolveNotifyTarget,
 } from './api/com/atproto/space/util.js'
@@ -471,12 +472,14 @@ export class SpaceNotifications implements AsyncDisposable {
     }
     const { spaceDid } = ref
     // Taken down and deactivated authorities included, as processNotifyRepoUpdate
-    // does, so the authority's writer set stays current here.
+    // does, so the authority's writer set stays current here. An account that
+    // migrated away leaves its deactivated row behind, though, so the authority
+    // is only handled here while its DID document still names this host.
     const authority = await this.ctx.accountManager.getAccount(spaceDid, {
       includeDeactivated: true,
       includeTakenDown: true,
     })
-    if (authority) {
+    if (authority && (await isSpaceAuthorityHost(this.ctx, spaceDid))) {
       await processNotifyRepoUpdate(this.ctx, ref, body)
     } else {
       const target = await resolveNotifyTarget(this.ctx, {
