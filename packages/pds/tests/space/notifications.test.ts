@@ -334,6 +334,63 @@ describe('space notifications', () => {
       },
     )
 
+    it('handles a deactivated authority hosted here locally', async ({
+      sc,
+      actors: { alice, dan },
+      notifying: { notifications, pending },
+    }) => {
+      const space = await sc.createSpace(alice, { members: [dan] })
+      {
+        await using _ = await sc.withStatus(alice, 'deactivated')
+        await notifications.notify(SpaceRef.parse(space), dan.did, makeCommit())
+        expect(await pending()).toEqual([])
+        expect(await sc.writers(space, alice)).toContain(dan.did)
+      }
+    })
+
+    it('delivers to the host the authority migrated to, with its deactivated account still here', async ({
+      network,
+      sc,
+      actors: { dan },
+      notifying: { host, notifications, pending },
+    }) => {
+      // Migrated away: the authority's DID document names another host while
+      // its old, deactivated account remains on this PDS.
+      const authority = await sc.createActor('migrated-authority')
+      const space = await sc.createSpace(authority, { members: [dan] })
+      await network.pds.ctx.plcClient.updateData(
+        authority.did,
+        network.pds.ctx.plcRotationKey,
+        (op) => ({
+          ...op,
+          services: {
+            ...op.services,
+            atproto_pds: {
+              type: 'AtprotoPersonalDataServer',
+              endpoint: host.url,
+            },
+          },
+        }),
+      )
+      await network.pds.ctx.idResolver.did.resolve(authority.did, true)
+      await authority.client.call(
+        com.atproto.server.deactivateAccount,
+        {},
+        { headers: authority.headers },
+      )
+      const commit = makeCommit()
+      await notifications.notify(SpaceRef.parse(space), dan.did, commit)
+      expect(host.callsTo(notifyRepoUpdate.$lxm)).toMatchObject([
+        { body: { space, repo: dan.did, repoRev: commit.rev } },
+      ])
+      expect(await pending()).toEqual([])
+      const writers = await network.pds.ctx.actorStore.read(
+        authority.did,
+        (store) => store.space.listWriters(space),
+      )
+      expect(writers.map((writer) => writer.did)).not.toContain(dan.did)
+    })
+
     it('drops a notification a local space host rejects', async ({
       sc,
       actors: { alice, dan },
