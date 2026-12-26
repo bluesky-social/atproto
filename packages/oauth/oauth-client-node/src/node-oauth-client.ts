@@ -41,6 +41,26 @@ export type NodeOAuthClientOptions = Override<
     handleResolver?: HandleResolver | string | URL
 
     /**
+     * The inner fetch of the default {@link NodeOAuthClientOptions.safeFetch}
+     * and handle resolver, also used where no SSRF protection is needed. It
+     * must pass on the `dispatcher` of its `RequestInit`, as `globalThis.fetch`
+     * does: the default safe fetch refuses the response to a request that did
+     * not go through its dispatcher.
+     *
+     * @default globalThis.fetch
+     */
+    fetch?: OAuthClientOptions['fetch']
+
+    /**
+     * The fetch for the hosts users choose (with SSRF protection). Defaults to
+     * a `createSafeFetch()` built on {@link NodeOAuthClientOptions.fetch},
+     * which follows redirects, takes no size limit and stops a request after
+     * 5 minutes, closed when the client is disposed of. A supplied fetch is
+     * used as is.
+     */
+    safeFetch?: OAuthClientOptions['safeFetch']
+
+    /**
      * Used to build a {@link NodeOAuthClientOptions.runtimeImplementation} if
      * none is provided. Pass in `requestLocalLock` from `@atproto/oauth-client`
      * to mute warning.
@@ -90,7 +110,8 @@ export class NodeOAuthClient extends OAuthClient implements AsyncDisposable {
     // SSRF protection only: the authenticated requests sent to a PDS may be
     // redirected, run long, or return large bodies, and a PDS may listen on
     // any port. With `allowHttp` (for development), not even that, so that
-    // local services (e.g. a PDS on http://localhost) can be reached.
+    // local services (e.g. a PDS on http://localhost) can be reached. A request
+    // is still cut off after 5 minutes.
     const safeFetchLocal = safeFetchInput
       ? undefined
       : createSafeFetch({
@@ -99,10 +120,7 @@ export class NodeOAuthClient extends OAuthClient implements AsyncDisposable {
           allowImplicitRedirect: true,
           allowCustomPort: true,
           responseMaxSize: Infinity,
-          timeout: Infinity,
-          headersDeadline: false,
-          maxInformationalResponses: false,
-          minTransferRate: false,
+          timeout: 300e3,
         })
 
     const safeFetch = safeFetchInput ?? safeFetchLocal!

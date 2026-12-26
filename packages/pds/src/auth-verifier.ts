@@ -649,14 +649,9 @@ export class AuthVerifier {
         )
         .catch((err) => {
           if (err instanceof OAuthError) {
-            if (!res.headersSent) {
-              for (const [name, value] of err.getResponseHeaders()) {
-                res.setHeader(name, value)
-                res.appendHeader('Access-Control-Expose-Headers', name)
-              }
-            }
-
-            throw new XRPCError(err.status, err.error_description, err.error)
+            throw new XRPCError(err.status, err.error_description, err.error, {
+              headers: new Headers(Array.from(err.getResponseHeaders())),
+            })
           }
 
           throw err

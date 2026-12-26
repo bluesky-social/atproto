@@ -1,35 +1,33 @@
-import type { IncomingHttpHeaders, ServerResponse } from 'node:http'
-import {
-  type Duplex,
-  PassThrough,
-  type Readable,
-  finished,
-  pipeline,
-} from 'node:stream'
+import type {
+  IncomingHttpHeaders,
+  IncomingMessage,
+  ServerResponse,
+} from 'node:http'
+import { type Readable, finished } from 'node:stream'
 import type { Request } from 'express'
-import { Agent, type Dispatcher, Pool, interceptors } from 'undici'
+import type { Logger } from 'pino'
 import {
-  createDecoders,
+  type CreateDecodersOptions,
+  decodeStream,
   getServiceEndpoint,
-  omit,
   streamToNodeBuffer,
 } from '@atproto/common'
 import type { RpcPermissionMatch } from '@atproto/oauth-scopes'
 import {
   type CatchallHandler,
-  type HandlerPipeThroughBuffer,
   type HandlerPipeThroughStream,
   InternalServerError,
   InvalidRequestError,
   ResponseType,
   XRPCError as XRPCServerError,
+  type XRPCErrorOptions as XRPCServerErrorOptions,
   excludeErrorResult,
   parseReqNsid,
 } from '@atproto/xrpc-server'
 import {
-  createLimitedLookup,
-  createUnicastLookup,
-  isUnicastIp,
+  type Dispatcher,
+  type RequestLimiterOptions,
+  buildSafeDispatcher,
 } from '@atproto-labs/fetch-node'
 import { buildProxiedContentEncoding } from '@atproto-labs/xrpc-utils'
 import { AuthScope, isAccessPrivileged } from './auth-scope.js'
@@ -37,73 +35,48 @@ import type { ProxyConfig } from './config/config.js'
 import type { AppContext } from './context.js'
 import { com, tools } from './lexicons/index.js'
 import { httpLogger } from './logger.js'
-import {
-  ProxyLimitExceededError,
-  type ProxyLimiter,
-  limiterInterceptor,
-} from './proxy-limiter.js'
 
-/**
- * `dns.lookup`, one call at a time: how user named hosts are resolved with
- * `PDS_USE_SYSTEM_DNS_LOOKUP`. Shared by `safeFetch` and every proxy agent, so
- * that together they hold one libuv threadpool thread at most.
- */
-export const safeSystemDnsLookup = createLimitedLookup()
+export const MAX_RESPONSE_CODINGS = 5
 
-export function buildProxyAgent(
-  cfg: ProxyConfig,
-  limiter?: ProxyLimiter,
-): Dispatcher {
-  const agent = new Agent({
-    allowH2: cfg.allowHTTP2,
-    headersTimeout: cfg.headersTimeout,
-    maxResponseSize: cfg.maxResponseSize,
-    bodyTimeout: cfg.bodyTimeout,
-    factory: cfg.disableSsrfProtection
-      ? undefined
-      : (origin, opts) => {
-          const { protocol, hostname } =
-            origin instanceof URL ? origin : new URL(origin)
-          if (protocol !== 'https:') {
-            throw new Error(`Forbidden protocol "${protocol}"`)
+export type BuildProxyAgentOptions = ProxyConfig & {
+  limiter?: RequestLimiterOptions
+}
+
+export function buildProxyAgent(options: BuildProxyAgentOptions): Dispatcher {
+  return buildSafeDispatcher({
+    allowH2: options.allowHTTP2,
+    headersTimeout: options.headersTimeout,
+    // @NOTE This only applies to the response body, not the decoded content.
+    maxResponseSize: options.maxResponseSize,
+    bodyTimeout: options.bodyTimeout,
+    // Hostnames come from DID documents, so whoever controls one picks the
+    // nameservers that answer: the default `dns.Resolver` lookup keeps
+    // unresponsive ones off libuv's threadpool.
+    // With it: https only, to unicast addresses, on any port. Without it (the
+    // operator's own services), no url policy at all.
+    ssrfProtection: options.disableSsrfProtection !== true,
+    allowCustomPort: true,
+    forbiddenDomainNames: options.disableSsrfProtection ? [] : undefined,
+    useSystemDnsLookup: options.useSystemDnsLookup,
+    limiter: options?.limiter,
+    // A retried attempt counts against the limit like any other request on
+    // the wire.
+    retry:
+      options.maxRetries > 0
+        ? {
+            maxRetries: options.maxRetries,
+            methods: ['GET', 'HEAD'],
+            statusCodes: [], // Only retry on socket errors
           }
-          if (isUnicastIp(hostname) === false) {
-            throw new Error('Hostname resolved to non-unicast address')
-          }
-          return new Pool(origin, opts)
-        },
-    connect: {
-      // @NOTE Hostnames come from DID documents, so whoever controls one picks
-      // the nameservers that answer: `createResolverLookup` keeps unresponsive
-      // ones off libuv's threadpool.
-      lookup: cfg.disableSsrfProtection
-        ? undefined
-        : createUnicastLookup({
-            lookup: cfg.useSystemDnsLookup ? safeSystemDnsLookup : undefined,
-          }),
-    },
+        : undefined,
   })
-
-  return agent.compose(
-    // compose() wraps in list order, so the first interceptor is the innermost
-    // one. The limiter has to be inside the retry interceptor for a retried
-    // attempt to count against the limit like any other request on the wire.
-    limiter ? limiterInterceptor(limiter) : (dispatch) => dispatch,
-    cfg.maxRetries > 0
-      ? interceptors.retry({
-          statusCodes: [], // Only retry on socket errors
-          methods: ['GET', 'HEAD'],
-          maxRetries: cfg.maxRetries,
-        })
-      : (dispatch) => dispatch,
-  )
 }
 
 export const proxyHandler = (ctx: AppContext): CatchallHandler => {
   const performAuth = ctx.authVerifier.authorization<RpcPermissionMatch>({
     authorize: (permissions, { params }) => permissions.assertRpc(params),
   })
-  const performInboxAuth = ctx.authVerifier.authorization<RpcPermissionMatch>({
+  const authTakendown = ctx.authVerifier.authorization<RpcPermissionMatch>({
     additional: [AuthScope.Takendown],
     authorize: (permissions, { params }) => permissions.assertRpc(params),
   })
@@ -137,8 +110,8 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
         url: origin,
         did,
         serviceId,
-        isConfiguredAppView,
-        isConfiguredChat,
+        dispatcher = ctx.proxyAgent,
+        timeout,
       } = await parseProxyInfo(ctx, req, lxm)
       // Phase 1 of service auth updates: the scope check sees the combined
       // did#serviceId form (so OAuth callers' rpc:?aud=did#service scopes
@@ -148,7 +121,7 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
       const tokenAud = did
 
       const authResult = await (
-        lxm.startsWith('tools.ozone.inbox.') ? performInboxAuth : performAuth
+        lxm.startsWith('tools.ozone.inbox.') ? authTakendown : performAuth
       )({
         req,
         res,
@@ -165,45 +138,67 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
         throw new InvalidRequestError('Bad token method', 'InvalidToken')
       }
 
-      const headers: IncomingHttpHeaders = {
-        'accept-encoding': req.headers['accept-encoding'] || 'identity',
-        'accept-language': req.headers['accept-language'],
-        'atproto-accept-labelers': req.headers['atproto-accept-labelers'],
-        ...getAtprotoPassthroughHeaders(req.headers),
-        // @NOTE deprecated; use `x-atproto-bsky-topics`
-        'x-bsky-topics': req.headers['x-bsky-topics'],
+      const token = await ctx.serviceAuthJwt(credentials.did, tokenAud, lxm)
 
-        'content-type': body && req.headers['content-type'],
-        'content-encoding': body && req.headers['content-encoding'],
-        'content-length': body && req.headers['content-length'],
+      // Whether the upstream response is being written to `res`.
+      let piping = false
 
-        authorization: `Bearer ${await ctx.serviceAuthJwt(credentials.did, tokenAud, lxm)}`,
-      }
+      dispatcher.stream(
+        {
+          origin,
+          method: req.method,
+          path: req.originalUrl,
+          body,
+          signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+          headers: {
+            authorization: `Bearer ${token}`,
 
-      const dispatchOptions: Dispatcher.RequestOptions = {
-        origin,
-        method: req.method,
-        path: req.originalUrl,
-        body,
-        headers,
-      }
+            'accept-encoding': req.headers['accept-encoding'] || 'identity',
+            'accept-language': req.headers['accept-language'],
 
-      const agent = proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat)
+            'content-type': body && req.headers['content-type'],
+            'content-encoding': body && req.headers['content-encoding'],
+            'content-length': body && req.headers['content-length'],
 
-      await pipethroughStream(ctx, req, agent, dispatchOptions, (upstream) => {
-        res.status(upstream.statusCode)
+            ...getAtprotoPassthroughHeaders(req.headers),
+          },
+        },
+        (upstream) => {
+          // Simply pipe down the upstream response to the client response. No
+          // need to parse and re-throw into an error that would get logged.
 
-        for (const [name, val] of responseHeaders(upstream.headers)) {
-          res.setHeader(name, val)
-        }
+          res.status(
+            upstream.statusCode === 500
+              ? ResponseType.UpstreamFailure
+              : upstream.statusCode,
+          )
 
-        // Note that we should not need to manually handle errors here (e.g. by
-        // destroying the response), as the http server will handle them for us.
-        res.on('error', logResponseError)
+          for (const [name, val] of contentHeaders(upstream.headers)) {
+            res.setHeader(name, val)
+          }
 
-        // Tell undici to write the upstream response directly to the response
-        return res
-      })
+          for (const [name, val] of forwardedHeaders(upstream.headers)) {
+            res.setHeader(name, val)
+          }
+
+          // Note that we should not need to manually handle errors here (e.g.
+          // by destroying the response), as the http server should handle them
+          // for us.
+          res.on('error', logResponseError)
+
+          piping = true
+
+          // Make undici to write the upstream response directly to the
+          // downstream http response
+          return res
+        },
+        (err) => {
+          // Called with network errors, writable stream errors, or nothing
+          // once the writable stream finishes. Once piping, undici destroys
+          // `res` on error, so there is no response left to send.
+          if (err && !piping) next(upstreamRequestError(err))
+        },
+      )
     } catch (err) {
       next(err)
     }
@@ -232,7 +227,7 @@ export type PipethroughOptions = {
 
 export async function pipethrough(
   ctx: AppContext,
-  req: Request,
+  req: IncomingMessage,
   options?: PipethroughOptions,
 ): Promise<
   HandlerPipeThroughStream & {
@@ -258,53 +253,65 @@ export async function pipethrough(
   const {
     url: origin,
     did: aud,
-    isConfiguredAppView,
-    isConfiguredChat,
+    dispatcher = ctx.proxyAgent,
+    timeout,
   } = await parseProxyInfo(ctx, req, lxm)
 
-  const dispatchOptions: Dispatcher.RequestOptions = {
-    origin,
-    method: req.method,
-    path: req.originalUrl,
-    headers: {
-      'accept-language': req.headers['accept-language'],
-      'atproto-accept-labelers': req.headers['atproto-accept-labelers'],
-      ...getAtprotoPassthroughHeaders(req.headers),
-      // @NOTE deprecated; use `x-atproto-bsky-topics`
-      'x-bsky-topics': req.headers['x-bsky-topics'],
+  const token = options?.iss
+    ? await ctx.serviceAuthJwt(
+        options.iss,
+        options.aud ?? aud,
+        options.lxm ?? lxm,
+      )
+    : undefined
 
-      // Because we sometimes need to interpret the response (e.g. during
-      // read-after-write, through asPipeThroughBuffer()), we need to ask the
-      // upstream server for an encoding that both the requester and the PDS can
-      // understand. Since we might have to do the decoding ourselves, we will
-      // use our own preferences (and weight) to negotiate the encoding.
-      'accept-encoding': buildProxiedContentEncoding(
-        req.headers['accept-encoding'],
-        ctx.cfg.proxy.preferCompressed,
-      ),
+  const upstream = await dispatcher
+    .request({
+      origin,
+      signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+      method: req.method,
+      path: req.url || '/',
+      headers: {
+        authorization: token ? `Bearer ${token}` : undefined,
 
-      authorization: options?.iss
-        ? `Bearer ${await ctx.serviceAuthJwt(options.iss, options.aud ?? aud, options.lxm ?? lxm)}`
-        : undefined,
-    },
+        'accept-language': req.headers['accept-language'],
+        // Because we sometimes need to interpret the response (e.g. during
+        // read-after-write, see pipethroughReadAfterWrite()), we need to ask the
+        // upstream server for an encoding that both the requester and the PDS can
+        // understand. Since we might have to do the decoding ourselves, we will
+        // use our own preferences (and weight) to negotiate the encoding.
+        'accept-encoding': buildProxiedContentEncoding(
+          req.headers['accept-encoding'],
+          ctx.cfg.proxy.preferCompressed,
+        ),
 
-    // Use a high water mark to buffer more data while performing async
-    // operations before this stream is consumed. This is especially useful
-    // while processing read-after-write operations.
-    highWaterMark: 2 * 65536, // twice the default (64KiB)
+        ...getAtprotoPassthroughHeaders(req.headers),
+      },
+
+      // Use a high water mark to buffer more data while performing async
+      // operations before this stream is consumed. This is especially useful
+      // while processing read-after-write operations.
+      highWaterMark: 2 * 65536, // twice the default (64KiB)
+    })
+    .catch((err: unknown) => {
+      throw upstreamRequestError(err)
+    })
+
+  if (upstream.statusCode >= 400) {
+    throw await PipethroughUpstreamError.fromStream(upstream, {
+      maxSize: ctx.cfg.proxy.maxResponseSize,
+      maxCodings: MAX_RESPONSE_CODINGS,
+    })
   }
 
-  const { headers, body } = await pipethroughRequest(
-    ctx,
-    req,
-    proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat),
-    dispatchOptions,
-  )
-
   return {
-    encoding: safeString(headers['content-type']) ?? 'application/json',
-    headers: Object.fromEntries(responseHeaders(headers)),
-    stream: body,
+    encoding:
+      firstValue(upstream.headers['content-type']) ?? 'application/json',
+    headers: Object.fromEntries([
+      ...contentHeaders(upstream.headers),
+      ...forwardedHeaders(upstream.headers),
+    ]),
+    stream: upstream.body,
   }
 }
 
@@ -319,7 +326,16 @@ function getAtprotoPassthroughHeaders(
   // build the result imperatively rather than via intermediate arrays.
   const result: IncomingHttpHeaders = {}
   for (const name in headers) {
-    if (name.startsWith('x-atproto-')) {
+    if (name.startsWith('atproto')) {
+      // @NOTE when performing service proxying, we do not forward the
+      // `atproto-proxy` header itself. Service proxying does not expect other
+      // headers that are meant only for the PDS itself (e.g. like
+      // `atproto-space-audience`) so we only skip that specific header here.
+      if (name === 'atproto-proxy') continue
+      result[name] = headers[name]
+    } else if (name.startsWith('x-atproto-')) {
+      result[name] = headers[name]
+    } else if (name.startsWith('x-bsky-')) {
       result[name] = headers[name]
     }
   }
@@ -354,30 +370,45 @@ export type ProxyInfo = {
   did: string
   serviceId: string
   /**
-   * Whether {@link url} is this PDS's configured AppView, which the operator
-   * set, rather than one resolved from a (user controlled) DID document.
+   * The dispatcher of a configured, trusted, service (the AppView, the chat
+   * service). Any other service goes through `ctx.proxyAgent`.
    */
-  isConfiguredAppView: boolean
-  isConfiguredChat: boolean
+  dispatcher?: Dispatcher
+  /**
+   * Maximum time, in milliseconds, for the whole request, so that a service
+   * that is not trusted cannot hold the request, and its connection, open by
+   * dripping its response.
+   */
+  timeout?: number
 }
 
 export async function parseProxyInfo(
   ctx: AppContext,
-  req: Request,
+  req: IncomingMessage,
   lxm: string,
 ): Promise<ProxyInfo> {
   // /!\ Hot path
 
-  const proxyToHeader = req.header('atproto-proxy')
+  const proxyToHeader = req.headers['atproto-proxy']
+  if (Array.isArray(proxyToHeader)) {
+    throw new InvalidRequestError('multiple atproto-proxy headers not allowed')
+  }
+
   if (proxyToHeader) return parseProxyHeader(ctx, proxyToHeader)
 
   const { serviceId, serviceInfo } = defaultService(ctx, lxm)
   if (serviceInfo) {
+    const dispatcher =
+      serviceInfo === ctx.cfg.bskyAppView
+        ? ctx.appViewProxyAgent
+        : serviceInfo === ctx.cfg.bskyChat
+          ? ctx.chatProxyAgent
+          : undefined
     return {
       ...serviceInfo,
       serviceId,
-      isConfiguredAppView: serviceInfo === ctx.cfg.bskyAppView,
-      isConfiguredChat: serviceInfo === ctx.cfg.bskyChat,
+      dispatcher,
+      timeout: dispatcher ? undefined : ctx.cfg.proxy.timeout || undefined,
     }
   }
 
@@ -386,7 +417,8 @@ export async function parseProxyInfo(
 
 export const parseProxyHeader = async (
   // Using subset of AppContext for testing purposes
-  ctx: Pick<AppContext, 'cfg' | 'idResolver'>,
+  ctx: Pick<AppContext, 'cfg' | 'idResolver'> &
+    Partial<Pick<AppContext, 'appViewProxyAgent' | 'chatProxyAgent'>>,
   proxyTo: string,
 ): Promise<ProxyInfo> => {
   // /!\ Hot path
@@ -423,8 +455,7 @@ export const parseProxyHeader = async (
       did,
       url: ctx.cfg.bskyAppView.url,
       serviceId,
-      isConfiguredAppView: true,
-      isConfiguredChat: false,
+      dispatcher: ctx.appViewProxyAgent,
     }
   }
 
@@ -433,8 +464,7 @@ export const parseProxyHeader = async (
       did,
       url: ctx.cfg.bskyChat.url,
       serviceId,
-      isConfiguredAppView: false,
-      isConfiguredChat: true,
+      dispatcher: ctx.chatProxyAgent,
     }
   }
 
@@ -452,330 +482,61 @@ export const parseProxyHeader = async (
     did,
     url,
     serviceId,
-    isConfiguredAppView: false,
-    isConfiguredChat: false,
-  }
-}
-
-/**
- * Only the configured AppView and Chat skip SSRF protection. Every other target,
- * including any URL resolved from a DID document, goes through the protected
- * {@link AppContext.proxyAgent}.
- */
-function proxyAgentFor(
-  ctx: AppContext,
-  isConfiguredAppView: boolean,
-  isConfiguredChat: boolean,
-): Dispatcher {
-  if (isConfiguredAppView && ctx.appViewProxyAgent) {
-    return ctx.appViewProxyAgent
-  }
-  if (isConfiguredChat && ctx.chatProxyAgent) {
-    return ctx.chatProxyAgent
-  }
-  return ctx.proxyAgent
-}
-
-/**
- * Utility function that wraps the undici stream() function and handles request
- * and response errors by wrapping them in XRPCError instances. This function is
- * more efficient than "pipethroughRequest" when a writable stream to pipe the
- * upstream response to is available.
- */
-async function pipethroughStream(
-  ctx: AppContext,
-  req: Request,
-  agent: Dispatcher,
-  dispatchOptions: Dispatcher.RequestOptions,
-  successStreamFactory: Dispatcher.StreamFactory,
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    void agent
-      .stream(dispatchOptions, (upstream) => {
-        if (upstream.statusCode >= 400) {
-          const passThrough = new PassThrough()
-
-          void tryParsingError(
-            upstream.headers,
-            passThrough,
-            ctx.cfg.proxy.maxResponseSize,
-          ).then((parsed) => {
-            const xrpcError = new PipethroughUpstreamError(upstream, parsed, {
-              cause: dispatchOptions,
-            })
-
-            reject(xrpcError)
-          }, reject)
-
-          return passThrough
-        }
-
-        const writable = successStreamFactory(upstream)
-
-        // As soon as the control was passed to the writable stream (i.e. by
-        // returning the writable hereafter), pipethroughStream() is considered
-        // to have succeeded. Any error occurring while writing upstream data to
-        // the writable stream should be handled through the stream's error
-        // state (i.e. successStreamFactory() must ensure that error events on
-        // the returned writable will be handled).
-        resolve()
-
-        return writable
-      })
-      // The following catch block will be triggered with either network errors
-      // or writable stream errors. In the latter case, the promise will already
-      // be resolved, and reject()ing it there after will have no effect. Those
-      // error would still be logged by the successStreamFactory() function.
-      .catch(handleUpstreamRequestError.bind(req))
-      .catch(reject)
-  })
-}
-
-/**
- * Utility function that wraps the undici request() function and handles request
- * and response errors by wrapping them in XRPCError instances.
- */
-async function pipethroughRequest(
-  ctx: AppContext,
-  req: Request,
-  agent: Dispatcher,
-  dispatchOptions: Dispatcher.RequestOptions,
-) {
-  // HandlerPipeThroughStream requires a readable stream to be returned, so we
-  // use the (less efficient) request() function instead.
-
-  const upstream = await agent
-    .request(dispatchOptions)
-    .catch(handleUpstreamRequestError.bind(req))
-
-  if (upstream.statusCode >= 400) {
-    const parsed = await tryParsingError(
-      upstream.headers,
-      upstream.body,
-      ctx.cfg.proxy.maxResponseSize,
-    )
-
-    throw new PipethroughUpstreamError(upstream, parsed, {
-      cause: dispatchOptions,
-    })
-  }
-
-  return upstream
-}
-
-function handleUpstreamRequestError(
-  this: Request,
-  err: unknown,
-  message = 'Upstream service unreachable',
-): never {
-  throwIfLimitExceeded(this.res, err)
-
-  const logger = isPinoHttpRequest(this) ? this.log : httpLogger
-  logger.error({ err }, message)
-  throw new XRPCServerError(ResponseType.UpstreamFailure, message, undefined, {
-    cause: err,
-  })
-}
-
-/**
- * Throws if `err` is this PDS's own limit on requests to the AppView turning
- * a request away, and does nothing for any other error. The request was never
- * sent, so it is answered like any other rate limit, with a `Retry-After`
- * header on `res`, so that clients back off, instead of as an upstream
- * failure.
- *
- * The proxy paths get here through {@link handleUpstreamRequestError}. A
- * handler that calls the AppView itself, with `ctx.bskyAppView.client`, must
- * call this on a failure it would otherwise pass on.
- */
-export function throwIfLimitExceeded(
-  res: ServerResponse | undefined,
-  err: unknown,
-): void {
-  const exceeded = limitExceeded(err)
-  if (!exceeded) return
-
-  res?.setHeader('Retry-After', retryAfterSeconds(exceeded.retryAfterMs))
-  res?.appendHeader('Access-Control-Expose-Headers', 'Retry-After')
-  throw new XRPCServerError(
-    ResponseType.RateLimitExceeded,
-    'Too many requests to the upstream service',
-    undefined,
-    { cause: err },
-  )
-}
-
-function limitExceeded(err: unknown): ProxyLimitExceededError | undefined {
-  if (err instanceof ProxyLimitExceededError) return err
-  // The lex client wraps whatever its fetch threw in an error of its own.
-  if (err instanceof Error && err.cause instanceof ProxyLimitExceededError) {
-    return err.cause
-  }
-  return undefined
-}
-
-const RETRY_AFTER_JITTER_SECONDS = 5
-
-/**
- * The Retry-After value for a request turned away by the proxy limiter: the
- * time the queue needs to drain plus a random 0 to 5 seconds. Without the
- * random part every client turned away in the same moment would come back in
- * the same moment, and the surge that filled the queue would repeat.
- */
-export function retryAfterSeconds(
-  retryAfterMs: number,
-  random: () => number = Math.random,
-): number {
-  const jitter = Math.floor(random() * (RETRY_AFTER_JITTER_SECONDS + 1))
-  return Math.ceil(retryAfterMs / 1e3) + jitter
-}
-
-function isPinoHttpRequest(req: Request): req is Request & {
-  log: { error: (obj: unknown, msg: string) => void }
-} {
-  return typeof (req as { log?: any }).log?.error === 'function'
-}
-
-// Request parsing/forwarding
-// -------------------
-
-export function isJsonContentType(contentType?: string): boolean | undefined {
-  if (!contentType) return undefined
-  return /application\/(?:\w+\+)?json/i.test(contentType)
-}
-
-async function tryParsingError(
-  headers: IncomingHttpHeaders,
-  readable: Readable,
-  maxSize: number,
-): Promise<{ error?: string; message?: string }> {
-  if (isJsonContentType(headers['content-type']) === false) {
-    // We don't known how to parse non JSON content types so we can discard the
-    // whole response.
-
-    // Since we don't care about the response, we would normally just destroy
-    // the stream. However, if the underlying HTTP connection is an HTTP/1.1
-    // connection, this also destroys the underlying (keep-alive) TCP socket. In
-    // order to avoid destroying the TCP socket, while avoiding the cost of
-    // consuming too much IO, we give it a chance to finish first.
-
-    // @NOTE we need to listen (and ignore) "error" events, otherwise the
-    // process could crash (since we drain the stream asynchronously here). This
-    // is performed through the "finished" call below.
-
-    const to = setTimeout(() => {
-      readable.destroy()
-    }, 100)
-    finished(readable, (_err) => {
-      clearTimeout(to)
-    })
-    readable.resume()
-
-    return {}
-  }
-
-  try {
-    const buffer = await bufferUpstreamResponse(
-      readable,
-      headers['content-encoding'],
-      maxSize,
-    )
-
-    const errInfo: unknown = JSON.parse(buffer.toString('utf8'))
-    return {
-      error: safeString(errInfo?.['error']),
-      message: safeString(errInfo?.['message']),
-    }
-  } catch (err) {
-    // Failed to read, decode, buffer or parse. No big deal.
-    return {}
-  }
-}
-
-async function bufferUpstreamResponse(
-  readable: Readable,
-  contentEncoding: string | string[] | undefined,
-  maxSize: number,
-): Promise<Buffer> {
-  try {
-    // @NOTE maxResponseSize bounds the wire stream that undici reads, and
-    // decoding it can yield a much larger buffer, so the decoded stream needs
-    // its own bound. `createDecoders` applies it even when there is no
-    // content-encoding, so that an identity-encoded body is bounded too.
-    return await streamToNodeBuffer(
-      pipeline(
-        [
-          readable,
-          ...createDecoders(contentEncoding, {
-            maxSize,
-            maxSizeError: () => new TypeError('upstream response too large'),
-          }),
-        ],
-        () => {},
-      ) as Duplex,
-    )
-  } catch (err) {
-    if (!readable.destroyed) readable.destroy()
-
-    throw new XRPCServerError(
-      ResponseType.UpstreamFailure,
-      err instanceof TypeError ? err.message : 'unable to decode request body',
-      undefined,
-      { cause: err },
-    )
-  }
-}
-
-export async function asPipeThroughBuffer(
-  input: HandlerPipeThroughStream,
-  maxSize: number,
-): Promise<HandlerPipeThroughBuffer> {
-  return {
-    buffer: await bufferUpstreamResponse(
-      input.stream,
-      input.headers?.['content-encoding'],
-      maxSize,
-    ),
-    headers: omit(input.headers, ['content-encoding', 'content-length']),
-    encoding: input.encoding,
+    timeout: ctx.cfg.proxy.timeout || undefined,
   }
 }
 
 // Response parsing/forwarding
 // -------------------
 
-const RES_HEADERS_TO_FORWARD = [
-  'atproto-repo-rev',
-  'atproto-content-labelers',
-  'retry-after',
-]
+const UPSTREAM_CONTENT_HEADERS = [
+  'content-length',
+  'content-encoding',
+  'content-type',
+  'content-language',
+] as const
+type UpstreamContentHeader = (typeof UPSTREAM_CONTENT_HEADERS)[number]
 
-function* responseHeaders(
+function* contentHeaders(
   headers: IncomingHttpHeaders,
-  includeContentHeaders = true,
-): Generator<[string, string]> {
-  if (includeContentHeaders) {
-    const length = headers['content-length']
-    if (length) yield ['content-length', length]
+): Generator<[name: UpstreamContentHeader, value: string], void, unknown> {
+  for (let i = 0; i < UPSTREAM_CONTENT_HEADERS.length; i++) {
+    const name = UPSTREAM_CONTENT_HEADERS[i]
+    const value = headers[name]
+    if (value) yield [name, value]
+  }
+}
 
-    const encoding = headers['content-encoding']
-    if (encoding) yield ['content-encoding', encoding]
+const UPSTREAM_SAFE_HEADERS = [
+  // Headers from an upstream response that are safe to send downstream.
+  'retry-after',
+] as const
+type UpstreamSafeHeader = (typeof UPSTREAM_SAFE_HEADERS)[number]
 
-    const type = headers['content-type']
-    if (type) yield ['content-type', type]
+type AtprotoHeaderName = `atproto-${string}`
+function isAtprotoHeaderName(name: string): name is AtprotoHeaderName {
+  return name.startsWith('atproto-')
+}
 
-    const language = headers['content-language']
-    if (language) yield ['content-language', language]
+type ForwardedHeaderName = UpstreamSafeHeader | AtprotoHeaderName
+function* forwardedHeaders(
+  headers: IncomingHttpHeaders,
+): Generator<[name: ForwardedHeaderName, value: string], void, unknown> {
+  // Forward all upstream "atproto-*" headers.
+  for (const name in headers) {
+    if (isAtprotoHeaderName(name)) {
+      const val = headers[name]
+      if (val) {
+        const value: string = Array.isArray(val) ? val.join(',') : val
+        yield [name, value]
+      }
+    }
   }
 
-  for (let i = 0; i < RES_HEADERS_TO_FORWARD.length; i++) {
-    const name = RES_HEADERS_TO_FORWARD[i]
-    const val = headers[name]
-
-    if (val != null) {
-      const value: string = Array.isArray(val) ? val.join(',') : val
-      yield [name, value]
-    }
+  for (let i = 0; i < UPSTREAM_SAFE_HEADERS.length; i++) {
+    const name = UPSTREAM_SAFE_HEADERS[i]
+    const value = headers[name]
+    if (value != null) yield [name, value]
   }
 }
 
@@ -910,36 +671,152 @@ const defaultService = (
   }
 }
 
-const safeString = (str: unknown): string | undefined => {
+function ifString<T>(str: T): (T & string) | undefined {
   return typeof str === 'string' ? str : undefined
 }
 
 function logResponseError(this: ServerResponse, err: unknown): void {
-  httpLogger.warn({ err }, 'error forwarding upstream response')
+  requestLogger(this.req).info({ err }, 'error forwarding upstream response')
+}
+
+function isPinoHttpRequest(
+  req: IncomingMessage,
+): req is IncomingMessage & { log: Logger } {
+  return typeof (req as { log?: any }).log?.info === 'function'
+}
+
+function requestLogger(req: IncomingMessage): Logger {
+  return isPinoHttpRequest(req) ? req.log : httpLogger
+}
+
+/**
+ * The error for a request to the upstream service that failed before any
+ * response came back.
+ */
+function upstreamRequestError(cause: unknown): XRPCServerError {
+  return new XRPCServerError(
+    ResponseType.UpstreamFailure,
+    'Upstream service unreachable',
+    undefined,
+    { cause },
+  )
+}
+
+export declare namespace PipethroughUpstreamError {
+  export type UpstreamResponse = {
+    statusCode: number
+    headers: IncomingHttpHeaders
+    body?: { message?: string; error?: string }
+  }
+  export type Options = XRPCServerErrorOptions
+  export type FromUpstreamOptions = Options & TryParsingErrorOptions
 }
 
 export class PipethroughUpstreamError extends XRPCServerError {
-  constructor(
-    readonly upstream: {
-      statusCode: number
-      headers: IncomingHttpHeaders
+  static async fromStream(
+    {
+      body: stream,
+      headers,
+      statusCode,
+    }: Omit<PipethroughUpstreamError.UpstreamResponse, 'body'> & {
+      body: Readable
     },
-    payload: { message?: string; error?: string },
-    options?: ErrorOptions,
+    options?: PipethroughUpstreamError.FromUpstreamOptions,
+  ): Promise<PipethroughUpstreamError> {
+    const body = await tryParsingJsonError(stream, headers, options).catch(
+      () => undefined,
+    )
+    return new PipethroughUpstreamError({ statusCode, headers, body }, options)
+  }
+
+  constructor(
+    upstream: PipethroughUpstreamError.UpstreamResponse,
+    options?: PipethroughUpstreamError.Options,
   ) {
     const status =
       upstream.statusCode === 500
         ? ResponseType.UpstreamFailure
         : upstream.statusCode
 
-    super(status, payload.message, payload.error, options)
-  }
+    const headers = new Headers([
+      ...forwardedHeaders(upstream.headers),
+      ...(options?.headers ?? []),
+    ])
 
-  get headers(): Record<string, string> {
-    return Object.fromEntries(responseHeaders(this.upstream.headers, false))
+    super(status, upstream.body?.message, upstream.body?.error, {
+      ...options,
+      headers,
+    })
   }
 
   get error() {
     return this.customErrorName ?? this.typeName
   }
+}
+
+// Request parsing/forwarding
+// -------------------
+
+export function isJsonContentType(contentType?: string): boolean | undefined {
+  if (!contentType) return undefined
+  return /application\/(?:\w+\+)?json/i.test(contentType)
+}
+
+type TryParsingErrorOptions = CreateDecodersOptions
+
+async function tryParsingJsonError(
+  body: Readable,
+  headers: IncomingHttpHeaders,
+  options?: TryParsingErrorOptions,
+): Promise<undefined | { error?: string; message?: string }> {
+  if (isJsonContentType(headers['content-type']) === false) {
+    // We don't known how to parse non JSON content types so we can discard the
+    // whole response.
+
+    // Since we don't care about the response, we would normally just destroy
+    // the stream. However, if the underlying HTTP connection is an HTTP/1.1
+    // connection, this might also destroys the underlying (keep-alive) TCP
+    // socket. In order to avoid destroying the TCP socket, while avoiding the
+    // cost of consuming too much IO, we give it a chance to finish first.
+
+    // @NOTE we need to listen (and ignore) "error" events, otherwise the
+    // process could crash (since we drain the stream asynchronously here). This
+    // is performed through the "finished" call below.
+
+    const to = setTimeout(() => {
+      body.destroy()
+    }, 100)
+    body.resume()
+
+    return new Promise((resolve, reject) => {
+      const cleanup = finished(body, { writable: false }, (err) => {
+        clearTimeout(to)
+        cleanup()
+
+        if (err) reject(err)
+        else resolve(undefined)
+      })
+    })
+  }
+
+  try {
+    const stream = decodeStream(body, headers['content-encoding'], options)
+    const buffer = await streamToNodeBuffer(stream)
+
+    if (buffer[0] !== 123) return undefined // 123 is the ASCII code for '{'
+    const json = buffer.toString('utf8')
+
+    const errInfo = JSON.parse(json) as Record<string, unknown>
+    return {
+      error: ifString(errInfo?.['error']),
+      message: ifString(errInfo?.['message']),
+    }
+  } catch (err) {
+    body.destroy()
+    return undefined
+  }
+}
+
+function firstValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value
 }

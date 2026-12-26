@@ -307,6 +307,7 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     allowHTTP2: env.proxyAllowHTTP2 ?? false,
     headersTimeout: env.proxyHeadersTimeout ?? 10e3,
     bodyTimeout: env.proxyBodyTimeout ?? 30e3,
+    timeout: env.proxyTimeout ?? 60e3,
     maxResponseSize: env.proxyMaxResponseSize ?? 10 * 1024 * 1024, // 10mb
     maxRetries:
       env.proxyMaxRetries != null && env.proxyMaxRetries > 0
@@ -547,6 +548,7 @@ export type EntrywayConfig = {
 }
 
 export type FetchConfig = {
+  allowHTTP2?: boolean
   disableSsrfProtection: boolean
   /**
    * Resolve the hostnames of user provided urls with `dns.lookup` (e.g.
@@ -561,20 +563,24 @@ export type FetchConfig = {
   maxResponseSize: number
 }
 
-export type ProxyConfig = {
-  disableSsrfProtection: boolean
-  /** @see {@link FetchConfig.useSystemDnsLookup} */
-  useSystemDnsLookup: boolean
-  allowHTTP2: boolean
+export type ProxyConfig = FetchConfig & {
   headersTimeout: number
   bodyTimeout: number
-  maxResponseSize: number
+  /**
+   * Maximum time, in milliseconds, for a whole request to a service that a DID
+   * document names, response body included. Unlike {@link headersTimeout} and
+   * {@link bodyTimeout}, no activity of the service extends it, so that a
+   * service that drips its response cannot keep the request open. `0`
+   * disables it. It does not apply to the configured AppView and chat
+   * services.
+   */
+  timeout: number
   maxRetries: number
 
   /**
    * When proxying requests that might get intercepted (for read-after-write) we
    * negotiate the encoding based on the client's preferences. We will however
-   * use or own weights in order to be able to better control if the PDS will
+   * use our own weights in order to be able to better control if the PDS will
    * need to perform content decoding. This settings allows to prefer compressed
    * content over uncompressed one.
    */

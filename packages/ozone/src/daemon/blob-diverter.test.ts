@@ -8,7 +8,27 @@ import * as undici from 'undici'
 import { expect, it, vi } from 'vitest'
 import { envToCfg } from '../config/config.js'
 import { readEnv } from '../config/env.js'
+import { createSafeFetch } from '../safe-fetch.js'
 import { BlobDiverter } from './blob-diverter.js'
+
+vi.mock('../safe-fetch.js', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return { ...actual, createSafeFetch: vi.fn(actual.createSafeFetch as never) }
+})
+
+it('fetches blobs through a safe fetch bounded by the divert size limit', () => {
+  vi.mocked(createSafeFetch).mockClear()
+
+  new BlobDiverter(null as never, {
+    idResolver: null as never,
+    serviceConfig: { maxBytes: 1024 } as never,
+  })
+
+  expect(createSafeFetch).toHaveBeenCalledExactlyOnceWith({
+    responseMaxSize: 1024,
+    followRedirects: true,
+  })
+})
 
 it('diverts a large blob and does not repeat an upload after a response timeout', async () => {
   const received: {
@@ -94,6 +114,9 @@ it('diverts a large blob and does not repeat an upload after a response timeout'
       },
     } as never,
     serviceConfig: config,
+    // The stubbed `fetch` above serves the blobs: the safe fetch would refuse
+    // its responses, as they do not go through its dispatcher.
+    devMode: true,
   })
   await diverter.uploadBlobOnService({
     subjectDid: 'did:plc:example',
@@ -114,20 +137,6 @@ it('diverts a large blob and does not repeat an upload after a response timeout'
     0x55,
     Digest.create(0x12, createHash('sha256').update(smallBlob).digest()),
   ).toString()
-  fetch.mockImplementation(
-    async () =>
-      new Response(smallBlob, {
-        headers: { 'content-length': String(101 * chunk.length + 1) },
-      }),
-  )
-  await expect(
-    diverter.uploadBlobOnService({
-      subjectDid: 'did:plc:example',
-      subjectUri: null,
-      subjectBlobCids: [smallCid],
-    }),
-  ).rejects.toThrow('Failed to process blobs')
-  expect(received).toHaveLength(1)
 
   const dispatcher = undici.getGlobalDispatcher()
   const agent = stack.adopt(new undici.MockAgent(), (agent) => agent.close())

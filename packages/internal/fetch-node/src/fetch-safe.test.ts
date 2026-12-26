@@ -1,12 +1,14 @@
 import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo, LookupFunction } from 'node:net'
+import { gzipSync } from 'node:zlib'
 import { Agent as Undici6Agent } from 'undici_v6'
 import { Agent as Undici7Agent } from 'undici_v7'
 import { Agent as Undici8Agent } from 'undici_v8'
 import { assert, describe, expect, it, test, vi } from 'vitest'
 import { stubResolvers } from './_stub-resolvers.test.js'
-import { createSafeFetch } from './safe.js'
+import { createSafeFetch } from './fetch-safe.js'
+import type { Dispatcher } from './safe-dispatcher.js'
 
 type TestServer = AsyncDisposable & { origin: (host?: string) => string }
 
@@ -193,7 +195,7 @@ describe(createSafeFetch, () => {
     expect(target.requests).toEqual([])
   })
 
-  it('still rejects a forbidden domain on the initial url', async () => {
+  it('rejects a forbidden domain on the initial url', async () => {
     await using safeFetch = createSafeFetch({
       ssrfProtection: false,
       forbiddenDomainNames: ['example.com'],
@@ -201,7 +203,70 @@ describe(createSafeFetch, () => {
 
     await expect(
       safeFetch('http://example.com/', { redirect: 'follow' }),
-    ).rejects.toThrow('Forbidden hostname')
+    ).rejects.toSatisfy(
+      causedBy(
+        'Blocked by url policy (http://example.com): Forbidden hostname',
+      ),
+    )
+  })
+
+  test.each([
+    { note: 'a data: url', url: 'data:text/plain,hi' },
+    { note: 'a blob: url', url: 'blob:https://atproto.com/x' },
+  ])('rejects $note by default', async ({ url }) => {
+    await using safeFetch = createSafeFetch()
+
+    await expect(safeFetch(url, { redirect: 'follow' })).rejects.toThrow(
+      'Forbidden protocol',
+    )
+  })
+
+  it('serves a data: url with allowData', async () => {
+    await using safeFetch = createSafeFetch({ allowData: true })
+
+    const res = await safeFetch('data:text/plain,hi', { redirect: 'follow' })
+    expect(await res.text()).toBe('hi')
+  })
+
+  it('bounds the decoded size of a compressed body', async () => {
+    // 1 MiB of zeros gzips to about 1 kB: under the limit as received.
+    const body = gzipSync(Buffer.alloc(1024 * 1024))
+    await using server = await startServer((_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-encoding': 'gzip',
+      })
+      res.end(body)
+    })
+
+    await using safeFetch = createSafeFetch({
+      ssrfProtection: false,
+      maxResponseSize: 64 * 1024,
+    })
+
+    const res = await safeFetch(server.origin('localhost'), {
+      redirect: 'error',
+    })
+    await expect(res.arrayBuffer()).rejects.toThrow('Response too large')
+  })
+
+  it('fails a response that a peer drips past the timeout', async () => {
+    // A chunk every 100 ms: neither headersTimeout nor bodyTimeout expires.
+    await using server = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      const timer = setInterval(() => res.write('.'), 100)
+      res.on('close', () => clearInterval(timer))
+    })
+
+    await using safeFetch = createSafeFetch({
+      ssrfProtection: false,
+      timeout: 500,
+    })
+
+    const res = await safeFetch(server.origin('localhost'), {
+      redirect: 'error',
+    })
+    await expect(res.text()).rejects.toThrow()
   })
 
   it('replays the request body across a 307 redirect', async () => {
@@ -270,6 +335,20 @@ describe(createSafeFetch, () => {
           'Blocked by url policy (https://[::1]): Hostname is a non-unicast address',
       },
       {
+        note: 'to a custom port',
+        location: 'https://hop.custom.com:8443/final',
+        zone: {},
+        reason:
+          'Blocked by url policy (https://hop.custom.com:8443): Custom https: ports not allowed',
+      },
+      {
+        note: 'to a default forbidden domain name',
+        location: 'https://www.example.com/final',
+        zone: {},
+        reason:
+          'Blocked by url policy (https://www.example.com): Forbidden hostname',
+      },
+      {
         note: 'to a hostname resolving to a private ip',
         location: 'https://internal.custom.com/final',
         zone: { 'internal.custom.com': ['10.0.0.1'] },
@@ -298,6 +377,119 @@ describe(createSafeFetch, () => {
 
       // The entry point was reached: the rejection is the redirect hop's.
       expect(entry.requests).toEqual(['GET /start '])
+    })
+  })
+
+  describe('redirect responses', () => {
+    it('passes the origin of every hop to checkUrl, and stops at the one it refuses', async () => {
+      await using target = await recordingServer()
+      await using middle = await recordingServer((_req, res) => {
+        res.writeHead(302, { location: `${target.origin()}/final` }).end()
+      })
+      await using entry = await redirectingServer(
+        () => `${middle.origin()}/middle`,
+      )
+
+      const checkUrl = vi.fn((url: URL) =>
+        url.origin === target.origin() ? 'Not this one' : undefined,
+      )
+      await using safeFetch = createSafeFetch({
+        ssrfProtection: false,
+        forbiddenDomainNames: [],
+        checkUrl,
+      })
+
+      await expect(
+        safeFetch(`${entry.origin('localhost')}/start`, { redirect: 'follow' }),
+      ).rejects.toSatisfy(
+        causedBy(`Blocked by url policy (${target.origin()}): Not this one`),
+      )
+
+      expect(checkUrl.mock.calls.map(([url]) => url.origin)).toEqual([
+        entry.origin('localhost'),
+        middle.origin(),
+        target.origin(),
+      ])
+      expect(middle.requests).toEqual(['GET /middle '])
+      expect(target.requests).toEqual([])
+    })
+
+    it('returns a redirect response as is with redirect: "manual", and does not request its location', async () => {
+      await using target = await recordingServer()
+      await using entry = await redirectingServer(
+        () => `${target.origin()}/final`,
+      )
+
+      // The location is forbidden: it is neither checked nor requested.
+      await using safeFetch = createSafeFetch({
+        ssrfProtection: false,
+        forbiddenDomainNames: ['127.0.0.1'],
+      })
+
+      const res = await safeFetch(`${entry.origin('localhost')}/start`, {
+        redirect: 'manual',
+      })
+
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe(`${target.origin()}/final`)
+      expect(target.requests).toEqual([])
+    })
+
+    it('fails on a redirect response with redirect: "error", and does not request its location', async () => {
+      await using target = await recordingServer()
+      await using entry = await redirectingServer(
+        () => `${target.origin()}/final`,
+      )
+
+      // The location is allowed: the redirect mode alone refuses it.
+      await using safeFetch = createSafeFetch({
+        ssrfProtection: false,
+        forbiddenDomainNames: [],
+      })
+
+      await expect(
+        safeFetch(`${entry.origin('localhost')}/start`, { redirect: 'error' }),
+      ).rejects.toSatisfy(causedBy('unexpected redirect'))
+
+      expect(target.requests).toEqual([])
+    })
+
+    it('refuses a request without a redirect mode, before it is sent', async () => {
+      await using entry = await recordingServer()
+
+      await using safeFetch = createSafeFetch({
+        ssrfProtection: false,
+        forbiddenDomainNames: [],
+      })
+
+      await expect(
+        safeFetch(`${entry.origin('localhost')}/start`),
+      ).rejects.toThrow('Request redirect must be "error" or "manual"')
+
+      expect(entry.requests).toEqual([])
+    })
+
+    it('checks the hops of an implicit redirect with allowImplicitRedirect', async () => {
+      await using target = await recordingServer()
+      await using entry = await redirectingServer(
+        () => `${target.origin()}/final`,
+      )
+
+      await using safeFetch = createSafeFetch({
+        ssrfProtection: false,
+        forbiddenDomainNames: ['127.0.0.1'],
+        allowImplicitRedirect: true,
+      })
+
+      await expect(
+        safeFetch(`${entry.origin('localhost')}/start`),
+      ).rejects.toSatisfy(
+        causedBy(
+          `Blocked by url policy (${target.origin()}): Forbidden hostname`,
+        ),
+      )
+
+      expect(target.requests).toEqual([])
     })
   })
 
@@ -387,6 +579,24 @@ describe(createSafeFetch, () => {
   })
 
   describe('disposal', () => {
+    it('can be disposed of more than once', async () => {
+      await using safeFetch = createSafeFetch()
+
+      await safeFetch[Symbol.asyncDispose]()
+      await expect(safeFetch[Symbol.asyncDispose]()).resolves.toBeUndefined()
+    })
+
+    it('can be disposed of concurrently', async () => {
+      await using safeFetch = createSafeFetch()
+
+      await expect(
+        Promise.all([
+          safeFetch[Symbol.asyncDispose](),
+          safeFetch[Symbol.asyncDispose](),
+        ]),
+      ).resolves.toEqual([undefined, undefined])
+    })
+
     it('destroys the dispatcher', async () => {
       await using target = await recordingServer()
       await using safeFetch = createSafeFetch({
@@ -437,26 +647,24 @@ describe(createSafeFetch, () => {
  * otherwise refuse to reach on the loopback interface.
  */
 function routeOrigin(origin: string, server: TestServer) {
-  type Dispatcher = {
-    dispatch(opts: { origin: string | URL }, handler: unknown): boolean
-  }
   const Agent = {
     6: Undici6Agent,
     7: Undici7Agent,
     8: Undici8Agent,
   }[Number(process.versions.undici?.split('.')[0])]
   assert(Agent, `unsupported undici version ${process.versions.undici}`)
-  const agent = new Agent()
+  type Dispatching = Pick<Dispatcher, 'dispatch'>
+  const instance = new Agent()
+  // The agent of the undici major that runs, which may not be the one the
+  // types of `@types/node` describe.
+  const agent = instance as unknown as Dispatching
 
   const fetch: typeof globalThis.fetch = (input, init) => {
-    const guarded = (init as { dispatcher: Dispatcher }).dispatcher
-    const dispatcher: Dispatcher = {
+    const guarded = (init as { dispatcher: Dispatching }).dispatcher
+    const dispatcher: Dispatching = {
       dispatch: (opts, handler) =>
         new URL(String(opts.origin)).origin === origin
-          ? (agent as unknown as Dispatcher).dispatch(
-              { ...opts, origin: server.origin() },
-              handler,
-            )
+          ? agent.dispatch({ ...opts, origin: server.origin() }, handler)
           : guarded.dispatch(opts, handler),
     }
     return globalThis.fetch(input, { ...init, dispatcher } as RequestInit)
@@ -464,7 +672,7 @@ function routeOrigin(origin: string, server: TestServer) {
 
   return {
     fetch,
-    [Symbol.asyncDispose]: () => agent.destroy(),
+    [Symbol.asyncDispose]: () => instance.destroy(),
   }
 }
 

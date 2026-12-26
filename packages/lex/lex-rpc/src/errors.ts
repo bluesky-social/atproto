@@ -297,7 +297,7 @@ export class XrpcResponseError<
     // from the upstream server as-is to downstream clients.
     return {
       status: status === 500 ? 502 : status,
-      headers: stripHopByHopHeaders(headers),
+      headers: toForwardedHeaders(headers),
       body: this.toJSON(),
     }
   }
@@ -648,40 +648,21 @@ export function asXrpcFailure<M extends Procedure | Query>(
   return new XrpcInternalError(method, undefined, { cause })
 }
 
-const HOP_BY_HOP_HEADERS = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-])
+type ForwardedHeaderName = 'retry-after' | `atproto-${string}`
+function isForwardedHeaderName(name: string): name is ForwardedHeaderName {
+  return name === 'retry-after' || name.startsWith('atproto-')
+}
 
-function stripHopByHopHeaders(headers: Headers): Headers {
-  const result = new Headers(headers)
-
-  // Remove statically known hop-by-hop headers
-  for (const name of HOP_BY_HOP_HEADERS) {
-    result.delete(name)
-  }
-
-  // Remove headers listed in the "Connection" header
-  const connection = headers.get('connection')
-  if (connection) {
-    for (const name of connection.split(',')) {
-      result.delete(name.trim())
+function toForwardedHeaders(headers: Headers): Headers | undefined {
+  let forwarded: Headers | undefined
+  for (const [name, value] of headers) {
+    if (isForwardedHeaderName(name)) {
+      forwarded ??= new Headers()
+      forwarded.append(name, value)
     }
   }
 
-  // These are not actually hop-by-hop headers, but we remove them because the
-  // upstream payload gets parsed and re-serialized, so content length and
-  // encoding may no longer be accurate.
-  result.delete('content-length')
-  result.delete('content-encoding')
-
-  return result
+  return forwarded
 }
 
 function buildResponseOverviewMessage(response: Response): string {

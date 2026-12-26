@@ -287,26 +287,40 @@ describe(XrpcResponseError, () => {
       expect(err.toDownstreamError().status).toBe(502)
     })
 
-    it('strips hop-by-hop headers', () => {
+    it('forwards only the retry-after and atproto-* headers', () => {
       const response = new Response(null, {
-        status: 400,
+        status: 429,
         headers: {
           'Content-Type': 'application/json',
+          'Retry-After': '5',
+          'Atproto-Content-Labelers': 'did:example:labeler',
+          'Set-Cookie': 'session=1',
           Connection: 'keep-alive',
-          'Keep-Alive': 'timeout=5',
-          'Transfer-Encoding': 'chunked',
+          'WWW-Authenticate': 'Bearer',
         },
+      })
+      const err = new XrpcResponseError(testQuery, response, {
+        encoding: 'application/json',
+        body: { error: 'RateLimitExceeded' },
+      })
+      const downstream = err.toDownstreamError()
+
+      expect([...(downstream.headers ?? [])]).toEqual([
+        ['atproto-content-labelers', 'did:example:labeler'],
+        ['retry-after', '5'],
+      ])
+    })
+
+    it('forwards no headers when none is to be forwarded', () => {
+      const response = new Response(null, {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
       })
       const err = new XrpcResponseError(testQuery, response, {
         encoding: 'application/json',
         body: { error: 'TestError' },
       })
-      const downstream = err.toDownstreamError()
-
-      expect(downstream.headers?.has('Content-Type')).toBe(true)
-      expect(downstream.headers?.has('Connection')).toBe(false)
-      expect(downstream.headers?.has('Keep-Alive')).toBe(false)
-      expect(downstream.headers?.has('Transfer-Encoding')).toBe(false)
+      expect(err.toDownstreamError().headers).toBeUndefined()
     })
   })
 

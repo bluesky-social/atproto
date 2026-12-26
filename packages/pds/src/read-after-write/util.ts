@@ -1,15 +1,18 @@
+import { type Duplex, pipeline } from 'node:stream'
 import type express from 'express'
+import { createDecoders, streamToNodeBuffer } from '@atproto/common'
 import type { LexValue } from '@atproto/lex-data'
-import { lexParseJsonBytes } from '@atproto/lex-json'
+import { lexParseJsonBytes, lexStringify } from '@atproto/lex-json'
 import { type DidString, l } from '@atproto/lex-schema'
-import type {
-  HandlerPipeThrough,
-  HandlerPipeThroughBuffer,
+import {
+  type HandlerPipeThrough,
+  ResponseType,
+  XRPCError as XRPCServerError,
 } from '@atproto/xrpc-server'
 import type { AppContext } from '../context.js'
 import { readStickyLogger as log } from '../logger.js'
 import {
-  asPipeThroughBuffer,
+  MAX_RESPONSE_CODINGS,
   isJsonContentType,
   pipethrough,
 } from '../pipethrough.js'
@@ -42,51 +45,96 @@ export const pipethroughReadAfterWrite = async <
   const requester = auth.credentials.did as DidString
   const method = l.getMain(ns)
 
-  const streamRes = await pipethrough(ctx, req, { iss: requester })
+  const upstream = await pipethrough(ctx, req, { iss: requester })
 
-  const rev = streamRes.headers['atproto-repo-rev']
-  if (!rev) return streamRes
+  const rev = upstream.headers['atproto-repo-rev']
+  if (!rev) return upstream
 
-  if (isJsonContentType(streamRes.headers['content-type']) === false) {
+  if (isJsonContentType(upstream.encoding) === false) {
     // content-type is present but not JSON, we can't munge this
-    return streamRes
+    return upstream
   }
 
-  // if the munging fails, we can't return the original response because the
-  // stream will already have been read. If we end-up buffering the response,
-  // we'll return the buffered response in case of an error.
-  let bufferRes: HandlerPipeThroughBuffer | undefined
+  const {
+    'content-encoding': contentEncoding,
+    'content-length': contentLength,
+    ...headers
+  } = upstream.headers
 
-  try {
-    return await ctx.actorStore.read(requester, async (store) => {
-      const local = await store.record.getRecordsSinceRev(rev)
-      if (local.count === 0) return streamRes
+  const { maxResponseSize } = ctx.cfg.proxy
+  if (contentLength !== undefined && Number(contentLength) > maxResponseSize) {
+    // Too large to buffer: return it as is, un-munged.
+    return upstream
+  }
 
-      const { buffer } = (bufferRes = await asPipeThroughBuffer(
-        streamRes,
-        ctx.cfg.proxy.maxResponseSize,
-      ))
-
-      const lex = lexParseJsonBytes(buffer, { strict: false })
-
-      const result = method.output.schema.safeValidate(lex, { strict: false })
-
-      // We won't perform munging with invalid upstream data
-      if (!result.success) return bufferRes
-
-      const parsedRes = result.value as l.InferMethodOutputBody<M, never>
-
-      const localViewer = ctx.localViewer(store)
-
-      const data = await munge(localViewer, parsedRes, local, requester)
-      return formatMungedResponse(data, getLocalLag(local))
+  const localRecords = await ctx.actorStore
+    .read(requester, (store) => store.record.getRecordsSinceRev(rev))
+    .catch((err: unknown) => {
+      log.warn({ err, requester }, 'error in read after write munge')
+      return null
     })
-  } catch (err) {
-    // The error occurred while reading the stream, this is non-recoverable
-    if (!bufferRes && !streamRes.stream.readable) throw err
+  if (!localRecords?.count) {
+    // No new local records since the upstream revision
+    return upstream
+  }
 
-    log.warn({ err, requester }, 'error in read after write munge')
-    return bufferRes ?? streamRes
+  // @NOTE maxResponseSize bounds the bytes undici reads off the wire. Decoding
+  // can turn them into a much larger body, so the decoded body is bounded too.
+  let decoders: Duplex[]
+  try {
+    decoders = createDecoders(contentEncoding, {
+      maxSize: maxResponseSize,
+      maxCodings: MAX_RESPONSE_CODINGS,
+      maxSizeError: () => new TypeError('upstream response too large'),
+    })
+  } catch (err: unknown) {
+    return upstream
+  }
+
+  // Buffered before anything is sent, so that a failure is answered as such.
+  const buffer = await streamToNodeBuffer(
+    pipeline([upstream.stream, ...decoders], () => {}) as Duplex,
+  ).catch((err: unknown) => {
+    throw new XRPCServerError(
+      ResponseType.UpstreamFailure,
+      err instanceof TypeError
+        ? err.message
+        : 'unable to decode upstream response',
+      undefined,
+      { cause: err },
+    )
+  })
+
+  // @NOTE upstream.stream is now consumed and must not be returned bellow this
+  // point.
+  try {
+    const upstreamLex = lexParseJsonBytes(buffer, { strict: false })
+    const upstreamData = method.output.schema.validate(upstreamLex, {
+      strict: false,
+    }) as any
+
+    const data = await ctx.actorStore
+      .read(requester, async (store) => {
+        const localViewer = ctx.localViewer(store)
+        return munge(localViewer, upstreamData, localRecords, requester)
+      })
+      .catch((err: unknown) => {
+        log.error({ err, requester }, 'error in read after write munge')
+        throw err
+      })
+
+    const lag = getLocalLag(localRecords)
+    return {
+      encoding: upstream.encoding,
+      buffer: Buffer.from(lexStringify(data)),
+      headers:
+        lag !== undefined
+          ? { ...headers, 'Atproto-Upstream-Lag': lag.toString(10) }
+          : headers,
+    }
+  } catch {
+    // Ignore data parsing errors
+    return { encoding: upstream.encoding, buffer, headers }
   }
 }
 
@@ -98,8 +146,6 @@ export const formatMungedResponse = <T>(
   body,
   headers:
     lag !== undefined
-      ? {
-          'Atproto-Upstream-Lag': lag.toString(10),
-        }
+      ? { 'Atproto-Upstream-Lag': lag.toString(10) }
       : undefined,
 })

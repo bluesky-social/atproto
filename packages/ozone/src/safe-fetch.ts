@@ -15,7 +15,7 @@ export const createSafeFetch = ({
    * every redirect hop, and the timeout covers the whole chain.
    */
   followRedirects?: boolean
-} = {}) => {
+} = {}): typeof globalThis.fetch & AsyncDisposable => {
   const safeFetch = createSsrfSafeFetch({
     allowCustomPort: true,
     allowImplicitRedirect: true,
@@ -24,11 +24,17 @@ export const createSafeFetch = ({
     timeout,
   })
 
-  return (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) =>
-    safeFetch(input, {
-      ...init,
-      redirect: followRedirects ? 'follow' : 'error',
-    })
+  const ozoneSafeFetch: typeof globalThis.fetch & Partial<AsyncDisposable> =
+    async function ozoneSafeFetch(input, init = undefined) {
+      return safeFetch(input, {
+        ...init,
+        redirect: followRedirects ? 'follow' : 'error',
+      })
+    }
+
+  ozoneSafeFetch[Symbol.asyncDispose] = async () => safeFetch.destroy()
+
+  return ozoneSafeFetch as typeof globalThis.fetch & AsyncDisposable
 }
 
 export class BodyTimeoutTransform extends Transform {

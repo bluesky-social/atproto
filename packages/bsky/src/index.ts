@@ -264,8 +264,8 @@ export class BskyAppView {
     //
     // Its users bound their own requests: feed generator skeletons with
     // `feedGenSkeletonTimeout` (5 s by default), the Atmosphere Explore
-    // configuration with 5 s. Its timeout and response headers deadline are
-    // only backstops, well above them.
+    // configuration with 5 s. Its timeouts are only backstops, well above
+    // them.
     const federatedBackstop = Math.max(
       30 * SECOND,
       2 * config.feedGenSkeletonTimeout,
@@ -277,7 +277,6 @@ export class BskyAppView {
           allowImplicitRedirect: true,
           responseMaxSize: 5 * 1024 * 1024,
           timeout: federatedBackstop,
-          headersDeadline: federatedBackstop,
         })
 
     const ctx = new AppContext({

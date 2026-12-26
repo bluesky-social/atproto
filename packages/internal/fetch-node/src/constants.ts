@@ -1,0 +1,3 @@
+export const DEFAULT_HEADERS_TIMEOUT = 10e3
+export const DEFAULT_BODY_TIMEOUT = 10e3
+export const DEFAULT_MAX_RESPONSE_SIZE = 512 * 1024

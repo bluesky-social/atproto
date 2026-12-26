@@ -58,6 +58,8 @@ Prettier (`pnpm run style`) and ESLint (`pnpm run lint`) enforce what can be enf
 
   Older packages predate this and omit the field — follow the convention in new code rather than propagating the old shape.
 
+- An error that wraps another passes it as `cause` (`new XRPCError(type, message, name, { cause })`), so that code further up, such as a server's `errorParser`, can still find it in the cause chain.
+
 ## Lexicons
 
 - **Never write NSID string literals** in a package that uses `@atproto/lex`. Import the generated schema and use the constant it exposes:

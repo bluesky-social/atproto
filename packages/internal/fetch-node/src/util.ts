@@ -1,24 +1,11 @@
-import ipaddr from 'ipaddr.js'
-
-const { IPv4, IPv6 } = ipaddr
-
-function parseIpHostname(
-  hostname: string,
-): ipaddr.IPv4 | ipaddr.IPv6 | undefined {
-  if (IPv4.isIPv4(hostname)) {
-    return IPv4.parse(hostname)
-  }
-
-  if (hostname.startsWith('[') && hostname.endsWith(']')) {
-    return IPv6.parse(hostname.slice(1, -1))
-  }
-
-  return undefined
+export function isDefined<T>(value: T): value is NonNullable<T> {
+  return value != null
 }
 
-export function isUnicastIpHostname(hostname: string): boolean | undefined {
-  const ip = parseIpHostname(hostname)
-  return ip ? ip.range() === 'unicast' : undefined
+export function isFunction<T>(
+  value: T,
+): value is T & ((...args: any[]) => any) {
+  return typeof value === 'function'
 }
 
 export type Version = [major: number, minor: number, patch: number]
@@ -36,17 +23,20 @@ export function compareVersions(a: Version, b: Version): number {
   return 0
 }
 
+export type AsDestroyable<T> = T & Destroyable
+
+export interface Destroyable extends AsyncDisposable {
+  destroy(): Promise<void>
+}
+
 export function asDestroyable<T extends object | ((...args: any[]) => any)>(
   resource: T,
-  dispose: (this: T) => PromiseLike<unknown>,
-): T & {
-  destroy(): Promise<void>
-  [Symbol.asyncDispose](): Promise<void>
-} {
+  dispose: (this: T) => void | PromiseLike<void>,
+): AsDestroyable<T> {
   const attributes: PropertyDescriptor & ThisType<T> = {
     // Resolves `undefined`, whatever `dispose` resolves (undici's
     // `Agent.destroy()` resolves `null`)
-    value: async function (this: T): Promise<void> {
+    value: async function destroy(this: T): Promise<void> {
       await dispose.call(this)
     },
     enumerable: false,
