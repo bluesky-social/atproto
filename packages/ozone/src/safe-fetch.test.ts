@@ -19,7 +19,10 @@ describe('safe fetch', () => {
       .mockResolvedValue(new Response(null, { status: 200 }))
     const safeFetch = createSafeFetch()
 
-    await safeFetch('https://api.bsky.app')
+    // The spy does not use the dispatcher, so its response is refused.
+    await expect(safeFetch('https://api.bsky.app')).rejects.toThrow(
+      'fetch failed',
+    )
 
     const request = fetch.mock.calls[0][0]
     expect(request).toBeInstanceOf(Request)
@@ -32,7 +35,10 @@ describe('safe fetch', () => {
       .mockResolvedValue(new Response(null, { status: 200 }))
     const safeFetch = createSafeFetch({ followRedirects: true })
 
-    await safeFetch('https://api.bsky.app')
+    // The spy does not use the dispatcher, so its response is refused.
+    await expect(safeFetch('https://api.bsky.app')).rejects.toThrow(
+      'fetch failed',
+    )
 
     const request = fetch.mock.calls[0][0]
     expect(request).toBeInstanceOf(Request)
@@ -40,13 +46,19 @@ describe('safe fetch', () => {
   })
 
   it('allows nonstandard HTTPS ports', async () => {
-    using fetch = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(null, { status: 200 }))
     const safeFetch = createSafeFetch()
 
-    await safeFetch('https://api.bsky.app:8443')
-
-    expect(fetch).toHaveBeenCalled()
+    // The port check runs before the host checks: the refusal of the ip
+    // literal host, before any connection, shows the port passed.
+    await expect(safeFetch('https://127.0.0.1:8443')).rejects.toSatisfy(
+      (err: unknown) => {
+        expect(err).toBeInstanceOf(TypeError)
+        expect((err as TypeError).cause).toMatchObject({
+          message:
+            'Blocked by url policy (https://127.0.0.1:8443): Invalid hostname',
+        })
+        return true
+      },
+    )
   })
 })

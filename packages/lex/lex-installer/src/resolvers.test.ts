@@ -224,18 +224,21 @@ describe(LexiconResolver, () => {
   it('refuses an http resolver base on a private address by default', async ({
     dir,
   }) => {
-    const fetch = vi.fn<Fetch>(async () =>
-      Response.json(lexiconDoc('com.example.foo')),
-    )
-
-    await using resolver = new LexiconResolver({ ...options(dir), fetch }, [
+    // The global fetch: the url policy of the safe fetch it creates is applied
+    // by its dispatcher, which a stubbed fetch would not use.
+    await using resolver = new LexiconResolver(options(dir), [
       { type: 'http', base: 'https://127.0.0.1/lexicons/' },
     ])
 
+    // Refused by the url policy, before any connection.
     await expect(
       resolver.resolve(NSID.from('com.example.foo')),
-    ).rejects.toThrow()
-    expect(fetch).not.toHaveBeenCalled()
+    ).rejects.toSatisfy((err) => {
+      expect(errorMessages(err)).toContain(
+        'Blocked by url policy (https://127.0.0.1): Invalid hostname',
+      )
+      return true
+    })
   })
 
   it('does not dispose of the safeFetch it is given', async ({ dir }) => {
@@ -257,3 +260,10 @@ describe(LexiconResolver, () => {
     ).toThrow(/Unsupported lexicon resolver type: bogus/)
   })
 })
+
+/** The messages of `err` and of every error in its cause chain. */
+function errorMessages(err: unknown): string[] {
+  const messages: string[] = []
+  for (let e = err; e instanceof Error; e = e.cause) messages.push(e.message)
+  return messages
+}

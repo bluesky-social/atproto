@@ -31,14 +31,26 @@ export function excludeErrorResult<V>(v: V) {
 
 export { ResponseType }
 
+export type XRPCErrorOptions = ErrorOptions & {
+  /**
+   * Sent as they are with the error response, and exposed to browsers through
+   * CORS. Only set headers that are safe to send downstream: never copy the
+   * headers of an upstream response as a whole.
+   */
+  headers?: Headers
+}
+
 export class XRPCError extends Error {
+  public headers?: Headers
+
   constructor(
     public type: ResponseType,
     public errorMessage?: string,
     public customErrorName?: string,
-    options?: ErrorOptions,
+    options?: XRPCErrorOptions,
   ) {
     super(errorMessage, options)
+    this.headers = options?.headers
   }
 
   get statusCode(): number {
@@ -87,8 +99,8 @@ export class XRPCError extends Error {
     }
 
     if (cause instanceof XrpcError) {
-      const { status, body } = cause.toDownstreamError()
-      return new XRPCError(status, body.message, body.error, { cause })
+      const { status, headers, body } = cause.toDownstreamError()
+      return new XRPCError(status, body.message, body.error, { cause, headers })
     }
 
     if (cause instanceof LexError) {

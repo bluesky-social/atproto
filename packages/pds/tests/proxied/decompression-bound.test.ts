@@ -145,8 +145,8 @@ describe('proxied response decompression bounds', () => {
 
     expect(res.status).toBe(502)
     // Pins the specific size-failure label: a 502 alone does not distinguish
-    // this from the generic "unable to decode request body" failure that the
-    // catch-all branch in bufferUpstreamResponse() would otherwise produce.
+    // this from the generic "unable to decode upstream response" failure of
+    // the read-after-write path.
     expect(res.message).toBe('upstream response too large')
     expect(res.data).toBeUndefined()
   })

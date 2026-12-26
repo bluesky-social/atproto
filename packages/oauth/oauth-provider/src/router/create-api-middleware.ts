@@ -875,7 +875,7 @@ export function createApiMiddleware<
           // @NOTE Not re-throwing the error here, as the error was already
           // handled by the `onError` callback, and apiRoute (`apiMiddleware`)
           // would call `onError` again.
-          return buildErrorJsonResponse(res, err)
+          return buildErrorJsonResponse(err)
         }
       },
     }),
@@ -936,7 +936,7 @@ export function createApiMiddleware<
             }
           }
 
-          return buildErrorJsonResponse(res, err)
+          return buildErrorJsonResponse(err)
         } finally {
           await server.requestManager.delete(requestUri).catch((err) => {
             onError?.(req, res, err, 'Failed to delete request')
@@ -1182,25 +1182,19 @@ export function createApiMiddleware<
         onError?.(req, res, err, `Failed to handle API request`)
 
         // Make sore to always return a JSON response
-        return buildErrorJsonResponse(res, err)
+        return buildErrorJsonResponse(err)
       }
     })
   }
 }
 
-function buildErrorJsonResponse(res: ServerResponse, err: unknown) {
-  if (!res.headersSent && err instanceof OAuthError) {
-    for (const [name, value] of err.getResponseHeaders()) {
-      res.setHeader(name, value)
-      res.appendHeader('Access-Control-Expose-Headers', name)
-    }
-  }
-
+function buildErrorJsonResponse(err: unknown): JsonResponse<ErrorPayload> {
   // @TODO Rework the API error responses (relying on codes)
-  const json = buildErrorPayload(err)
-  const status = buildErrorStatus(err)
-
-  return { json, status }
+  return {
+    json: buildErrorPayload(err),
+    status: buildErrorStatus(err),
+    headers: err instanceof OAuthError ? err.getResponseHeaders() : undefined,
+  }
 }
 
 function buildRedirectUrl(

@@ -3,26 +3,19 @@ import { Resolver } from 'node:dns/promises'
 import { once } from 'node:events'
 import http from 'node:http'
 import type { LookupFunction } from 'node:net'
-import { describe, expect, test, vi } from 'vitest'
+import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { IdResolver } from '@atproto/identity'
+import {
+  type Dispatcher,
+  RequestLimitExceededError,
+} from '@atproto-labs/fetch-node'
 import type { ProxyConfig } from './config/config.js'
 import { envToCfg } from './config/index.js'
 import {
   buildProxyAgent,
   computeProxyTo,
   parseProxyHeader,
-  retryAfterSeconds,
 } from './pipethrough.js'
-import { ProxyLimitExceededError, ProxyLimiter } from './proxy-limiter.js'
-
-class CountingLimiter extends ProxyLimiter {
-  acquisitions = 0
-
-  override acquire(): Promise<() => void> {
-    this.acquisitions++
-    return super.acquire()
-  }
-}
 
 const proxyConfig: ProxyConfig = {
   disableSsrfProtection: true,
@@ -30,6 +23,7 @@ const proxyConfig: ProxyConfig = {
   allowHTTP2: false,
   headersTimeout: 10e3,
   bodyTimeout: 30e3,
+  timeout: 60e3,
   maxResponseSize: 1024,
   maxRetries: 1,
   preferCompressed: false,
@@ -63,53 +57,76 @@ const it = test
     }
   })
 
-describe('buildProxyAgent', () => {
-  it('takes a limiter grant for every attempt, retries included', async ({
-    upstream: { origin, arrivals },
-  }) => {
-    const limiter = new CountingLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 0,
-      maxQueuedRequests: 0,
-      maxQueueMs: 0,
+// buildSafeDispatcher() builds an Agent, and its retry interceptor, of the
+// undici major that Node.js bundles.
+describe.each(['6.29.1', '7.30.1', '8.12.3'])(
+  'buildProxyAgent with undici %s',
+  (version) => {
+    beforeAll(() => {
+      const spy = vi
+        .spyOn(process.versions, 'undici', 'get')
+        .mockReturnValue(version)
+      return () => spy.mockRestore()
     })
-    await using stack = new AsyncDisposableStack()
-    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
-      agent.close(),
-    )
-    const res = await agent.request({ origin, path: '/', method: 'GET' })
-    await res.body.text()
+    it('takes a limiter grant for every attempt, retries included', async ({
+      upstream: { origin, arrivals },
+    }) => {
+      let grants = 0
+      await using stack = new AsyncDisposableStack()
+      const agent = stack.adopt(
+        buildProxyAgent({
+          ...proxyConfig,
+          limiter: {
+            maxRequestsPerSecond: 0,
+            maxConcurrentRequests: 100,
+            maxQueuedRequests: 0,
+            maxQueueMs: 0,
+            onGranted: () => grants++,
+          },
+        }),
+        (agent) => agent.close(),
+      )
+      const res = await agent.request({ origin, path: '/', method: 'GET' })
+      await res.body.text()
 
-    expect(arrivals()).toBe(2)
-    expect(limiter.acquisitions).toBe(2)
-  })
-
-  it('does not retry a request the limiter turned away', async ({
-    upstream: { origin, arrivals },
-  }) => {
-    const limiter = new CountingLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 0,
-      maxQueueMs: 0,
+      expect(arrivals()).toBe(2)
+      expect(grants).toBe(2)
     })
-    await using stack = new AsyncDisposableStack()
-    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
-      agent.close(),
-    )
-    // Released before the agent closes (the stack disposes in reverse order).
-    const release = await limiter.acquire()
-    stack.defer(() => release())
 
-    await expect(
-      agent.request({ origin, path: '/', method: 'GET' }),
-    ).rejects.toBeInstanceOf(ProxyLimitExceededError)
+    it('does not retry a request the limiter turned away', async ({
+      upstream: { origin, arrivals },
+    }) => {
+      let grants = 0
+      const rejections: string[] = []
+      await using stack = new AsyncDisposableStack()
+      // One grant a second and no queue: the first attempt takes the grant, and
+      // the retry of the dropped connection is turned away.
+      const agent = stack.adopt(
+        buildProxyAgent({
+          ...proxyConfig,
+          limiter: {
+            maxRequestsPerSecond: 1,
+            maxConcurrentRequests: 0,
+            maxQueuedRequests: 0,
+            maxQueueMs: 0,
+            onGranted: () => grants++,
+            onRejected: (reason) => rejections.push(reason),
+          },
+        }),
+        (agent) => agent.close(),
+      )
 
-    // One for the slot held above, one for the request: a retry would be a third.
-    expect(limiter.acquisitions).toBe(2)
-    expect(arrivals()).toBe(0)
-  })
-})
+      await expect(
+        agent.request({ origin, path: '/', method: 'GET' }),
+      ).rejects.toBeInstanceOf(RequestLimitExceededError)
+
+      expect(arrivals()).toBe(1)
+      expect(grants).toBe(1)
+      // A retry of the rejection would be a second one.
+      expect(rejections).toEqual(['queue_full'])
+    })
+  },
+)
 
 describe('buildProxyAgent hostname resolution', () => {
   // Both the resolver and `dns.lookup` answer with a loopback address, which
@@ -245,14 +262,6 @@ async function until(condition: () => boolean) {
   }
 }
 
-describe('retryAfterSeconds', () => {
-  it('spreads clients over 5 seconds past the time the queue needs to drain', () => {
-    expect(retryAfterSeconds(2500, () => 0)).toBe(3)
-    expect(retryAfterSeconds(2500, () => 0.5)).toBe(6)
-    expect(retryAfterSeconds(2500, () => 0.999)).toBe(8)
-  })
-})
-
 describe(computeProxyTo, () => {
   const req = {
     header: () => undefined,
@@ -353,15 +362,18 @@ describe(parseProxyHeader, () => {
         did,
         url,
         serviceId: 'atproto_test',
-        isConfiguredAppView: false,
-        isConfiguredChat: false,
+        dispatcher: undefined,
+        timeout: 60e3,
       },
     )
   })
 
   it('uses the configured Chat URL only for the canonical Chat service', async () => {
+    // Only compared by identity
+    const chatProxyAgent = {} as Dispatcher
     const chatCtx = {
       ...ctx,
+      chatProxyAgent,
       cfg: envToCfg({
         blobstoreDiskLocation: '/tmp/blobs',
         bskyChatUrl: 'https://chat.invalid',
@@ -375,8 +387,7 @@ describe(parseProxyHeader, () => {
       did,
       url: 'https://chat.invalid',
       serviceId: 'bsky_chat',
-      isConfiguredAppView: false,
-      isConfiguredChat: true,
+      dispatcher: chatProxyAgent,
     })
     await expect(
       parseProxyHeader(chatCtx, `${did}#atproto_test`),
@@ -384,8 +395,8 @@ describe(parseProxyHeader, () => {
       did,
       url,
       serviceId: 'atproto_test',
-      isConfiguredAppView: false,
-      isConfiguredChat: false,
+      dispatcher: undefined,
+      timeout: 60e3,
     })
   })
 })

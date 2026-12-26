@@ -160,6 +160,39 @@ const it = test
       server.method('io.example.error', (ctx) => {
         if (ctx.params.which === 'foo') {
           throw new xrpcServer.InvalidRequestError('It was this one!', 'Foo')
+        } else if (ctx.params.which === 'headers') {
+          const headers = new Headers({ 'Retry-After': '7' })
+          headers.append('Set-Cookie', 'a=1')
+          headers.append('Set-Cookie', 'b=2')
+          throw new xrpcServer.XRPCError(
+            xrpcServer.ResponseType.RateLimitExceeded,
+            'Slow down',
+            undefined,
+            { headers },
+          )
+        } else if (ctx.params.which === 'nonce') {
+          // As an auth verifier does, before the error is thrown.
+          ctx.res.setHeader('DPoP-Nonce', 'n1')
+          ctx.res.appendHeader('Access-Control-Expose-Headers', 'DPoP-Nonce')
+          throw new xrpcServer.XRPCError(
+            xrpcServer.ResponseType.AuthenticationRequired,
+            'Use a nonce',
+            'use_dpop_nonce',
+            { headers: new Headers({ 'WWW-Authenticate': 'DPoP' }) },
+          )
+        } else if (ctx.params.which === 'expose') {
+          throw new xrpcServer.XRPCError(
+            xrpcServer.ResponseType.RateLimitExceeded,
+            'Slow down',
+            undefined,
+            {
+              headers: new Headers({
+                'Retry-After': '7',
+                // A header that is set elsewhere
+                'Access-Control-Expose-Headers': 'X-Foo',
+              }),
+            },
+          )
         } else if (ctx.params.which === 'bar') {
           return { status: 400, error: 'Bar', message: 'It was that one!' }
         } else {
@@ -273,6 +306,43 @@ describe('Errors', () => {
       expect((e as XRPCError).error).toBe('InternalServerError')
       expect((e as XRPCError).message).toBe('Internal Server Error')
     }
+  })
+
+  it('sends the headers of a thrown error and exposes them', async ({
+    url,
+  }) => {
+    const res = await fetch(`${url}/xrpc/io.example.error?which=headers`)
+    expect(res.status).toBe(429)
+    expect(res.headers.get('retry-after')).toBe('7')
+    expect(res.headers.getSetCookie()).toEqual(['a=1', 'b=2'])
+    expect(res.headers.get('access-control-expose-headers')).toBe('retry-after')
+    expect(await res.json()).toEqual({
+      error: 'RateLimitExceeded',
+      message: 'Slow down',
+    })
+  })
+
+  it('keeps the headers exposed before the error was thrown', async ({
+    url,
+  }) => {
+    const res = await fetch(`${url}/xrpc/io.example.error?which=nonce`)
+    expect(res.status).toBe(401)
+    expect(res.headers.get('dpop-nonce')).toBe('n1')
+    expect(res.headers.get('www-authenticate')).toBe('DPoP')
+    expect(res.headers.get('access-control-expose-headers')).toBe(
+      'DPoP-Nonce, www-authenticate',
+    )
+  })
+
+  it('also exposes the headers that a thrown error lists to expose', async ({
+    url,
+  }) => {
+    const res = await fetch(`${url}/xrpc/io.example.error?which=expose`)
+    expect(res.status).toBe(429)
+    expect(res.headers.get('retry-after')).toBe('7')
+    expect(res.headers.get('access-control-expose-headers')).toBe(
+      'x-foo, retry-after',
+    )
   })
 
   it('serves error for missing/mismatch schemas', async ({

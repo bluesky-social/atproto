@@ -155,7 +155,7 @@ describe.each([false, true])(
         }
 
         const rejected = await getRemoteRecord(network)
-        expect(rejected.status).toBe(429)
+        expect(rejected.status).toBe(503)
         await rejected.text()
 
         expect(rejectedEvents.mock.calls).toEqual([[{ reason: 'queue_full' }]])

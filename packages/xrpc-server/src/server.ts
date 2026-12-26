@@ -815,20 +815,16 @@ function pipeToResponse(stream: Readable, res: ServerResponse) {
 function createErrorMiddleware({
   errorParser = (err) => XRPCError.fromError(err),
 }: Options): ErrorRequestHandler {
-  return (err, req, res, next) => {
+  return (err, req, res, next): void => {
     const nsid = extractUrlNsid(req.originalUrl)
     const xrpcError = errorParser(err)
-
-    // Use the request's logger (if available) to benefit from request context
-    // (id, timing) and logging configuration (serialization, etc.).
-    const logger = isPinoHttpRequest(req) ? req.log : log
 
     const msgError = xrpcError.error || 'Unknown'
     const msgLoc = nsid ? `xrpc method ${nsid}` : `${req.method} ${req.url}`
     const msgDetail = xrpcError.message ? ` (${xrpcError.message})` : ''
     const msg = `${msgError} error in ${msgLoc}${msgDetail}`
 
-    logger.error(
+    requestLogger(req).error(
       {
         // @NOTE Computation of error stack is an expensive operation, so
         // we strip it for expected (non-server) errors.
@@ -855,12 +851,50 @@ function createErrorMiddleware({
       return next(err)
     }
 
-    return res.status(xrpcError.statusCode).json(xrpcError.payload)
+    const { headers } = xrpcError
+    if (headers) {
+      // Iterating a Headers yields each Set-Cookie value on its own.
+      const exposed = new Set<string>()
+
+      for (const [rawName, value] of headers) {
+        const name = rawName.toLowerCase()
+        if (name === 'access-control-expose-headers') {
+          for (const listed of value.split(',')) {
+            const str = listed.trim().toLowerCase()
+            if (str) exposed.add(str)
+          }
+        } else if (name === 'set-cookie') {
+          res.appendHeader(name, value)
+        } else {
+          res.appendHeader(name, value)
+          exposed.add(name)
+        }
+      }
+
+      if (exposed.size > 0) {
+        res.appendHeader(
+          'Access-Control-Expose-Headers',
+          Array.from(exposed).join(', '),
+        )
+      }
+    }
+
+    res.status(xrpcError.statusCode).json(xrpcError.payload)
   }
 }
 
+/**
+ * Returns the request's logger (if available) to benefit from request context
+ * (id, timing) and logging configuration (serialization, etc.).
+ */
+function requestLogger(req: IncomingMessage) {
+  return isPinoHttpRequest(req) ? req.log : log
+}
+
 function isPinoHttpRequest(req: IncomingMessage): req is IncomingMessage & {
-  log: { error: (obj: unknown, msg: string) => void }
+  log: {
+    error: (obj: { err: unknown; [key: string]: unknown }, msg: string) => void
+  }
 } {
   return typeof (req as { log?: any }).log?.error === 'function'
 }
@@ -921,9 +955,8 @@ async function rateLimiterLoggerErrorHandler(
   { limiter: { keyPrefix, points, duration } }: RateLimiterErrorHandlerDetails,
 ): Promise<null> {
   const { req } = ctx
-  const logger = isPinoHttpRequest(req) ? req.log : log
 
-  logger.error(
+  requestLogger(req).error(
     { err, keyPrefix, points, duration },
     'rate limiter failed to consume points',
   )

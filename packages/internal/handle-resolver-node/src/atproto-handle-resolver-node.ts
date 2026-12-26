@@ -14,6 +14,17 @@ import {
 
 export type AtprotoHandleResolverNodeOptions = GetSafeFetchOptions & {
   /**
+   * The inner fetch of the default
+   * {@link AtprotoHandleResolverNodeOptions.safeFetch}. It must pass on the
+   * `dispatcher` of its `RequestInit`, as `globalThis.fetch` does: the default
+   * safe fetch refuses the response to a request that did not go through its
+   * dispatcher.
+   *
+   * @default globalThis.fetch
+   */
+  fetch?: GetSafeFetchOptions['fetch']
+
+  /**
    * List of backup nameservers to use in case the primary ones fail. Will
    * default to no fallback nameservers.
    */

@@ -231,17 +231,12 @@ export function createOAuthMiddleware<
             : 'Unexpected error',
         )
 
-        if (!res.headersSent && err instanceof OAuthError) {
-          for (const [name, value] of err.getResponseHeaders()) {
-            res.setHeader(name, value)
-            res.appendHeader('Access-Control-Expose-Headers', name)
-          }
+        return {
+          json: buildErrorPayload(err),
+          status: buildErrorStatus(err),
+          headers:
+            err instanceof OAuthError ? err.getResponseHeaders() : undefined,
         }
-
-        const status = buildErrorStatus(err)
-        const json = buildErrorPayload(err)
-
-        return { json, status }
       }
     })
   }

@@ -10,7 +10,7 @@ import type { DbRef } from '../db/types.js'
 import type { com } from '../lexicons/index.js'
 import { createSafeFetch } from '../safe-fetch.js'
 
-const safePdsFetch = createSafeFetch()
+const safePdsFetch = createSafeFetch({ timeout: 30e3 })
 
 export type SignedLabel = com.atproto.label.defs.Label & { sig: Uint8Array }
 

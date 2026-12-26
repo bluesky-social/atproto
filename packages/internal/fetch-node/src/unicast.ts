@@ -1,36 +1,27 @@
 import { type LookupFunction, isIP } from 'node:net'
 import ipaddr from 'ipaddr.js'
-import {
-  type Fetch,
-  type FetchContext,
-  FetchRequestError,
-  type UrlPolicyReason,
-  asRequest,
-  extractUrl,
-} from '@atproto-labs/fetch'
-import { createDispatcherFetch } from './dispatch.js'
+import type { UrlPolicyReason } from '@atproto-labs/fetch'
 import { createResolverLookup, systemDnsLookup } from './lookup.js'
-import { asDestroyable, isUnicastIpHostname } from './util.js'
 
 const { IPv4, IPv6 } = ipaddr
 
-export type UnicastFetchOptions<C = FetchContext> = {
-  fetch?: Fetch<C>
+function parseIpHostname(
+  hostname: string,
+): ipaddr.IPv4 | ipaddr.IPv6 | undefined {
+  if (IPv4.isIPv4(hostname)) {
+    return IPv4.parse(hostname)
+  }
 
-  /**
-   * Resolves hostnames at connect time. The unicast check is applied to
-   * whatever it returns, so a custom lookup cannot bypass it.
-   *
-   * Pass `dns.lookup` to resolve them as the rest of the process does (e.g.
-   * through `/etc/hosts`), at the cost described in
-   * {@link createResolverLookup}.
-   *
-   * @note Must honor `options.all`: `net.connect` requests every address when
-   * `autoSelectFamily` is enabled, which is the default.
-   *
-   * @default createResolverLookup()
-   */
-  lookup?: LookupFunction
+  if (hostname.startsWith('[') && hostname.endsWith(']')) {
+    return IPv6.parse(hostname.slice(1, -1))
+  }
+
+  return undefined
+}
+
+export function isUnicastIpHostname(hostname: string): boolean | undefined {
+  const ip = parseIpHostname(hostname)
+  return ip ? ip.range() === 'unicast' : undefined
 }
 
 /**
@@ -46,45 +37,6 @@ export function checkUnicastPolicy(url: URL): UrlPolicyReason | undefined {
     return 'Hostname is a non-unicast address'
   }
   return undefined
-}
-
-/**
- * @see {@link https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/}
- */
-export function createUnicastFetch<C = FetchContext>({
-  fetch = globalThis.fetch,
-  lookup = createResolverLookup(),
-}: UnicastFetchOptions<C> = {}) {
-  const dispatchFetch = createDispatcherFetch<C>({
-    fetch,
-    checkUrl: checkUnicastPolicy,
-    lookup: createUnicastLookup({ lookup }),
-  })
-
-  const wrappedFetch: Fetch<C> = async function (
-    input,
-    init,
-  ): Promise<Response> {
-    // @NOTE The dispatcher guard already applies this check to every request,
-    // including redirect hops. It is repeated here so that a rejection of the
-    // *initial* url happens before any body is consumed, and so that the error
-    // carries the caller's own Request.
-    const reason = checkUnicastPolicy(extractUrl(input))
-    if (reason) {
-      const request = asRequest(input, init)
-      await request.body?.cancel()
-      const cause = new FetchRequestError(request, 400, reason)
-      // @NOTE Use Whatwg style errors so that the error is similar whether
-      // caused by this line of an error caused by the lookup function
-      throw new TypeError('fetch failed', { cause })
-    }
-
-    return dispatchFetch.call(this, input, init)
-  }
-
-  return asDestroyable<Fetch<C>>(wrappedFetch, async () =>
-    dispatchFetch.destroy(),
-  )
 }
 
 /**

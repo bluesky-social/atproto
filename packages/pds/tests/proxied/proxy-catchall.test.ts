@@ -52,6 +52,19 @@ const lexicons = [
   },
   {
     lexicon: 1,
+    id: 'com.example.drip',
+    defs: {
+      main: {
+        type: 'query',
+        output: {
+          encoding: 'application/json',
+          schema: { type: 'object', properties: { foo: { type: 'string' } } },
+        },
+      },
+    },
+  },
+  {
+    lexicon: 1,
     id: 'com.example.error',
     defs: {
       main: {
@@ -67,7 +80,15 @@ const lexicons = [
 
 const serviceId = 'proxy_test'
 
+// The longest a whole request to the proxied service may take.
+const PROXY_TIMEOUT = 1000
+
 const it = noAppViewTest
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    { pds: { proxyTimeout: PROXY_TIMEOUT } },
+  )
   .extend(
     'proxyServer',
     { scope: 'file' },
@@ -125,6 +146,15 @@ describe('proxy header', () => {
 
   it('handles cancelled upstream requests', async ({ alice }) => {
     await expect(alice.call('com.example.abort')).rejects.toThrow('terminated')
+  })
+
+  it('ends a response that the upstream drips past the proxy timeout', async ({
+    alice,
+  }) => {
+    // A byte every 100 ms: neither the headers nor the body timeout expires.
+    const start = performance.now()
+    await expect(alice.call('com.example.drip')).rejects.toThrow('terminated')
+    expect(performance.now() - start).toBeLessThan(PROXY_TIMEOUT + 2000)
   })
 
   it('handles failing upstream requests', async ({ alice }) => {
@@ -211,6 +241,14 @@ class ProxyServer {
       res.write('{"foo"')
       await sleep(50)
       res.destroy(new Error('abort'))
+    })
+
+    app.get('/xrpc/com.example.drip', (req, res) => {
+      res.status(200)
+      res.setHeader('content-type', 'application/json')
+      res.write('{"foo":"')
+      const timer = setInterval(() => res.write('x'), 100)
+      res.on('close', () => clearInterval(timer))
     })
 
     app.get('/xrpc/com.example.error', async (req, res) => {
