@@ -244,14 +244,14 @@ export class RichText {
       return this
     }
 
-    const numCharsAdded = insertText.length
+    const numBytesAdded = new UnicodeString(insertText).length
     for (const ent of this.facets) {
       // see comment at top of file for labels of each scenario
       // scenario A (before)
       if (insertIndex <= ent.index.byteStart) {
         // move both by num added
-        ent.index.byteStart += numCharsAdded
-        ent.index.byteEnd += numCharsAdded
+        ent.index.byteStart += numBytesAdded
+        ent.index.byteEnd += numBytesAdded
       }
       // scenario B (inner)
       else if (
@@ -259,7 +259,7 @@ export class RichText {
         insertIndex < ent.index.byteEnd
       ) {
         // move end by num added
-        ent.index.byteEnd += numCharsAdded
+        ent.index.byteEnd += numBytesAdded
       }
       // scenario C (after)
       // noop
