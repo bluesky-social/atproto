@@ -315,6 +315,18 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
         : 0,
     preferCompressed: env.proxyPreferCompressed ?? false,
   }
+  assert(
+    proxyCfg.headersTimeout >= 0,
+    'PDS_PROXY_HEADERS_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  assert(
+    proxyCfg.bodyTimeout >= 0,
+    'PDS_PROXY_BODY_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  assert(
+    proxyCfg.timeout >= 0,
+    'PDS_PROXY_TIMEOUT must not be negative (0 means no timeout).',
+  )
 
   const brandingCfg = {
     name: env.serviceName ?? `${hostname} PDS`,
@@ -686,16 +698,16 @@ export type BksyAppViewConfig = {
   /**
    * Most requests this PDS process holds waiting for the rate or the
    * concurrency cap (PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS). Default 1500.
-   * 0 means no queue: a request that cannot be sent at once is answered 429.
-   * The queue is bounded so that a surge is shed with 429 instead of growing
+   * 0 means no queue: a request that cannot be sent at once is answered 503.
+   * The queue is bounded so that a surge is shed with 503 instead of growing
    * memory and client wait times without limit.
    */
   maxQueuedRequests: number
   /**
    * Longest time, in milliseconds, a request may wait in the queue before it
-   * is sent (PDS_BSKY_APP_VIEW_MAX_QUEUE_MS); after that it is answered 429.
+   * is sent (PDS_BSKY_APP_VIEW_MAX_QUEUE_MS); after that it is answered 503.
    * Defaults to 5000. 0 means never wait: a request that
-   * cannot be sent at once is answered 429. Per PDS process, like the queue.
+   * cannot be sent at once is answered 503. Per PDS process, like the queue.
    *
    * This is separate from PDS_PROXY_HEADERS_TIMEOUT, which bounds the wait
    * for the AppView's response after the request has been sent.

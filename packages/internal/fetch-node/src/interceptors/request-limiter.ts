@@ -18,6 +18,9 @@ export type RequestLimiterOptions = {
 
 const WINDOW_MS = 1000
 
+/** The longest delay `setTimeout` takes. */
+const TIMEOUT_MAX = 2 ** 31 - 1
+
 export class RequestLimitExceededError extends Error {
   /**
    * How long to wait before retrying. The limiter spreads the requests it
@@ -211,13 +214,36 @@ export class RequestLimiter {
  * wait for the response body, and a request whose own body is a stream takes
  * no slot at all (it still waits for the limit like any other request before
  * it is sent).
+ *
+ * @throws {TypeError} if a limit is not a non-negative integer, or if
+ * `maxQueueMs` is larger than `setTimeout` takes.
  */
 export function limiterInterceptor(
   options: RequestLimiterOptions,
 ): DispatchInterceptor | undefined {
+  for (const name of [
+    'maxRequestsPerSecond',
+    'maxConcurrentRequests',
+    'maxQueuedRequests',
+  ] as const) {
+    if (!Number.isSafeInteger(options[name]) || options[name] < 0) {
+      throw new TypeError(`${name} must be a non-negative integer`)
+    }
+  }
+  // A larger delay makes setTimeout fire at once.
   if (
-    !(options.maxRequestsPerSecond > 0) &&
-    !(options.maxConcurrentRequests > 0)
+    !Number.isSafeInteger(options.maxQueueMs) ||
+    options.maxQueueMs < 0 ||
+    options.maxQueueMs > TIMEOUT_MAX
+  ) {
+    throw new TypeError(
+      `maxQueueMs must be an integer from 0 to ${TIMEOUT_MAX}`,
+    )
+  }
+
+  if (
+    options.maxRequestsPerSecond === 0 &&
+    options.maxConcurrentRequests === 0
   ) {
     return undefined
   }

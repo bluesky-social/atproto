@@ -94,6 +94,29 @@ describe('appview request limit config', () => {
   })
 })
 
+describe('proxy timeout config', () => {
+  const baseEnv: ServerEnvironment = { blobstoreDiskLocation: '/tmp/blobs' }
+
+  it('keeps 0 as 0.', () => {
+    expect(
+      envToCfg({
+        ...baseEnv,
+        proxyHeadersTimeout: 0,
+        proxyBodyTimeout: 0,
+        proxyTimeout: 0,
+      }).proxy,
+    ).toMatchObject({ headersTimeout: 0, bodyTimeout: 0, timeout: 0 })
+  })
+
+  it.each([
+    ['proxyHeadersTimeout', 'PDS_PROXY_HEADERS_TIMEOUT'],
+    ['proxyBodyTimeout', 'PDS_PROXY_BODY_TIMEOUT'],
+    ['proxyTimeout', 'PDS_PROXY_TIMEOUT'],
+  ] as const)('rejects a negative %s, naming %s.', (key, name) => {
+    expect(() => envToCfg({ ...baseEnv, [key]: -1 })).toThrow(name)
+  })
+})
+
 describe('bsky chat config', () => {
   const baseEnv: ServerEnvironment = { blobstoreDiskLocation: '/tmp/blobs' }
 

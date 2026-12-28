@@ -353,7 +353,7 @@ class EventReporter {
   }
 
   /**
-   * Metric only: the XRPC error handler already logs the 429 this becomes.
+   * Metric only: the XRPC error handler already logs the 503 this becomes.
    */
   appViewRequestRejected({
     reason,

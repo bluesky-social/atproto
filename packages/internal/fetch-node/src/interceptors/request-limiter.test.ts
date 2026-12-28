@@ -618,6 +618,53 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
   },
 )
 
+describe('limiterInterceptor options', () => {
+  const valid = {
+    maxRequestsPerSecond: 0,
+    maxConcurrentRequests: 0,
+    maxQueuedRequests: 0,
+    maxQueueMs: 0,
+  }
+
+  test.each([
+    { note: 'a negative rate', options: { maxRequestsPerSecond: -1 } },
+    { note: 'a NaN rate', options: { maxRequestsPerSecond: NaN } },
+    { note: 'a fractional rate', options: { maxRequestsPerSecond: 0.5 } },
+    { note: 'an infinite rate', options: { maxRequestsPerSecond: Infinity } },
+    {
+      note: 'a negative in-flight cap',
+      options: { maxConcurrentRequests: -1 },
+    },
+    { note: 'a NaN in-flight cap', options: { maxConcurrentRequests: NaN } },
+    { note: 'a negative queue size', options: { maxQueuedRequests: -1 } },
+    { note: 'a fractional queue size', options: { maxQueuedRequests: 1.5 } },
+    { note: 'a negative queue time', options: { maxQueueMs: -1 } },
+    { note: 'a NaN queue time', options: { maxQueueMs: NaN } },
+    {
+      note: 'a queue time setTimeout cannot wait',
+      options: { maxQueueMs: 2 ** 31 },
+    },
+  ])('refuses $note', ({ options }) => {
+    expect(() => limiterInterceptor({ ...valid, ...options })).toThrow(
+      TypeError,
+    )
+  })
+
+  it('returns no interceptor when it sets no limit', () => {
+    expect(limiterInterceptor(valid)).toBeUndefined()
+  })
+
+  it('accepts the longest queue time setTimeout can wait', () => {
+    expect(
+      limiterInterceptor({
+        ...valid,
+        maxConcurrentRequests: 1,
+        maxQueueMs: 2 ** 31 - 1,
+      }),
+    ).toBeTypeOf('function')
+  })
+})
+
 describe('limiterInterceptor handlers', () => {
   // One request in flight and no queue: a second one is turned away at once.
   const oneAtATime = () => {
