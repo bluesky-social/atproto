@@ -1,5 +1,5 @@
 import { chunkArray, dedupeStrs } from '@atproto/common'
-import type { AtUriString, DidString } from '@atproto/syntax'
+import { AtUri, type AtUriString, type DidString } from '@atproto/syntax'
 import type { DataPlaneClient } from '../data-plane/client/index.js'
 import { app } from '../lexicons/index.js'
 import { hydrationLogger } from '../logger.js'
@@ -127,11 +127,23 @@ export class FeedHydrator {
     viewer?: string | null,
     options: GetPostsHydrationOptions = {},
   ): Promise<Posts> {
-    const [have, need] = split(uris, (uri) => given.has(uri))
+    const [have, missing] = split(uris, (uri) => given.has(uri))
     const base: Posts = new HydrationMap()
 
     for (const uri of have) {
       base.set(uri, given.get(uri) ?? null)
+    }
+
+    // A URI in another collection can never be a post record. Resolve it
+    // as unavailable here instead of sending it to the dataplane, where an
+    // unrecognised collection can fail the whole batch (see #6236). This
+    // also covers reply root/parent refs pointing at non-post collections.
+    const [need, nonPost] = split(
+      missing,
+      (uri) => new AtUri(uri).collection === app.bsky.feed.post.$type,
+    )
+    for (const uri of nonPost) {
+      base.set(uri, null)
     }
 
     if (need.length) {
