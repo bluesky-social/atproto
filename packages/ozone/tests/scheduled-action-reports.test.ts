@@ -834,6 +834,63 @@ describe('scheduled action reports', () => {
     },
   )
 
+  it('keeps reports open when emitEvent records a scheduling event', async ({
+    scheduled: { mod, fixture, report, resolution, reportNotifications },
+  }) => {
+    const f = await fixture()
+    const selected = await report(f.subject)
+    await mod.emitEvent({
+      subject: f.subject,
+      event: tools.ozone.moderation.defs.scheduleTakedownEvent.$build({
+        executeAt: asDatetimeString(
+          new Date(Date.now() + 3600000).toISOString(),
+        ),
+      }),
+      reportAction: { ids: [selected.id] },
+    })
+
+    expect(resolution(await reportForEvent(mod, selected.eventId))).toEqual(
+      resolution(selected),
+    )
+    expect(await reportNotifications(selected.id)).toEqual([])
+  })
+
+  it('rejects a scheduling event as the resolution in closeReports', async ({
+    network,
+    scheduled: { mod, fixture, report, schedule, resolution },
+  }) => {
+    const f = await fixture()
+    expect((await schedule(f.did)).succeeded).toEqual([f.did])
+    const {
+      events: [schedulingEvent],
+    } = await mod.queryEvents({
+      subject: f.did,
+      types: [tools.ozone.moderation.defs.scheduleTakedownEvent.$type],
+    })
+    const selected = await report(f.subject)
+
+    await expect(
+      mod.agent.tools.ozone.report.closeReports(
+        {
+          subject: f.did,
+          reportId: selected.id,
+          actionEventId: schedulingEvent.id,
+        },
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneReportCloseReports,
+          ),
+        },
+      ),
+    ).rejects.toMatchObject({
+      error: 'InvalidRequest',
+      message: expect.stringContaining('must reference a report-closing event'),
+    })
+    expect(resolution(await reportForEvent(mod, selected.eventId))).toEqual(
+      resolution(selected),
+    )
+  })
+
   it.for([
     ['all', 'success'],
     ['types', 'success'],
@@ -1574,5 +1631,30 @@ describe('scheduled action reports', () => {
       },
     ])
     expect(JSON.stringify(await inboxReport(first.id))).not.toContain(comment)
+  })
+
+  it('reopens only closures with matching schedule and event IDs', async ({
+    network,
+    scheduled: { mod, fixture, report, schedule, cancel, activities },
+  }) => {
+    const f = await fixture()
+    const linked = await report(f.subject)
+    const eventOnly = await report(f.subject)
+    await schedule(f.did, { all: true })
+    const history = await activities(eventOnly.id)
+    const close = history.find(
+      ({ activity }) =>
+        activity.$type === tools.ozone.report.defs.closeActivity.$type,
+    )!
+    // @NOTE Exercise a closure with an event link but no schedule provenance.
+    await network.ozone.ctx.db.db
+      .updateTable('report_activity')
+      .set({ meta: sql`meta - 'scheduledActionId'` })
+      .where('id', '=', close.id)
+      .execute()
+
+    expect(await cancel(f.did)).toEqual({ succeeded: [f.did], failed: [] })
+    expect((await reportForEvent(mod, linked.eventId)).status).toBe('open')
+    expect((await reportForEvent(mod, eventOnly.eventId)).status).toBe('closed')
   })
 })

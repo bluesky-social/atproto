@@ -6,6 +6,7 @@ export type ActivityModTool = {
 const LIFECYCLE_FIELDS = new Set([
   'resolution',
   'actionEventId',
+  'scheduledActionId',
   'appealOutcome',
   'createdBy',
   'isAutomated',

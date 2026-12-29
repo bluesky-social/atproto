@@ -304,16 +304,15 @@ export class ScheduledActionService {
       .where('r.subjectConvoId', 'is', null)
       .where('r.status', '=', 'closed')
       .where(
-        sql<string>`(
-          select activity.meta ->> 'actionEventId'
+        sql<boolean>`(
+          select activity.meta ->> 'actionEventId' = ${String(eventId)}
+            and activity.meta ->> 'scheduledActionId' = ${String(action.id)}
           from report_activity activity
           where activity."reportId" = r.id
             and activity."activityType" = 'closeActivity'
           order by activity."createdAt" desc, activity.id desc
           limit 1
         )`,
-        '=',
-        String(eventId),
       )
   }
 

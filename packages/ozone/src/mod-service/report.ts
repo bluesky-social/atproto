@@ -14,6 +14,7 @@ import { chat, com, tools } from '../lexicons/index.js'
 import {
   AlreadyInTargetState,
   InvalidStateTransition,
+  type ReportUpdateAction,
   handleReportUpdate,
 } from '../report/handle-report-update.js'
 import { getActivityMetadata } from '../report/metadata.js'
@@ -744,6 +745,7 @@ export type ProcessReportActionParams = {
   messageConvoId?: string
   eventId: number
   eventType: string
+  scheduledActionId?: number
   createdBy: DidString
 }
 
@@ -822,6 +824,7 @@ export async function processReportAction(
     subjectUri,
     eventId,
     eventType,
+    scheduledActionId,
     createdBy,
   } = params
 
@@ -830,10 +833,15 @@ export async function processReportAction(
   }
 
   const isScheduledTakedown =
+    scheduledActionId !== undefined &&
     eventType === tools.ozone.moderation.defs.scheduleTakedownEvent.$type
+  const update: ReportUpdateAction = {
+    type: 'event',
+    eventType,
+    scheduledActionId,
+  }
   const closesReports =
-    handleReportUpdate('open', { type: 'event', eventType }).nextStatus ===
-    'closed'
+    handleReportUpdate('open', update).nextStatus === 'closed'
   // @NOTE Explicit IDs preserve deliberate review actions; broad closure must
   // not interrupt assigned or escalated reports. Lock targets until commit.
   const matchingReports = await findReportsForSubject(db, {
@@ -891,10 +899,7 @@ export async function processReportAction(
 
   for (const report of matchingReports) {
     try {
-      const result = handleReportUpdate(report.status, {
-        type: 'event',
-        eventType,
-      })
+      const result = handleReportUpdate(report.status, update)
       if (result.nextStatus && result.activity) {
         validUpdates.push({
           id: report.id,
@@ -955,6 +960,7 @@ export async function processReportAction(
                   ...params.metadata,
                   resolution: 'linked',
                   actionEventId: eventId,
+                  ...(isScheduledTakedown && { scheduledActionId }),
                 }
               : (params.metadata ?? null),
           isAutomated: reportAction.isAutomated ?? false,

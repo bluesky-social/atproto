@@ -131,15 +131,13 @@ export default function (server: Server, ctx: AppContext) {
                   db: tx,
                   inboxStartAt: ctx.cfg.inbox.startAt,
                   reportAction,
-                  metadata: {
-                    ...getEventActivityMetadata(modTool),
-                    scheduledActionId: scheduledAction.id,
-                  },
+                  metadata: getEventActivityMetadata(modTool),
                   subjectDid: subject,
                   subjectUri: null,
                   subjectType: com.atproto.admin.defs.repoRef.$type,
                   eventId: schedulingEvent.event.id,
                   eventType: schedulingEvent.event.action,
+                  scheduledActionId: scheduledAction.id,
                   createdBy: actualCreatedBy,
                 })
               }
