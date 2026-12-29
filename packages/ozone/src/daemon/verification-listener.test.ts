@@ -36,7 +36,7 @@ const revoke = {
 
 type Store = ConstructorParameters<typeof VerificationListener>[0]
 
-async function connect(overrides: Partial<Store>) {
+async function connect(overrides: Partial<Store>, query = '') {
   await using stack = new AsyncDisposableStack()
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   stack.defer(() => {
@@ -50,12 +50,13 @@ async function connect(overrides: Partial<Store>) {
   const listener = new VerificationListener(
     {
       getFirehoseCursor: async () => initial,
+      initializeFirehoseCursor: async () => true,
       updateFirehoseCursor: async (cursor) => cursor,
       create: async () => [],
       markRevoked: async () => [],
       ...overrides,
     },
-    `ws://127.0.0.1:${port}/subscribe`,
+    `ws://127.0.0.1:${port}/subscribe${query}`,
     [did],
   )
   async function nextConnection() {
@@ -203,6 +204,131 @@ describe(VerificationListener, () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith({
       uris: [`at://${did}/${collection}/${revoke.commit.rkey}`],
     })
+  })
+
+  it('does not create a checkpoint if stopped during the initial lookup', async () => {
+    const lookup = Promise.withResolvers<number | null>()
+    using initialize = vi
+      .fn<Store['initializeFirehoseCursor']>()
+      .mockResolvedValue(true)
+    const listener = new VerificationListener(
+      {
+        getFirehoseCursor: () => lookup.promise,
+        initializeFirehoseCursor: initialize,
+        updateFirehoseCursor: async (cursor) => cursor,
+        create: async () => [],
+        markRevoked: async () => [],
+      },
+      'ws://127.0.0.1:0/subscribe',
+    )
+    void listener.start()
+    const stopping = listener.stop()
+    lookup.resolve(null)
+    await stopping
+    expect(initialize).not.toHaveBeenCalled()
+  })
+
+  it('starts live despite an endpoint cursor and uses the saved start on redial', async () => {
+    using initialize = vi
+      .fn<Store['initializeFirehoseCursor']>()
+      .mockResolvedValue(true)
+    await using stream = await connect(
+      {
+        getFirehoseCursor: async () => null,
+        initializeFirehoseCursor: initialize,
+      },
+      `?cursor=${initial}&compress=false`,
+    )
+    expect(stream.params.has('cursor')).toBe(false)
+    expect(stream.params.get('compress')).toBe('false')
+    const next = stream.nextConnection()
+    stream.socket.close(1001)
+    const { params } = await next
+    const [start] = initialize.mock.calls[0]
+    expect(params.get('cursor')).toBe(String(start - 5_000_000))
+  })
+
+  it('replays when another daemon initialized at the same timestamp', async () => {
+    let saved: number | null = null
+    await using stream = await connect({
+      getFirehoseCursor: async () => saved,
+      initializeFirehoseCursor: async (cursor) => {
+        saved = cursor
+        return false
+      },
+    })
+    assert(saved !== null)
+    expect(stream.params.get('cursor')).toBe(String(saved - 5_000_000))
+  })
+
+  it('reuses the saved start if the database loses the initialization reply', async () => {
+    let saved: number | null = null
+    await using stream = await connect({
+      getFirehoseCursor: async () => saved,
+      initializeFirehoseCursor: async (cursor) => {
+        saved = cursor
+        throw new Error('connection lost after commit')
+      },
+    })
+    assert(saved !== null)
+    expect(stream.params.get('cursor')).toBe(String(saved - 5_000_000))
+  })
+
+  it('recovers the first failed write and buffered revocation after a cold restart', async () => {
+    let saved: number | null = null
+    let offline = false
+    const writes: string[] = []
+    const store: Store = {
+      getFirehoseCursor: async () => saved,
+      initializeFirehoseCursor: async (cursor) => {
+        if (offline) throw new Error('database offline')
+        if (saved !== null) return false
+        saved = cursor
+        return true
+      },
+      updateFirehoseCursor: async (cursor) => {
+        if (offline) throw new Error('database offline')
+        return (saved = cursor)
+      },
+      create: async () => {
+        if (offline) throw new Error('database offline')
+        writes.push('create')
+        return []
+      },
+      markRevoked: async () => {
+        writes.push('revoke')
+        return []
+      },
+    }
+    using insert = vi.fn(store.create)
+    await using first = await connect({ ...store, create: insert })
+    expect(first.params.has('cursor')).toBe(false)
+    const start = await store.getFirehoseCursor()
+    const time = Date.now() * 1000 + 1
+    const events = [
+      { ...create, time_us: time },
+      { ...revoke, time_us: time + 1 },
+    ]
+    offline = true
+    for (const event of events) first.socket.send(JSON.stringify(event))
+    await expect.poll(() => insert.mock.calls.length).toBeGreaterThan(0)
+    await first.stop()
+    expect(writes).toEqual([])
+    expect(saved).toBe(start)
+
+    offline = false
+    await using restarted = await connect(store)
+    const resume = restarted.params.get('cursor')
+    assert(resume)
+    assert(start !== null)
+    expect(start).toBeLessThan(time)
+    expect(Number(resume)).toBe(start - 5_000_000)
+    for (const event of events) {
+      if (event.time_us >= Number(resume))
+        restarted.socket.send(JSON.stringify(event))
+    }
+    await expect.poll(() => saved).toBe(time + 1)
+    expect(writes).toEqual(['create', 'revoke'])
   })
 
   it('stops during a failed revocation without advancing past it', async () => {

@@ -73,10 +73,11 @@ describe('verification-listener', () => {
     const { socket: relay, params } = await jetstream.initial
     expect(params.has('cursor')).toBe(false)
     const { verificationListener } = network.ozone.daemon.ctx
+    const start = await verificationListener?.getCursor()
     const createEvent = {
       kind: 'commit',
       did: sc.dids.bob,
-      time_us: 1_798_470_000_000_000,
+      time_us: Date.now() * 1000 + 1,
       commit: {
         rev: 'xyz',
         operation: 'create',
@@ -153,6 +154,20 @@ describe('verification-listener', () => {
     expect(resumed.params.getAll('wantedCollections')).toEqual([
       deleteEvent.commit.collection,
     ])
+
+    assert(start != null)
+    expect(start).toBeGreaterThan(0)
+    expect(start).toBeLessThan(createEvent.time_us)
+
+    // A second daemon racing to initialize must not skip the backlog.
+    expect(
+      await verificationService.initializeFirehoseCursor(deleteEvent.time_us),
+    ).toBe(false)
+    expect(
+      await verificationService.initializeFirehoseCursor(
+        deleteEvent.time_us + 1000,
+      ),
+    ).toBe(false)
 
     // A stale checkpoint write must return the durable high-water mark.
     expect(

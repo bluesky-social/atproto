@@ -23,7 +23,7 @@ export type JetstreamOptions = {
    */
   wantedDids?: string[]
 
-  /** Unix timestamp in microseconds to resume from, read on every dial. */
+  /** Overrides the endpoint cursor on every dial. Return undefined to start live. */
   getCursor?: () => number | undefined
 }
 export type EventBase = {
@@ -70,6 +70,7 @@ export class Jetstream {
 
   constructor(opts: JetstreamOptions) {
     this.url = new URL(opts.endpoint)
+    if (opts.getCursor) this.url.searchParams.delete('cursor')
     opts.wantedCollections?.forEach((collection) => {
       this.url.searchParams.append('wantedCollections', collection)
     })

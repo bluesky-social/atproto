@@ -15,6 +15,7 @@ const REPLAY_OVERLAP_US = 5_000_000
 
 export class VerificationListener {
   private cursor?: number
+  private startLive = false
   private readonly jetstream: Jetstream
   private readonly collection = app.bsky.graph.verification.$nsid
   private running?: Promise<void>
@@ -22,17 +23,26 @@ export class VerificationListener {
   constructor(
     private readonly verificationService: Pick<
       VerificationService,
-      'create' | 'markRevoked' | 'getFirehoseCursor' | 'updateFirehoseCursor'
+      | 'create'
+      | 'markRevoked'
+      | 'getFirehoseCursor'
+      | 'initializeFirehoseCursor'
+      | 'updateFirehoseCursor'
     >,
     jetstreamUrl: string,
     verifierIssuersToIndex?: string[],
   ) {
     this.jetstream = new Jetstream({
       endpoint: jetstreamUrl,
-      getCursor: () =>
-        this.cursor === undefined
+      getCursor: () => {
+        if (this.startLive) {
+          this.startLive = false
+          return undefined
+        }
+        return this.cursor === undefined
           ? undefined
-          : Math.max(0, this.cursor - REPLAY_OVERLAP_US),
+          : Math.max(0, this.cursor - REPLAY_OVERLAP_US)
+      },
       wantedCollections: [this.collection],
       wantedDids: verifierIssuersToIndex,
     })
@@ -46,27 +56,19 @@ export class VerificationListener {
     return (this.running ??= this.listen())
   }
 
-  // @NOTE Both verification mutations are idempotent. Keep the failed write
-  // ahead of later commits, even if the socket disconnects during the retry.
-  private async persist(cursor: number, write: () => Promise<unknown>) {
+  private async retry(
+    step: 'initialize' | 'apply' | 'checkpoint',
+    operation: () => Promise<unknown>,
+    cursor?: number,
+  ) {
     const { signal } = this.jetstream
-    let applied = false
     for (let attempt = 0; !signal.aborted; attempt++) {
       try {
-        if (!applied) {
-          await write()
-          applied = true
-        }
-        // Jetstream can replay the boundary or send distinct events with
-        // the same timestamp. Only the checkpoint, not the write, is monotonic.
-        if (this.cursor === undefined || cursor > this.cursor) {
-          this.cursor =
-            await this.verificationService.updateFirehoseCursor(cursor)
-        }
+        await operation()
         return
       } catch (err) {
         verificationLogger.error(
-          { err, cursor, applied },
+          { err, step, cursor },
           'Retrying verification write',
         )
         try {
@@ -80,9 +82,45 @@ export class VerificationListener {
     }
   }
 
+  private async persist(cursor: number, write: () => Promise<unknown>) {
+    await this.retry('apply', write, cursor)
+    // @NOTE Distinct events can share a timestamp. Only the checkpoint,
+    // not the verification write, is monotonic.
+    if (this.cursor === undefined || cursor > this.cursor) {
+      await this.retry(
+        'checkpoint',
+        async () => {
+          this.cursor =
+            await this.verificationService.updateFirehoseCursor(cursor)
+        },
+        cursor,
+      )
+    }
+  }
+
   private async listen() {
-    if (this.jetstream.signal.aborted) return
-    this.cursor = (await this.getCursor()) ?? undefined
+    // @NOTE Save a replay point before the first live dial. A shutdown during
+    // the first write can discard buffered events while the DB is unavailable.
+    const start = Date.now() * 1000
+    const { signal } = this.jetstream
+    await this.retry('initialize', async () => {
+      while (!signal.aborted) {
+        const saved = await this.getCursor()
+        if (saved !== null) {
+          this.cursor = saved
+          return
+        }
+        if (signal.aborted) return
+        if (await this.verificationService.initializeFirehoseCursor(start)) {
+          this.cursor = start
+          this.startLive = true
+          return
+        }
+        // @NOTE Another daemon initialized first. Read its position even
+        // if both daemons proposed the same timestamp.
+      }
+    })
+    if (signal.aborted) return
     await this.jetstream.start({
       onCreate: {
         [this.collection]: async (e: CommitCreateEvent<VerificationRecord>) => {
