@@ -35,19 +35,22 @@ export async function startOtlpCollector() {
   const logRequests: ExportLogsRequest[] = []
   const traceRequests: ExportTracesRequest[] = []
 
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = []
-    for await (const chunk of req) chunks.push(chunk)
-    const body = JSON.parse(Buffer.concat(chunks).toString())
-    if (req.url === '/v1/logs') logRequests.push(body)
-    if (req.url === '/v1/traces') traceRequests.push(body)
-    res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
-  })
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(
+    createServer(async (req, res) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = JSON.parse(Buffer.concat(chunks).toString())
+      if (req.url === '/v1/logs') logRequests.push(body)
+      if (req.url === '/v1/traces') traceRequests.push(body)
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    }),
+  )
 
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const { port } = server.address() as AddressInfo
   const origin = `http://127.0.0.1:${port}`
+  const resources = stack.move()
 
   return {
     /** `OTEL_*` variables exporting logs and traces to this collector */
@@ -84,13 +87,6 @@ export async function startOtlpCollector() {
       )
     },
 
-    async [Symbol.asyncDispose]() {
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => {
-          if (err) reject(err)
-          else resolve()
-        })
-      })
-    },
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
   }
 }

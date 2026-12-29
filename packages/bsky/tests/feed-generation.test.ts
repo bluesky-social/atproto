@@ -1,19 +1,12 @@
 import assert from 'node:assert'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { randomBytes } from 'node:crypto'
+import * as jose from 'jose'
+import { describe, expect, vi } from 'vitest'
 import {
   AppBskyFeedDefs,
   type AppBskyFeedGetActorFeeds,
   type AppBskyFeedGetFeed,
   AtUri,
-  type AtpAgent,
   XRPCError,
   ids,
 } from '@atproto/api'
@@ -22,60 +15,63 @@ import {
   RecordRef,
   type SeedClient,
   type TestFeedGen,
-  TestNetwork,
+  type TestNetwork,
   basicSeed,
 } from '@atproto/dev-env'
 import type { SkeletonHandler, app } from '@atproto/pds'
 import type { DidString } from '@atproto/syntax'
 import { AuthRequiredError } from '@atproto/xrpc-server'
 import { Gate } from '../src/feature-gates/gates.js'
+import { networkTestWithSeed } from './_fixtures.js'
 import { forSnapshot, paginateAll } from './_util.js'
 
-describe('feed generation', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let gen: TestFeedGen
+const bsgJwtSecret = randomBytes(32).toString('hex')
 
-  let alice: DidString
-  let feedUriAll: string
-  let feedUriAllRef: RecordRef
-  let feedUriEven: string
-  let feedUriOdd: string // Unsupported by feed gen
-  let feedUriBadPaginationLimit: string
-  let feedUriBadPaginationCursor: string
-  let feedUriEmptyPageWithCursor: string
-  let feedUriPrime: string // Taken-down
-  let feedUriPrimeRef: RecordRef
-  let feedUriNeedsAuth: string
-  let feedUriContentModeVideo: string
-  let feedUriAcceptsInteractions: string
-  let feedUriPinned: string
-  let starterPackRef: { uri: string; cid: string }
+const it = networkTestWithSeed(async (sc) => {
+  const { network } = sc
+  vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
+    () => ({
+      Gate,
+      checkGate: (gate) => gate === Gate.KnownLikersFeedEnable,
+      checkGates: (gates) =>
+        new Map(
+          gates.map((gate) => [gate, gate === Gate.KnownLikersFeedEnable]),
+        ),
+    }),
+  )
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_feed_generation',
-      bsky: { searchV2OverrideHeader: 'test' },
-    })
-    vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
-      () => ({
-        Gate,
-        checkGate: (gate) => gate === Gate.KnownLikersFeedEnable,
-        checkGates: (gates) =>
-          new Map(
-            gates.map((gate) => [gate, gate === Gate.KnownLikersFeedEnable]),
-          ),
-      }),
-    )
+  await basicSeed(sc)
+  await network.processAll()
+  const alice = sc.dids.alice
+  const allUri = AtUri.make(alice, 'app.bsky.feed.generator', 'all')
+  const feedUriBadPaginationLimit = AtUri.make(
+    alice,
+    'app.bsky.feed.generator',
+    'bad-pagination-limit',
+  )
+  const evenUri = AtUri.make(alice, 'app.bsky.feed.generator', 'even')
+  const primeUri = AtUri.make(alice, 'app.bsky.feed.generator', 'prime')
 
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    alice = sc.dids.alice
+  const feedSuggestions = [
+    { uri: allUri.toString(), order: 1 },
+    { uri: evenUri.toString(), order: 2 },
+    { uri: feedUriBadPaginationLimit.toString(), order: 3 },
+    { uri: primeUri.toString(), order: 4 },
+  ]
+  await network.bsky.db.db
+    .insertInto('suggested_feed')
+    .values(feedSuggestions)
+    .execute()
+})
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    {
+      bsky: { bsgJwtSecret },
+    },
+  )
+  .extend('gen', { scope: 'file' }, async ({ network, sc }, { onCleanup }) => {
+    const alice = sc.dids.alice
     const allUri = AtUri.make(alice, 'app.bsky.feed.generator', 'all')
     const feedUriBadPaginationLimit = AtUri.make(
       alice,
@@ -92,7 +88,6 @@ describe('feed generation', () => {
       'app.bsky.feed.generator',
       'empty-page-with-cursor',
     )
-    feedUriEmptyPageWithCursor = emptyPageWithCursorUri.toString()
     const evenUri = AtUri.make(alice, 'app.bsky.feed.generator', 'even')
     const primeUri = AtUri.make(alice, 'app.bsky.feed.generator', 'prime')
     const needsAuthUri = AtUri.make(
@@ -106,43 +101,54 @@ describe('feed generation', () => {
       'accepts-interactions',
     )
     const pinnedUri = AtUri.make(alice, 'app.bsky.feed.generator', 'pinned')
-    gen = await network.createFeedGen({
-      [allUri.toString()]: feedGenHandler('all'),
-      [evenUri.toString()]: feedGenHandler('even'),
+    const gen = await network.createFeedGen({
+      [allUri.toString()]: feedGenHandler(sc, 'all'),
+      [evenUri.toString()]: feedGenHandler(sc, 'even'),
       [feedUriBadPaginationLimit.toString()]: feedGenHandler(
+        sc,
         'bad-pagination-limit',
       ),
       [feedUriBadPaginationCursor.toString()]: feedGenHandler(
+        sc,
         'bad-pagination-cursor',
       ),
       [emptyPageWithCursorUri.toString()]: feedGenHandler(
+        sc,
         'empty-page-with-cursor',
       ),
-      [primeUri.toString()]: feedGenHandler('prime'),
-      [needsAuthUri.toString()]: feedGenHandler('needs-auth'),
+      [primeUri.toString()]: feedGenHandler(sc, 'prime'),
+      [needsAuthUri.toString()]: feedGenHandler(sc, 'needs-auth'),
       [acceptsInteractionsUri.toString()]: feedGenHandler(
+        sc,
         'accepts-interactions',
       ),
-      [pinnedUri.toString()]: feedGenHandler('pinned'),
+      [pinnedUri.toString()]: feedGenHandler(sc, 'pinned'),
     })
-
-    const feedSuggestions = [
-      { uri: allUri.toString(), order: 1 },
-      { uri: evenUri.toString(), order: 2 },
-      { uri: feedUriBadPaginationLimit.toString(), order: 3 },
-      { uri: primeUri.toString(), order: 4 },
-    ]
-    await network.bsky.db.db
-      .insertInto('suggested_feed')
-      .values(feedSuggestions)
-      .execute()
+    onCleanup(() => gen.close())
+    return gen
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => gen?.close())
+describe('feed generation', () => {
+  // Set by the tests that create the records.
+  let feedUriAll: string
+  let feedUriAllRef: RecordRef
+  let feedUriEven: string
+  let feedUriOdd: string // Unsupported by feed gen
+  let feedUriBadPaginationLimit: string
+  let feedUriBadPaginationCursor: string
+  let feedUriPrime: string // Taken-down
+  let feedUriPrimeRef: RecordRef
+  let feedUriNeedsAuth: string
+  let feedUriContentModeVideo: string
+  let feedUriAcceptsInteractions: string
+  let feedUriPinned: string
+  let starterPackRef: { uri: string; cid: string }
 
-  it('feed gen records can be created.', async () => {
+  it.beforeEach(({ network }) => network.processAll())
+
+  it('feed gen records can be created.', async ({ network, sc, gen }) => {
+    const pdsAgent = network.pds.getAgent()
+    const { alice } = sc.dids
     const all = await pdsAgent.api.app.bsky.feed.generator.create(
       { repo: alice, rkey: 'all' },
       {
@@ -272,7 +278,9 @@ describe('feed generation', () => {
     feedUriPinned = pinned.uri
   })
 
-  it('feed gen records can be updated', async () => {
+  it('feed gen records can be updated', async ({ network, sc, gen }) => {
+    const pdsAgent = network.pds.getAgent()
+    const { alice } = sc.dids
     await pdsAgent.api.com.atproto.repo.putRecord(
       {
         repo: alice,
@@ -290,7 +298,12 @@ describe('feed generation', () => {
     await network.processAll()
   })
 
-  it('getActorFeeds fetches feed generators by actor.', async () => {
+  it('getActorFeeds fetches feed generators by actor.', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     // add some likes
     await sc.like(sc.dids.bob, feedUriAllRef)
     await sc.like(sc.dids.carol, feedUriAllRef)
@@ -327,7 +340,12 @@ describe('feed generation', () => {
     expect(forSnapshot(paginatedAll)).toMatchSnapshot()
   })
 
-  it('getActorFeeds returns a cursor only when more feeds are available', async () => {
+  it('getActorFeeds returns a cursor only when more feeds are available', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const exact = await network.bsky.ctx.dataplane.getActorFeeds({
       actorDid: alice,
       limit: 10,
@@ -367,7 +385,9 @@ describe('feed generation', () => {
     expect(trimmed.data.cursor).toBeDefined()
   })
 
-  it('embeds feed generator records in posts', async () => {
+  it('embeds feed generator records in posts', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const res = await pdsAgent.api.app.bsky.feed.post.create(
       { repo: sc.dids.bob },
       {
@@ -394,7 +414,12 @@ describe('feed generation', () => {
     expect(forSnapshot(view.data.posts[0])).toMatchSnapshot()
   })
 
-  it('does not embed taken-down feed generator records in posts', async () => {
+  it('does not embed taken-down feed generator records in posts', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const res = await pdsAgent.api.app.bsky.feed.post.create(
       { repo: sc.dids.bob },
       {
@@ -421,7 +446,9 @@ describe('feed generation', () => {
     expect(forSnapshot(view.data.posts[0])).toMatchSnapshot()
   })
 
-  it('embeds starter pack records in posts', async () => {
+  it('embeds starter pack records in posts', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const listRes = await pdsAgent.api.app.bsky.graph.list.create(
       {
         repo: sc.dids.alice,
@@ -480,7 +507,12 @@ describe('feed generation', () => {
     expect(forSnapshot(view.data.posts[0])).toMatchSnapshot()
   })
 
-  it('does not embed taken-down starter pack records in posts', async () => {
+  it('does not embed taken-down starter pack records in posts', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     await network.bsky.ctx.dataplane.takedownRecord({
       recordUri: starterPackRef.uri,
     })
@@ -511,7 +543,11 @@ describe('feed generation', () => {
   })
 
   describe('getFeedGenerator', () => {
-    it('describes a feed gen & returns online status', async () => {
+    it('describes a feed gen & returns online status', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
       const resEven = await agent.api.app.bsky.feed.getFeedGenerator(
         { feed: feedUriAll },
         {
@@ -526,7 +562,11 @@ describe('feed generation', () => {
       expect(resEven.data.isValid).toBe(true)
     })
 
-    it('describes a feed gen & returns content mode', async () => {
+    it('describes a feed gen & returns content mode', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
       const resEven = await agent.api.app.bsky.feed.getFeedGenerator(
         { feed: feedUriContentModeVideo },
         {
@@ -542,7 +582,11 @@ describe('feed generation', () => {
       )
     })
 
-    it('describes a feed gen & returns acceptsInteractions when true', async () => {
+    it('describes a feed gen & returns acceptsInteractions when true', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
       const resAcceptsInteractions =
         await agent.api.app.bsky.feed.getFeedGenerator(
           { feed: feedUriAcceptsInteractions },
@@ -557,7 +601,8 @@ describe('feed generation', () => {
       expect(resAcceptsInteractions.data.view.acceptsInteractions).toBe(true)
     })
 
-    it('does not describe taken-down feed', async () => {
+    it('does not describe taken-down feed', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const tryGetFeed = agent.api.app.bsky.feed.getFeedGenerator(
         { feed: feedUriPrime },
         {
@@ -571,7 +616,8 @@ describe('feed generation', () => {
     })
 
     // @TODO temporarily skipping while external feedgens catch-up on describeFeedGenerator
-    it.skip('handles an unsupported algo', async () => {
+    it.skip('handles an unsupported algo', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const resOdd = await agent.api.app.bsky.feed.getFeedGenerator(
         { feed: feedUriOdd },
         {
@@ -586,7 +632,9 @@ describe('feed generation', () => {
     })
 
     // @TODO temporarily skipping while external feedgens catch-up on describeFeedGenerator
-    it.skip('handles an offline feed', async () => {
+    it.skip('handles an offline feed', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       // make an invalid feed gen in bob's repo
       const allUriBob = AtUri.make(
         sc.dids.bob,
@@ -594,7 +642,7 @@ describe('feed generation', () => {
         'all',
       )
       const bobFg = await network.createFeedGen({
-        [allUriBob.toString()]: feedGenHandler('all'),
+        [allUriBob.toString()]: feedGenHandler(sc, 'all'),
       })
 
       await pdsAgent.api.app.bsky.feed.generator.create(
@@ -629,7 +677,8 @@ describe('feed generation', () => {
   })
 
   describe('getFeedGenerators', () => {
-    it('describes multiple feed gens', async () => {
+    it('describes multiple feed gens', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const resEven = await agent.api.app.bsky.feed.getFeedGenerators(
         { feeds: [feedUriEven, feedUriAll, feedUriPrime] },
         {
@@ -645,7 +694,8 @@ describe('feed generation', () => {
   })
 
   describe('getSuggestedFeeds', () => {
-    it('returns list of suggested feed generators', async () => {
+    it('returns list of suggested feed generators', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const resEven = await agent.api.app.bsky.feed.getSuggestedFeeds(
         {},
         {
@@ -659,7 +709,10 @@ describe('feed generation', () => {
       expect(resEven.data.feeds.map((fg) => fg.uri)).not.toContain(feedUriPrime) // taken-down
     })
 
-    it('serves a page short of the limit after filtering, and returns a cursor only when more feeds are available', async () => {
+    it('serves a page short of the limit after filtering, and returns a cursor only when more feeds are available', async ({
+      network,
+    }) => {
+      const agent = network.bsky.getAgent()
       const exact = await network.bsky.ctx.dataplane.getSuggestedFeeds({
         limit: 4,
       })
@@ -702,7 +755,8 @@ describe('feed generation', () => {
   })
 
   describe('getPopularFeedGenerators', () => {
-    it('gets popular feed generators', async () => {
+    it('gets popular feed generators', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const res = await agent.api.app.bsky.unspecced.getPopularFeedGenerators(
         {},
         {
@@ -720,7 +774,8 @@ describe('feed generation', () => {
       ])
     })
 
-    it('searches feed generators', async () => {
+    it('searches feed generators', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const res = await agent.api.app.bsky.unspecced.getPopularFeedGenerators(
         { query: 'all' },
         {
@@ -733,7 +788,8 @@ describe('feed generation', () => {
       expect(res.data.feeds.map((f) => f.uri)).toEqual([feedUriAll])
     })
 
-    it('paginates v2 feed-generator search', async () => {
+    it('paginates v2 feed-generator search', async ({ network }) => {
+      const agent = network.bsky.getAgent()
       const dataplaneFirst =
         await network.bsky.ctx.dataplane.searchFeedGeneratorsV2({
           params: { query: '', limit: 1 },
@@ -752,22 +808,23 @@ describe('feed generation', () => {
         dataplaneFirst.feedGenerators[0].uri,
       )
 
-      const override = { 'x-bsky-search-v2-override': 'test' }
-      const first = await agent.app.bsky.unspecced.getPopularFeedGenerators(
-        { query: 'Bad Pagination', limit: 1 },
-        { headers: override },
-      )
-      const second = await agent.app.bsky.unspecced.getPopularFeedGenerators(
-        { query: 'Bad Pagination', cursor: first.data.cursor, limit: 1 },
-        { headers: override },
-      )
+      const first = await agent.app.bsky.unspecced.getPopularFeedGenerators({
+        query: 'Bad Pagination',
+        limit: 1,
+      })
+      const second = await agent.app.bsky.unspecced.getPopularFeedGenerators({
+        query: 'Bad Pagination',
+        cursor: first.data.cursor,
+        limit: 1,
+      })
 
       expect(first.data.cursor).toBeDefined()
       expect(second.data.feeds).toHaveLength(1)
       expect(second.data.feeds[0].uri).not.toBe(first.data.feeds[0].uri)
     })
 
-    it('paginates', async () => {
+    it('paginates', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
       const resFull =
         await agent.api.app.bsky.unspecced.getPopularFeedGenerators(
           {},
@@ -803,7 +860,10 @@ describe('feed generation', () => {
       )
     })
 
-    it('uses bounded feed generator pages and serves filtered suggestions short of the limit', async () => {
+    it('uses bounded feed generator pages and serves filtered suggestions short of the limit', async ({
+      network,
+    }) => {
+      const agent = network.bsky.getAgent()
       // Moving the taken-down feed to the head of the results leaves 2 of the
       // 3 requested, already half of the limit, so the page is served short.
       await network.bsky.db.db
@@ -838,13 +898,15 @@ describe('feed generation', () => {
   })
 
   describe('getFeed', () => {
-    it('resolves basic feed contents.', async () => {
+    it('resolves basic feed contents.', async ({ network, sc, gen }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const feed = await agent.api.app.bsky.feed.getFeed(
         { feed: feedUriEven },
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
+            ids.AppBskyFeedGetFeedSkeleton,
             gen.did,
           ),
         },
@@ -864,7 +926,11 @@ describe('feed generation', () => {
       expect(forSnapshot(feed.data.feed)).toMatchSnapshot()
     })
 
-    it('resolves basic feed contents without auth.', async () => {
+    it('resolves basic feed contents without auth.', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
       const feed = await agent.api.app.bsky.feed.getFeed({ feed: feedUriEven })
       expect(feed.data.feed.map((item) => item.post.uri)).toEqual([
         sc.posts[sc.dids.alice][0].ref.uriStr,
@@ -874,7 +940,13 @@ describe('feed generation', () => {
       expect(forSnapshot(feed.data.feed)).toMatchSnapshot()
     })
 
-    it('paginates, handling replies and reposts.', async () => {
+    it('paginates, handling replies and reposts.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const results = (results: AppBskyFeedGetFeed.OutputSchema[]) =>
         results.flatMap((res) => res.feed)
       const paginator = async (cursor?: string) => {
@@ -883,7 +955,7 @@ describe('feed generation', () => {
           {
             headers: await network.serviceHeaders(
               alice,
-              ids.AppBskyFeedGetFeed,
+              ids.AppBskyFeedGetFeedSkeleton,
               gen.did,
             ),
           },
@@ -906,13 +978,19 @@ describe('feed generation', () => {
       expect(forSnapshot(paginatedAll)).toMatchSnapshot()
     })
 
-    it('does not refill an empty filtered skeleton segment', async () => {
+    it('does not refill an empty filtered skeleton segment', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const res = await agent.api.app.bsky.feed.getFeed(
         { feed: feedUriAll, cursor: '2', limit: 2 },
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
+            ids.AppBskyFeedGetFeedSkeleton,
             gen.did,
           ),
         },
@@ -924,13 +1002,19 @@ describe('feed generation', () => {
       expect(res.data.cursor).toBe('4')
     })
 
-    it('paginates, handling feed not respecting limit.', async () => {
+    it('paginates, handling feed not respecting limit.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const res = await agent.api.app.bsky.feed.getFeed(
         { feed: feedUriBadPaginationLimit, limit: 3 },
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
+            ids.AppBskyFeedGetFeedSkeleton,
             gen.did,
           ),
         },
@@ -945,13 +1029,15 @@ describe('feed generation', () => {
       ])
     })
 
-    it('fails on unknown feed.', async () => {
+    it('fails on unknown feed.', async ({ network, sc, gen }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const tryGetFeed = agent.api.app.bsky.feed.getFeed(
         { feed: feedUriOdd },
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
+            ids.AppBskyFeedGetFeedSkeleton,
             gen.did,
           ),
         },
@@ -961,13 +1047,19 @@ describe('feed generation', () => {
       })
     })
 
-    it('returns empty cursor with feeds that echo back the same cursor from the param.', async () => {
+    it('returns empty cursor with feeds that echo back the same cursor from the param.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const res = await agent.api.app.bsky.feed.getFeed(
         { feed: feedUriBadPaginationCursor, cursor: '1', limit: 2 },
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
+            ids.AppBskyFeedGetFeedSkeleton,
             gen.did,
           ),
         },
@@ -977,7 +1069,19 @@ describe('feed generation', () => {
       expect(res.data.feed).toHaveLength(2)
     })
 
-    it('returns empty cursor when the feed generator returns an empty page', async () => {
+    it('returns empty cursor when the feed generator returns an empty page', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
+      const { alice } = sc.dids
+      const feedUriEmptyPageWithCursor = AtUri.make(
+        alice,
+        'app.bsky.feed.generator',
+        'empty-page-with-cursor',
+      ).toString()
       await pdsAgent.api.app.bsky.feed.generator.create(
         { repo: alice, rkey: 'empty-page-with-cursor' },
         {
@@ -995,7 +1099,7 @@ describe('feed generation', () => {
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
+            ids.AppBskyFeedGetFeedSkeleton,
             gen.did,
           ),
         },
@@ -1005,7 +1109,9 @@ describe('feed generation', () => {
       expect(res.data.cursor).toBeUndefined()
     })
 
-    it('resolves contents of taken-down feed.', async () => {
+    it('resolves contents of taken-down feed.', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const tryGetFeed = agent.api.app.bsky.feed.getFeed(
         { feed: feedUriPrime },
         {
@@ -1015,7 +1121,9 @@ describe('feed generation', () => {
       await expect(tryGetFeed).resolves.toBeDefined()
     })
 
-    it('receives proper auth details.', async () => {
+    it('receives proper auth details.', async ({ network, sc, gen }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const feed = await agent.api.app.bsky.feed.getFeed(
         { feed: feedUriEven },
         {
@@ -1033,49 +1141,52 @@ describe('feed generation', () => {
       )
     })
 
-    it('passes through auth error from feed.', async () => {
-      const tryGetFeed = agent.api.app.bsky.feed.getFeed({
-        feed: feedUriNeedsAuth,
+    it('accepts a getFeed service JWT for AppView.', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const feed = await agent.api.app.bsky.feed.getFeed(
+        { feed: feedUriEven },
+        {
+          headers: await network.serviceHeaders(alice, ids.AppBskyFeedGetFeed),
+        },
+      )
+      expect(feed.data['$auth']).toMatchObject({
+        aud: network.bsky.ctx.cfg.serverDid,
+        lxm: ids.AppBskyFeedGetFeed,
       })
-      const err = await tryGetFeed.catch((err) => err)
-      assert(err instanceof XRPCError)
-      expect(err.status).toBe(401)
-      expect(err.message).toBe('This feed requires auth')
     })
 
-    it('provides timing info in server-timing header.', async () => {
-      const result = await agent.api.app.bsky.feed.getFeed(
+    it('rejects a getFeedSkeleton service JWT not for the feed generator.', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const tryGetFeed = agent.api.app.bsky.feed.getFeed(
         { feed: feedUriEven },
         {
           headers: await network.serviceHeaders(
             alice,
-            ids.AppBskyFeedGetFeed,
-            gen.did,
+            ids.AppBskyFeedGetFeedSkeleton,
           ),
         },
       )
-      expect(result.headers['server-timing']).toMatch(
-        /^skele;dur=\d+, hydr;dur=\d+$/,
-      )
+      await expect(tryGetFeed).rejects.toMatchObject({
+        status: 401,
+        error: 'BadJwtAudience',
+      })
     })
 
-    it('propagates skeletonReasonPin as ReasonPin.', async () => {
-      const feed = await agent.api.app.bsky.feed.getFeed(
-        { feed: feedUriPinned },
-        {
-          headers: await network.serviceHeaders(
-            alice,
-            ids.AppBskyFeedGetFeed,
-            gen.did,
-          ),
-        },
-      )
-      expect(feed.data.feed).toHaveLength(1)
-      expect(AppBskyFeedDefs.isReasonPin(feed.data.feed[0].reason)).toBe(true)
-    })
-
-    it('returns an upstream failure error when the feed is down.', async () => {
-      await gen.close() // @NOTE must be last test
+    it('rejects a getFeed service JWT not for AppView.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       const tryGetFeed = agent.api.app.bsky.feed.getFeed(
         { feed: feedUriEven },
         {
@@ -1086,115 +1197,289 @@ describe('feed generation', () => {
           ),
         },
       )
+      await expect(tryGetFeed).rejects.toMatchObject({
+        status: 401,
+        error: 'BadJwtAudience',
+      })
+    })
+
+    it('passes through auth error from feed.', async ({ network }) => {
+      const agent = network.bsky.getAgent()
+      const tryGetFeed = agent.api.app.bsky.feed.getFeed({
+        feed: feedUriNeedsAuth,
+      })
+      const err = await tryGetFeed.catch((err) => err)
+      assert(err instanceof XRPCError)
+      expect(err.status).toBe(401)
+      expect(err.message).toBe('This feed requires auth')
+    })
+
+    it('provides timing info in server-timing header.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const result = await agent.api.app.bsky.feed.getFeed(
+        { feed: feedUriEven },
+        {
+          headers: await network.serviceHeaders(
+            alice,
+            ids.AppBskyFeedGetFeedSkeleton,
+            gen.did,
+          ),
+        },
+      )
+      expect(result.headers['server-timing']).toMatch(
+        /^skele;dur=\d+, hydr;dur=\d+$/,
+      )
+    })
+
+    it('propagates skeletonReasonPin as ReasonPin.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const feed = await agent.api.app.bsky.feed.getFeed(
+        { feed: feedUriPinned },
+        {
+          headers: await network.serviceHeaders(
+            alice,
+            ids.AppBskyFeedGetFeedSkeleton,
+            gen.did,
+          ),
+        },
+      )
+      expect(feed.data.feed).toHaveLength(1)
+      expect(AppBskyFeedDefs.isReasonPin(feed.data.feed[0].reason)).toBe(true)
+    })
+
+    describe('BSG token', () => {
+      const serviceJwt = async (
+        network: TestNetwork,
+        alice: DidString,
+        gen: TestFeedGen,
+      ) => {
+        const { authorization } = await network.serviceHeaders(
+          alice,
+          ids.AppBskyFeedGetFeedSkeleton,
+          gen.did,
+        )
+        return authorization.slice('Bearer '.length)
+      }
+
+      const bsgHeaders = async (
+        alice: DidString,
+        claims: Record<string, unknown>,
+      ) => {
+        const token = await new jose.SignJWT({
+          iss: 'bsg',
+          aud: 'bsky',
+          lxm: ids.AppBskyFeedGetFeed,
+          scopes: ['read', 'write:service'],
+          sub: alice,
+          ...claims,
+        })
+          .setProtectedHeader({ alg: 'HS256', typ: 'bsg+jwt' })
+          .setExpirationTime('1m')
+          .sign(Buffer.from(bsgJwtSecret, 'utf8'))
+        return { authorization: `Bearer ${token}` }
+      }
+
+      it('forwards the service JWT wrapped in a BSG token.', async ({
+        network,
+        sc,
+        gen,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const { alice } = sc.dids
+        const feed = await agent.api.app.bsky.feed.getFeed(
+          { feed: feedUriEven },
+          {
+            headers: await bsgHeaders(alice, {
+              service_auth: await serviceJwt(network, alice, gen),
+            }),
+          },
+        )
+        expect(feed.data['$auth']).toMatchObject({
+          iss: alice,
+          aud: gen.did,
+          lxm: ids.AppBskyFeedGetFeedSkeleton,
+        })
+      })
+
+      it('rejects a wrapped service JWT not for the feed generator.', async ({
+        network,
+        sc,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const { alice } = sc.dids
+        const { authorization } = await network.serviceHeaders(
+          alice,
+          ids.AppBskyFeedGetFeedSkeleton,
+        )
+        const tryGetFeed = agent.api.app.bsky.feed.getFeed(
+          { feed: feedUriEven },
+          {
+            headers: await bsgHeaders(alice, {
+              service_auth: authorization.slice('Bearer '.length),
+            }),
+          },
+        )
+        await expect(tryGetFeed).rejects.toMatchObject({
+          status: 401,
+          error: 'BadJwtAudience',
+        })
+      })
+
+      it('rejects a BSG token with a user but without a service JWT.', async ({
+        network,
+        sc,
+      }) => {
+        const agent = network.bsky.getAgent()
+        const { alice } = sc.dids
+        const tryGetFeed = agent.api.app.bsky.feed.getFeed(
+          { feed: feedUriEven },
+          { headers: await bsgHeaders(alice, {}) },
+        )
+        await expect(tryGetFeed).rejects.toMatchObject({
+          status: 401,
+          error: 'InvalidToken',
+        })
+      })
+    })
+
+    it('returns an upstream failure error when the feed is down.', async ({
+      network,
+      sc,
+      gen,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      await gen.close() // @NOTE must be last test
+      const tryGetFeed = agent.api.app.bsky.feed.getFeed(
+        { feed: feedUriEven },
+        {
+          headers: await network.serviceHeaders(
+            alice,
+            ids.AppBskyFeedGetFeedSkeleton,
+            gen.did,
+          ),
+        },
+      )
       await expect(tryGetFeed).rejects.toThrow('feed unavailable')
     })
   })
+})
 
-  const feedGenHandler =
-    (
-      feedName:
-        | 'even'
-        | 'all'
-        | 'prime'
-        | 'bad-pagination-limit'
-        | 'bad-pagination-cursor'
-        | 'empty-page-with-cursor'
-        | 'needs-auth'
-        | 'accepts-interactions'
-        | 'pinned',
-    ): SkeletonHandler =>
-    async ({ req, params }) => {
-      if (feedName === 'pinned') {
-        return {
-          encoding: 'application/json',
-          body: {
-            feed: [
-              {
-                post: sc.posts[sc.dids.alice][0].ref.uriStr,
-                reason: {
-                  $type: 'app.bsky.feed.defs#skeletonReasonPin',
-                },
-              },
-            ],
-          } satisfies app.bsky.feed.getFeedSkeleton.$OutputBody,
-        }
-      }
-      if (feedName === 'empty-page-with-cursor') {
-        return {
-          encoding: 'application/json',
-          body: {
-            feed: [],
-            cursor: 'next',
-          } satisfies app.bsky.feed.getFeedSkeleton.$OutputBody,
-        }
-      }
-      if (feedName === 'needs-auth' && !req.headers.authorization) {
-        throw new AuthRequiredError('This feed requires auth')
-      }
-      const { limit, cursor } = params
-      const candidates: app.bsky.feed.defs.SkeletonFeedPost[] = [
-        { post: sc.posts[sc.dids.alice][0].ref.uriStr },
-        { post: sc.posts[sc.dids.bob][0].ref.uriStr },
-        { post: sc.posts[sc.dids.carol][0].ref.uriStr },
-        { post: `at://did:plc:unknown/app.bsky.feed.post/${TID.nextStr()}` }, // Doesn't exist
-        { post: sc.replies[sc.dids.carol][0].ref.uriStr }, // Reply
-        // Repost (accurate)
-        {
-          post: sc.posts[sc.dids.dan][1].ref.uriStr,
-          reason: {
-            $type: 'app.bsky.feed.defs#skeletonReasonRepost',
-            repost: sc.reposts[sc.dids.carol][0].uriStr,
-          },
-        },
-        // Repost (inaccurate)
-        {
-          post: sc.posts[alice][1].ref.uriStr,
-          reason: {
-            $type: 'app.bsky.feed.defs#skeletonReasonRepost',
-            repost: sc.reposts[sc.dids.carol][0].uriStr,
-          },
-        },
-      ]
-
-      const candidatesWithContext = candidates.map(<I>(item: I, i: number) => ({
-        ...item,
-        feedContext: `item-${i}` as const,
-      })) // add a deterministic context to test passthrough
-
-      const offset = cursor ? parseInt(cursor, 10) : 0
-      const fullFeed = candidatesWithContext.filter((_, i) => {
-        if (feedName === 'even') {
-          return i % 2 === 0
-        }
-        if (feedName === 'prime') {
-          return [2, 3, 5, 7, 11, 13].includes(i)
-        }
-        return true
-      })
-      const feedResults =
-        feedName === 'bad-pagination-limit'
-          ? fullFeed.slice(offset) // does not respect limit
-          : fullFeed.slice(offset, offset + limit)
-      const lastResult = feedResults.at(-1)
-      const cursorResult =
-        feedName === 'bad-pagination-cursor'
-          ? cursor
-          : lastResult
-            ? (fullFeed.indexOf(lastResult) + 1).toString()
-            : undefined
-
+const feedGenHandler =
+  (
+    sc: SeedClient<TestNetwork>,
+    feedName:
+      | 'even'
+      | 'all'
+      | 'prime'
+      | 'bad-pagination-limit'
+      | 'bad-pagination-cursor'
+      | 'empty-page-with-cursor'
+      | 'needs-auth'
+      | 'accepts-interactions'
+      | 'pinned',
+  ): SkeletonHandler =>
+  async ({ req, params }) => {
+    if (feedName === 'pinned') {
       return {
         encoding: 'application/json',
         body: {
-          feed: feedResults,
-          cursor: cursorResult,
-          reqId: 'req-id-abc-def-ghi',
-          // @ts-expect-error for testing purposes
-          $auth: jwtBody(req.headers.authorization),
+          feed: [
+            {
+              post: sc.posts[sc.dids.alice][0].ref.uriStr,
+              reason: {
+                $type: 'app.bsky.feed.defs#skeletonReasonPin',
+              },
+            },
+          ],
         } satisfies app.bsky.feed.getFeedSkeleton.$OutputBody,
       }
     }
-})
+    if (feedName === 'empty-page-with-cursor') {
+      return {
+        encoding: 'application/json',
+        body: {
+          feed: [],
+          cursor: 'next',
+        } satisfies app.bsky.feed.getFeedSkeleton.$OutputBody,
+      }
+    }
+    if (feedName === 'needs-auth' && !req.headers.authorization) {
+      throw new AuthRequiredError('This feed requires auth')
+    }
+    const { limit, cursor } = params
+    const candidates: app.bsky.feed.defs.SkeletonFeedPost[] = [
+      { post: sc.posts[sc.dids.alice][0].ref.uriStr },
+      { post: sc.posts[sc.dids.bob][0].ref.uriStr },
+      { post: sc.posts[sc.dids.carol][0].ref.uriStr },
+      { post: `at://did:plc:unknown/app.bsky.feed.post/${TID.nextStr()}` }, // Doesn't exist
+      { post: sc.replies[sc.dids.carol][0].ref.uriStr }, // Reply
+      // Repost (accurate)
+      {
+        post: sc.posts[sc.dids.dan][1].ref.uriStr,
+        reason: {
+          $type: 'app.bsky.feed.defs#skeletonReasonRepost',
+          repost: sc.reposts[sc.dids.carol][0].uriStr,
+        },
+      },
+      // Repost (inaccurate)
+      {
+        post: sc.posts[sc.dids.alice][1].ref.uriStr,
+        reason: {
+          $type: 'app.bsky.feed.defs#skeletonReasonRepost',
+          repost: sc.reposts[sc.dids.carol][0].uriStr,
+        },
+      },
+    ]
+
+    const candidatesWithContext = candidates.map(<I>(item: I, i: number) => ({
+      ...item,
+      feedContext: `item-${i}` as const,
+    })) // add a deterministic context to test passthrough
+
+    const offset = cursor ? parseInt(cursor, 10) : 0
+    const fullFeed = candidatesWithContext.filter((_, i) => {
+      if (feedName === 'even') {
+        return i % 2 === 0
+      }
+      if (feedName === 'prime') {
+        return [2, 3, 5, 7, 11, 13].includes(i)
+      }
+      return true
+    })
+    const feedResults =
+      feedName === 'bad-pagination-limit'
+        ? fullFeed.slice(offset) // does not respect limit
+        : fullFeed.slice(offset, offset + limit)
+    const lastResult = feedResults.at(-1)
+    const cursorResult =
+      feedName === 'bad-pagination-cursor'
+        ? cursor
+        : lastResult
+          ? (fullFeed.indexOf(lastResult) + 1).toString()
+          : undefined
+
+    return {
+      encoding: 'application/json',
+      body: {
+        feed: feedResults,
+        cursor: cursorResult,
+        reqId: 'req-id-abc-def-ghi',
+        // @ts-expect-error for testing purposes
+        $auth: jwtBody(req.headers.authorization),
+      } satisfies app.bsky.feed.getFeedSkeleton.$OutputBody,
+    }
+  }
 
 const jwtBody = (authHeader?: string): Record<string, unknown> | undefined => {
   if (!authHeader?.startsWith('Bearer')) return undefined

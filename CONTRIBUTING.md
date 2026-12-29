@@ -31,7 +31,7 @@ Remember, we serve a wide community of users. Our day-to-day involves us constan
 
 ## Developer Quickstart
 
-Node.js 22 is the minimum supported version; the version in [.nvmrc](./.nvmrc) is what we develop and test against. Install [`nvm`](https://github.com/nvm-sh/nvm) to manage Node.js installs, then pick that version up from the repo root:
+Working in the repo needs Node.js 24 or later (the published packages support Node.js 22); the version in [.nvmrc](./.nvmrc) is what we develop and test against. Install [`nvm`](https://github.com/nvm-sh/nvm) to manage Node.js installs, then pick that version up from the repo root:
 
 ```bash
 nvm install
@@ -84,7 +84,7 @@ Beyond style, two things are worth calling out up front: don't change tooling or
   pnpm build --force && pnpm verify
   ```
 
-- **The test suite must pass**, and new behavior must be covered by tests. Bug fixes need a test that fails before the fix and passes after it; new features need tests for the paths they add. Run the tests with `pnpm test` from the repo root, or from inside the package you changed for a faster loop. Some suites (`bsky`, `pds`, `ozone`) need Docker for postgres and redis — go through `pnpm test` rather than invoking vitest or jest directly, so the infra gets started for you.
+- **The test suite must pass**, and new behavior must be covered by tests. Bug fixes need a test that fails before the fix and passes after it; new features need tests for the paths they add. Run the tests with `pnpm test` from the repo root, or from inside the package you changed for a faster loop. The integration suites of `bsky`, `bsync`, `ozone` and `pds` need Docker for postgres and redis, which they start and remove for each run; `pnpm infra:up` from the root keeps them running across runs, until `pnpm infra:down`.
 
 - Every package your change touches needs a changeset entry under [.changeset/](./.changeset/) — `minor` for breaking changes or new public API, `patch` otherwise. Dependency-only bumps are generated for you; don't list them by hand.
 

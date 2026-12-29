@@ -5,7 +5,7 @@ import type { Dispatcher } from 'undici'
 import type { Keypair } from '@atproto/crypto'
 import type { IdResolver } from '@atproto/identity'
 import type { Client } from '@atproto/lex-client'
-import type { AuthVerifier } from './auth-verifier.js'
+import type { AuthVerifier } from './auth/verifier.js'
 import type { BsyncClient } from './bsync.js'
 import type { ServerConfig } from './config.js'
 import type { CourierClient } from './courier.js'
@@ -14,6 +14,7 @@ import type { FeatureGatesClient } from './feature-gates/index.js'
 import type { Hydrator } from './hydration/hydrator.js'
 import type { KwsClient } from './kws.js'
 import { httpLogger as log } from './logger.js'
+import type { ProhibitedTerms } from './prohibited-terms.js'
 import type { RolodexClient } from './rolodex.js'
 import type { StashClient } from './stash.js'
 import {
@@ -30,7 +31,9 @@ export class AppContext {
       etcd: Etcd3 | undefined
       dataplane: DataPlaneClient
       dataplaneHostList: HostList
-      searchClient: Client | undefined
+      searchClient: DataPlaneClient
+      typeaheadClient: DataPlaneClient | undefined
+      typeaheadProhibitedTerms: ProhibitedTerms | undefined
       suggestionsClient: Client | undefined
       irisClient: Client | undefined
       hydrator: Hydrator
@@ -44,7 +47,7 @@ export class AppContext {
       authVerifier: AuthVerifier
       featureGatesClient: FeatureGatesClient
       blobDispatcher: Dispatcher
-      federatedFetch: typeof globalThis.fetch
+      federatedFetch: typeof globalThis.fetch & Partial<AsyncDisposable>
       kwsClient: KwsClient | undefined
     },
   ) {}
@@ -65,8 +68,16 @@ export class AppContext {
     return this.opts.dataplaneHostList
   }
 
-  get searchClient(): Client | undefined {
+  get searchClient(): DataPlaneClient {
     return this.opts.searchClient
+  }
+
+  get typeaheadClient(): DataPlaneClient | undefined {
+    return this.opts.typeaheadClient
+  }
+
+  get typeaheadProhibitedTerms(): ProhibitedTerms | undefined {
+    return this.opts.typeaheadProhibitedTerms
   }
 
   get suggestionsClient(): Client | undefined {
@@ -125,7 +136,7 @@ export class AppContext {
     return this.opts.blobDispatcher
   }
 
-  get federatedFetch(): typeof globalThis.fetch {
+  get federatedFetch(): typeof globalThis.fetch & Partial<AsyncDisposable> {
     return this.opts.federatedFetch
   }
 

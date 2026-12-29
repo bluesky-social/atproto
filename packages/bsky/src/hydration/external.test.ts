@@ -7,6 +7,8 @@ import {
 } from '@connectrpc/connect'
 import { describe, expect, expectTypeOf, it, test, vi } from 'vitest'
 import { type AtUriString, lexStringify, parseCid } from '@atproto/lex'
+import { Gate } from '../feature-gates/gates.js'
+import type { ScopedFeatureGatesClient } from '../feature-gates/index.js'
 import { site } from '../lexicons/index.js'
 import { Service } from '../proto/bsky_connect.js'
 import {
@@ -16,6 +18,7 @@ import {
   GetAtmosphereTimelineResponse,
   GetRecordsByRefResponse,
   GetRecordsByURIResponse,
+  GetWebpageAssociationsResponse,
   Record as RecordEntry,
   type RecordLookupResult,
   RecordLookupStatus,
@@ -774,6 +777,95 @@ describe(ExternalHydrator, () => {
         hydrator.getAtmosphereBacklinkCounts(uriList(205), collection),
       ).rejects.toThrow(error)
       expect(spy).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  describe('webpage associations', () => {
+    const urlOf = (i: number) => `https://Example.com/page-${i}`
+    const ctx = (killSwitch = false) => ({
+      features: {
+        Gate,
+        checkGate: (gate) =>
+          killSwitch && gate === Gate.WebpageAssociationsDisable,
+        checkGates: (gates) =>
+          new Map(
+            gates.map((gate) => [
+              gate,
+              killSwitch && gate === Gate.WebpageAssociationsDisable,
+            ]),
+          ),
+      } satisfies ScopedFeatureGatesClient,
+    })
+    const mockAssociations = () =>
+      vi
+        .spyOn(dataplane, 'getWebpageAssociations')
+        .mockImplementation(async ({ urls = [] }) => {
+          if (urls.length > 100) {
+            throw new ConnectError('too many URLs', Code.InvalidArgument)
+          }
+          return new GetWebpageAssociationsResponse({
+            associations: urls.map((url, i) => ({
+              // Normalized URLs need not match the request.
+              url: url.toLowerCase(),
+              found: i % 2 === 0,
+              finalUrl: `${url.toLowerCase()}/final`,
+              uris: i % 4 === 0 ? [docUri] : [],
+              observedAt: Timestamp.fromDate(indexedAt),
+            })),
+          })
+        })
+
+    it('chunks deduped URLs and pairs results with requested URLs', async () => {
+      const input = Array.from({ length: 101 }, (_, i) => urlOf(i))
+      using lookup = mockAssociations()
+      const associations = await hydrator.getWebpageAssociations(
+        [...input, input[0]],
+        ctx(),
+      )
+      const calls = lookup.mock.calls.map(([req]) => req.urls ?? [])
+      expect(calls.map((chunk) => chunk.length)).toEqual([100, 1])
+      expect([...(associations?.keys() ?? [])]).toEqual(input)
+      expect(associations?.get(urlOf(0))).toEqual({
+        found: true,
+        finalUrl: 'https://example.com/page-0/final',
+        uris: [docUri],
+        observedAt: indexedAt,
+      })
+      // A successful empty declaration list is distinct from not found.
+      expect(associations?.get(urlOf(2))).toMatchObject({
+        found: true,
+        uris: [],
+      })
+      expect(associations?.get(urlOf(1))).toEqual({ found: false })
+      expect(associations?.get(urlOf(100))).toMatchObject({ found: true })
+    })
+
+    test.each([
+      {
+        note: 'an RPC error',
+        respond: async () => {
+          throw new ConnectError('unimplemented', Code.Unimplemented)
+        },
+      },
+      {
+        note: 'a short response',
+        respond: async () => new GetWebpageAssociationsResponse(),
+      },
+    ])('fails open as unknown on $note', async ({ respond }) => {
+      using _lookup = vi
+        .spyOn(dataplane, 'getWebpageAssociations')
+        .mockImplementation(respond)
+      expect(
+        await hydrator.getWebpageAssociations([urlOf(0)], ctx()),
+      ).toBeUndefined()
+    })
+
+    it('skips lookups as unknown when the kill switch is on', async () => {
+      using lookup = mockAssociations()
+      expect(
+        await hydrator.getWebpageAssociations([urlOf(0)], ctx(true)),
+      ).toBeUndefined()
+      expect(lookup).not.toHaveBeenCalled()
     })
   })
 

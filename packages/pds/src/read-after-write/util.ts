@@ -1,6 +1,6 @@
 import type express from 'express'
 import type { LexValue } from '@atproto/lex-data'
-import { lexParse } from '@atproto/lex-json'
+import { lexParseJsonBytes } from '@atproto/lex-json'
 import { type DidString, l } from '@atproto/lex-schema'
 import type {
   HandlerPipeThrough,
@@ -67,7 +67,7 @@ export const pipethroughReadAfterWrite = async <
         ctx.cfg.proxy.maxResponseSize,
       ))
 
-      const lex = lexParse(buffer.toString('utf8'), { strict: false })
+      const lex = lexParseJsonBytes(buffer, { strict: false })
 
       const result = method.output.schema.safeValidate(lex, { strict: false })
 

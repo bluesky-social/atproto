@@ -1,5 +1,5 @@
 import { SeverityNumber, logs, trace } from '@opentelemetry/api'
-import { afterAll, expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { ATTR_SERVICE_NAME } from '../src/conventions.js'
 import { setup } from '../src/index.js'
 import { startOtlpCollector } from './_otlp-collector.js'
@@ -7,16 +7,15 @@ import { startOtlpCollector } from './_otlp-collector.js'
 // @note setup() patches process-wide state (OTEL globals, module loader hooks),
 // so it can only run once per test file.
 
-afterAll(() => {
-  logs.disable()
-  trace.disable()
-  vi.unstubAllEnvs()
-})
-
 // Services emit their events through @opentelemetry/api (see their events.ts).
 // This fails if the SDK registers its logger provider anywhere else (e.g. the
 // former @opentelemetry/api-logs global).
 test('log records emitted through @opentelemetry/api are exported', async () => {
+  onTestFinished(() => {
+    logs.disable()
+    trace.disable()
+    vi.unstubAllEnvs()
+  })
   await using collector = await startOtlpCollector()
   for (const [name, value] of Object.entries(collector.env)) {
     vi.stubEnv(name, value)

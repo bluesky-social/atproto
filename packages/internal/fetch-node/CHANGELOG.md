@@ -1,5 +1,85 @@
 # @atproto-labs/fetch-node
 
+## 0.7.0
+
+### Minor Changes
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - The dispatchers of `createSafeFetch()`, `createUnicastFetch()` and `createDispatcherFetch()` guard their transfers by default (`transferGuardInterceptor`): a deadline for the response headers, a bound on 1xx responses and a minimum transfer rate. `createSafeFetch()` takes the transfer guard options, and an invalid one throws a `TypeError`. Export `transferGuardInterceptor` and `buildDispatcher()`.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking:** `fetchOkProcessor()` and `fetchOkTransformer()` take an options object (`{ customMessage, statusCodes }`) instead of a custom message. `statusCodes` lists the only status codes accepted (any 2xx status by default).
+
+### Patch Changes
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `bindFetch()` properly types the input fetch function to be called with a single `Request` argument instead of separate `input` and `init` arguments.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `OnCancellationError` type of `cancelBody()`.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `createTimedFetch()`, and deprecate `timedFetch` in its favor. It passes its input and init on to the fetch it wraps, without building a `Request` from them.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `getSafeFetch()`, which returns the `safeFetch` option, or throws when none is given, except on the device of the end user (in a browser window or web worker, or in a React Native app), where it defaults to `fetch`. Any fetch given as `safeFetch` is used as is: `safeFetch: globalThis.fetch` opts out of SSRF protection explicitly.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `loggedFetch()` logs a clone of the request, so that it no longer consumes the body it sends.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `createSafeFetch()` takes a `checkUrl` option: a URL policy applied, before its own, to every request it sends, each redirect hop included.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - The fetch functions returned by `createSafeFetch()`, `createUnicastFetch()` and `createDispatcherFetch()` expose `destroy()` alongside `Symbol.asyncDispose`, both resolving `undefined`.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Keep the utilities working in React Native apps, whose `Headers`, `Request` and `Response` come from the whatwg-fetch polyfill:
+  
+  - `createTimedFetch()` and `fetchMaxSizeProcessor()` return the response as is when they can't wrap its body (whatwg-fetch's `Response` can't be built from a stream): there, `createTimedFetch()` only bounds the wait for the response, and `fetchMaxSizeProcessor()` only checks `Content-Length`.
+  - The `Request` built by `asRequest()` (and so by the request transforms, `bindFetch()` and `loggedFetch()`) keeps its `redirect` mode, which whatwg-fetch's `Request` drops, so that `expo/fetch` honors it.
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12)]:
+  - @atproto-labs/fetch@0.6.0
+
+## 0.6.1
+
+### Patch Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Test that `createSafeFetch` rejects redirects to `http:`, to non-unicast IP addresses, and to hostnames that resolve to non-unicast addresses when following redirects.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch@0.5.1
+
+## 0.6.0
+
+### Minor Changes
+
+- [#6060](https://github.com/bluesky-social/atproto/pull/6060) [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Resolve hostnames with a `dns.Resolver` by default, instead of `dns.lookup`. `dns.lookup` runs on libuv's threadpool and cannot be cancelled, so a few hosts whose nameservers don't answer could stall every other DNS lookup, file read or hash in the process. The new `createResolverLookup()` lookup does not use the threadpool and gives up after a 2-second timeout per query (2 tries). It does not read `/etc/hosts` or apply search domains.
+  
+  `createSafeFetch()` (formerly `safeFetchWrap()`) and `createUnicastFetch()` (formerly `unicastFetchWrap()`) now use this lookup unless you pass a `lookup` option. To keep using the system resolver, pass `lookup: createLimitedLookup()`, which runs one `dns.lookup` call at a time so that it cannot take every threadpool thread, or `lookup: dns.lookup`. When private IPs are allowed (`allowPrivateIps: true`, the default when `ssrfProtection` is `false`), `createSafeFetch()` still defaults to `dns.lookup`, so local services named in `/etc/hosts` stay reachable.
+  
+  Rename `safeFetchWrap` to `createSafeFetch`, `unicastFetchWrap` to `createUnicastFetch`, `safeDispatchFetchWrap` to `createDispatcherFetch` and `unicastLookupWrap` to `createUnicastLookup`, and their `*WrapOptions` types to `SafeFetchOptions`, `UnicastFetchOptions` and `DispatcherFetchOptions`. The previous names remain available as deprecated aliases. `createUnicastLookup()` takes the lookup to check as an option (`createUnicastLookup({ lookup })`, where `unicastLookupWrap(lookup)` took it as an argument), and checks the results of `createResolverLookup()` when no lookup is given.
+  
+  `createUnicastLookup()` (formerly `unicastLookupWrap()`) now reports each address with the family derived from the address itself, which `net.connect` uses to dial it, rather than the family the wrapped lookup reported.
+
+## 0.5.0
+
+### Minor Changes
+
+- [#6015](https://github.com/bluesky-social/atproto/pull/6015) [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **Breaking:** `isIp`, `ifString`, `MaxBytesTransformStream`, `padLines`, `logCancellationError`, `stringifyMessage` and the `ThisParameterOverride` type are no longer exported from `@atproto-labs/fetch`, nor re-exported from `@atproto-labs/fetch-node`.
+
+### Patch Changes
+
+- [#6015](https://github.com/bluesky-social/atproto/pull/6015) [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add a `lookup` option to `safeFetchWrap` and `unicastFetchWrap` to resolve hostnames with something other than `dns.lookup`. The unicast check still applies to its results, and an address that is not a valid IP is now rejected. `unicastLookupWrap(lookup)` applies the same check to any lookup function, for use with a custom dispatcher.
+
+- [#6015](https://github.com/bluesky-social/atproto/pull/6015) [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `safeFetchWrap`, `unicastFetchWrap` and `safeDispatchFetchWrap` now return an `AsyncDisposable` fetch function. Disposing it destroys its undici dispatcher, aborting any request still in flight.
+- Updated dependencies [[`c9d2ad9`](https://github.com/bluesky-social/atproto/commit/c9d2ad93cf0f3527622a72842d867c4cf70dc993), [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff), [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41)]:
+  - @atproto-labs/fetch@0.5.0
+
+## 0.4.6
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7)]:
+  - @atproto-labs/fetch@0.4.3
+
+## 0.4.5
+
+### Patch Changes
+
+- Updated dependencies [[`a93db66`](https://github.com/bluesky-social/atproto/commit/a93db663f51405031b9fc12b6f57968a435fddec)]:
+  - @atproto-labs/fetch@0.4.2
+
 ## 0.4.4
 
 ### Patch Changes

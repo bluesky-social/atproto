@@ -5,10 +5,11 @@ import {
 } from '@atproto/oauth-types'
 import {
   type Fetch,
-  FetchResponseError,
-  bindFetch,
-  cancelBody,
+  fetchJsonProcessor,
+  fetchJsonValidatorProcessor,
+  fetchOkProcessor,
 } from '@atproto-labs/fetch'
+import { pipe } from '@atproto-labs/pipe'
 import {
   CachedGetter,
   type GetCachedOptions,
@@ -16,7 +17,7 @@ import {
   type StoreErrorHandler,
   swallowStoreErrors,
 } from '@atproto-labs/simple-store'
-import { contentMime } from './util.js'
+import { type BoundedSafeFetchOptions, boundedSafeFetch } from './fetch.js'
 
 export type { GetCachedOptions, OAuthAuthorizationServerMetadata }
 
@@ -25,16 +26,24 @@ export type AuthorizationServerMetadataCache = SimpleStore<
   OAuthAuthorizationServerMetadata
 >
 
-export type OAuthAuthorizationServerMetadataResolverConfig = {
-  allowHttpIssuer?: boolean
+export type OAuthAuthorizationServerMetadataResolverOptions =
+  BoundedSafeFetchOptions & {
+    allowHttpIssuer?: boolean
 
-  /**
-   * Called when the metadata cache throws. The cache is best-effort: failures
-   * are logged (by default) and degrade to a cache miss + refetch, rather than
-   * being propagated.
-   */
-  onCacheError?: StoreErrorHandler<string>
-}
+    /**
+     * Called when the metadata cache throws. The cache is best-effort: failures
+     * are logged (by default) and degrade to a cache miss + refetch, rather than
+     * being propagated.
+     */
+    onCacheError?: StoreErrorHandler<string>
+  }
+
+const oauthAuthorizationServerResponseProcessor = pipe(
+  // https://datatracker.ietf.org/doc/html/rfc8414#section-3.2
+  fetchOkProcessor({ statusCodes: [200] }),
+  fetchJsonProcessor('application/json', true),
+  fetchJsonValidatorProcessor(oauthAuthorizationServerMetadataValidator),
+)
 
 /**
  * @see {@link https://datatracker.ietf.org/doc/html/rfc8414}
@@ -43,21 +52,19 @@ export class OAuthAuthorizationServerMetadataResolver extends CachedGetter<
   string,
   OAuthAuthorizationServerMetadata
 > {
-  private readonly fetch: Fetch<unknown>
+  private readonly safeFetch: Fetch
   private readonly allowHttpIssuer: boolean
 
   constructor(
     cache: AuthorizationServerMetadataCache,
-    fetch?: Fetch,
-    config?: OAuthAuthorizationServerMetadataResolverConfig,
+    options?: OAuthAuthorizationServerMetadataResolverOptions,
   ) {
     super(
       async (issuer, options) => this.fetchMetadata(issuer, options),
-      swallowStoreErrors(cache, config?.onCacheError),
+      swallowStoreErrors(cache, options?.onCacheError),
     )
-
-    this.fetch = bindFetch(fetch)
-    this.allowHttpIssuer = config?.allowHttpIssuer === true
+    this.safeFetch = boundedSafeFetch(options)
+    this.allowHttpIssuer = options?.allowHttpIssuer === true
   }
 
   async get(
@@ -78,39 +85,15 @@ export class OAuthAuthorizationServerMetadataResolver extends CachedGetter<
     options?: GetCachedOptions,
   ): Promise<OAuthAuthorizationServerMetadata> {
     const url = new URL(`/.well-known/oauth-authorization-server`, issuer)
-    const request = new Request(url, {
-      headers: { accept: 'application/json' },
-      cache: options?.noCache ? 'no-cache' : undefined,
-      signal: options?.signal,
-      redirect: 'manual', // response must be 200 OK
-    })
 
-    const response = await this.fetch(request)
-
-    // https://datatracker.ietf.org/doc/html/rfc8414#section-3.2
-    if (response.status !== 200) {
-      await cancelBody(response, 'log')
-      throw await FetchResponseError.from(
-        response,
-        `Unexpected status code ${response.status} for "${url}"`,
-        undefined,
-        { cause: request },
-      )
-    }
-
-    if (contentMime(response.headers) !== 'application/json') {
-      await cancelBody(response, 'log')
-      throw await FetchResponseError.from(
-        response,
-        `Unexpected content type for "${url}"`,
-        undefined,
-        { cause: request },
-      )
-    }
-
-    const metadata = oauthAuthorizationServerMetadataValidator.parse(
-      await response.json(),
-    )
+    const metadata = await this.safeFetch
+      .call(null, url, {
+        headers: { accept: 'application/json' },
+        cache: options?.noCache ? 'no-cache' : undefined,
+        signal: options?.signal,
+        redirect: 'error', // response must be 200 OK
+      })
+      .then(oauthAuthorizationServerResponseProcessor)
 
     // Validate the issuer (MIX-UP attacks)
     // https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics#name-mix-up-attacks

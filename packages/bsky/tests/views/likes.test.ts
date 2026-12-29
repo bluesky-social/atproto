@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AppBskyFeedGetLikes, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { type AppBskyFeedGetLikes, ids } from '@atproto/api'
+import { basicSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from '../_fixtures.js'
 import {
   constantDate,
   forSnapshot,
@@ -9,45 +9,24 @@ import {
   stripViewer,
 } from '../_util.js'
 
-describe('pds like views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let frankie: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_likes',
-    })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await sc.createAccount('eve', {
-      email: 'eve@test.com',
-      handle: 'eve.test',
-      password: 'eve-pass',
-    })
-    await sc.like(sc.dids.eve, sc.posts[sc.dids.alice][1].ref)
-    await sc.like(sc.dids.carol, sc.replies[sc.dids.bob][0].ref)
-    await sc.createAccount('frankie', {
-      handle: 'frankie.test',
-      email: 'frankie@frankie.com',
-      password: 'password',
-    })
-
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    frankie = sc.dids.frankie
+const it = networkTestWithSeed(async (sc) => {
+  await basicSeed(sc)
+  await sc.createAccount('eve', {
+    email: 'eve@test.com',
+    handle: 'eve.test',
+    password: 'eve-pass',
   })
+  await sc.like(sc.dids.eve, sc.posts[sc.dids.alice][1].ref)
+  await sc.like(sc.dids.carol, sc.replies[sc.dids.bob][0].ref)
+  await sc.createAccount('frankie', {
+    handle: 'frankie.test',
+    email: 'frankie@frankie.com',
+    password: 'password',
+  })
+})
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+describe('pds like views', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   const getCursors = (items: { createdAt?: string }[]) =>
     items.map((item) => item.createdAt ?? constantDate)
@@ -57,7 +36,9 @@ describe('pds like views', () => {
 
   const tstamp = (x: string) => new Date(x).getTime()
 
-  it('fetches post likes', async () => {
+  it('fetches post likes', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const alicePost = await agent.api.app.bsky.feed.getLikes(
       { uri: sc.posts[alice][1].ref.uriStr },
       { headers: await network.serviceHeaders(alice, ids.AppBskyFeedGetLikes) },
@@ -69,7 +50,9 @@ describe('pds like views', () => {
     )
   })
 
-  it('fetches reply likes', async () => {
+  it('fetches reply likes', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob } = sc.dids
     const bobReply = await agent.api.app.bsky.feed.getLikes(
       { uri: sc.replies[bob][0].ref.uriStr },
       { headers: await network.serviceHeaders(alice, ids.AppBskyFeedGetLikes) },
@@ -81,7 +64,9 @@ describe('pds like views', () => {
     )
   })
 
-  it('paginates', async () => {
+  it('paginates', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const results = (results: AppBskyFeedGetLikes.OutputSchema[]) =>
       results.flatMap((res) => res.likes)
     const paginator = async (cursor?: string) => {
@@ -128,7 +113,9 @@ describe('pds like views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
-  it('fetches post likes unauthed', async () => {
+  it('fetches post likes unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: authed } = await agent.api.app.bsky.feed.getLikes(
       { uri: sc.posts[alice][1].ref.uriStr },
       { headers: await network.serviceHeaders(alice, ids.AppBskyFeedGetLikes) },
@@ -147,7 +134,12 @@ describe('pds like views', () => {
     )
   })
 
-  it(`author viewer doesn't see likes by user the author blocked`, async () => {
+  it(`author viewer doesn't see likes by user the author blocked`, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, frankie } = sc.dids
     await sc.like(frankie, sc.posts[alice][1].ref)
     await network.processAll()
 
@@ -180,7 +172,12 @@ describe('pds like views', () => {
     ])
   })
 
-  it(`non-author viewer doesn't see likes by user the author blocked and by user the viewer blocked `, async () => {
+  it(`non-author viewer doesn't see likes by user the author blocked and by user the viewer blocked `, async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol, frankie } = sc.dids
     await sc.unblock(alice, frankie)
     await network.processAll()
 

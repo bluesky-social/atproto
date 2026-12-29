@@ -29,12 +29,13 @@ import starterPacks from './starter-packs.js'
 import suggestions from './suggestions.js'
 import sync from './sync.js'
 import threads from './threads.js'
+import webpageAssociations from './webpage-associations.js'
 
 export default (db: Database, idResolver: IdResolver) =>
   (router: ConnectRouter) =>
     router.service(Service, {
       ...activitySubscription(db),
-      ...atmosphere(),
+      ...atmosphere(db),
       ...blocks(db),
       ...bookmarks(db),
       ...drafts(db),
@@ -60,6 +61,7 @@ export default (db: Database, idResolver: IdResolver) =>
       ...sync(db),
       ...threads(db),
       ...starterPacks(db),
+      ...webpageAssociations(),
 
       async ping() {
         return {}

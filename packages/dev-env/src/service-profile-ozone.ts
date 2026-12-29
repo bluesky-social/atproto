@@ -1,15 +1,13 @@
-import type { AtpAgent } from '@atproto/api'
-import { Secp256k1Keypair } from '@atproto/crypto'
-import type { TestPds } from './pds.js'
-import {
-  type ServiceMigrationOptions,
-  ServiceProfile,
-  type ServiceUserDetails,
-} from './service-profile.js'
+import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
+import type { DidString } from '@atproto/lex-schema'
+import { ServiceProfile, type ServiceUserDetails } from './service-profile.js'
 
 export class OzoneServiceProfile extends ServiceProfile {
+  /**
+   * Creates the DID of ozone on the PLC, naming `ozoneUrl` as its labeler.
+   */
   static async create(
-    pds: TestPds,
+    plcUrl: string,
     ozoneUrl: string,
     userDetails = {
       email: 'mod-authority@test.com',
@@ -17,22 +15,29 @@ export class OzoneServiceProfile extends ServiceProfile {
       password: 'hunter2',
     },
   ) {
-    const agent = pds.getAgent()
-    await agent.createAccount(userDetails)
-
-    const key = await Secp256k1Keypair.create({ exportable: true })
-
-    return new OzoneServiceProfile(pds, agent, userDetails, ozoneUrl, key)
+    const labelKey = await Secp256k1Keypair.create({ exportable: true })
+    const { did, didKey } = await ServiceProfile.createDid(
+      plcUrl,
+      userDetails.handle,
+      {
+        services: {
+          atproto_labeler: { type: 'AtprotoLabeler', endpoint: ozoneUrl },
+        },
+        verificationMethods: { atproto_label: labelKey.did() },
+      },
+    )
+    return new OzoneServiceProfile(did, didKey, plcUrl, userDetails, labelKey)
   }
 
   protected constructor(
-    pds: TestPds,
-    agent: AtpAgent,
+    did: DidString,
+    didKey: Keypair,
+    plcUrl: string,
     userDetails: ServiceUserDetails,
-    readonly ozoneUrl: string,
+    /** The key ozone signs labels with */
     readonly key: Secp256k1Keypair,
   ) {
-    super(pds, agent, userDetails)
+    super(did, didKey, plcUrl, userDetails)
   }
 
   async createAppPasswordForVerification() {
@@ -40,23 +45,6 @@ export class OzoneServiceProfile extends ServiceProfile {
       name: 'ozone-verifier',
     })
     return data.password
-  }
-
-  async migrateTo(pds: TestPds, options: ServiceMigrationOptions = {}) {
-    await super.migrateTo(pds, {
-      ...options,
-      services: {
-        ...options.services,
-        atproto_labeler: {
-          type: 'AtprotoLabeler',
-          endpoint: this.ozoneUrl,
-        },
-      },
-      verificationMethods: {
-        ...options.verificationMethods,
-        atproto_label: this.key.did(),
-      },
-    })
   }
 
   async createRecords() {

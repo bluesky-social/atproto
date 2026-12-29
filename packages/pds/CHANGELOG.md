@@ -1,5 +1,483 @@
 # @atproto/pds
 
+## 0.7.3
+
+### Patch Changes
+
+- [#6215](https://github.com/bluesky-social/atproto/pull/6215) [`88817b0`](https://github.com/bluesky-social/atproto/commit/88817b046bc391c7b768995bcde7758781618bbd) Thanks [@treethought](https://github.com/treethought)! - Allow PDS operators to configure a private transport URL for the canonical Chat service.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - The client attestation verifier requires client metadata and JWKS to be served as `application/json`.
+
+- [#6213](https://github.com/bluesky-social/atproto/pull/6213) [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Pass a `safeFetch` to the identity resolvers, and dispose of the identity resolvers and fetch functions on shutdown.
+- Updated dependencies [[`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`5987fc8`](https://github.com/bluesky-social/atproto/commit/5987fc83ca7486b3e7a764ef688e9294dd2c7a12), [`994e3a2`](https://github.com/bluesky-social/atproto/commit/994e3a26e833b577a173b72ab6a3ddac0c9a7ba0)]:
+  - @atproto/oauth-provider@0.31.0
+  - @atproto-labs/fetch-node@0.7.0
+  - @atproto/identity@0.6.0
+  - @atproto/lex-schema@0.4.3
+  - @atproto/xrpc-server@0.13.25
+  - @atproto/lex-client@0.7.6
+  - @atproto/lex-document@0.2.3
+  - @atproto/space@0.1.3
+  - @atproto-labs/xrpc-utils@0.1.46
+
+## 0.7.2
+
+### Patch Changes
+
+- [#6173](https://github.com/bluesky-social/atproto/pull/6173) [`adc9366`](https://github.com/bluesky-social/atproto/commit/adc93663cabec350378e527c31554971ef970472) Thanks [@matthieusieben](https://github.com/matthieusieben)! - **A PDS with an S3 blob store now needs `s3:ListBucket` on its bucket**, to list a deleted account's objects. Without it, account deletions still succeed, but the PDS removes none of their data, and a deleted DID can't be created on it again, until the permission is granted. Each attempt logs an error that names the permission.
+  
+  Make account deletion durable. Deleting an account hides its actor store with an atomic rename, sequences its tombstone, then deletes its rows, each step idempotent so that a failed deletion is finished by retrying it. A sweep then removes the hidden store and the account's blobs, retrying until it succeeds, and a DID can't be re-created while its store is hidden. `com.atproto.admin.deleteAccount` no longer sequences a tombstone for a DID with nothing to delete, and deletes a store without an account only once it has gone unchanged for 10 minutes, since a more recent one may belong to an account being created. Opening a SQLite database no longer creates it unless the caller passes `create: true`, as first boot and actor store creation do. Opening an actor store that has no schema fails with `Actor store is unreadable`, logs its DID and counts it in `actor_store.unreadable`: its account must be deleted, or its store restored. `BlobStore` implementations must now provide `deleteAll()`, which deletes every blob of an account without needing their CIDs; `S3BlobStore` implements it by listing the account's objects.
+- Updated dependencies [[`adc9366`](https://github.com/bluesky-social/atproto/commit/adc93663cabec350378e527c31554971ef970472), [`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/aws@0.4.3
+  - @atproto/repo@0.13.0
+  - @atproto/lex-data@0.1.13
+  - @atproto/common@0.8.17
+  - @atproto/lex-cbor@0.1.13
+  - @atproto/lex-client@0.7.5
+  - @atproto/lex-document@0.2.2
+  - @atproto/lex-json@0.2.1
+  - @atproto/lex-schema@0.4.2
+  - @atproto/space@0.1.2
+  - @atproto/star@0.1.2
+  - @atproto/xrpc-server@0.13.24
+  - @atproto/oauth-provider@0.30.1
+  - @atproto/identity@0.5.32
+  - @atproto-labs/xrpc-utils@0.1.45
+
+## 0.7.1
+
+### Patch Changes
+
+- [#6161](https://github.com/bluesky-social/atproto/pull/6161) [`545fb4d`](https://github.com/bluesky-social/atproto/commit/545fb4dc55b768e511e34c75ab9521834f594e2b) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `start()` takes a `socket` option: a server already listening on the configured port, whose socket it takes over rather than listening on the port itself.
+
+- [#5831](https://github.com/bluesky-social/atproto/pull/5831) [`6cac99b`](https://github.com/bluesky-social/atproto/commit/6cac99b3028ae08a73b13b11400405d24a631c89) Thanks [@fatfingers23](https://github.com/fatfingers23)! - Allow an entryway to migrate an existing did:plc or did:web account into a PDS by calling `com.atproto.server.createAccount` with its service JWT and no `plcOp`. `com.atproto.identity.getRecommendedDidCredentials` no longer returns `rotationKeys` for non-PLC DIDs.
+
+- [#6172](https://github.com/bluesky-social/atproto/pull/6172) [`14ffd74`](https://github.com/bluesky-social/atproto/commit/14ffd74515ba171a98bdd0323c41ff6fff99ba18) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `PDS_SQLITE_DISABLE_WAL_AUTO_CHECKPOINT` disables WAL auto-checkpointing on the sequencer database too, whose SQLite pragmas were never applied.
+
+## 0.7.0
+
+### Minor Changes
+
+- [#5593](https://github.com/bluesky-social/atproto/pull/5593) [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6) Thanks [@devinivy](https://github.com/devinivy)! - Redirect S3-backed `getBlob` requests to short-lived presigned download URLs after checking account and blob availability. Continue streaming disk-backed blobs directly, and answer `HEAD` requests from the blob's stored size and MIME type without redirecting. Presigned downloads are disabled by default: set `PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS=true` to enable them, once clients can reach the S3 endpoint.
+
+### Patch Changes
+
+- [#6136](https://github.com/bluesky-social/atproto/pull/6136) [`be6ddda`](https://github.com/bluesky-social/atproto/commit/be6ddda6ef9d0ce340831f86aca239f27271a7d7) Thanks [@foysalit](https://github.com/foysalit)! - Block self-service account deletion confirmation while the account is taken down.
+
+- [#6094](https://github.com/bluesky-social/atproto/pull/6094) [`7081935`](https://github.com/bluesky-social/atproto/commit/7081935c79ded94a1c38b3e53a497f0ad6532fc6) Thanks [@foysalit](https://github.com/foysalit)! - Skip invite-history queries and omit `invites` and `invitedBy` from admin account views when the PDS allows open registration.
+
+- [#6154](https://github.com/bluesky-social/atproto/pull/6154) [`0b9de5b`](https://github.com/bluesky-social/atproto/commit/0b9de5b322b2c6394542bd4dd77e516bccb6a516) Thanks [@devinivy](https://github.com/devinivy)! - Add repo write, subscribeRepos delivery and subscriber, and space repo sync metrics.
+- Updated dependencies [[`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6), [`7896473`](https://github.com/bluesky-social/atproto/commit/7896473c7c594308ecfd7b40b58c496c3c7c13e6)]:
+  - @atproto-labs/fetch-node@0.6.1
+  - @atproto/xrpc-server@0.13.23
+  - @atproto/jwk@0.9.0
+  - @atproto/oauth-provider@0.30.0
+  - @atproto/aws@0.4.2
+  - @atproto-labs/fetch@0.5.1
+  - @atproto/repo@0.12.2
+  - @atproto/identity@0.5.31
+  - @atproto-labs/xrpc-utils@0.1.44
+  - @atproto/lex-client@0.7.4
+  - @atproto/oauth-types@0.9.1
+
+## 0.6.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @atproto/oauth-provider@0.29.2
+
+## 0.6.5
+
+### Patch Changes
+
+- [#4856](https://github.com/bluesky-social/atproto/pull/4856) [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Enforce strict, limit-bounded parsing of the input payload of the procedures that write records (`createRecord`, `putRecord` and `applyWrites` in `com.atproto.repo` and `com.atproto.space`).
+
+- [#6131](https://github.com/bluesky-social/atproto/pull/6131) [`fe62df1`](https://github.com/bluesky-social/atproto/commit/fe62df1a3303946e2f7a619bb324ed5ee2d90293) Thanks [@BradEstey](https://github.com/BradEstey)! - Include the verification code in the subject of PDS code emails (e.g. "Your Bluesky sign-in code is ABCDE-12345") so mail clients such as Gmail can recognize it and offer a "Copy code" button.
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/lex-data@0.1.12
+  - @atproto/lex-json@0.2.0
+  - @atproto/xrpc-server@0.13.22
+  - @atproto/common@0.8.16
+  - @atproto/lex-cbor@0.1.12
+  - @atproto/lex-client@0.7.3
+  - @atproto/lex-document@0.2.1
+  - @atproto/lex-schema@0.4.1
+  - @atproto/repo@0.12.1
+  - @atproto/space@0.1.1
+  - @atproto/star@0.1.1
+  - @atproto/identity@0.5.30
+  - @atproto-labs/xrpc-utils@0.1.43
+  - @atproto/aws@0.4.1
+  - @atproto/oauth-provider@0.29.1
+
+## 0.6.4
+
+### Patch Changes
+
+- [#6122](https://github.com/bluesky-social/atproto/pull/6122) [`98095d8`](https://github.com/bluesky-social/atproto/commit/98095d8e5ab412e33a55ca3368eab09220ba0908) Thanks [@foysalit](https://github.com/foysalit)! - Include linked appeal action types in moderation inbox responses.
+
+## 0.6.3
+
+### Patch Changes
+
+- Updated dependencies [[`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d), [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d), [`d0dc7d3`](https://github.com/bluesky-social/atproto/commit/d0dc7d3174d9443836b820c2c25f6e7af9a8cb3e), [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d)]:
+  - @atproto/oauth-provider@0.29.0
+  - @atproto/xrpc-server@0.13.21
+  - @atproto/oauth-types@0.9.0
+  - @atproto-labs/xrpc-utils@0.1.42
+
+## 0.6.2
+
+### Patch Changes
+
+- [#6060](https://github.com/bluesky-social/atproto/pull/6060) [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Resolve the hostnames of user-provided URLs and of proxied services named in DID documents with a `dns.Resolver` rather than `dns.lookup`. A service whose nameservers don't answer no longer holds a libuv threadpool thread, which the PDS shares with file, crypto and compression work, until the system resolver gives up. These lookups no longer read `/etc/hosts` or apply search domains. Set `PDS_USE_SYSTEM_DNS_LOOKUP=true` to resolve them with `dns.lookup` again, one lookup at a time across the PDS. While the system resolver waits on a host whose nameservers don't answer, lookups of other hosts queue behind it and fail after 5 seconds, but the rest of the process keeps running. Requests to the configured AppView, and every request when `PDS_DISABLE_SSRF_PROTECTION` is set, still use `dns.lookup`.
+- Updated dependencies [[`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c), [`a058087`](https://github.com/bluesky-social/atproto/commit/a0580878772aff01cc24b7ec907f0b221db5ac1c)]:
+  - @atproto-labs/fetch-node@0.6.0
+  - @atproto/identity@0.5.29
+  - @atproto/oauth-provider@0.28.2
+
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`77395dc`](https://github.com/bluesky-social/atproto/commit/77395dc155ea14226fc4391e42bbea0f145ee400)]:
+  - @atproto/oauth-provider@0.28.1
+
+## 0.6.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add support for permissioned spaces ([proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data)). The PDS hosts its accounts' repos in any space, and acts as the space host for the spaces its accounts are the authority of.
+  
+  - Space management: `com.atproto.space.createSpace`, `getSpace`, `updateSpace`, `deleteSpace`, and `listSpaces`. A space's `policy` is one of `com.atproto.personalspace.policy` (only the authority), `com.atproto.memberspace.policy` (a member list managed with `com.atproto.memberspace.putMembers`, `removeMembers`, and `listMembers`, with `publicRead`, `publicWrite`, and an optional `allowedApps` list of OAuth client IDs), or `com.atproto.managedspace.policy` (each decision deferred to a `managingApp` through `com.atproto.managedspace.checkAccess`; if the app does not answer within 10 seconds, the request fails with `UpstreamFailure`). With `publishPolicy` or `publishMembers` set, the PDS publishes the configuration as `com.atproto.space.policy` and `com.atproto.memberspace.member` records in the authority's repo in the space. Those collections cannot be written directly. Deleting a space deletes the authority's repo in it and leaves a tombstone. Other members' repos are not touched.
+  - Records: `createRecord`, `putRecord`, `deleteRecord`, `applyWrites`, `clearRecords`, `getRecord`, `listRecords`, `getBlob`, and `listBlobs`. Space records are validated as public records are and are limited to 1 MiB. Their blobs are uploaded with `com.atproto.repo.uploadBlob`. An account reads only its own repo in a space. Reading other repos takes a space credential or the admin token. Space writes, including member management, count against `space-write-hour` and `space-write-day` rate limits, apart from public repo writes.
+  - Sync: `getRepo` (a STAR archive), `getLatestCommit`, `listRepoOps`, `listWriters`, and `removeWriter`. Space repo commits are not signed. A syncer requests an HMAC with `Accept-Signature`, keyed by ECDH against the account's `#atproto_kem` key, and the PDS returns it as an RFC 9421 HTTP message signature.
+  - Credentials: `getDelegationToken` issues a token for the account. The space host exchanges it in `authorizeSpaceSync` for a space credential bound to a P-256 `did:key` and signed with the authority's `#atproto` key. The space host may also require a client attestation, verified against the OAuth client's published JWKS. If the policy allows anonymous reads, a credential can be issued without a delegation token. Credentials are presented with the `Atproto-Space-Credential` authorization scheme and an HTTP message signature. Space hosts can revoke credentials with `notifyCredentialsRevoked`. Issuing an OAuth token with a `space:` permission publishes the account's `#atproto_kem` key ahead of the rest of the spaces migration, without waiting for its start delay.
+  - Notifications: after each space write, the PDS sends `notifyRepoUpdate` to the space host, persisting retryable failures in the account-manager database and retrying them with backoff for up to 24 hours. The space host checks the writer against the policy, sequences accepted updates by `spaceRev`, and forwards them once, on a best-effort basis, through `notifySpaceUpdate` to syncers registered with `authorizeSpaceSync`'s `notify` option (each new registration is first confirmed with `confirmRegistration`). `spaceDeleted` and `registrationExpired` notices are retried for at least 72 hours. Inbound `notifyRepoUpdate` and `notifyCredentialsRevoked` are rate limited per sender. Requests to syncers, managing apps, OAuth clients, and other space hosts are made with SSRF protection.
+  - Account migration: `importRepo` replaces the account's repo in a space with its `getRepo` archive, and requires full access to the space (`read`, plus `create`, `update`, and `delete` on every collection). Like `com.atproto.repo.importRepo`, it indexes only the records that differ from what the PDS holds and releases the blobs of removed records. The repo's op log is then cleared and the repo reset to a new rev. `exportSpaceMeta` and `importSpaceMeta` move a space's policy, member list, and writer set. Imports respect `acceptingImports` and `maxImportSize`. `com.atproto.repo.uploadBlob` makes a blob permanent if a space record already references it.
+  - Takedowns: space methods enforce takedown and deactivation as `com.atproto.repo.*` and `com.atproto.sync.*` do. A taken-down or deactivated authority issues no credentials, lists no writers, and forwards no updates to syncers, which catch up through `listWriters` once it is reinstated. A taken-down account can still export its space data.
+  - Storage: a new account-manager migration adds the notification retry queues, the notification worker lease, and revoked space credentials. Space data is stored in the actor-store tables added in 0.5.69.
+
+### Patch Changes
+
+- [#6082](https://github.com/bluesky-social/atproto/pull/6082) [`90d55a9`](https://github.com/bluesky-social/atproto/commit/90d55a98535f0d2cb3b60000c5cccda384dac641) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Compare the admin Basic-auth password in constant time without hashing it first.
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/repo@0.12.0
+  - @atproto/aws@0.4.0
+  - @atproto/jwk@0.8.0
+  - @atproto/crypto@0.5.9
+  - @atproto/did@0.5.7
+  - @atproto/lex-document@0.2.0
+  - @atproto/lex-schema@0.4.0
+  - @atproto/oauth-provider@0.28.0
+  - @atproto/oauth-scopes@0.6.0
+  - @atproto/space@0.1.0
+  - @atproto/syntax@0.8.0
+  - @atproto/star@0.1.0
+  - @atproto/oauth-types@0.8.1
+  - @atproto/identity@0.5.28
+  - @atproto/xrpc-server@0.13.20
+  - @atproto/lex-client@0.7.2
+  - @atproto/common@0.8.15
+  - @atproto-labs/xrpc-utils@0.1.41
+
+## 0.5.70
+
+### Patch Changes
+
+- Updated dependencies [[`3b56112`](https://github.com/bluesky-social/atproto/commit/3b56112c75f97e9c188acb3c5ccdc3fe8c6a4fc8)]:
+  - @atproto/common@0.8.14
+  - @atproto/aws@0.3.28
+  - @atproto/oauth-provider@0.27.6
+  - @atproto/repo@0.11.9
+  - @atproto/xrpc-server@0.13.19
+  - @atproto-labs/xrpc-utils@0.1.40
+
+## 0.5.69
+
+### Patch Changes
+
+- [#5981](https://github.com/bluesky-social/atproto/pull/5981) [`32e537e`](https://github.com/bluesky-social/atproto/commit/32e537ed8d6d1b1392c69638affc892209b9d492) Thanks [@devinivy](https://github.com/devinivy)! - Prepare existing accounts for spaces in the background by updating their local storage, creating encryption (KEM) keys, and publishing those keys to their DID documents. Local preparation includes deactivated accounts; publishing waits until an account is active. New accounts created directly on the PDS publish their KEM key when they are created.
+  
+  The migration is enabled by default. Operators can configure it with:
+  
+  - `PDS_SPACES_MIGRATION`: `enabled` runs the background migration, `disabled` pauses it, and `complete` stops it once migration is finished. Set `complete` only after all accounts have been migrated.
+  - `PDS_SPACES_MIGRATION_SWEEP_INTERVAL_MS`: the delay between local account preparations, defaulting to 25 ms.
+  - `PDS_SPACES_MIGRATION_PUBLISH_INTERVAL_MS`: the delay between background key publications, defaulting to 4,500 ms. Publishing slows down when PLC is overloaded or rate limits requests.
+  - `PDS_SPACES_MIGRATION_JITTER_WINDOW_MS`: the window for a random initial publishing delay, defaulting to 24 hours. The selected start time is saved across restarts.
+  
+  Report migration progress and publisher status through `/xrpc/_health`. Add authenticated operator endpoints to prepare accounts, confirm key publication, check migration status, and recount progress. When running behind an entryway, the PDS prepares accounts locally and the entryway handles publication. Entryways can use `com.atproto.server.reserveKemKey` to reserve a key for a new account.
+  
+  Include the KEM key in recommended DID credentials and reject PLC updates that remove a published local KEM key or name a key the PDS does not hold. Once `PDS_SPACES_MIGRATION` is `complete`, activating an account on a PDS without an entryway requires its DID document to match the local KEM key, if one exists. Accounts using `did:web` may omit the key from their DID document.
+- Updated dependencies [[`32e537e`](https://github.com/bluesky-social/atproto/commit/32e537ed8d6d1b1392c69638affc892209b9d492)]:
+  - @atproto/oauth-provider@0.27.5
+
+## 0.5.68
+
+### Patch Changes
+
+- Updated dependencies [[`88bf64a`](https://github.com/bluesky-social/atproto/commit/88bf64a4372741a93f894afd06915eb504e6931e)]:
+  - @atproto-labs/opentelemetry-node@0.7.0
+
+## 0.5.67
+
+### Patch Changes
+
+- [#6042](https://github.com/bluesky-social/atproto/pull/6042) [`62410de`](https://github.com/bluesky-social/atproto/commit/62410de90098039dbf71ef544b2bc5194f11e84a) Thanks [@ofri-peretz](https://github.com/ofri-peretz)! - Compare the admin Basic-auth password in constant time.
+- Updated dependencies []:
+  - @atproto/lex-client@0.7.1
+  - @atproto/xrpc-server@0.13.18
+  - @atproto/oauth-provider@0.27.4
+  - @atproto-labs/xrpc-utils@0.1.39
+
+## 0.5.66
+
+### Patch Changes
+
+- Updated dependencies [[`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`50ffa3a`](https://github.com/bluesky-social/atproto/commit/50ffa3a18cdae58b7dedf777aafc0bc0eb471c41), [`58ca16d`](https://github.com/bluesky-social/atproto/commit/58ca16d32ccb50b30e1d4c800c6263af7511a4ff), [`315aba7`](https://github.com/bluesky-social/atproto/commit/315aba7d157f2e7376b56e927e9bc088a3a622c1), [`2ed73cc`](https://github.com/bluesky-social/atproto/commit/2ed73cc657769447d2617f1c3642b06f69b69dc5)]:
+  - @atproto-labs/fetch-node@0.5.0
+  - @atproto/lex-client@0.7.0
+  - @atproto/lex-schema@0.3.2
+  - @atproto/identity@0.5.27
+  - @atproto/oauth-provider@0.27.3
+  - @atproto/xrpc-server@0.13.17
+  - @atproto/lex-document@0.1.19
+  - @atproto-labs/xrpc-utils@0.1.38
+
+## 0.5.65
+
+### Patch Changes
+
+- [#5995](https://github.com/bluesky-social/atproto/pull/5995) [`1ec588b`](https://github.com/bluesky-social/atproto/commit/1ec588b282a9a04454994ecfac53d66495c13960) Thanks [@haileyok](https://github.com/haileyok)! - `com.atproto.server.createSession` now passes only its declared inputs to `AccountManager.login()`, rather than forwarding undeclared properties from the request body as login options.
+
+- [#5952](https://github.com/bluesky-social/atproto/pull/5952) [`67fc7db`](https://github.com/bluesky-social/atproto/commit/67fc7db6e644fe32880335c404195b31d3840acf) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Register the import-in-the-middle ESM loader hook in-thread with `module.registerHooks()` instead of the deprecated `module.register()` (DEP0205), and update `@opentelemetry/*` dependencies. `@atproto-labs/opentelemetry-node`, and the services that load it, now require Node.js `^22.22.3 || ^24.11.1 || >=25.1.0`.
+
+- [#5979](https://github.com/bluesky-social/atproto/pull/5979) [`906202d`](https://github.com/bluesky-social/atproto/commit/906202dc65cb9c0ea9a1f46558e98026a058e6a1) Thanks [@sarahmaeve](https://github.com/sarahmaeve)! - Add optional limits on requests from the PDS to its configured AppView. Set `PDS_BSKY_APP_VIEW_MAX_REQUESTS_PER_SECOND` or `PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS` to enable them; both default to `0` (no limit). Requests over a limit wait in a bounded queue, then receive a 429 response with `Retry-After` if the queue is full or the wait expires.
+  
+  `PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS` sets the queue size (default `1500`), and `PDS_BSKY_APP_VIEW_MAX_QUEUE_MS` sets the maximum wait in milliseconds (default `5000`). Setting either to `0` prevents waiting.
+  
+  When limits are enabled, the OpenTelemetry histogram `appview.request.limit.wait` records wait times in milliseconds, including `0` for requests sent immediately. The counter `appview.request.limit.rejected` counts rejected requests by reason: `queue_full` or `queue_timeout`.
+- Updated dependencies [[`67fc7db`](https://github.com/bluesky-social/atproto/commit/67fc7db6e644fe32880335c404195b31d3840acf), [`9901412`](https://github.com/bluesky-social/atproto/commit/9901412468741c11399c130a39aa44bc7dd06cb8)]:
+  - @atproto-labs/opentelemetry-node@0.6.0
+  - @atproto/lex-json@0.1.11
+  - @atproto/lex-client@0.6.2
+  - @atproto/xrpc-server@0.13.16
+  - @atproto/aws@0.3.27
+  - @atproto/common@0.8.13
+  - @atproto/identity@0.5.26
+  - @atproto/repo@0.11.8
+  - @atproto-labs/xrpc-utils@0.1.37
+  - @atproto/oauth-provider@0.27.2
+
+## 0.5.64
+
+### Patch Changes
+
+- [#5966](https://github.com/bluesky-social/atproto/pull/5966) [`1079900`](https://github.com/bluesky-social/atproto/commit/1079900b5ba5e8b31ef01d3efcd22a556a611a8a) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Avoid waiting for unrelated network requests when asserting page titles in browser tests.
+
+## 0.5.63
+
+### Patch Changes
+
+- Updated dependencies [[`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec), [`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec), [`3c869f7`](https://github.com/bluesky-social/atproto/commit/3c869f7431400053555f73628199028058df926e), [`3c869f7`](https://github.com/bluesky-social/atproto/commit/3c869f7431400053555f73628199028058df926e), [`33d620b`](https://github.com/bluesky-social/atproto/commit/33d620b2ffc4b9a5b4959cbcc1262c5138c8a506)]:
+  - @atproto/syntax@0.7.9
+  - @atproto/lex-schema@0.3.1
+  - @atproto/oauth-provider@0.27.1
+  - @atproto/oauth-scopes@0.5.16
+  - @atproto/repo@0.11.7
+  - @atproto/lex-client@0.6.1
+  - @atproto/lex-document@0.1.18
+  - @atproto/xrpc-server@0.13.15
+  - @atproto/aws@0.3.26
+  - @atproto/common@0.8.12
+  - @atproto/identity@0.5.25
+  - @atproto-labs/xrpc-utils@0.1.36
+
+## 0.5.62
+
+### Patch Changes
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Log oauth-provider errors in the context of the request for better traceability
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Only accept pushed authorization requests on the authorization endpoint (RFC 9126 §4), as advertised by `require_pushed_authorization_requests`
+  
+  **Breaking changes**:
+  
+  - `/oauth/authorize` only accepts a `request_uri` obtained from the PAR endpoint. Authorization requests passed by value, as plain parameters or as a request object (`request=`), are refused with `invalid_request`. Clients that skip PAR must push their authorization requests first (request objects remain supported through PAR).
+  - `OAuthProvider.authorize()` only accepts PAR queries (`client_id` and `request_uri`).
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add rate limiting to the OAuth provider, with two tiers on account flows when hCaptcha is configured (captcha required, then blocked)
+  
+  **Breaking changes** in `@atproto/oauth-provider`:
+  
+  - `OAuthProvider.pushedAuthorizationRequest()` requires a new `deviceMetadata` argument (the PAR requests are rate limited).
+  - `AccountManager` no longer verifies hCaptcha tokens: the API routes do, through the rate limits, before calling it. `processHcaptchaToken()` and `buildSignupData()` were removed, and `authenticateAccount()` receives a `SignInInput`.
+  - The `SignInData` and `SignUpData` types were removed. Hooks and stores receive the form inputs instead (`SignInInput`, `SignUpInput`, `InitiatePasswordResetInput` and `ConfirmResetPasswordInput`, from `@atproto/oauth-provider-api`), including the `hcaptchaToken` when one was submitted:
+    - `onSignInAttempt`, `onSignedIn` and `onSignInFailed` receive `input` instead of `data`.
+    - `onSignedUp` receives `input` instead of `data`, the invite code being `input.inviteCode`. It no longer receives the hCaptcha verification result (`data.hcaptchaResult`): use the `onHcaptchaResult` hook (`action: 'sign-up'`) instead.
+    - `AccountStore.createAccount()` receives the `inviteCode` as submitted, even when invite codes are not required (it used to be omitted). The PDS now validates and uses an invite code submitted on an OAuth sign-up whatever its configuration, as `com.atproto.server.createAccount` does.
+    - The password reset hooks (`onResetPasswordRequest`, `onResetPasswordRequested`, `onResetPasswordConfirm` and `onResetPasswordConfirmed`), as well as `AccountStore.resetPasswordRequest()` and `AccountStore.resetPasswordConfirm()`, may receive an `hcaptchaToken`.
+  - The `onSignUpAttempt` hook is now called after the sign-up rate limits and captcha verification.
+  - The `onHcaptchaResult` hook data is a union discriminated on `action` (`sign-up`, `sign-in`, `reset-password-request` or `reset-password-confirm`), each carrying its form `input`, as the hook is now called whenever a captcha is verified.
+  - `HcaptchaClientTokens.hashedHandle` was renamed `hashedIdentifier`, and is only present when the form has an identifier (the handle on sign-up). The identifier is now trimmed, lowercased and stripped of any leading `@` before being hashed, and the sign-up email is hashed as `hashedEmail`. This changes the `client_tokens` sent to hCaptcha, and the `tokens` provided to the `onHcaptchaResult` hook.
+  - A failed hCaptcha verification (including on sign-up, and when hCaptcha can't be reached) is now reported as `captcha_rejected` instead of `invalid_request`.
+  
+  New features in `@atproto/oauth-provider`:
+  
+  - `rateLimits` option: the host provides a `RateLimiterFactory` backend, and may override the `DEFAULT_RATE_LIMIT_POLICIES`. Without it, no rate limiting is performed, though the rules that have no points still apply. Each rule computes its key with a `key` function, from the context its policy provides (see `RateLimitPolicyContexts`); `ipKey`, `identifierKey`, `identifierIpKey`, `authenticatedClientKey` and `publicClientIpKey` are provided. PAR requests are limited per authenticated client (shared by all its users, 3,000 per 5 minutes), and per client and IP address for public clients (which anyone can claim to be, 50 per 5 minutes).
+  - The sign-in, sign-up, password reset request and password reset confirmation policies support a captcha tier. Sign-ups requiring a captcha is now the default captcha tier of the `sign-up` policy: a rule with no points, which every request exceeds. Such rules need no storage, so they apply even without the `rateLimits` option.
+  - `captcha_required` (HTTP 400, no hCaptcha token was provided), `captcha_rejected` (HTTP 400, the hCaptcha token failed verification) and `rate_limit_exceeded` (HTTP 429, with a `Retry-After` header) errors.
+  - `OAuthError.getResponseHeaders()` lists the headers to send along an error response (e.g. `WWW-Authenticate`, `Retry-After`).
+  
+  **Breaking changes** in `@atproto/oauth-provider-api`:
+  
+  - The `EmailString` and `IdentifierString` types are exported, and used to type `SignInInput.identifier`, `InitiatePasswordResetInput.identifier`, `SignUpInput.email` and `Account.email`. `SignUpInput.handle` is a `HandleString`.
+  - `SignInInput`, `InitiatePasswordResetInput` and `ConfirmResetPasswordInput` accept an `hcaptchaToken`.
+  
+  The sign-in and password reset forms (request and confirmation), including the account page's password change dialog, show an hCaptcha challenge when the server requires one, and how long to wait when rate limited. A 429 from a proxy in front of the server (e.g. a rate limiting edge) is reported as a rate limit whatever its body, and other error responses that are not JSON as unexpected server responses rather than as an invalid content type. That dialog no longer has an inline "Resend" button: "Back" returns to the request step, as in the signed-out flow. The PDS enables these rate limits along with its XRPC rate limits (`PDS_RATE_LIMITS_ENABLED`), using the same storage; the bypass settings (`PDS_RATE_LIMIT_BYPASS_IPS`, `PDS_RATE_LIMIT_BYPASS_KEY`) do not apply to them.
+
+- [#5928](https://github.com/bluesky-social/atproto/pull/5928) [`02f162e`](https://github.com/bluesky-social/atproto/commit/02f162ecd551b90dd34220cf3d35b199c714395f) Thanks [@devinivy](https://github.com/devinivy)! - Boot against databases already migrated by a newer PDS version, so releases can be rolled back. Run sqlite migrations in a single locked transaction, so concurrent or interrupted migrations can't leave a database half-migrated.
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `PDS_TRUSTED_PROXIES`, the proxies trusted to report the client IP through `X-Forwarded-For`: a comma-separated list of IP addresses, CIDR ranges, or the `loopback`, `linklocal` and `uniquelocal` presets. When unset, the PDS keeps trusting those three presets, plus `PDS_RATE_LIMIT_BYPASS_IPS` when rate limits are enabled.
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7), [`118a827`](https://github.com/bluesky-social/atproto/commit/118a82770430c01ed47ded26569fffcbd68afcf4), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd), [`8a0e077`](https://github.com/bluesky-social/atproto/commit/8a0e077d4667a59df2aa10dfde0f9c4bc1a9fd1b)]:
+  - @atproto/aws@0.3.25
+  - @atproto/common@0.8.11
+  - @atproto-labs/fetch-node@0.4.6
+  - @atproto-labs/opentelemetry-node@0.5.1
+  - @atproto-labs/simple-store@0.5.2
+  - @atproto-labs/xrpc-utils@0.1.35
+  - @atproto/lex-cbor@0.1.11
+  - @atproto/lex-client@0.6.0
+  - @atproto/lex-data@0.1.11
+  - @atproto/lex-document@0.1.17
+  - @atproto/lex-json@0.1.10
+  - @atproto/lex-schema@0.3.0
+  - @atproto/oauth-provider@0.27.0
+  - @atproto/oauth-scopes@0.5.15
+  - @atproto/syntax@0.7.8
+  - @atproto/crypto@0.5.8
+  - @atproto/xrpc-server@0.13.14
+  - @atproto/repo@0.11.6
+  - @atproto/identity@0.5.24
+  - @atproto-labs/simple-store-memory@0.2.7
+  - @atproto-labs/simple-store-redis@0.1.8
+
+## 0.5.61
+
+### Patch Changes
+
+- [#5919](https://github.com/bluesky-social/atproto/pull/5919) [`8d84a6c`](https://github.com/bluesky-social/atproto/commit/8d84a6cea64c5d0aa064f291b09c3eea2eb61b65) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Upgrade `ioredis` to 6.x. By default, the Redis clients these packages create stay on RESP2 and skip `CLIENT SETINFO` on connect, as with `ioredis` 5, and take `ioredis` 6's other new defaults:
+  
+  - `family` is `0` (was `4`): hostnames resolve to IPv4 or IPv6 addresses, not only IPv4.
+  - `retryStrategy` waits 50ms × 2^(attempt − 1), up to 5s, plus up to 200ms of jitter, between reconnection attempts (was 50ms × attempt, up to 2s).
+  - `keepAlive` is `30000`: TCP keepalive probes start after 30s of idle (was off).
+  
+  The `redis` option of `OAuthProvider` now expects an `ioredis` 6 `Redis` instance, which is used as is, or `RedisOptions`, which can override these defaults.
+- Updated dependencies [[`8d84a6c`](https://github.com/bluesky-social/atproto/commit/8d84a6cea64c5d0aa064f291b09c3eea2eb61b65), [`b5dfe0b`](https://github.com/bluesky-social/atproto/commit/b5dfe0b80ac4f14f56b3c9b797e0e50d2e194a3b), [`b5dfe0b`](https://github.com/bluesky-social/atproto/commit/b5dfe0b80ac4f14f56b3c9b797e0e50d2e194a3b), [`8d84a6c`](https://github.com/bluesky-social/atproto/commit/8d84a6cea64c5d0aa064f291b09c3eea2eb61b65)]:
+  - @atproto/oauth-provider@0.26.0
+  - @atproto/lex-client@0.5.0
+  - @atproto-labs/simple-store-redis@0.1.7
+  - @atproto/xrpc-server@0.13.13
+  - @atproto-labs/xrpc-utils@0.1.34
+
+## 0.5.60
+
+### Patch Changes
+
+- [#5915](https://github.com/bluesky-social/atproto/pull/5915) [`56201be`](https://github.com/bluesky-social/atproto/commit/56201be4acdcb4333f2da430ce62f6e9a42aa79d) Thanks [@amckinley](https://github.com/amckinley)! - Proxy requests to the configured AppView (`PDS_BSKY_APP_VIEW_URL`) skip SSRF protection, so the AppView may be at a private address without setting `PDS_DISABLE_SSRF_PROTECTION`. Every other proxy target, including service endpoints from DID documents, keeps SSRF protection.
+
+- [#5911](https://github.com/bluesky-social/atproto/pull/5911) [`7dd086d`](https://github.com/bluesky-social/atproto/commit/7dd086d4de20d22777a64043ee29f4afa9a5811b) Thanks [@amckinley](https://github.com/amckinley)! - Add `PDS_SQLITE_SYNCHRONOUS_FULL`: when set, the actor store, account and sequencer SQLite databases run with `synchronous = FULL`, so an acknowledged write survives a power cut.
+
+- [#4722](https://github.com/bluesky-social/atproto/pull/4722) [`b9f1f1d`](https://github.com/bluesky-social/atproto/commit/b9f1f1d2b169cc509e192350496049cf93d6115d) Thanks [@gcwill70](https://github.com/gcwill70)! - Add bounded bulk moderation actions with per-subject report targeting, external IDs, and partial-failure results.
+
+## 0.5.59
+
+### Patch Changes
+
+- [#5895](https://github.com/bluesky-social/atproto/pull/5895) [`3459596`](https://github.com/bluesky-social/atproto/commit/3459596f6f5fa684ae616249deaec6e7a39700bd) Thanks [@gcwill70](https://github.com/gcwill70)! - Update `emitEvent.reportAction` to allow account level actions to target reports on owned subjects using `subjects` and `subjectTypes`.
+
+## 0.5.58
+
+### Patch Changes
+
+- [#5866](https://github.com/bluesky-social/atproto/pull/5866) [`b4dac06`](https://github.com/bluesky-social/atproto/commit/b4dac063aba56e4be8085d0da3888c7bc55e6102) Thanks [@amckinley](https://github.com/amckinley)! - With `PDS_ENTRYWAY_REQUIRE_SERVICE_AUTH=true`, `com.atproto.server.createAccount` now requires the entryway's service JWT, as the other entryway-called routes do: unauthenticated calls are refused with `AuthenticationRequired`. Enable that setting only once the entryway in front of the PDS signs its `createAccount` calls. Without it, unauthenticated calls are still accepted, and PDSes without entryway configuration are unaffected.
+
+- [#5891](https://github.com/bluesky-social/atproto/pull/5891) [`5c3979b`](https://github.com/bluesky-social/atproto/commit/5c3979b3466bf7df0a0a4f2291000491affc31b9) Thanks [@amckinley](https://github.com/amckinley)! - Scratch Redis failures fail open. In `@atproto/xrpc-server`, a route's own rate limit now logs a store error and lets the request through, as global and shared limits already did, unless it sets `failClosed`. In `@atproto/pds`, the scratch Redis client fails a command after 500 ms or at once when disconnected instead of queueing it, the DPoP replay check falls back to process memory when Redis fails, and shutdown no longer fails on a Redis that doesn't answer.
+- Updated dependencies [[`5c3979b`](https://github.com/bluesky-social/atproto/commit/5c3979b3466bf7df0a0a4f2291000491affc31b9)]:
+  - @atproto/xrpc-server@0.13.12
+  - @atproto-labs/xrpc-utils@0.1.33
+
+## 0.5.57
+
+### Patch Changes
+
+- [#5857](https://github.com/bluesky-social/atproto/pull/5857) [`b30ea73`](https://github.com/bluesky-social/atproto/commit/b30ea7305be8df27524ed70d4af7f246014194c2) Thanks [@amckinley](https://github.com/amckinley)! - Add `PDS_DISABLE_IP_RATE_LIMITS`, for a PDS behind a proxy that enforces per-IP rate limits. When set with `PDS_RATE_LIMITS_ENABLED`, the PDS drops its global per-IP limit and the route limits keyed only on the client IP, and keeps its per-account limits. The xrpc-server `rateLimits` option gains `skipDefaultKeyedRouteLimits`, which skips route-specific limits that don't define their own `calcKey`.
+
+- [#5802](https://github.com/bluesky-social/atproto/pull/5802) [`d930c3b`](https://github.com/bluesky-social/atproto/commit/d930c3b6b401df7085b8e85f3fc83dbbc3e28605) Thanks [@foysalit](https://github.com/foysalit)! - Retire moderation subject statistics and count-based filters. Legacy count-based
+  sorts fall back to last reported time.
+
+- [#5863](https://github.com/bluesky-social/atproto/pull/5863) [`bae981e`](https://github.com/bluesky-social/atproto/commit/bae981e238a7bc192b52a53c14f051a76a9f5507) Thanks [@amckinley](https://github.com/amckinley)! - Look up accounts by handle and by email through the existing `lower(handle)` and `lower(email)` indexes. `getAccount` by handle (behind `createSession` and `resolveHandle`), `getAccountByEmail` and `updateHandle`'s check that a handle is free compared the bare column, which those indexes can't serve, so each scanned the whole `actor` or `account` table.
+- Updated dependencies [[`b30ea73`](https://github.com/bluesky-social/atproto/commit/b30ea7305be8df27524ed70d4af7f246014194c2)]:
+  - @atproto/xrpc-server@0.13.11
+  - @atproto-labs/xrpc-utils@0.1.32
+
+## 0.5.56
+
+### Patch Changes
+
+- [#5846](https://github.com/bluesky-social/atproto/pull/5846) [`39d702c`](https://github.com/bluesky-social/atproto/commit/39d702c851d469d7340fc0c5946959063769f849) Thanks [@amckinley](https://github.com/amckinley)! - Add `PDS_ENTRYWAY_API_URL`, the URL this PDS uses for its own requests to the entryway, e.g. a local proxy that adds mTLS. It defaults to `PDS_ENTRYWAY_URL`, which remains the entryway's public URL: the OAuth issuer and the authorization server the PDS advertises.
+
+- [#5847](https://github.com/bluesky-social/atproto/pull/5847) [`0849c24`](https://github.com/bluesky-social/atproto/commit/0849c24d492a9286e90c1734f2483d6ed7423d73) Thanks [@amckinley](https://github.com/amckinley)! - Accept the entryway's service JWT on `com.atproto.server.createAccount` when the PDS runs behind an entryway, on the same terms as the other entryway-called routes (`lxm` `com.atproto.server.createAccount`, `aud` this PDS's service DID); a valid one bypasses rate limits. Behind an entryway, a bearer token on this route must be such a JWT: other bearer tokens are no longer verified as user service auth. Unauthenticated calls are still accepted, even with `PDS_ENTRYWAY_REQUIRE_SERVICE_AUTH=true`, so that the entryway can start signing this call; enforcement under that setting follows in a later release, once it does. PDSes without entryway configuration are unaffected.
+
+- [#5845](https://github.com/bluesky-social/atproto/pull/5845) [`7f619af`](https://github.com/bluesky-social/atproto/commit/7f619aff86f452f1ac2320b6926d88a8968b319d) Thanks [@amckinley](https://github.com/amckinley)! - Attribute entryway traffic for rate limiting by signed tokens instead of by IP address. A request that a route authenticates with the entryway service JWT bypasses rate limits; routes that do not authenticate apply them as usual. A user request the entryway proxies may carry an `x-entryway-relay` token (ES256K, `typ: "JWT"`, issued by `PDS_ENTRYWAY_DID` for this PDS's service DID, no `lxm`, at most 120 seconds long, signed with the `PDS_ENTRYWAY_JWT_VERIFY_KEY_K256_PUBLIC_KEY_HEX` key); when it verifies, the request's IP address (`req.ip`) becomes the token's `client_ip`, in canonical form, so rate limits key on the end user. Invalid relay tokens are ignored and logged at debug level with a short reason code, and request logs redact the `x-entryway-relay` header. `com.atproto.admin.getSubjectStatus` now also accepts the entryway service JWT. `PDS_RATE_LIMIT_BYPASS_IPS` keeps working as before, and PDSes without entryway configuration are unaffected.
+
+- [#5844](https://github.com/bluesky-social/atproto/pull/5844) [`1033419`](https://github.com/bluesky-social/atproto/commit/103341946f8bdb2abb5409866b234ad17812f7b8) Thanks [@amckinley](https://github.com/amckinley)! - Accept short-lived service JWTs from the entryway on `com.atproto.admin.deleteAccount`, `com.atproto.admin.updateAccountHandle`, `com.atproto.admin.updateSubjectStatus` and `com.atproto.server.reserveSigningKey`. Tokens must be ES256K with `typ: "JWT"`, issued by `PDS_ENTRYWAY_DID` for this PDS's service DID, bound to the called method through `lxm`, live at most 5 minutes, and be signed with the `PDS_ENTRYWAY_JWT_VERIFY_KEY_K256_PUBLIC_KEY_HEX` key. Setting `PDS_ENTRYWAY_REQUIRE_SERVICE_AUTH=true` makes these routes refuse the admin password and unauthenticated callers; `updateSubjectStatus` still accepts the moderation service. PDSes without entryway configuration are unaffected.
+
+- [#5852](https://github.com/bluesky-social/atproto/pull/5852) [`870a534`](https://github.com/bluesky-social/atproto/commit/870a5346d0e9374cb99e60bf88a98c27d3d34cfe) Thanks [@estrattonbailey](https://github.com/estrattonbailey)! - Increase the app.bsky.actor.putPreferences JSON request-body limit from 150 KiB to 300 KiB without changing the global PDS limit.
+
+- [#5762](https://github.com/bluesky-social/atproto/pull/5762) [`7a46712`](https://github.com/bluesky-social/atproto/commit/7a467120982d9ff1559afeb3a26989dad5877d17) Thanks [@haileyok](https://github.com/haileyok)! - Redact cookie and set-cookie headers in HTTP request and response logs.
+- Updated dependencies [[`ac78dcf`](https://github.com/bluesky-social/atproto/commit/ac78dcf2cba6505f822b6db093a14d489eee1c49), [`7a46712`](https://github.com/bluesky-social/atproto/commit/7a467120982d9ff1559afeb3a26989dad5877d17)]:
+  - @atproto/lex-cbor@0.1.10
+  - @atproto/common@0.8.10
+  - @atproto/repo@0.11.5
+  - @atproto/xrpc-server@0.13.10
+  - @atproto/aws@0.3.24
+  - @atproto/oauth-provider@0.25.6
+  - @atproto-labs/xrpc-utils@0.1.31
+
+## 0.5.55
+
+### Patch Changes
+
+- [#5817](https://github.com/bluesky-social/atproto/pull/5817) [`d4f2c91`](https://github.com/bluesky-social/atproto/commit/d4f2c919697d37af8f411f724e12b8ce2b88f922) Thanks [@foysalit](https://github.com/foysalit)! - Support linking report closures to existing moderation events and targeting all subjects owned by an account from a moderation event.
+- Updated dependencies [[`32c4f74`](https://github.com/bluesky-social/atproto/commit/32c4f7401b5ffd402790ccdbea60f0f12f06adfd), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361)]:
+  - @atproto-labs/xrpc-utils@0.1.30
+  - @atproto/lex-data@0.1.10
+  - @atproto/lex-cbor@0.1.9
+  - @atproto/lex-schema@0.2.11
+  - @atproto/common@0.8.9
+  - @atproto/lex-client@0.4.2
+  - @atproto/lex-document@0.1.16
+  - @atproto/lex-json@0.1.9
+  - @atproto/repo@0.11.4
+  - @atproto/xrpc-server@0.13.9
+  - @atproto/aws@0.3.23
+  - @atproto/oauth-provider@0.25.5
+  - @atproto/identity@0.5.23
+
+## 0.5.54
+
+### Patch Changes
+
+- [#5799](https://github.com/bluesky-social/atproto/pull/5799) [`9537a65`](https://github.com/bluesky-social/atproto/commit/9537a659a9d85bbeef1bb423fcb4be9d2e618ff2) Thanks [@dholms](https://github.com/dholms)! - Add the `com.atproto.label.record` lexicon
+
+- [#5813](https://github.com/bluesky-social/atproto/pull/5813) [`43b0be2`](https://github.com/bluesky-social/atproto/commit/43b0be2fa15e49479c11254101a056e9da137c84) Thanks [@foysalit](https://github.com/foysalit)! - Expose account enforcement and best-effort profile information in the moderation inbox.
+- Updated dependencies []:
+  - @atproto-labs/fetch-node@0.4.5
+  - @atproto/oauth-provider@0.25.4
+  - @atproto/identity@0.5.22
+
 ## 0.5.53
 
 ### Patch Changes

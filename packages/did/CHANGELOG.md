@@ -1,5 +1,13 @@
 # @atproto/did
 
+## 0.5.7
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `extractKemKey()`, which returns the `#atproto_kem` verification method (a P-256 key, as `Multikey` or `EcdsaSecp256r1VerificationKey2019`) of an atproto DID document, and throws a `DidError` (`did-verification-method-not-found`) when none is present. Also export the `isAtprotoKemVerificationMethod()` guard, the `AtprotoKemVerificationMethod` type, and `ATPROTO_KEM_VERIFICATION_METHOD_TYPES` with its `SupportedAtprotoKemVerificationMethodType` type and `isAtprotoKemVerificationMethodType()` guard.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export `isAtprotoVerificationMethodType()` and the `DidVerificationMethod` type.
+
 ## 0.5.6
 
 ### Patch Changes

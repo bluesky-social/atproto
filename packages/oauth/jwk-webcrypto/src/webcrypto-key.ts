@@ -2,7 +2,7 @@ import { type Jwk, JwkError, jwkSchema } from '@atproto/jwk'
 import { type GenerateKeyPairOptions, JoseKey } from '@atproto/jwk-jose'
 import { fromSubtleAlgorithm, isCryptoKeyPair } from './util.js'
 
-export class WebcryptoKey<J extends Jwk = Jwk> extends JoseKey<J> {
+export class WebcryptoKey extends JoseKey {
   // We need to override the static method generate from JoseKey because
   // the browser needs both the private and public keys
   static override async generate(
@@ -34,14 +34,14 @@ export class WebcryptoKey<J extends Jwk = Jwk> extends JoseKey<J> {
         : cryptoKeyPair.publicKey,
     )
 
-    return new WebcryptoKey<Jwk>(
+    return new WebcryptoKey(
       jwkSchema.parse({ ...jwk, kid, alg }),
       cryptoKeyPair,
     )
   }
 
   constructor(
-    jwk: Readonly<J>,
+    jwk: Readonly<Jwk>,
     readonly cryptoKeyPair: CryptoKeyPair,
   ) {
     // Webcrypto keys are bound to a single algorithm
@@ -54,10 +54,15 @@ export class WebcryptoKey<J extends Jwk = Jwk> extends JoseKey<J> {
     return true
   }
 
-  protected override async getKeyObj(alg: string) {
+  protected override async getKeyObj(
+    alg: string,
+    usage: 'sign' | 'verify' = 'sign',
+  ) {
     if (this.jwk.alg !== alg) {
       throw new JwkError(`Key cannot be used with algorithm "${alg}"`)
     }
-    return this.cryptoKeyPair.privateKey
+    return usage === 'verify'
+      ? this.cryptoKeyPair.publicKey
+      : this.cryptoKeyPair.privateKey
   }
 }

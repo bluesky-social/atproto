@@ -7,21 +7,37 @@ import {
   UpstreamFailureError,
   UpstreamTimeoutError,
 } from '@atproto/xrpc-server'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  createTimedFetch,
+  fetchMaxSizeProcessor,
+} from '@atproto-labs/fetch-node'
+import { pipe } from '@atproto-labs/pipe'
 import type { AppContext } from '../../../../context.js'
 import { app } from '../../../../lexicons/index.js'
+import { resHeaders } from '../../../util.js'
 
-const MAX_CONFIG_BYTES = 512 * 1024
 const MAX_INPUT_ENTRIES = 100
+// Bounds on fetching the configuration of the Atmosphere Explore service, on
+// top of those of `ctx.federatedFetch` (5 MiB, and a longer backstop timeout):
+// the configuration is small, and the service answers quickly.
+const CONFIG_TIMEOUT = 5e3
+const CONFIG_MAX_SIZE = 512 * 1024
+const MAX_FEATURED_APPS = 10
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
 const configSchema = l.object({ apps: l.optional(l.unknown()) })
 const appDidSchema = l.optional(l.nullable(l.string({ format: 'did' })))
 type AppCard = app.bsky.unspecced.getAtmosphereApps.AppCard
-type AppEntry = { card: AppCard; did?: DidString }
+type AppEntry = { card: AppCard; did?: DidString; featured: boolean }
+const titleCollator = new Intl.Collator('en', {
+  sensitivity: 'base',
+  numeric: true,
+})
 
 export default function (server: Server, ctx: AppContext) {
-  const fetchApps = createFetchApps()
+  const fetchApps = createFetchApps(ctx)
+
   server.add(app.bsky.unspecced.getAtmosphereApps, {
-    auth: ctx.authVerifier.standardOptional,
+    auth: ctx.authVerifier.standardReadOptional(),
     handler: async ({ auth, params, req, signal }) => {
       const viewer = auth.credentials.iss
       const features = ctx.featureGatesClient.scope(
@@ -50,10 +66,19 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.unspecced.getAtmosphereApps.$lxm,
       })
       const allApps = await fetchApps(workerUrl, signal)
-      const apps =
-        params.category === undefined
-          ? allApps
-          : allApps.filter(({ card }) => card.category === params.category)
+      let apps: AppEntry[]
+      if (params.category === 'featured') {
+        // Featured apps keep the worker's curated order.
+        apps = allApps
+          .filter(({ featured }) => featured)
+          .slice(0, MAX_FEATURED_APPS)
+      } else {
+        apps = (
+          params.category === undefined
+            ? allApps
+            : allApps.filter(({ card }) => card.category === params.category)
+        ).toSorted(compareTitles)
+      }
       const dids = [...new Set(mapDefined(apps, ({ did }) => did))]
       const state = dids.length
         ? await ctx.hydrator.hydrateProfilesDetailed(dids, hydrateCtx, {
@@ -75,24 +100,24 @@ export default function (server: Server, ctx: AppContext) {
             }
           }),
         },
+        headers: resHeaders({ labelers: hydrateCtx.labelers }),
       }
     },
   })
 }
 
-function createFetchApps() {
-  // @NOTE The wrapper caps decoded response bytes, including compressed bodies.
-  const fetchConfig = safeFetchWrap({
-    timeout: 5000,
-    responseMaxSize: MAX_CONFIG_BYTES,
-  })
+function createFetchApps({ federatedFetch }: AppContext) {
+  const configFetch = pipe(
+    createTimedFetch(CONFIG_TIMEOUT, federatedFetch),
+    fetchMaxSizeProcessor(CONFIG_MAX_SIZE),
+  )
 
   return async function fetchApps(
     url: URL,
     signal: AbortSignal,
   ): Promise<AppEntry[]> {
     try {
-      const response = await fetchConfig(url, {
+      const response = await configFetch(url, {
         headers: { accept: 'application/json' },
         redirect: 'error',
         signal,
@@ -121,6 +146,16 @@ function createFetchApps() {
   }
 }
 
+// Alphabetical by title; untitled apps sort last. Ties keep worker order.
+function compareTitles(a: AppEntry, b: AppEntry): number {
+  if (a.card.title === undefined || b.card.title === undefined) {
+    return (
+      Number(a.card.title === undefined) - Number(b.card.title === undefined)
+    )
+  }
+  return titleCollator.compare(a.card.title, b.card.title)
+}
+
 const APP_CARD_FIELDS = [
   'id',
   'title',
@@ -144,5 +179,16 @@ function parseApp(entry: unknown): AppEntry | undefined {
     }),
   )
   if (!card.success) return
-  return { card: card.value, did: did.value ?? undefined }
+  // @NOTE The CMS avatarColor becomes overlayColor; an invalid one is dropped, not the card.
+  const avatarColor =
+    typeof raw.avatarColor === 'string' && HEX_COLOR.test(raw.avatarColor)
+      ? raw.avatarColor
+      : undefined
+  return {
+    card: avatarColor
+      ? { ...card.value, overlayColor: avatarColor }
+      : card.value,
+    did: did.value ?? undefined,
+    featured: raw.featured === true,
+  }
 }

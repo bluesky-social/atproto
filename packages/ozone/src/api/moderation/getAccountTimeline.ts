@@ -7,14 +7,17 @@ import { dateFromDatetime } from '../../mod-service/util.js'
 export default function (server: Server, ctx: AppContext) {
   server.add(tools.ozone.moderation.getAccountTimeline, {
     auth: ctx.authVerifier.modOrAdminToken,
-    handler: async ({ params }) => {
+    handler: async ({ params, auth }) => {
       const { did } = params
       const db = ctx.db
       const modService = ctx.modService(db)
       const [modEventHistory, accountHistory, plcHistory] =
         await Promise.allSettled([
           modService.getAccountTimeline(did),
-          getAccountHistory(ctx, did),
+          // @NOTE Even aggregated account history requires a trusted PDS read.
+          auth.credentials.isModerator
+            ? getAccountHistory(ctx, did)
+            : Promise.resolve<Record<string, Record<string, number>>>({}),
           getPlcHistory(ctx, did),
         ])
       const timelineByDay = new Map<

@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import * as plc from '@did-plc/lib'
 import type express from 'express'
+import type { Registry } from 'prom-client'
 import { type Keypair, Secp256k1Keypair } from '@atproto/crypto'
 import { type DidCache, IdResolver, MemoryCache } from '@atproto/identity'
 import { Client } from '@atproto/lex-client'
@@ -98,13 +99,14 @@ export type AppContextOptions = {
   verificationIssuer: VerificationIssuerCreator
 }
 
-export class AppContext {
+export class AppContext implements AsyncDisposable {
   constructor(private opts: AppContextOptions) {}
 
   static async fromConfig(
     cfg: OzoneConfig,
     secrets: OzoneSecrets,
     overrides?: Partial<AppContextOptions>,
+    register?: Registry,
   ): Promise<AppContext> {
     const db = new Database({
       url: cfg.db.postgresUrl,
@@ -141,7 +143,7 @@ export class AppContext {
     const idResolver = new IdResolver({
       plcUrl: cfg.identity.plcUrl,
       didCache,
-      fetch: cfg.service.devMode ? globalThis.fetch : undefined,
+      safeFetch: cfg.service.devMode ? globalThis.fetch : undefined,
     })
 
     const createAuthHeaders = (aud: string, lxm: string) =>
@@ -183,6 +185,8 @@ export class AppContext {
     const moderationServiceProfile = ModerationServiceProfile.creator(
       cfg,
       appviewClient,
+      createAuthHeaders,
+      register,
     )
     const modService = ModerationService.creator(
       signingKey,
@@ -411,5 +415,22 @@ export class AppContext {
     }
     if (!parsed) return defaultLabelerHeader([])
     return parsed
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    // @TODO Use a disposable stack when Node24 becomes the min supported version
+    try {
+      await this.idResolver[Symbol.asyncDispose]()
+    } finally {
+      try {
+        await this.backgroundQueue.destroy()
+      } finally {
+        try {
+          await this.sequencer.destroy()
+        } finally {
+          await this.db.close()
+        }
+      }
+    }
   }
 }

@@ -1,9 +1,16 @@
 import type { IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
 import type { NextFunction, Request, Response } from 'express'
+import type { JsonToLexOptions } from '@atproto/lex-json'
 import { l } from '@atproto/lex-schema'
 import type { ErrorResult, XRPCError } from './errors.js'
-import type { CalcKeyFn, CalcPointsFn, RateLimiterI } from './rate-limiter.js'
+import type {
+  CalcKeyFn,
+  CalcPointsFn,
+  RateLimiterErrorHandler,
+  RateLimiterI,
+} from './rate-limiter.js'
+import type { Overwrite } from './util.js'
 
 export type Awaitable<T> = T | Promise<T>
 
@@ -22,6 +29,13 @@ export type Options = {
     global?: ServerRateLimitDescription<HandlerContext>[]
     shared?: ServerRateLimitDescription<HandlerContext>[]
     bypass?: (ctx: HandlerContext) => boolean
+    /**
+     * Skip route-specific rate limits that don't define their own `calcKey`,
+     * and so would otherwise be keyed on the client IP. Useful when an
+     * upstream proxy already enforces per-IP limits. Shared and global rate
+     * limits are not affected.
+     */
+    skipDefaultKeyedRouteLimits?: boolean
   }
   /**
    * By default, errors are converted to {@link XRPCError} using
@@ -92,9 +106,17 @@ export const handlerPipeThrough = l.union([
 
 export type HandlerPipeThrough = l.Infer<typeof handlerPipeThrough>
 
+/** An HTTP redirect that bypasses Lexicon response body validation. */
+export type HandlerRedirect = {
+  status: 301 | 302 | 303 | 307 | 308
+  location: string
+  headers?: Headers
+}
+
 export type Auth = void | AuthResult
 export type Input = void | HandlerInput
-export type Output = void | HandlerSuccess | HandlerPipeThrough | ErrorResult
+export type Output =
+  void | HandlerSuccess | HandlerPipeThrough | HandlerRedirect | ErrorResult
 
 export type AuthVerifier<C, A extends AuthResult = AuthResult> =
   ((ctx: C) => Awaitable<A | ErrorResult>) | ((ctx: C) => Awaitable<A>)
@@ -126,7 +148,9 @@ export type MethodHandler<
   P extends Params = Params,
   I extends Input = Input,
   O extends Output = Output,
-> = (ctx: HandlerContext<A, P, I>) => Awaitable<O | HandlerPipeThrough>
+> = (
+  ctx: HandlerContext<A, P, I>,
+) => Awaitable<O | HandlerPipeThrough | HandlerRedirect>
 
 export type RateLimiterCreator<T extends HandlerContext = HandlerContext> = <
   C extends T = T,
@@ -137,6 +161,7 @@ export type RateLimiterCreator<T extends HandlerContext = HandlerContext> = <
   calcKey: CalcKeyFn<C>
   calcPoints: CalcPointsFn<C>
   failClosed?: boolean
+  onError?: RateLimiterErrorHandler<C>
 }) => RateLimiterI<C>
 
 export type ServerRateLimitDescription<
@@ -161,6 +186,7 @@ export type RouteRateLimitOpts<C extends HandlerContext = HandlerContext> = {
   points: number
   calcKey?: CalcKeyFn<C>
   calcPoints?: CalcPointsFn<C>
+  failClosed?: boolean
 }
 
 export type RateLimitOpts<C extends HandlerContext = HandlerContext> =
@@ -177,6 +203,23 @@ export type RouteOptions = {
   jsonLimit?: number
   textLimit?: number
   paramsParseLoose?: boolean
+  /**
+   * Options used to decode (`jsonToLex`) and validate (`schema.parse`) JSON
+   * request payloads. Only supported by routes registered with `server.add()`.
+   */
+  inputProcessingOptions?: Overwrite<
+    JsonToLexOptions & l.ParseOptions,
+    {
+      // @NOTE JsonToLexOptions and l.ParseOptions both have a "strict"
+      // property, with different defaults. Both are kept when unset.
+      /**
+       * Applies to both decoding and validation when set. When unset, JSON
+       * decoding uses lenient limits (`false`) while schema validation stays
+       * strict (`true`).
+       */
+      strict?: boolean
+    }
+  >
 }
 
 export type MethodAuth<
@@ -232,7 +275,7 @@ export type LexMethodParams<M extends l.Procedure | l.Query | l.Subscription> =
   l.InferMethodParams<M>
 
 export type LexMethodInput<M extends l.Procedure | l.Query> =
-  l.InferMethodInput<M, Readable>
+  l.InferParsedMethodInput<M, Readable>
 
 export type LexMethodOutput<M extends l.Procedure | l.Query> =
   l.InferMethodOutput<M, Readable> extends undefined
@@ -311,6 +354,15 @@ export function isHandlerSuccess(output: Output): output is HandlerSuccess {
     (!('status' in output) ||
       output.status == null ||
       Number(output.status) < 400)
+  )
+}
+
+export function isHandlerRedirect(output: Output): output is HandlerRedirect {
+  return (
+    output != null &&
+    'location' in output &&
+    typeof output.location === 'string' &&
+    [301, 302, 303, 307, 308].includes(output.status)
   )
 }
 

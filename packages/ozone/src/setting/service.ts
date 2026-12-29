@@ -73,20 +73,31 @@ export class SettingService {
       createdAt: Date
       updatedAt: Date
     },
-  ): Promise<void> {
-    await this.db.db
+    manageableRoles?: readonly Member['role'][],
+  ): Promise<Selectable<Setting> | undefined> {
+    return this.db.db
       .insertInto('setting')
       .values(option)
       .onConflict((oc) => {
-        return oc.columns(['key', 'scope', 'did']).doUpdateSet({
+        const update = oc.columns(['key', 'scope', 'did']).doUpdateSet({
           value: option.value as LexMap,
           updatedAt: option.updatedAt,
           description: option.description,
           managerRole: option.managerRole,
           lastUpdatedBy: option.lastUpdatedBy,
         })
+        // @NOTE Check the current role even if it changed since the handler read it.
+        return manageableRoles
+          ? update.where((eb) =>
+              eb.or([
+                eb('setting.managerRole', 'is', null),
+                eb('setting.managerRole', 'in', manageableRoles),
+              ]),
+            )
+          : update
       })
-      .execute()
+      .returningAll()
+      .executeTakeFirst()
   }
 
   async removeOptions(
@@ -94,7 +105,7 @@ export class SettingService {
     filters: {
       did?: DidString
       scope: SettingScope
-      managerRole: Member['role'][]
+      managerRole: readonly Member['role'][]
     },
   ): Promise<void> {
     if (!keys.length) return

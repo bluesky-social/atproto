@@ -2,7 +2,11 @@ import { assert, describe, expect, it, vi } from 'vitest'
 import { CloseCode } from '../src/lib/close-codes.js'
 import { CloseError, SocketError } from '../src/lib/errors.js'
 import type { CloseEventDetail, DataMode } from '../src/message-channel.js'
-import type { Transport, TransportFactory } from '../src/transport/transport.js'
+import type {
+  Transport,
+  TransportFactory,
+  TransportOptions,
+} from '../src/transport/transport.js'
 import {
   type Awaitable,
   type WebSocketOptions,
@@ -39,6 +43,8 @@ function scripted(steps: Step[]) {
     queueMicrotask(() => options.onOpen(transport))
     const transport: Transport<'auto'> = {
       async send() {},
+      close() {},
+      protocol: '',
       async *[Symbol.asyncIterator]() {
         for (const m of step.messages) yield m
         if (step.end === 'error') {
@@ -77,6 +83,8 @@ function parkingTransport() {
     queueMicrotask(() => options.onOpen(transport))
     const transport: Transport<'auto'> = {
       async send() {},
+      close() {},
+      protocol: '',
       [Symbol.asyncIterator]: () => ({
         next: () =>
           new Promise<never>((_resolve, reject) => {
@@ -137,6 +145,38 @@ describe(createWebSocket, () => {
     const websocket = createWebSocket(createTransport)
     await drain(websocket(async () => 'ws://async', noBackoff))
     expect(urls).toEqual(['ws://async'])
+  })
+
+  it('classifies a url function failure like a failed dial', async () => {
+    const { createTransport, urls } = scripted([
+      { messages: ['a'], end: 'clean' },
+    ])
+    const websocket = createWebSocket(createTransport)
+    const failure = new SocketError(new Error('lookup failed'))
+    const onReconnect = vi.fn()
+    let n = 0
+    const url = async () => {
+      if (n++ === 0) throw failure
+      return 'ws://x'
+    }
+    expect(await drain(websocket(url, { ...noBackoff, onReconnect }))).toEqual([
+      'a',
+    ])
+    expect(onReconnect).toHaveBeenCalledExactlyOnceWith(failure, { attempt: 0 })
+    expect(urls).toEqual(['ws://x'])
+  })
+
+  it('reports a fatal url function failure to onError', async () => {
+    const { createTransport, urls } = scripted([])
+    const websocket = createWebSocket(createTransport)
+    const failure = new Error('no url')
+    const onError = vi.fn()
+    const url = () => {
+      throw failure
+    }
+    await expect(drain(websocket(url, { onError }))).rejects.toBe(failure)
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure)
+    expect(urls).toEqual([])
   })
 
   it('tears each connection down when it ends', async () => {
@@ -237,9 +277,9 @@ describe(createWebSocket, () => {
         },
       })
       await expect(drain(gen)).rejects.toBeInstanceOf(CloseError)
-      // Both report attempt 0: each connection opened before closing, and a
-      // stable open resets the counter.
-      expect(attempts).toEqual([0, 0])
+      // The second reports attempt 1: its connection closed (1002) as soon as it
+      // opened, too soon to start the backoff over (see stableAfterMs).
+      expect(attempts).toEqual([0, 1])
     })
   })
 
@@ -272,6 +312,8 @@ describe(createWebSocket, () => {
         const n = attempt++
         const transport: Transport<'auto'> = {
           async send() {},
+          close() {},
+          protocol: '',
           async *[Symbol.asyncIterator]() {
             if (n === 0) {
               options.onOpen(transport)
@@ -474,6 +516,60 @@ describe(createWebSocket, () => {
     })
   })
 
+  describe('throw()', () => {
+    // Stands in for a message that proves the connection unusable, the way an
+    // XRPC error frame does.
+    class BadMessageError extends Error {}
+
+    it('ends the connection and classifies the error like a connection failure', async () => {
+      const { createTransport, signals } = scripted([
+        { messages: ['a', 'bad', 'lost'], end: 'clean' },
+        { messages: ['b'], end: 'clean' },
+      ])
+      const onReconnect = vi.fn()
+      const onError = vi.fn()
+      const websocket = createWebSocket(createTransport)
+      const gen = websocket('ws://x', {
+        ...noBackoff,
+        onReconnect,
+        onError,
+        shouldReconnect: (error) => error instanceof BadMessageError,
+      })
+      expect(await gen.next()).toEqual({ value: 'a', done: false })
+      expect(await gen.next()).toEqual({ value: 'bad', done: false })
+      // 'lost' was buffered behind the bad message on the same connection, so it
+      // is discarded with it rather than yielded from a connection the caller
+      // just declared unusable.
+      expect(await gen.throw(new BadMessageError())).toEqual({
+        value: 'b',
+        done: false,
+      })
+      expect(onReconnect).toHaveBeenCalledExactlyOnceWith(
+        expect.any(BadMessageError),
+        { attempt: 0 },
+      )
+      expect(signals[0].aborted).toBe(true)
+      expect(await gen.next()).toEqual({ value: undefined, done: true })
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('rejects with the error when the policy declines to retry', async () => {
+      const { createTransport, urls } = scripted([
+        { messages: ['bad'], end: 'clean' },
+        { messages: ['b'], end: 'clean' },
+      ])
+      const onError = vi.fn()
+      const websocket = createWebSocket(createTransport)
+      const gen = websocket('ws://x', { ...noBackoff, onError })
+      await gen.next()
+      // The default policy only retries ws-client's own retryable errors.
+      const error = new BadMessageError()
+      await expect(gen.throw(error)).rejects.toBe(error)
+      expect(onError).toHaveBeenCalledExactlyOnceWith(error)
+      expect(urls).toHaveLength(1)
+    })
+  })
+
   describe('per-attempt state', () => {
     it('fails fast when the transport cannot be constructed', async () => {
       // The transports fail loudly at construction on purpose: a malformed url,
@@ -502,6 +598,8 @@ describe(createWebSocket, () => {
         if (attempt++ > 0) throw dialFailure
         const transport: Transport<'auto'> = {
           async send() {},
+          close() {},
+          protocol: '',
           async *[Symbol.asyncIterator]() {
             options.onOpen(transport)
             yield 'from the first connection'
@@ -537,13 +635,86 @@ describe(createWebSocket, () => {
     })
   })
 
-  it('resets the backoff after a successful open', async () => {
+  describe('backoff', () => {
+    // The backoffs before each of two reconnects: the second follows a
+    // connection that opened, then ended as `second` does (by default, failed).
+    // Each is drawn at 125% of its base (1s, then 2s unless the backoff started
+    // over).
+    async function backoffs(
+      options: WebSocketOptions<'auto'> = {},
+      second: Step = {
+        messages: ['a'],
+        end: 'error',
+        error: new SocketError(new Error('2')),
+      },
+    ) {
+      using _random = vi.spyOn(Math, 'random').mockReturnValue(0.75)
+      const { createTransport } = scripted([
+        { messages: [], end: 'error', error: new SocketError(new Error('1')) },
+        second,
+        { messages: [], end: 'clean' },
+      ])
+      const delays: number[] = []
+      using _spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+        fn: () => void,
+        ms?: number,
+      ) => {
+        delays.push(ms ?? 0)
+        fn()
+        return 0
+      }) as unknown as typeof setTimeout)
+      const websocket = createWebSocket(createTransport)
+      await drain(websocket('ws://x', options))
+      expect(delays).toHaveLength(2)
+      return delays
+    }
+
+    it('escalates across connections that fail before stableAfterMs', async () => {
+      // A scripted connection fails as soon as its messages are read.
+      expect(await backoffs()).toEqual([1250, 2500])
+    })
+
+    it('starts over after a connection that stayed up for stableAfterMs', async () => {
+      let now = 0
+      using _now = vi
+        .spyOn(performance, 'now')
+        .mockImplementation(() => (now += 5000))
+      // Both first-attempt-sized: the second connection was up for 5s.
+      expect(await backoffs()).toEqual([1250, 1250])
+    })
+
+    it('starts over after a normal close, however soon it comes', async () => {
+      // A server that closes after each batch, re-dialed by the policy. The
+      // last connection's plain 1000 ends the stream.
+      const delays = await backoffs(
+        {
+          shouldReconnect: (error) =>
+            error instanceof SocketError ||
+            (error instanceof CloseError && error.reason === 'batch'),
+        },
+        {
+          messages: ['a'],
+          end: 'clean',
+          detail: { code: CloseCode.Normal, reason: 'batch', wasClean: true },
+        },
+      )
+      expect(delays).toEqual([1250, 1250])
+    })
+
+    it('starts over after any connection that opens with a stableAfterMs of 0', async () => {
+      expect(await backoffs({ stableAfterMs: 0 })).toEqual([1250, 1250])
+    })
+  })
+
+  it('restarts the backoff only after a stable connection', async () => {
     const { createTransport } = scripted([
       { messages: [], end: 'error', error: new SocketError(new Error('1')) },
       { messages: ['a'], end: 'error', error: new SocketError(new Error('2')) },
       { messages: [], end: 'clean' },
     ])
     const delays: number[] = []
+    // Pin the jitter: the jittered ranges of the first two backoffs overlap.
+    using _random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
     using _spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
       fn: () => void,
       ms?: number,
@@ -553,11 +724,141 @@ describe(createWebSocket, () => {
       return 0
     }) as unknown as typeof setTimeout)
     const websocket = createWebSocket(createTransport)
-    await drain(websocket('ws://x'))
-    // Both backoffs are first-attempt-sized — ~1s, not 1s then 2s — because the
-    // second failure followed a successful open, which resets the counter.
-    expect(delays).toHaveLength(2)
-    expect(delays[0]).toBeLessThan(2000)
-    expect(delays[1]).toBeLessThan(2000)
+    await drain(websocket('ws://x', { stableAfterMs: 60_000 }))
+    // The open in between was too short-lived to restart the backoff, so the
+    // second backoff escalates.
+    expect(delays).toEqual([1000, 2000])
+  })
+
+  it('forwards the dial and payload options to the transport', async () => {
+    const seen: TransportOptions<DataMode>[] = []
+    const { createTransport } = scripted([{ messages: [], end: 'clean' }])
+    const capturing = ((options) => {
+      seen.push(options)
+      return createTransport(options)
+    }) as TransportFactory
+    const lookup = () => {}
+    const websocket = createWebSocket(capturing)
+    await drain(
+      websocket('ws://x', {
+        heartbeat: { intervalMs: 20_000, timeoutMs: 10_000 },
+        handshakeTimeoutMs: 5_000,
+        maxPayload: 4_194_304,
+        lookup,
+      }),
+    )
+    expect(seen[0]).toMatchObject({
+      heartbeat: { intervalMs: 20_000, timeoutMs: 10_000 },
+      handshakeTimeoutMs: 5_000,
+      maxPayload: 4_194_304,
+      lookup,
+    })
+  })
+
+  describe('beforeReconnect', () => {
+    it('holds the redial until it resolves', async () => {
+      const { createTransport, urls } = scripted([
+        {
+          messages: ['a'],
+          end: 'error',
+          error: new SocketError(new Error('x')),
+        },
+        { messages: ['b'], end: 'clean' },
+      ])
+      let release!: () => void
+      const beforeReconnect = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+      )
+      const websocket = createWebSocket(createTransport)
+      const gen = websocket('ws://x', { ...noBackoff, beforeReconnect })
+      expect(await gen.next()).toEqual({ value: 'a', done: false })
+      const pull = gen.next()
+      await vi.waitFor(() =>
+        expect(beforeReconnect).toHaveBeenCalledWith({
+          attempt: 0,
+          signal: expect.any(AbortSignal),
+        }),
+      )
+      // Well past the (zero) backoff: only the gate holds the redial now.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(urls).toHaveLength(1)
+      release()
+      expect(await pull).toEqual({ value: 'b', done: false })
+      expect(urls).toHaveLength(2)
+      await gen.return()
+    })
+
+    it('ends the stream with its rejection', async () => {
+      const { createTransport, urls } = scripted([
+        { messages: [], end: 'error', error: new SocketError(new Error('x')) },
+      ])
+      const refusal = new Error('refused')
+      const onClose = vi.fn()
+      const websocket = createWebSocket(createTransport)
+      await expect(
+        drain(
+          websocket('ws://x', {
+            beforeReconnect: async () => {
+              throw refusal
+            },
+            onClose,
+          }),
+        ),
+      ).rejects.toBe(refusal)
+      expect(urls).toHaveLength(1)
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    // A `beforeReconnect` that settles when its signal aborts.
+    function settlesOnAbort(signal: AbortSignal, error: unknown) {
+      return new Promise<never>((_resolve, reject) => {
+        if (signal.aborted) reject(error)
+        signal.addEventListener('abort', () => reject(error), { once: true })
+      })
+    }
+
+    it('hands it an aborted signal when the stream aborted before the wait', async () => {
+      const { createTransport } = scripted([
+        { messages: [], end: 'error', error: new SocketError(new Error('x')) },
+      ])
+      const controller = new AbortController()
+      const reason = new Error('stop')
+      let handedAborted: boolean | undefined
+      const websocket = createWebSocket(createTransport)
+      const gen = websocket('ws://x', {
+        signal: controller.signal,
+        shouldReconnect: () => {
+          controller.abort(reason)
+          return true
+        },
+        beforeReconnect: ({ signal }) => {
+          handedAborted = signal.aborted
+          return settlesOnAbort(signal, signal.reason)
+        },
+      })
+      await expect(gen.next()).rejects.toBe(reason)
+      expect(handedAborted).toBe(true)
+    })
+
+    it('surfaces the abort reason once the signal aborts', async () => {
+      const { createTransport } = scripted([
+        { messages: [], end: 'error', error: new SocketError(new Error('x')) },
+      ])
+      const controller = new AbortController()
+      const reason = new Error('stop')
+      const websocket = createWebSocket(createTransport)
+      const gen = websocket('ws://x', {
+        ...noBackoff,
+        signal: controller.signal,
+        beforeReconnect: ({ signal }) => {
+          queueMicrotask(() => controller.abort(reason))
+          return settlesOnAbort(signal, new Error('gate stopped'))
+        },
+      })
+      await expect(gen.next()).rejects.toBe(reason)
+    })
   })
 })

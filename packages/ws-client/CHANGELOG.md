@@ -1,5 +1,53 @@
 # @atproto/ws-client
 
+## 0.2.4
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add the `beforeReconnect({ attempt, signal })` hook, awaited alongside the backoff before each redial, so a new connection can wait for whatever the previous one left running. `signal` aborts with the stream, and a rejection ends the stream with that error.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `CloseCode.ServiceRestart` (1012) and `CloseCode.TryAgainLater` (1013).
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export `backoffMs()`, the reconnect backoff schedule.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add the `handshakeTimeoutMs` option, which ends a dial whose opening handshake has not completed in time with a `HandshakeTimeoutError`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `heartbeat.timeoutMs` (Node.js), a deadline for a sign of life after each ping. It defaults to, and is capped at, the ping interval.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add the `lookup` option (Node.js), a `LookupFunction` that resolves the host in place of `dns.lookup()`. Like `headers`, it throws in the browser.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add the `maxPayload` option (Node.js), the size of the largest message accepted (default 100 MiB).
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - On Node.js, a message over the payload limit fails the connection with a non-retryable `MessageTooBigError` and a `1009` close, rather than a retryable `SocketError`, so under the default reconnect policy the stream ends instead of reconnecting.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `Sender.close(code, reason?)`, which ends one connection with a `CloseError` of `code`, leaving what follows to the reconnect policy. As with an abort, `CloseCode.Abnormal` (`1006`) drops the socket (Node.js), and a code the platform cannot send goes out as `1000`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `Sender.protocol`, the subprotocol selected by the server.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Expose the response `headers` on `UnexpectedResponseError`, alongside its `status` and `statusText`. Its constructor now takes them as a required third argument: `new UnexpectedResponseError(status, statusText, headers)`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - On Node.js, aborting with a `CloseError` whose code `ws` cannot send no longer throws from the abort listener and leaves the socket closing: `1006` (`CloseCode.Abnormal`) drops the socket without a closing handshake, and any other such code closes with `1000`.
+
+## 0.2.3
+
+### Patch Changes
+
+- [#6037](https://github.com/bluesky-social/atproto/pull/6037) [`6a61eaf`](https://github.com/bluesky-social/atproto/commit/6a61eafd85b32fcefa37f327b2a51b7f923692ac) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Jitter the reconnect backoff by ±50% around its exponential base (`2^attempt` seconds), after capping that base at `maxReconnectSeconds`, rather than by ±0.5s and then capping the delay. Clients dropped together now keep spreading out once capped, instead of all retrying every `maxReconnectSeconds`. A capped delay is now between 0.5 and 1.5 times `maxReconnectSeconds`.
+
+- [#6037](https://github.com/bluesky-social/atproto/pull/6037) [`6a61eaf`](https://github.com/bluesky-social/atproto/commit/6a61eafd85b32fcefa37f327b2a51b7f923692ac) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Only start the reconnect backoff over after a connection that stayed up for `stableAfterMs` (a new option, default `5000`) or that the server ended with a normal close (`1000`), rather than after any connection that opens. An endpoint that accepts connections and then fails them right away (an error frame, an immediate close with any other code, a message the consumer rejects with `throw()`) is now retried with an escalating backoff instead of every ~1s. The `attempt` a custom `shouldReconnect` receives keeps counting across such connections, so a policy like `attempt < 5` now gives up after five of them. `stableAfterMs: 0` restores the previous behavior.
+
+## 0.2.2
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+
+- [#5885](https://github.com/bluesky-social/atproto/pull/5885) [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Stop retrying WebSocket upgrades the server rejects with a non-transient HTTP status (e.g. `404`) on Node.js. A non-101 response now fails the connection with an `UnexpectedResponseError` (exposing `status` and `statusText`), retried only for 408, 425, 429, 500, 502, 503, 504, 522 and 524.
+
+- [#5885](https://github.com/bluesky-social/atproto/pull/5885) [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Declare the package free of side effects (`"sideEffects": false`), so that bundlers can drop it when it is imported but unused.
+
+- [#5885](https://github.com/bluesky-social/atproto/pull/5885) [`6ee0f4d`](https://github.com/bluesky-social/atproto/commit/6ee0f4d7971dcc71efaab785aff4d4ef341a1c32) Thanks [@matthieusieben](https://github.com/matthieusieben)! - A function-valued `url` that throws (or rejects) now fails that connection attempt: the error is classified by `shouldReconnect` and reported to `onReconnect` or `onError`, like any connection failure, instead of rejecting the stream directly.
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import fsSync from 'node:fs'
-import fs from 'node:fs/promises'
+import fs, { type FileHandle } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
@@ -220,28 +221,37 @@ export class BlobDiskCache implements BlobCache {
   }
 
   async get(fileId: string) {
+    let handle: FileHandle
     try {
-      const handle = await fs.open(path.join(this.tempDir, fileId), 'r')
-      const { size } = await handle.stat()
-      if (size === 0) {
-        throw new BlobNotFoundError()
-      }
-      return Object.assign(handle.createReadStream(), { size })
+      handle = await fs.open(path.join(this.tempDir, fileId), 'r')
     } catch (err) {
       if (isErrnoException(err) && err.code === 'ENOENT') {
         throw new BlobNotFoundError()
       }
       throw err
     }
+    try {
+      const { size } = await handle.stat()
+      // An empty entry can be left over by versions that wrote in place.
+      if (size === 0) throw new BlobNotFoundError()
+      return Object.assign(handle.createReadStream(), { size })
+    } catch (err) {
+      await handle.close()
+      throw err
+    }
   }
 
   async put(fileId: string, stream: Readable) {
     const filename = path.join(this.tempDir, fileId)
+    // Written aside and renamed into place once complete, so that readers never
+    // see a partial entry: the response this is cached from ends before the
+    // write does, and the write may fail midway.
+    const tmpFilename = `${filename}.${randomUUID()}.tmp`
     try {
-      await fs.writeFile(filename, stream, { flag: 'wx' })
+      await fs.writeFile(tmpFilename, stream, { flag: 'wx' })
+      await fs.rename(tmpFilename, filename)
     } catch (err) {
-      // Do not overwrite existing file, just ignore the error
-      if (isErrnoException(err) && err.code === 'EEXIST') return
+      await fs.rm(tmpFilename, { force: true })
       throw err
     } finally {
       stream.destroy()

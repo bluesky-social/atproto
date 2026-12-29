@@ -1,5 +1,5 @@
-import { DAY, HOUR } from '@atproto/common-web'
-import type { CacheResult, DidCache, DidDocument } from '../types.js'
+import { DAY, type DidDocument, HOUR } from '@atproto/common-web'
+import type { CacheResult, DidCache } from './did-cache.js'
 
 type CacheVal = {
   doc: DidDocument

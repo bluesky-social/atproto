@@ -1,0 +1,22 @@
+{
+  "lexicon": 1,
+  "id": "internal.bsky.moderation.defs",
+  "defs": {
+    "moderationOptions": {
+      "type": "object",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services]",
+      "properties": {
+        "includeTakedowns": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include taken-down accounts and posts."
+        },
+        "include3pBlocks": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include quoted posts even when the quoting and quoted authors block each other."
+        }
+      }
+    }
+  }
+}

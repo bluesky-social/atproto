@@ -1,16 +1,11 @@
 import assert from 'node:assert'
-import type * as http from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
+import { describe, expect, test } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XrpcClient } from '@atproto/xrpc'
 import type * as xrpcServer from '../src/index.js'
-import {
-  buildAddLexicons,
-  buildMethodLexicons,
-  closeServer,
-  createServer,
-} from './_util.js'
+import { serveFixture } from './_fixtures.js'
+import { buildAddLexicons, buildMethodLexicons } from './_util.js'
 
 const LEXICONS = [
   {
@@ -115,22 +110,20 @@ const handlers = {
 }
 
 for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
-  describe(buildServer, () => {
-    let s: http.Server
-    let client: XrpcClient
-    let url: string
-    beforeAll(async () => {
-      const server = await buildServer(LEXICONS, handlers)
-      s = await createServer(server)
-      const { port } = s.address() as AddressInfo
-      url = `http://localhost:${port}`
-      client = new XrpcClient(url, structuredClone(LEXICONS))
-    })
-    afterAll(async () => {
-      if (s) await closeServer(s)
-    })
+  const it = test
+    .extend(
+      'url',
+      { scope: 'file' },
+      serveFixture(() => buildServer(LEXICONS, handlers)),
+    )
+    .extend(
+      'client',
+      { scope: 'file' },
+      ({ url }) => new XrpcClient(url, structuredClone(LEXICONS)),
+    )
 
-    test('io.example.pingOne', async () => {
+  describe(buildServer, () => {
+    it('io.example.pingOne', async ({ client }) => {
       const res = await client.call('io.example.pingOne', {
         message: 'hello world',
       })
@@ -139,7 +132,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(res.data).toBe('hello world')
     })
 
-    test('io.example.pingTwo', async () => {
+    it('io.example.pingTwo', async ({ client }) => {
       const res = await client.call('io.example.pingTwo', {}, 'hello world', {
         encoding: 'text/plain',
       })
@@ -148,7 +141,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(res.data).toBe('hello world')
     })
 
-    test('io.example.pingThree', async () => {
+    it('io.example.pingThree', async ({ client }) => {
       const res = await client.call(
         'io.example.pingThree',
         {},
@@ -160,7 +153,7 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(new TextDecoder().decode(res.data)).toBe('hello world')
     })
 
-    test('io.example.pingFour', async () => {
+    it('io.example.pingFour', async ({ client }) => {
       const res = await client.call(
         'io.example.pingFour',
         {},

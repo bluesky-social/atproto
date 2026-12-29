@@ -18,6 +18,7 @@ message Record {
   google.protobuf.Timestamp sorted_at = 7;
   string takedown_ref = 8;
   repeated string tags = 9;
+  google.protobuf.Timestamp edited_at = 10;
 }
 
 message GetBlockRecordsRequest {
@@ -102,6 +103,28 @@ message GetPostRecordsResponse {
   // Complete canonical OP threads for roots represented by the requested
   // posts. AppView derives each post's index and count from these chains.
   repeated OpThread op_threads = 3;
+}
+
+message PostVersion {
+  Record record = 1;
+  // Zero is the original record. Each accepted edit increments the version.
+  int32 version = 2;
+  // Current net interactions whose strong reference uses this version's CID.
+  // Present only when the request includes interaction counts. Repeated CIDs
+  // have identical counts across their version entries.
+  PostInteractionCounts interaction_counts = 3;
+}
+
+message GetPostVersionsRequest {
+  // One app.bsky.feed.post record URI.
+  string uri = 1;
+  bool include_interaction_counts = 2;
+}
+
+message GetPostVersionsResponse {
+  // Accepted versions, newest first. An unedited post has one entry. Empty
+  // means the post is missing or deleted.
+  repeated PostVersion versions = 1;
 }
 
 message OpThread {
@@ -415,6 +438,14 @@ message GetInteractionCountsResponse {
   repeated int32 bookmarks = 5;
 }
 
+message PostInteractionCounts {
+  int32 likes = 1;
+  int32 reposts = 2;
+  int32 replies = 3;
+  int32 quotes = 4;
+  int32 bookmarks = 5;
+}
+
 message GetCountsForUsersRequest {
   repeated string dids = 1;
 }
@@ -454,6 +485,50 @@ message GetNewUserCountForRangeRequest {
 
 message GetNewUserCountForRangeResponse {
   int32 count = 1;
+}
+
+//
+// Feature Store
+//
+
+enum FeatureStore {
+  FEATURE_STORE_UNSPECIFIED = 0; // should throw an error (no default value)
+  FEATURE_STORE_AUTHOR = 1;
+  FEATURE_STORE_VIEWER = 2;
+  FEATURE_STORE_POST = 3;
+  FEATURE_STORE_CANDIDATE_GENERATOR = 4;
+  FEATURE_STORE_ATMOSPHERE_RECORD = 5;
+}
+
+message Feature {
+  string key = 1;
+  oneof value {
+    bool bool_val = 2;
+    string string_val = 3;
+    float float_val = 4;
+    sint32 sint_val = 5;
+    string json_val = 6;
+    sint64 sint64_val = 7;
+  }
+}
+
+message FeatureRequest {
+  string uid = 1;
+  repeated string keys = 2; // required, empty value throws an error
+}
+
+message GetFeaturesRequest {
+  FeatureStore store = 1;
+  repeated FeatureRequest requests = 2;
+}
+
+message FeatureResponse {
+  string uid = 1;
+  repeated Feature features = 2;
+}
+
+message GetFeaturesResponse {
+  repeated FeatureResponse entities = 1;
 }
 
 //
@@ -1304,6 +1379,10 @@ message PostsFilters {
   // the 2-char prefix of any `langs` field values of the post record.
   // e.g. a post with langs=["en-US", "fr"] matches ["en"] or ["fr", "ja"] but not ["ja"].
   repeated string languages = 7;
+
+  // Filter posts declaring any of these Topic values. Values are canonicalized before matching.
+  // SearchPostsV2 accepts at most 10 values across filters and exclude.
+  repeated string topics = 8;
 }
 
 message SearchPostsV2Request {
@@ -1378,6 +1457,23 @@ message SearchFeedGeneratorsV2Request {
 message SearchFeedGeneratorsV2Response {
   repeated SearchRecordResult feed_generators = 1;
   PageInfo page_info = 2;
+}
+
+message SearchTopicResult {
+  // Display value selected for this canonical Topic.
+  string value = 1;
+  int64 post_count = 2;
+  // Posts declaring this Topic within the recent count window (e.g. last 24h).
+  int64 post_count_window = 3;
+}
+
+message SearchTopicsRequest {
+  // Query may be empty to return the most active Topics.
+  SearchTypeaheadParams params = 1;
+}
+
+message SearchTopicsResponse {
+  repeated SearchTopicResult topics = 1;
 }
 
 message SearchStarterPacksV2Request {
@@ -1799,6 +1895,29 @@ message GetAtmosphereBacklinkCountsResponse {
   repeated AtmosphereBacklinkCounts results = 1;
 }
 
+//
+// Webpage associations
+//
+
+// Results preserve request order and duplicates, with normalized URLs.
+message GetWebpageAssociationsRequest {
+  repeated string urls = 1;
+}
+
+message GetWebpageAssociationsResponse {
+  repeated WebpageAssociations associations = 1;
+}
+
+// The last successful observation is returned even when due for refresh.
+message WebpageAssociations {
+  string url = 1;
+  // False means no saved observation, not a successful empty declaration list.
+  bool found = 2;
+  string final_url = 3;
+  repeated string uris = 4;
+  google.protobuf.Timestamp observed_at = 5;
+}
+
 service Service {
   //
   // Read Path
@@ -1813,6 +1932,7 @@ service Service {
   rpc GetListItemRecords(GetListItemRecordsRequest) returns (GetListItemRecordsResponse);
   rpc GetListRecords(GetListRecordsRequest) returns (GetListRecordsResponse);
   rpc GetPostRecords(GetPostRecordsRequest) returns (GetPostRecordsResponse);
+  rpc GetPostVersions(GetPostVersionsRequest) returns (GetPostVersionsResponse);
   rpc GetProfileRecords(GetProfileRecordsRequest) returns (GetProfileRecordsResponse);
   rpc GetActorChatDeclarationRecords(GetActorChatDeclarationRecordsRequest) returns (GetActorChatDeclarationRecordsResponse);
   rpc GetNotificationDeclarationRecords(GetNotificationDeclarationRecordsRequest) returns (GetNotificationDeclarationRecordsResponse);
@@ -1832,6 +1952,9 @@ service Service {
   rpc GetAtmosphereBacklinks(GetAtmosphereBacklinksRequest) returns (GetAtmosphereBacklinksResponse);
   rpc GetAtmosphereBacklinksByActor(GetAtmosphereBacklinksByActorRequest) returns (GetAtmosphereBacklinksByActorResponse);
   rpc GetAtmosphereBacklinkCounts(GetAtmosphereBacklinkCountsRequest) returns (GetAtmosphereBacklinkCountsResponse);
+
+  // Webpage associations
+  rpc GetWebpageAssociations(GetWebpageAssociationsRequest) returns (GetWebpageAssociationsResponse);
 
   // Follows
   rpc GetActorFollowsActors(GetActorFollowsActorsRequest) returns (GetActorFollowsActorsResponse);
@@ -1864,6 +1987,9 @@ service Service {
   rpc GetStarterPackCounts(GetStarterPackCountsRequest) returns (GetStarterPackCountsResponse);
   rpc GetListCounts(GetListCountsRequest) returns (GetListCountsResponse);
   rpc GetNewUserCountForRange(GetNewUserCountForRangeRequest) returns (GetNewUserCountForRangeResponse);
+
+  // Feature Store
+  rpc GetFeatures(GetFeaturesRequest) returns (GetFeaturesResponse);
 
   // Profile
   rpc GetActors(GetActorsRequest) returns (GetActorsResponse);
@@ -1935,6 +2061,7 @@ service Service {
   rpc SearchActorsV2(SearchActorsV2Request) returns (SearchActorsV2Response);
   rpc SearchActorsTypeahead(SearchActorsTypeaheadRequest) returns (SearchActorsTypeaheadResponse);
   rpc SearchFeedGeneratorsV2(SearchFeedGeneratorsV2Request) returns (SearchFeedGeneratorsV2Response);
+  rpc SearchTopics(SearchTopicsRequest) returns (SearchTopicsResponse);
   rpc SearchStarterPacksV2(SearchStarterPacksV2Request) returns (SearchStarterPacksV2Response);
 
   // Suggestions

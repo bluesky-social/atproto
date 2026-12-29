@@ -18,7 +18,9 @@ import type {
   ExternalRecordBacklinkCounts,
   ExternalRecordBacklinks,
   ExternalRecords,
+  ExternalRecordsByRef,
 } from '../hydration/external.js'
+import { genericRecordKey } from '../hydration/external.js'
 import {
   HydrateCtx,
   type HydrationState,
@@ -30,7 +32,10 @@ import { ImageUriBuilder } from '../image/uri.js'
 import { app, com, place, site, social } from '../lexicons/index.js'
 import { Service } from '../proto/bsky_connect.js'
 import { ActorInfo, GetActorsResponse } from '../proto/bsky_pb.js'
-import { LIVESTREAM_HEARTBEAT_WINDOW_MS } from './external.js'
+import {
+  LIVESTREAM_HEARTBEAT_WINDOW_MS,
+  isRecordAvailable,
+} from './external.js'
 import { Views } from './index.js'
 import type { Label } from './types.js'
 import { VideoUriBuilder } from './util.js'
@@ -70,6 +75,7 @@ const views = new Views({
 function createState() {
   return {
     externalRecords: new HydrationMap() as ExternalRecords,
+    externalRecordsByRef: new HydrationMap() as ExternalRecordsByRef,
     externalRecordBacklinks: new HydrationMap() as ExternalRecordBacklinks,
     externalRecordBacklinkCounts:
       new HydrationMap() as ExternalRecordBacklinkCounts,
@@ -276,7 +282,104 @@ describe('record modality views', () => {
       val: 'nudity',
       cts: createdAt,
     })
-    expect(view.likers).toBeUndefined()
+  })
+
+  test.each([
+    { url: 'https://pckt.blog', providerId: 'pckt.blog' },
+    { url: 'https://author.pckt.blog', providerId: 'pckt.blog' },
+    { url: 'https://Author.Leaflet.Pub', providerId: 'leaflet.pub' },
+    { url: 'https://offprint.app/publication', providerId: 'offprint.app' },
+    { url: 'https://custom.example.com', providerId: undefined },
+    { url: 'https://leaflet.pub.evil.com', providerId: undefined },
+    { url: 'https://notpckt.blog', providerId: undefined },
+  ])('attributes Standard.site views from $url', ({ url, providerId }) => {
+    const state = createState()
+    addPublication(state)
+    state.externalRecords.get(pubUri)!.record.url = url
+    addArticle(state)
+
+    const publication = views.externalRecordView(pubUri, state)
+    assert(publication)
+    assertValid(publication)
+    expect(publication.providerId).toBe(providerId)
+
+    const article = views.externalRecordView(docUri, state)
+    assert(article && app.bsky.embed.external.viewArticle.$isTypeOf(article))
+    assertValid(article)
+    expect(article.providerId).toBe(providerId)
+    expect(article.publisher?.providerId).toBe(providerId)
+
+    addArticle(state, url)
+    const looseArticle = views.externalRecordView(docUri, state)
+    assert(looseArticle)
+    assertValid(looseArticle)
+    expect(looseArticle.providerId).toBe(providerId)
+  })
+
+  test.each([
+    {
+      providerId: 'pckt.blog',
+      contentType: 'blog.pckt.content',
+      themeType: 'blog.pckt.theme',
+    },
+    {
+      providerId: 'leaflet.pub',
+      contentType: 'pub.leaflet.content',
+      themeType: 'pub.leaflet.publication#theme',
+    },
+    {
+      providerId: 'offprint.app',
+      contentType: 'app.offprint.content',
+      themeType: 'app.offprint.theme',
+    },
+  ])(
+    'attributes custom-domain records to $providerId',
+    ({ providerId, contentType, themeType }) => {
+      const state = createState()
+      addPublication(state)
+      const publicationRecord = state.externalRecords.get(pubUri)!.record
+      publicationRecord.theme = { $type: themeType }
+      const publication = views.externalRecordView(pubUri, state)
+      assert(publication)
+      assertValid(publication)
+      expect(publication.providerId).toBe(providerId)
+
+      addArticle(state)
+      const inherited = views.externalRecordView(docUri, state)
+      assert(
+        inherited && app.bsky.embed.external.viewArticle.$isTypeOf(inherited),
+      )
+      assertValid(inherited)
+      expect(inherited.providerId).toBe(providerId)
+      expect(inherited.publisher?.providerId).toBe(providerId)
+
+      publicationRecord.theme = { $type: 'blog.pckt.theme' }
+      state.externalRecords.get(docUri)!.record.content = { $type: contentType }
+      const article = views.externalRecordView(docUri, state)
+      assert(article)
+      assertValid(article)
+      expect(article.providerId).toBe(providerId)
+
+      addArticle(state, 'https://pckt.blog')
+      state.externalRecords.get(docUri)!.record.content = { $type: contentType }
+      const loose = views.externalRecordView(docUri, state)
+      assert(loose)
+      assertValid(loose)
+      expect(loose.providerId).toBe(providerId)
+    },
+  )
+
+  it('checks only the supplied record, never the latest map entry', () => {
+    const state = createState()
+    addGallery(state)
+    const latest = state.externalRecords!.get(galleryUri)!
+    expect(isRecordAvailable(latest, galleryUri, state, views)).toBe(true)
+    expect(isRecordAvailable(undefined, galleryUri, state, views)).toBe(false)
+    expect(isRecordAvailable(null, galleryUri, state, views)).toBe(false)
+    // $type must match the URI collection
+    expect(isRecordAvailable(latest, docUri, state, views)).toBe(false)
+    addLabel(state, galleryUri, '!takedown', true)
+    expect(isRecordAvailable(latest, galleryUri, state, views)).toBe(false)
   })
 
   it('builds a standalone publication without inventing timestamps or engagement', () => {
@@ -292,6 +395,120 @@ describe('record modality views', () => {
     expect(view.subscribers).toBeUndefined()
     expect(view.associatedProfiles).toEqual([])
   })
+
+  test.each([
+    {
+      name: 'article',
+      uri: docUri,
+      collection: site.standard.graph.recommend.$type,
+      add: addArticle,
+    },
+    {
+      name: 'gallery',
+      uri: galleryUri,
+      collection: social.grain.favorite.$type,
+      add: addGallery,
+    },
+  ] as const)(
+    'includes the viewer-owned like URI on a $name only when authenticated and known',
+    ({ uri, collection, add }) => {
+      const viewerDid: DidString = 'did:plc:viewer'
+      const state = {
+        ...createState(),
+        ctx: new HydrateCtx({
+          viewer: viewerDid,
+          labelers: { dids: [], redact: new Set() },
+          features: {} as never,
+        }),
+        externalRecordLikes: new HydrationMap<
+          AtUriString,
+          AtUriString | false
+        >(),
+      }
+      addPublication(state)
+      add(state)
+      const like = atUri(viewerDid, collection, 'like')
+      const viewer = (cid?: string) => {
+        const view = views.externalRecordView(uri, state, 0, cid)
+        assert(
+          view &&
+            (app.bsky.embed.external.viewArticle.$isTypeOf(view) ||
+              app.bsky.embed.external.viewGallery.$isTypeOf(view)),
+        )
+        assertValid(view)
+        return view.viewer
+      }
+      const info = state.externalRecords.get(uri)!
+      state.externalRecordsByRef.set(genericRecordKey({ uri, cid }), info)
+
+      expect(viewer()).toBeUndefined()
+      state.externalRecordLikes.set(uri, like)
+      expect(viewer()).toEqual({ like })
+      expect(viewer(cid)).toEqual({ like })
+      state.externalRecordLikes.set(uri, false)
+      expect(viewer()).toEqual({})
+      state.externalRecordLikes.set(uri, null)
+      expect(viewer()).toBeUndefined()
+      state.externalRecordLikes.set(uri, like)
+      state.ctx = state.ctx.copy({ viewer: null })
+      expect(viewer()).toBeUndefined()
+    },
+  )
+
+  test.each([
+    { name: 'publication', uri: pubUri },
+    { name: 'article publisher', uri: docUri },
+  ])(
+    'includes $name viewer state only when authenticated and known',
+    ({ uri }) => {
+      const viewerDid: DidString = 'did:plc:viewer'
+      const state = {
+        ...createState(),
+        ctx: new HydrateCtx({
+          viewer: viewerDid,
+          labelers: { dids: [], redact: new Set() },
+          features: {} as never,
+        }),
+        externalPublicationSubscriptions: new HydrationMap<
+          AtUriString,
+          AtUriString | false
+        >(),
+      }
+      addPublication(state)
+      addArticle(state)
+      const subscription = atUri(
+        viewerDid,
+        site.standard.graph.subscription.$type,
+        'sub',
+      )
+      const info = state.externalRecords.get(uri)!
+      state.externalRecordsByRef.set(genericRecordKey({ uri, cid }), info)
+      const viewer = (cid?: string) => {
+        const view = views.externalRecordView(uri, state, 0, cid)
+        assert(view)
+        assertValid(view)
+        return app.bsky.embed.external.viewArticle.$isTypeOf(view)
+          ? view.publisher?.viewer
+          : app.bsky.embed.external.viewArticlePublication.$isTypeOf(view)
+            ? view.viewer
+            : undefined
+      }
+
+      for (const version of [undefined, cid]) {
+        expect(viewer(version)).toBeUndefined()
+        state.externalPublicationSubscriptions.set(pubUri, subscription)
+        expect(viewer(version)).toEqual({ subscription })
+        state.externalPublicationSubscriptions.set(pubUri, false)
+        expect(viewer(version)).toEqual({})
+        state.externalPublicationSubscriptions.set(pubUri, null)
+        expect(viewer(version)).toBeUndefined()
+      }
+      state.externalPublicationSubscriptions.set(pubUri, subscription)
+      state.ctx = state.ctx.copy({ viewer: null })
+      expect(viewer()).toBeUndefined()
+      expect(viewer(cid)).toBeUndefined()
+    },
+  )
 
   it('builds a loose document and omits reading time for blank text', () => {
     const state = createState()
@@ -334,6 +551,62 @@ describe('record modality views', () => {
     },
   )
 
+  describe('images that fail their Lexicon constraints', () => {
+    const oversized = { ...blob, size: 1_000_001 }
+    const notAnImage = { ...blob, mimeType: 'application/pdf' }
+
+    it('keeps an oversized article cover image and publication icon', () => {
+      const state = createState()
+      addPublication(state)
+      addArticle(state)
+      state.externalRecords.get(pubUri)!.record.icon = oversized
+      state.externalRecords.get(docUri)!.record.coverImage = oversized
+      const view = views.externalRecordView(docUri, state)
+      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+      assertValid(view)
+      expect(view.image).toContain(blob.ref.toString())
+      expect(view.publisher?.logo).toContain(blob.ref.toString())
+    })
+
+    it('omits a cover image and icon with a non-image MIME type', () => {
+      const state = createState()
+      addPublication(state)
+      addArticle(state)
+      state.externalRecords.get(pubUri)!.record.icon = notAnImage
+      state.externalRecords.get(docUri)!.record.coverImage = notAnImage
+      const view = views.externalRecordView(docUri, state)
+      assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
+      assertValid(view)
+      expect(view.image).toBeUndefined()
+      expect(view.publisher?.title).toBe('A publication')
+      expect(view.publisher?.logo).toBeUndefined()
+    })
+
+    it('keeps an oversized livestream thumbnail', () => {
+      const state = createState()
+      addRecord(
+        state,
+        streamUri,
+        place.stream.livestream.$build({
+          title: 'A stream',
+          createdAt,
+          thumb: oversized,
+        }),
+      )
+      const view = views.externalRecordView(streamUri, state)
+      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+      expect(view.image).toContain(blob.ref.toString())
+    })
+
+    it('still rejects a record that is invalid apart from its image', () => {
+      const state = createState()
+      addArticle(state, 'https://example.com/blog')
+      state.externalRecords.get(docUri)!.record.coverImage = oversized
+      state.externalRecords.get(docUri)!.record.title = 1
+      expect(views.externalRecordView(docUri, state)).toBeUndefined()
+    })
+  })
+
   it('builds a gallery in position order, defaulting missing positions without mutating records', () => {
     const state = createState()
     addGallery(state)
@@ -348,6 +621,7 @@ describe('record modality views', () => {
     assert(view && app.bsky.embed.external.viewGallery.$isTypeOf(view))
     assertValid(view)
     expect(view.uri).toBe(`https://grain.social/profile/${did}/gallery/gallery`)
+    expect(view.providerId).toBe('grain.social')
     expect(view.description).toBe('')
     expect(
       view.items
@@ -375,6 +649,26 @@ describe('record modality views', () => {
     )
     expect(state.externalRecordBacklinks.get(galleryUri)).toEqual(before)
   })
+
+  test.each([
+    { counts: undefined, expected: undefined },
+    { counts: {}, expected: 0 },
+    { counts: { [social.grain.gallery.item.$type]: 27 }, expected: 27 },
+  ])(
+    'uses the gallery item backlink total for photoCount: $expected',
+    ({ counts, expected }) => {
+      const state = createState()
+      addGallery(state)
+      addPhoto(state, 'preview')
+      if (counts) state.externalRecordBacklinkCounts.set(galleryUri, counts)
+
+      const view = views.externalRecordView(galleryUri, state)
+      assert(view && app.bsky.embed.external.viewGallery.$isTypeOf(view))
+      assertValid(view)
+      expect(view.photoCount).toBe(expected)
+      expect(view.items).toMatchObject([{ alt: 'preview' }])
+    },
+  )
 
   it('drops unrelated, foreign-authored, duplicate, missing, invalid, and taken-down gallery items', () => {
     const state = createState()
@@ -509,6 +803,7 @@ describe('record modality views', () => {
       const view = streamView(fields)
       assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
       assertValid(view)
+      expect(view.providerId).toBe('stream.place')
       return view.active
     }
 
@@ -552,10 +847,8 @@ describe('record modality views', () => {
 
     it('treats an explicit endedAt as ended despite a fresh heartbeat', () => {
       const endedAt = seenAgo(30 * SECOND)
-      const view = streamView({
-        lastSeenAt: seenAgo(SECOND),
-        endedAt,
-      })
+      const lastSeenAt = seenAgo(SECOND)
+      const view = streamView({ lastSeenAt, endedAt })
       assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
       assertValid(view)
       expect(view).toMatchObject({
@@ -564,18 +857,51 @@ describe('record modality views', () => {
         createdAt,
         startedAt: createdAt,
         endedAt,
+        lastSeenAt,
         description: '',
         image: `https://cdn.example.com/img/feed_thumbnail/plain/${did}/${blob.ref}`,
       })
     })
 
-    it('does not fall back to a recent createdAt without a heartbeat', () => {
-      const view = streamView({ createdAt: seenAgo(SECOND) })
-      assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
-      assertValid(view)
-      expect(view.active).toBe(false)
-      expect(view.endedAt).toBeUndefined()
+    test.each([
+      { note: 'recent', ago: SECOND, active: true },
+      { note: 'at the window boundary', ago: window, active: false },
+      { note: 'stale', ago: 10 * MINUTE, active: false },
+      { note: 'slightly future', ago: -SECOND, active: true },
+      { note: 'far future', ago: -DAY, active: false },
+    ])(
+      'uses a $note createdAt before the first heartbeat',
+      ({ ago, active }) => {
+        const view = streamView({ createdAt: seenAgo(ago) })
+        assert(view && app.bsky.embed.external.viewLivestream.$isTypeOf(view))
+        assertValid(view)
+        expect(view.active).toBe(active)
+        expect(view.lastSeenAt).toBeUndefined()
+        expect(view.endedAt).toBeUndefined()
+      },
+    )
+
+    it('does not let a recent createdAt override a stale heartbeat', () => {
+      expect(
+        activity({
+          createdAt: seenAgo(SECOND),
+          lastSeenAt: seenAgo(10 * MINUTE),
+        }),
+      ).toBe(false)
     })
+
+    test.each([
+      { note: 'past', ago: SECOND, active: false },
+      { note: 'present', ago: 0, active: false },
+      { note: 'future', ago: -SECOND, active: true },
+    ])(
+      'honors a $note endedAt before the first heartbeat',
+      ({ ago, active }) => {
+        expect(
+          activity({ createdAt: seenAgo(SECOND), endedAt: seenAgo(ago) }),
+        ).toBe(active)
+      },
+    )
 
     it('rejects a record with an invalid lastSeenAt', () => {
       expect(
@@ -608,52 +934,54 @@ describe('record modality views', () => {
     },
   )
 
-  it('deduplicates and sorts available liker profiles by DID, caps at three, and keeps total counts', () => {
+  it('deduplicates and sorts available subscriber profiles by DID, caps at three, and keeps total counts', () => {
     const state = createState()
-    addGallery(state)
+    addPublication(state)
     const backlinks: AtUriString[] = []
     for (const name of ['e', 'b', 'c', 'a', 'd', 'b']) {
       const actorDid = `did:plc:${name}` as const
       const uri = atUri(
         actorDid,
-        social.grain.favorite.$type,
+        site.standard.graph.subscription.$type,
         String(backlinks.length),
       )
       addRecord(
         state,
         uri,
-        social.grain.favorite.$build({ subject: galleryUri, createdAt }),
+        site.standard.graph.subscription.$build({ publication: pubUri }),
       )
       if (name !== 'a') addActor(state, actorDid)
       backlinks.push(uri)
     }
     const unrelated = atUri(
       'did:plc:unrelated',
-      social.grain.favorite.$type,
-      'like',
+      site.standard.graph.subscription.$type,
+      'subscription',
     )
     addRecord(
       state,
       unrelated,
-      social.grain.favorite.$build({ subject: docUri, createdAt }),
+      site.standard.graph.subscription.$build({ publication: docUri }),
     )
     addActor(state, 'did:plc:unrelated')
     backlinks.push(unrelated)
-    state.externalRecordBacklinks.set(galleryUri, backlinks)
-    state.externalRecordBacklinkCounts.set(galleryUri, {
-      [social.grain.favorite.$type]: 100,
+    state.externalRecordBacklinks.set(pubUri, backlinks)
+    state.externalRecordBacklinkCounts.set(pubUri, {
+      [site.standard.graph.subscription.$type]: 100,
     })
-    const view = views.externalRecordView(galleryUri, state)
-    assert(view && app.bsky.embed.external.viewGallery.$isTypeOf(view))
+    const view = views.externalRecordView(pubUri, state)
+    assert(
+      view && app.bsky.embed.external.viewArticlePublication.$isTypeOf(view),
+    )
     assertValid(view)
-    expect(view.likeCount).toBe(100)
-    expect(view.likers?.map((p) => p.did)).toEqual([
+    expect(view.subscriptionCount).toBe(100)
+    expect(view.subscribers?.map((p) => p.did)).toEqual([
       'did:plc:b',
       'did:plc:c',
       'did:plc:d',
     ])
-    state.externalRecordBacklinks.set(galleryUri, backlinks.toReversed())
-    expect(views.externalRecordView(galleryUri, state)).toEqual(view)
+    state.externalRecordBacklinks.set(pubUri, backlinks.toReversed())
+    expect(views.externalRecordView(pubUri, state)).toEqual(view)
 
     state.profileViewers.set('did:plc:c', {
       did: 'did:plc:c',
@@ -661,20 +989,23 @@ describe('record modality views', () => {
     })
     addLabel(
       state,
-      atUri('did:plc:d', social.grain.favorite.$type, '4'),
+      atUri('did:plc:d', site.standard.graph.subscription.$type, '4'),
       '!takedown',
       true,
     )
-    const filtered = views.externalRecordView(galleryUri, state)
-    assert(filtered && app.bsky.embed.external.viewGallery.$isTypeOf(filtered))
-    expect(filtered.likers?.map((p) => p.did)).toEqual([
+    const filtered = views.externalRecordView(pubUri, state)
+    assert(
+      filtered &&
+        app.bsky.embed.external.viewArticlePublication.$isTypeOf(filtered),
+    )
+    expect(filtered.subscribers?.map((p) => p.did)).toEqual([
       'did:plc:b',
       'did:plc:e',
     ])
-    expect(filtered.likeCount).toBe(100)
+    expect(filtered.subscriptionCount).toBe(100)
   })
 
-  it('selects recommendation and subscription previews using the correct target fields', () => {
+  it('selects subscriber previews using the correct target field and no article or gallery previews', () => {
     const state = createState()
     addPublication(state)
     addArticle(state)
@@ -704,7 +1035,7 @@ describe('record modality views', () => {
     const view = views.externalRecordView(docUri, state)
     assert(view && app.bsky.embed.external.viewArticle.$isTypeOf(view))
     assertValid(view)
-    expect(view.likers?.map((p) => p.did)).toEqual(['did:plc:reader'])
+    expect(view).not.toHaveProperty('likers')
     expect(view.publisher?.subscribers?.map((p) => p.did)).toEqual([
       'did:plc:reader',
     ])
@@ -724,7 +1055,6 @@ describe('record modality views', () => {
       expect(view.likeCount).toBe(
         count === undefined || count === 0 ? 0 : undefined,
       )
-      expect(view.likers).toBeUndefined()
     },
   )
 
@@ -869,7 +1199,7 @@ describe('record modality views', () => {
     )
 
     test.each(Object.keys(unavailableStatuses) as Status[])(
-      'drops gallery photos and likers from a %s actor without changing counts',
+      'drops gallery photos from a %s actor without changing counts',
       async (status) => {
         const state = createState()
         addGallery(state)
@@ -891,15 +1221,7 @@ describe('record modality views', () => {
             position: -1,
           }),
         )
-        const favoriteUri = atUri(reader, social.grain.favorite.$type, 'fav')
-        addRecord(
-          state,
-          favoriteUri,
-          social.grain.favorite.$build({ subject: galleryUri, createdAt }),
-        )
-        state.externalRecordBacklinks
-          .get(galleryUri)!
-          .push(linkUri, favoriteUri)
+        state.externalRecordBacklinks.get(galleryUri)!.push(linkUri)
         state.externalRecordBacklinkCounts.set(galleryUri, {
           [social.grain.favorite.$type]: 7,
         })
@@ -919,7 +1241,6 @@ describe('record modality views', () => {
           kept.photoUri,
         ])
         expect(view.associatedProfiles?.map((p) => p.did)).toEqual([did])
-        expect(view.likers).toEqual([])
         expect(view.likeCount).toBe(7)
       },
     )
@@ -983,18 +1304,6 @@ describe('record modality views', () => {
       expect(lexStringify(state.externalRecords.get(uri)!.record)).toBe(before)
     })
 
-    it('rejects an article whose publisher fails strict blob validation', () => {
-      const state = createState()
-      addPublication(state)
-      addArticle(state)
-      state.externalRecords.get(pubUri)!.record.icon = {
-        ...blob,
-        mimeType: 'application/pdf',
-      }
-      expect(views.externalRecordView(pubUri, state)).toBeUndefined()
-      expect(views.externalRecordView(docUri, state)).toBeUndefined()
-    })
-
     it('omits gallery items and photos with timezone-less timestamps', () => {
       const state = createState()
       addGallery(state)
@@ -1013,31 +1322,18 @@ describe('record modality views', () => {
       ])
     })
 
-    it('omits backlink samples with timezone-less timestamps but keeps counts', () => {
+    it('omits subscriber samples with timezone-less timestamps but keeps counts', () => {
       const state = createState()
       addPublication(state)
       addArticle(state)
       addGallery(state)
       const reader = 'did:plc:reader'
       addActor(state, reader)
-      const recommend = atUri(
-        reader,
-        site.standard.graph.recommend.$type,
-        'recommend',
-      )
       const subscribe = atUri(
         reader,
         site.standard.graph.subscription.$type,
         'subscription',
       )
-      const favorite = atUri(reader, social.grain.favorite.$type, 'favorite')
-      addRecord(state, recommend, {
-        ...site.standard.graph.recommend.$build({
-          document: docUri,
-          createdAt,
-        }),
-        createdAt: naive,
-      })
       addRecord(
         state,
         subscribe,
@@ -1047,13 +1343,7 @@ describe('record modality views', () => {
         }),
       )
       state.externalRecords.get(subscribe)!.record.createdAt = naive
-      addRecord(state, favorite, {
-        ...social.grain.favorite.$build({ subject: galleryUri, createdAt }),
-        createdAt: naive,
-      })
-      state.externalRecordBacklinks.set(docUri, [recommend])
       state.externalRecordBacklinks.set(pubUri, [subscribe])
-      state.externalRecordBacklinks.set(galleryUri, [favorite])
       state.externalRecordBacklinkCounts.set(docUri, {
         [site.standard.graph.recommend.$type]: 3,
       })
@@ -1067,14 +1357,12 @@ describe('record modality views', () => {
       const article = views.externalRecordView(docUri, state)
       assert(article && app.bsky.embed.external.viewArticle.$isTypeOf(article))
       assertValid(article)
-      expect(article.likers).toEqual([])
       expect(article.likeCount).toBe(3)
       expect(article.publisher?.subscribers).toEqual([])
       expect(article.publisher?.subscriptionCount).toBe(4)
       const gallery = views.externalRecordView(galleryUri, state)
       assert(gallery && app.bsky.embed.external.viewGallery.$isTypeOf(gallery))
       assertValid(gallery)
-      expect(gallery.likers).toEqual([])
       expect(gallery.likeCount).toBe(5)
     })
 
@@ -1142,86 +1430,183 @@ describe('record modality views', () => {
   })
 })
 
-describe('legacy Standard.site overlay validation', () => {
-  const slot = <T extends TypedLexMap>(uri: AtUriString, record: T) => ({
-    ref: { uri, cid },
-    info: {
-      record,
-      cid,
-      indexedAt: new Date(createdAt),
-      sortedAt: new Date(createdAt),
-      takedownRef: undefined,
-    },
-  })
-  const makePublication = (uri: AtUriString = pubUri) =>
-    slot(
-      uri,
-      site.standard.publication.$build({
-        name: 'A publication',
-        url: 'https://example.com/blog',
-      }),
-    )
+describe('pinned root selection by CID', () => {
+  const pinCid = 'bafkreigh2akiscaildc5tww2o3w4g5ucuzji75ltsiqg2wfswnns66cinu'
+  const stateRoot = (state: HydrationState, uri: AtUriString) =>
+    state.externalRecords!.get(uri)!
 
-  const build = (
-    documentSite: string,
-    publication: ReturnType<typeof makePublication> | undefined,
-    assumedUrl: string,
-  ) => {
-    const state = createState()
-    return views.externalEmbedFromStandardSiteRecords({
-      document: slot(
-        docUri,
-        site.standard.document.$build({
-          site: documentSite as site.standard.document.Main['site'],
-          path: '/article',
-          title: 'An article',
-          publishedAt: createdAt,
-        }),
-      ),
-      publication,
-      state,
-      assumedUrl,
+  /** Add a pinned copy of the root to externalRecordsByRef under pinCid. */
+  function pin(
+    state: HydrationState,
+    uri: AtUriString,
+    record: TypedLexMap,
+    pinned = pinCid,
+  ) {
+    state.externalRecordsByRef!.set(genericRecordKey({ uri, cid: pinned }), {
+      ...stateRoot(state, uri),
+      record,
+      cid: pinned,
     })
   }
-  it('renders a document with the publication it names', () => {
-    const overlay = build(
+
+  const cases: {
+    name: string
+    uri: AtUriString
+    setup: (state: HydrationState) => void
+    pinned: TypedLexMap
+    title: string | undefined
+  }[] = [
+    {
+      name: 'standalone publication',
+      uri: pubUri,
+      setup: addPublication,
+      pinned: site.standard.publication.$build({
+        name: 'Pinned publication',
+        url: 'https://pinned.example.com',
+      }),
+      title: 'Pinned publication',
+    },
+    {
+      name: 'article',
+      uri: docUri,
+      setup: (state) => {
+        addPublication(state)
+        addArticle(state)
+      },
+      pinned: site.standard.document.$build({
+        site: pubUri,
+        path: '/pinned',
+        title: 'Pinned article',
+        publishedAt: createdAt,
+      }),
+      title: 'Pinned article',
+    },
+    {
+      name: 'gallery',
+      uri: galleryUri,
+      setup: (state) => {
+        addGallery(state)
+        addPhoto(state, 'one')
+      },
+      pinned: social.grain.gallery.$build({
+        title: 'Pinned gallery',
+        createdAt,
+      }),
+      title: 'Pinned gallery',
+    },
+    {
+      name: 'livestream',
+      uri: streamUri,
+      setup: (state) =>
+        addRecord(
+          state,
+          streamUri,
+          place.stream.livestream.$build({ title: 'Latest stream', createdAt }),
+        ),
+      pinned: place.stream.livestream.$build({
+        title: 'Pinned stream',
+        createdAt,
+      }),
+      title: 'Pinned stream',
+    },
+  ]
+
+  test.each(cases)(
+    '$name: selects the pinned version over latest, with its CID',
+    ({ uri, setup, pinned, title }) => {
+      const state = createState()
+      setup(state)
+      addActor(state, did)
+      addActor(state, publisherDid)
+      const latest = views.externalRecordView(uri, state)
+      assert(latest)
+      pin(state, uri, pinned)
+      const snapshot = JSON.stringify([...state.externalRecords!])
+
+      const view = views.externalRecordView(uri, state, undefined, pinCid)
+      assert(view)
+      expect(view.title).toBe(title)
+      expect(view.title).not.toBe(latest.title)
+      expect(view.associatedRefs?.[0]).toMatchObject({ uri, cid: pinCid })
+      // Dependencies stay on latest.
+      for (const ref of (view.associatedRefs ?? []).slice(1)) {
+        expect(ref.cid).toBe(cid)
+      }
+      expect(JSON.stringify([...state.externalRecords!])).toBe(snapshot)
+    },
+  )
+
+  test('works with no latest root at all', () => {
+    const state = createState()
+    addActor(state, publisherDid)
+    pin(
+      state,
       pubUri,
-      makePublication(),
-      'https://example.com/blog/article',
+      site.standard.publication.$build({
+        name: 'Only pinned',
+        url: 'https://pinned.example.com',
+      }),
     )
-    expect(overlay).toMatchObject({
-      uri: 'https://example.com/blog/article',
-      title: 'An article',
-    })
+    expect(views.externalRecordView(pubUri, state)).toBeUndefined()
+    const view = views.externalRecordView(pubUri, state, undefined, pinCid)
+    expect(view?.title).toBe('Only pinned')
+    expect(view?.associatedRefs).toEqual([
+      expect.objectContaining({ uri: pubUri, cid: pinCid }),
+    ])
   })
 
-  it('rejects a document paired with a publication it does not name', () => {
-    const other = atUri(publisherDid, site.standard.publication.$type, 'other')
+  test('missing or null pin never falls back to latest', () => {
+    const state = createState()
+    addGallery(state)
+    expect(views.externalRecordView(galleryUri, state)).toBeDefined()
     expect(
-      build(pubUri, makePublication(other), 'https://example.com/blog/article'),
+      views.externalRecordView(galleryUri, state, undefined, pinCid),
+    ).toBeUndefined()
+    state.externalRecordsByRef!.set(
+      genericRecordKey({ uri: galleryUri, cid: pinCid }),
+      null,
+    )
+    expect(
+      views.externalRecordView(galleryUri, state, undefined, pinCid),
     ).toBeUndefined()
   })
 
-  it('rejects a document naming a publication that is not supplied', () => {
+  test('unrenderable pinned publication never falls back to latest', () => {
+    const state = createState()
+    addPublication(state)
+    pin(
+      state,
+      pubUri,
+      site.standard.publication.$build({
+        name: 'Bad pin',
+        url: 'ftp://pinned.example.com',
+      }),
+    )
     expect(
-      build(pubUri, undefined, 'https://example.com/blog/article'),
+      views.externalRecordView(pubUri, state, undefined, pinCid),
+    ).toBeUndefined()
+    expect(views.externalRecordView(pubUri, state)).toBeDefined()
+    // no dependence on latest being renderable
+    state.externalRecords!.delete(pubUri)
+    expect(
+      views.externalRecordView(pubUri, state, undefined, pinCid),
     ).toBeUndefined()
   })
 
-  it('renders a web-URL document alone and rejects a URL mismatch', () => {
+  test('URI-based labels and takedown visibility still apply to the pin', () => {
+    const state = createState()
+    addGallery(state)
+    pin(
+      state,
+      galleryUri,
+      social.grain.gallery.$build({ title: 'Pinned gallery', createdAt }),
+    )
+    addLabel(state, galleryUri, 'warn')
+    const view = views.externalRecordView(galleryUri, state, undefined, pinCid)
+    expect(view?.labels?.map((l) => l.val)).toEqual(['warn'])
+    addLabel(state, galleryUri, '!takedown', true)
     expect(
-      build(
-        'https://example.com/blog',
-        undefined,
-        'https://example.com/blog/article',
-      ),
-    ).toMatchObject({ title: 'An article' })
-    expect(
-      build(
-        'https://example.com/blog',
-        undefined,
-        'https://evil.example/blog/article',
-      ),
+      views.externalRecordView(galleryUri, state, undefined, pinCid),
     ).toBeUndefined()
   })
 })

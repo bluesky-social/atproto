@@ -1,4 +1,4 @@
-import { type Jwks, type Keyset, jwksPubSchema } from '@atproto/jwk'
+import { type Jwks, jwksPubSchema } from '@atproto/jwk'
 import {
   type OAuthAuthorizationServerMetadata,
   type OAuthClientIdDiscoverable,
@@ -12,7 +12,6 @@ import {
 } from '@atproto/oauth-types'
 import {
   type Fetch,
-  bindFetch,
   fetchJsonProcessor,
   fetchJsonZodProcessor,
   fetchOkProcessor,
@@ -57,7 +56,6 @@ export class ClientManager {
 
   constructor(
     protected readonly serverMetadata: OAuthAuthorizationServerMetadata,
-    protected readonly keyset: Keyset,
     protected readonly hooks: OAuthHooks,
     protected readonly store: ClientStore | null,
     protected readonly loopbackMetadata: LoopbackMetadataGetter | null = null,
@@ -65,10 +63,8 @@ export class ClientManager {
     clientJwksCache: SimpleStore<string, Jwks>,
     clientMetadataCache: SimpleStore<string, OAuthClientMetadata>,
   ) {
-    const fetch = bindFetch(safeFetch)
-
     this.jwks = new CachedGetter(async (uri, options) => {
-      const jwks = await fetch(buildJsonGetRequest(uri, options)).then(
+      const jwks = await safeFetch(buildJsonGetRequest(uri, options)).then(
         fetchJwksHandler,
       )
 
@@ -76,7 +72,7 @@ export class ClientManager {
     }, swallowStoreErrors(clientJwksCache))
 
     this.metadataGetter = new CachedGetter(async (uri, options) => {
-      const metadata = await fetch(buildJsonGetRequest(uri, options)).then(
+      const metadata = await safeFetch(buildJsonGetRequest(uri, options)).then(
         fetchMetadataHandler,
       )
 

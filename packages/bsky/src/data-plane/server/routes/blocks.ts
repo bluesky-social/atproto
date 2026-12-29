@@ -72,6 +72,18 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           ]),
         ]),
       )
+      // List blocks don't apply to accounts the subscriber follows.
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('follow')
+              .whereRef('follow.creator', '=', 'list_block.creator')
+              .whereRef('follow.subjectDid', '=', 'list_item.subjectDid')
+              .select('follow.uri'),
+          ),
+        ),
+      )
       .limit(1)
       .selectAll('list_block')
       .executeTakeFirst()

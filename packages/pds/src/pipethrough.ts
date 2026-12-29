@@ -26,15 +26,34 @@ import {
   excludeErrorResult,
   parseReqNsid,
 } from '@atproto/xrpc-server'
-import { isUnicastIp, unicastLookup } from '@atproto-labs/fetch-node'
+import {
+  createLimitedLookup,
+  createUnicastLookup,
+  isUnicastIp,
+} from '@atproto-labs/fetch-node'
 import { buildProxiedContentEncoding } from '@atproto-labs/xrpc-utils'
 import { AuthScope, isAccessPrivileged } from './auth-scope.js'
 import type { ProxyConfig } from './config/config.js'
 import type { AppContext } from './context.js'
 import { com, tools } from './lexicons/index.js'
 import { httpLogger } from './logger.js'
+import {
+  ProxyLimitExceededError,
+  type ProxyLimiter,
+  limiterInterceptor,
+} from './proxy-limiter.js'
 
-export function buildProxyAgent(cfg: ProxyConfig): Dispatcher {
+/**
+ * `dns.lookup`, one call at a time: how user named hosts are resolved with
+ * `PDS_USE_SYSTEM_DNS_LOOKUP`. Shared by `safeFetch` and every proxy agent, so
+ * that together they hold one libuv threadpool thread at most.
+ */
+export const safeSystemDnsLookup = createLimitedLookup()
+
+export function buildProxyAgent(
+  cfg: ProxyConfig,
+  limiter?: ProxyLimiter,
+): Dispatcher {
   const agent = new Agent({
     allowH2: cfg.allowHTTP2,
     headersTimeout: cfg.headersTimeout,
@@ -54,11 +73,22 @@ export function buildProxyAgent(cfg: ProxyConfig): Dispatcher {
           return new Pool(origin, opts)
         },
     connect: {
-      lookup: cfg.disableSsrfProtection ? undefined : unicastLookup,
+      // @NOTE Hostnames come from DID documents, so whoever controls one picks
+      // the nameservers that answer: `createResolverLookup` keeps unresponsive
+      // ones off libuv's threadpool.
+      lookup: cfg.disableSsrfProtection
+        ? undefined
+        : createUnicastLookup({
+            lookup: cfg.useSystemDnsLookup ? safeSystemDnsLookup : undefined,
+          }),
     },
   })
 
   return agent.compose(
+    // compose() wraps in list order, so the first interceptor is the innermost
+    // one. The limiter has to be inside the retry interceptor for a retried
+    // attempt to count against the limit like any other request on the wire.
+    limiter ? limiterInterceptor(limiter) : (dispatch) => dispatch,
     cfg.maxRetries > 0
       ? interceptors.retry({
           statusCodes: [], // Only retry on socket errors
@@ -107,6 +137,8 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
         url: origin,
         did,
         serviceId,
+        isConfiguredAppView,
+        isConfiguredChat,
       } = await parseProxyInfo(ctx, req, lxm)
       // Phase 1 of service auth updates: the scope check sees the combined
       // did#serviceId form (so OAuth callers' rpc:?aud=did#service scopes
@@ -156,7 +188,9 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
         headers,
       }
 
-      await pipethroughStream(ctx, req, dispatchOptions, (upstream) => {
+      const agent = proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat)
+
+      await pipethroughStream(ctx, req, agent, dispatchOptions, (upstream) => {
         res.status(upstream.statusCode)
 
         for (const [name, val] of responseHeaders(upstream.headers)) {
@@ -221,7 +255,12 @@ export async function pipethrough(
 
   const lxm = parseReqNsid(req)
 
-  const { url: origin, did: aud } = await parseProxyInfo(ctx, req, lxm)
+  const {
+    url: origin,
+    did: aud,
+    isConfiguredAppView,
+    isConfiguredChat,
+  } = await parseProxyInfo(ctx, req, lxm)
 
   const dispatchOptions: Dispatcher.RequestOptions = {
     origin,
@@ -255,7 +294,12 @@ export async function pipethrough(
     highWaterMark: 2 * 65536, // twice the default (64KiB)
   }
 
-  const { headers, body } = await pipethroughRequest(ctx, req, dispatchOptions)
+  const { headers, body } = await pipethroughRequest(
+    ctx,
+    req,
+    proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat),
+    dispatchOptions,
+  )
 
   return {
     encoding: safeString(headers['content-type']) ?? 'application/json',
@@ -305,18 +349,37 @@ export function bareDidFromProxyTo(proxyTo: string): string {
   return hashIndex === -1 ? proxyTo : proxyTo.slice(0, hashIndex)
 }
 
+export type ProxyInfo = {
+  url: string
+  did: string
+  serviceId: string
+  /**
+   * Whether {@link url} is this PDS's configured AppView, which the operator
+   * set, rather than one resolved from a (user controlled) DID document.
+   */
+  isConfiguredAppView: boolean
+  isConfiguredChat: boolean
+}
+
 export async function parseProxyInfo(
   ctx: AppContext,
   req: Request,
   lxm: string,
-): Promise<{ url: string; did: string; serviceId: string }> {
+): Promise<ProxyInfo> {
   // /!\ Hot path
 
   const proxyToHeader = req.header('atproto-proxy')
   if (proxyToHeader) return parseProxyHeader(ctx, proxyToHeader)
 
   const { serviceId, serviceInfo } = defaultService(ctx, lxm)
-  if (serviceInfo) return { ...serviceInfo, serviceId }
+  if (serviceInfo) {
+    return {
+      ...serviceInfo,
+      serviceId,
+      isConfiguredAppView: serviceInfo === ctx.cfg.bskyAppView,
+      isConfiguredChat: serviceInfo === ctx.cfg.bskyChat,
+    }
+  }
 
   throw new InvalidRequestError(`No service configured for ${lxm}`)
 }
@@ -325,7 +388,7 @@ export const parseProxyHeader = async (
   // Using subset of AppContext for testing purposes
   ctx: Pick<AppContext, 'cfg' | 'idResolver'>,
   proxyTo: string,
-): Promise<{ did: string; url: string; serviceId: string }> => {
+): Promise<ProxyInfo> => {
   // /!\ Hot path
 
   const hashIndex = proxyTo.indexOf('#')
@@ -356,7 +419,23 @@ export const parseProxyHeader = async (
     ctx.cfg.bskyAppView &&
     proxyTo === `${ctx.cfg.bskyAppView.did}#bsky_appview`
   ) {
-    return { did, url: ctx.cfg.bskyAppView.url, serviceId }
+    return {
+      did,
+      url: ctx.cfg.bskyAppView.url,
+      serviceId,
+      isConfiguredAppView: true,
+      isConfiguredChat: false,
+    }
+  }
+
+  if (ctx.cfg.bskyChat && proxyTo === `${ctx.cfg.bskyChat.did}#bsky_chat`) {
+    return {
+      did,
+      url: ctx.cfg.bskyChat.url,
+      serviceId,
+      isConfiguredAppView: false,
+      isConfiguredChat: true,
+    }
   }
 
   const didDoc = await ctx.idResolver.did.resolve(did)
@@ -369,7 +448,32 @@ export const parseProxyHeader = async (
     throw new InvalidRequestError('could not resolve proxy did service url')
   }
 
-  return { did, url, serviceId }
+  return {
+    did,
+    url,
+    serviceId,
+    isConfiguredAppView: false,
+    isConfiguredChat: false,
+  }
+}
+
+/**
+ * Only the configured AppView and Chat skip SSRF protection. Every other target,
+ * including any URL resolved from a DID document, goes through the protected
+ * {@link AppContext.proxyAgent}.
+ */
+function proxyAgentFor(
+  ctx: AppContext,
+  isConfiguredAppView: boolean,
+  isConfiguredChat: boolean,
+): Dispatcher {
+  if (isConfiguredAppView && ctx.appViewProxyAgent) {
+    return ctx.appViewProxyAgent
+  }
+  if (isConfiguredChat && ctx.chatProxyAgent) {
+    return ctx.chatProxyAgent
+  }
+  return ctx.proxyAgent
 }
 
 /**
@@ -381,11 +485,12 @@ export const parseProxyHeader = async (
 async function pipethroughStream(
   ctx: AppContext,
   req: Request,
+  agent: Dispatcher,
   dispatchOptions: Dispatcher.RequestOptions,
   successStreamFactory: Dispatcher.StreamFactory,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    void ctx.proxyAgent
+    void agent
       .stream(dispatchOptions, (upstream) => {
         if (upstream.statusCode >= 400) {
           const passThrough = new PassThrough()
@@ -433,12 +538,13 @@ async function pipethroughStream(
 async function pipethroughRequest(
   ctx: AppContext,
   req: Request,
+  agent: Dispatcher,
   dispatchOptions: Dispatcher.RequestOptions,
 ) {
   // HandlerPipeThroughStream requires a readable stream to be returned, so we
   // use the (less efficient) request() function instead.
 
-  const upstream = await ctx.proxyAgent
+  const upstream = await agent
     .request(dispatchOptions)
     .catch(handleUpstreamRequestError.bind(req))
 
@@ -462,11 +568,66 @@ function handleUpstreamRequestError(
   err: unknown,
   message = 'Upstream service unreachable',
 ): never {
+  throwIfLimitExceeded(this.res, err)
+
   const logger = isPinoHttpRequest(this) ? this.log : httpLogger
   logger.error({ err }, message)
   throw new XRPCServerError(ResponseType.UpstreamFailure, message, undefined, {
     cause: err,
   })
+}
+
+/**
+ * Throws if `err` is this PDS's own limit on requests to the AppView turning
+ * a request away, and does nothing for any other error. The request was never
+ * sent, so it is answered like any other rate limit, with a `Retry-After`
+ * header on `res`, so that clients back off, instead of as an upstream
+ * failure.
+ *
+ * The proxy paths get here through {@link handleUpstreamRequestError}. A
+ * handler that calls the AppView itself, with `ctx.bskyAppView.client`, must
+ * call this on a failure it would otherwise pass on.
+ */
+export function throwIfLimitExceeded(
+  res: ServerResponse | undefined,
+  err: unknown,
+): void {
+  const exceeded = limitExceeded(err)
+  if (!exceeded) return
+
+  res?.setHeader('Retry-After', retryAfterSeconds(exceeded.retryAfterMs))
+  res?.appendHeader('Access-Control-Expose-Headers', 'Retry-After')
+  throw new XRPCServerError(
+    ResponseType.RateLimitExceeded,
+    'Too many requests to the upstream service',
+    undefined,
+    { cause: err },
+  )
+}
+
+function limitExceeded(err: unknown): ProxyLimitExceededError | undefined {
+  if (err instanceof ProxyLimitExceededError) return err
+  // The lex client wraps whatever its fetch threw in an error of its own.
+  if (err instanceof Error && err.cause instanceof ProxyLimitExceededError) {
+    return err.cause
+  }
+  return undefined
+}
+
+const RETRY_AFTER_JITTER_SECONDS = 5
+
+/**
+ * The Retry-After value for a request turned away by the proxy limiter: the
+ * time the queue needs to drain plus a random 0 to 5 seconds. Without the
+ * random part every client turned away in the same moment would come back in
+ * the same moment, and the surge that filled the queue would repeat.
+ */
+export function retryAfterSeconds(
+  retryAfterMs: number,
+  random: () => number = Math.random,
+): number {
+  const jitter = Math.floor(random() * (RETRY_AFTER_JITTER_SECONDS + 1))
+  return Math.ceil(retryAfterMs / 1e3) + jitter
 }
 
 function isPinoHttpRequest(req: Request): req is Request & {
@@ -694,6 +855,13 @@ const defaultService = (
   serviceId: string
   serviceInfo: { url: string; did: string } | null
 } => {
+  if (CHAT_PRIVILEGED_METHODS.has(nsid) && ctx.cfg.bskyChat) {
+    return {
+      serviceId: 'bsky_chat',
+      serviceInfo: ctx.cfg.bskyChat,
+    }
+  }
+
   switch (nsid) {
     case tools.ozone.inbox.appealActionedSubject.$lxm:
     case tools.ozone.communication.createTemplate.$lxm:
@@ -702,6 +870,7 @@ const defaultService = (
     case tools.ozone.communication.updateTemplate.$lxm:
     case tools.ozone.moderation.cancelScheduledActions.$lxm:
     case tools.ozone.moderation.emitEvent.$lxm:
+    case tools.ozone.moderation.emitEvents.$lxm:
     case tools.ozone.moderation.getAccountTimeline.$lxm:
     case tools.ozone.moderation.getEvent.$lxm:
     case tools.ozone.moderation.getRecord.$lxm:

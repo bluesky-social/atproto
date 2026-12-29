@@ -1,4 +1,7 @@
-import { type Fetch, safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  type GetSafeFetchOptions,
+  createSafeFetch,
+} from '@atproto-labs/fetch-node'
 import {
   AtprotoHandleResolver,
   type HandleResolver,
@@ -9,31 +12,12 @@ import {
   nodeResolveTxtFactory,
 } from './node-resolve-txt-factory.js'
 
-export type AtprotoHandleResolverNodeOptions = {
+export type AtprotoHandleResolverNodeOptions = GetSafeFetchOptions & {
   /**
    * List of backup nameservers to use in case the primary ones fail. Will
    * default to no fallback nameservers.
    */
   fallbackNameservers?: string[]
-
-  /**
-   * Fetch function to use for HTTP requests. Allows customizing the request
-   * behavior, e.g. adding headers, setting a timeout, mocking, etc. The
-   * provided fetch function will be wrapped with a safeFetchWrap function that
-   * adds SSRF protection.
-   *
-   * @default `globalThis.fetch`
-   * @note Ignored if {@link AtprotoHandleResolverNodeOptions.safeFetch safeFetch} is provided.
-   */
-  fetch?: Fetch
-
-  /**
-   * Allows to provide a custom safe fetch function, which will be used for HTTP
-   * requests with SSRF protection and other safety measures applied.
-   *
-   * @default `safeFetchWrap({ fetch, timeout: 3000, ssrfProtection: true, responseMaxSize: 10 * 1048 })`
-   */
-  safeFetch?: Fetch
 
   /**
    * Optional observability hook, invoked when handle resolution fails for a
@@ -47,26 +31,52 @@ export type AtprotoHandleResolverNodeOptions = {
 
 export class AtprotoHandleResolverNode
   extends AtprotoHandleResolver
-  implements HandleResolver
+  implements HandleResolver, AsyncDisposable
 {
+  #destroy?: () => Promise<void>
+
+  /**
+   * @note only needs to be destroyed/disposed if no
+   * {@link AtprotoHandleResolverNodeOptions.safeFetch safeFetch} is provided to
+   * the constructor.
+   */
   constructor({
     fetch = globalThis.fetch,
-    safeFetch = safeFetchWrap({
-      fetch,
-      timeout: 3000, // 3 seconds
-      ssrfProtection: true,
-      responseMaxSize: 10 * 1048, // DID are max 2048 characters, 10kb for safety
-    }),
+    safeFetch,
     fallbackNameservers,
     onError,
   }: AtprotoHandleResolverNodeOptions = {}) {
+    const safeFetchLocal = safeFetch
+      ? undefined
+      : createSafeFetch({
+          fetch,
+          timeout: 3000, // 3 seconds
+          ssrfProtection: true,
+          responseMaxSize: 10 * 1024, // DID are max 2048 characters, 10kb for safety
+        })
+
     super({
-      fetch: safeFetch,
+      fetch,
+      safeFetch: safeFetchLocal ?? safeFetch,
       resolveTxt: nodeResolveTxtDefault,
       resolveTxtFallback: fallbackNameservers?.length
         ? nodeResolveTxtFactory(fallbackNameservers)
         : undefined,
       onError,
     })
+
+    this.#destroy = safeFetchLocal?.destroy.bind(safeFetchLocal)
+  }
+
+  async destroy() {
+    try {
+      return this.#destroy?.call(null)
+    } finally {
+      this.#destroy = undefined
+    }
+  }
+
+  async [Symbol.asyncDispose]() {
+    return this.destroy()
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@atproto/lex-server",
-  "version": "0.2.1",
+  "version": "0.4.0",
   "license": "MIT",
   "description": "Request router for Atproto Lexicon protocols and schemas",
   "keywords": [
@@ -44,14 +44,14 @@
     "@atproto/lex-json": "workspace:^",
     "@atproto/lex-rpc": "workspace:^",
     "@atproto/lex-schema": "workspace:^",
+    "@types/ws": "^8.18.1",
     "http-terminator": "^3.2.0",
     "tslib": "^2.8.1",
     "ws": "^8.18.3"
   },
   "devDependencies": {
     "@atproto/lex-client": "workspace:^",
-    "@types/ws": "^8.18.1",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.1"
   },
   "scripts": {
     "build": "tsc --build tsconfig.build.json",

@@ -23,12 +23,11 @@ docker-bake.hcl
 interop-test-files
 *.md
 eslint.config.js
-jest.config.cjs
-jest.varint-shim.cjs
 Makefile
 prettier.config.js
 scripts
 vitest.config.ts
+vitest.durations.json
 
 # buf
 packages/bsky/src/proto

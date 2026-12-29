@@ -17,7 +17,6 @@ import { TeamService } from '../team/index.js'
 import { getSigningKeyId } from '../util.js'
 import { EventPusher } from './event-pusher.js'
 import { EventReverser } from './event-reverser.js'
-import { MaterializedViewRefresher } from './materialized-view-refresher.js'
 import { QueueRouter } from './queue-router.js'
 import { ReportReporterDidBackfiller } from './report-reporter-did-backfiller.js'
 import { ScheduledActionProcessor } from './scheduled-action-processor.js'
@@ -30,10 +29,10 @@ export type DaemonContextOptions = {
   db: Database
   cfg: OzoneConfig
   backgroundQueue: BackgroundQueue
+  idResolver: IdResolver
   signingKey: Keypair
   eventPusher: EventPusher
   eventReverser: EventReverser
-  materializedViewRefresher: MaterializedViewRefresher
   teamProfileSynchronizer: TeamProfileSynchronizer
   scheduledActionProcessor: ScheduledActionProcessor
   strikeExpiryProcessor: StrikeExpiryProcessor
@@ -63,7 +62,7 @@ export class DaemonContext {
 
     const idResolver = new IdResolver({
       plcUrl: cfg.identity.plcUrl,
-      fetch: cfg.service.devMode ? globalThis.fetch : undefined,
+      safeFetch: cfg.service.devMode ? globalThis.fetch : undefined,
     })
 
     // Trust internal services to send us well-formed responses
@@ -113,12 +112,6 @@ export class DaemonContext {
 
     const eventReverser = new EventReverser(db, modService)
 
-    const materializedViewRefresher = new MaterializedViewRefresher(
-      backgroundQueue,
-      cfg.db.materializedViewRefreshIntervalMs,
-      cfg.db.materializedViewRefreshTimeoutMs,
-    )
-
     const scheduledActionProcessor = new ScheduledActionProcessor(
       db,
       cfg.service.did,
@@ -132,6 +125,7 @@ export class DaemonContext {
       strikeService,
       cfg.strikeSuspension,
       cfg.inbox.startAt,
+      cfg.inbox.pushEnabled,
     )
 
     const queueService = QueueService.creator(cfg.service.did)
@@ -159,10 +153,10 @@ export class DaemonContext {
       db,
       cfg,
       backgroundQueue,
+      idResolver,
       signingKey,
       eventPusher,
       eventReverser,
-      materializedViewRefresher,
       teamProfileSynchronizer,
       scheduledActionProcessor,
       strikeExpiryProcessor,
@@ -186,16 +180,16 @@ export class DaemonContext {
     return this.opts.backgroundQueue
   }
 
+  get idResolver(): IdResolver {
+    return this.opts.idResolver
+  }
+
   get eventPusher(): EventPusher {
     return this.opts.eventPusher
   }
 
   get eventReverser(): EventReverser {
     return this.opts.eventReverser
-  }
-
-  get materializedViewRefresher(): MaterializedViewRefresher {
-    return this.opts.materializedViewRefresher
   }
 
   get teamProfileSynchronizer(): TeamProfileSynchronizer {
@@ -229,7 +223,6 @@ export class DaemonContext {
   async start() {
     this.eventPusher.start()
     this.eventReverser.start()
-    this.materializedViewRefresher.start()
     this.teamProfileSynchronizer.start()
     this.scheduledActionProcessor.start()
     this.strikeExpiryProcessor.start()
@@ -240,14 +233,12 @@ export class DaemonContext {
   }
 
   async processAll() {
-    // Sequential because the materialized view values depend on the events.
     await this.eventPusher.processAll()
-    // Drain pending modEventReport rows into the report table so test code
-    // that calls processAll() after creating reports sees the report rows
-    // immediately (in production this happens via the 1-min poll).
+    // @NOTE Flush report ingestion and queue assignment before returning to tests.
     await this.queueRouter.routeReports()
-    await this.materializedViewRefresher.run()
-    await this.teamProfileSynchronizer.run()
+    // @NOTE The team profile sync is left out: it fetches every member's
+    // profile from the appview, which costs each processAll() a round trip.
+    // Tests that read synced member profiles run teamProfileSynchronizer.
   }
 
   async destroy() {
@@ -255,7 +246,6 @@ export class DaemonContext {
       await allFulfilled([
         this.eventReverser.destroy(),
         this.eventPusher.destroy(),
-        this.materializedViewRefresher.destroy(),
         this.teamProfileSynchronizer.destroy(),
         this.scheduledActionProcessor.destroy(),
         this.strikeExpiryProcessor.destroy(),
@@ -265,8 +255,15 @@ export class DaemonContext {
         this.statsComputer?.destroy(),
       ])
     } finally {
-      await this.backgroundQueue.destroy()
-      await this.db.close()
+      try {
+        await this.backgroundQueue.destroy()
+      } finally {
+        try {
+          await this.idResolver[Symbol.asyncDispose]()
+        } finally {
+          await this.db.close()
+        }
+      }
     }
   }
 }

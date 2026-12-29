@@ -11,7 +11,7 @@ import {
   type LexiconDocument,
   lexiconDocumentSchema,
 } from '@atproto/lex-document'
-import { canParseUrl, rkeyFor, xrpcSafe } from '@atproto/lex-rpc'
+import { rkeyFor, xrpcSafe } from '@atproto/lex-rpc'
 import type { RecordSchema } from '@atproto/lex-schema'
 import {
   MST,
@@ -32,12 +32,14 @@ import {
   createDidResolver,
   extractAtprotoData,
 } from '@atproto-labs/did-resolver'
+import { type Fetch, getSafeFetch } from '@atproto-labs/fetch'
 import {
   LexResolverError,
   LexResolverRecordNotFoundError,
 } from './lex-resolver-error.js'
 import { main as lexiconSchemaRecord } from './lexicons/com/atproto/lexicon/schema.defs.js'
 import { main as getRecord } from './lexicons/com/atproto/sync/getRecord.defs.js'
+import { canParseUrl } from './util.js'
 
 /**
  * Result returned when successfully resolving a lexicon document.
@@ -98,7 +100,7 @@ type Awaitable<T> = T | PromiseLike<T>
  *   }
  * }
  *
- * const resolver = new LexResolver({ hooks })
+ * const resolver = new LexResolver({ safeFetch, hooks })
  * ```
  *
  * @example Overriding authority resolution for testing
@@ -191,7 +193,9 @@ export type LexResolverHooks = {
  * Configuration options for the {@link LexResolver}.
  *
  * Extends DID resolver options with lexicon-specific hooks for customizing
- * the resolution process.
+ * the resolution process. Their `safeFetch` is used for the hosts named by DID
+ * documents (`did:web` hosts, and the PDS a lexicon is fetched from), and is
+ * required outside of browsers and React Native apps.
  *
  * @see {@link CreateDidResolverOptions} for DID resolver configuration
  */
@@ -222,8 +226,10 @@ export type { CborCid, Cid, LexMap, LexiconDocument, ResolveDidOptions }
  * @example Basic usage - resolve a lexicon by NSID
  * ```typescript
  * import { LexResolver } from '@atproto/lex-resolver'
+ * import { createSafeFetch } from '@atproto-labs/fetch-node'
  *
- * const resolver = new LexResolver({})
+ * await using safeFetch = createSafeFetch()
+ * const resolver = new LexResolver({ safeFetch })
  *
  * // Get a lexicon document by its NSID
  * const result = await resolver.get('app.bsky.feed.post')
@@ -235,8 +241,10 @@ export type { CborCid, Cid, LexMap, LexiconDocument, ResolveDidOptions }
  * @example Two-step resolution for more control
  * ```typescript
  * import { LexResolver } from '@atproto/lex-resolver'
+ * import { createSafeFetch } from '@atproto-labs/fetch-node'
  *
- * const resolver = new LexResolver({})
+ * await using safeFetch = createSafeFetch()
+ * const resolver = new LexResolver({ safeFetch })
  *
  * // Step 1: Resolve the authority to get the AT URI
  * const uri = await resolver.resolve('app.bsky.feed.post')
@@ -254,6 +262,7 @@ export type { CborCid, Cid, LexMap, LexiconDocument, ResolveDidOptions }
  * const cache = new Map<string, LexResolverFetchResult>()
  *
  * const resolver = new LexResolver({
+ *   safeFetch,
  *   hooks: {
  *     onFetch({ uri }) {
  *       return cache.get(uri.toString())
@@ -268,8 +277,10 @@ export type { CborCid, Cid, LexMap, LexiconDocument, ResolveDidOptions }
  * @example Error handling
  * ```typescript
  * import { LexResolver, LexResolverError } from '@atproto/lex-resolver'
+ * import { createSafeFetch } from '@atproto-labs/fetch-node'
  *
- * const resolver = new LexResolver({})
+ * await using safeFetch = createSafeFetch()
+ * const resolver = new LexResolver({ safeFetch })
  *
  * try {
  *   const result = await resolver.get('com.example.unknown')
@@ -282,11 +293,20 @@ export type { CborCid, Cid, LexMap, LexiconDocument, ResolveDidOptions }
  */
 export class LexResolver {
   protected readonly options: LexResolverOptions
+  protected readonly safeFetch: Fetch
   protected readonly didResolver: DidResolver<'plc' | 'web'>
 
+  /**
+   * @throws {TypeError} outside of browsers and React Native apps, when no
+   * `safeFetch` is given
+   */
   constructor(options: LexResolverOptions) {
     this.options = options
-    this.didResolver = createDidResolver(options)
+    this.safeFetch = getSafeFetch(options)
+    this.didResolver = createDidResolver({
+      ...options,
+      safeFetch: this.safeFetch,
+    })
   }
 
   /**
@@ -510,7 +530,7 @@ export class LexResolver {
       })
 
     return fetchLexiconDocument(document, nsid, {
-      fetch: this.options.fetch,
+      safeFetch: this.safeFetch,
       signal: options?.signal,
       noCache: options?.noCache,
     })
@@ -534,7 +554,7 @@ async function getDomainTxtDid(domain: string): Promise<Did> {
 }
 
 type FetchLexiconSchemaOptions = {
-  fetch?: typeof fetch
+  safeFetch: Fetch
   signal?: AbortSignal
   noCache?: boolean
 }
@@ -542,7 +562,7 @@ type FetchLexiconSchemaOptions = {
 async function fetchLexiconDocument(
   document: AtprotoDidDocument,
   nsid: NSID,
-  options?: FetchLexiconSchemaOptions,
+  options: FetchLexiconSchemaOptions,
 ): Promise<LexResolverFetchResult> {
   const did = document.id
   const { pds, key } = extractAtprotoData(document)
@@ -566,7 +586,7 @@ async function fetchLexiconDocument(
 
   // @NOTE We are using xrpcSafe instead of client.get because we are using
   // the **sync** version of getRecord (in order to obtain its raw bytes).
-  const res = await xrpcSafe({ service, fetch: options?.fetch }, getRecord, {
+  const res = await xrpcSafe({ service, fetch: options.safeFetch }, getRecord, {
     signal: options?.signal,
     headers: options?.noCache ? { 'Cache-Control': 'no-cache' } : undefined,
     params: {
@@ -624,7 +644,7 @@ async function verifyRecordProof(
     throw new Error(`Invalid repo did: ${commit.did}`)
   }
 
-  const signingKey = getDidKeyFromMultibase(key)
+  const signingKey = crypto.formatDidVerificationMethod(key)
   const validSig = await verifyCommitSig(commit, signingKey)
   if (!validSig) {
     throw new Error(`Invalid signature on commit: ${root.toString()}`)
@@ -640,25 +660,4 @@ async function verifyRecordProof(
   const record = schema.validate(await blockstore.readRecord(cid))
 
   return { cid, record }
-}
-
-function getDidKeyFromMultibase(key: AtprotoVerificationMethod) {
-  switch (key.type) {
-    case 'EcdsaSecp256r1VerificationKey2019': {
-      const keyBytes = crypto.multibaseToBytes(key.publicKeyMultibase)
-      return crypto.formatDidKey(crypto.P256_JWT_ALG, keyBytes)
-    }
-    case 'EcdsaSecp256k1VerificationKey2019': {
-      const keyBytes = crypto.multibaseToBytes(key.publicKeyMultibase)
-      return crypto.formatDidKey(crypto.SECP256K1_JWT_ALG, keyBytes)
-    }
-    case 'Multikey': {
-      const { jwtAlg, keyBytes } = crypto.parseMultikey(key.publicKeyMultibase)
-      return crypto.formatDidKey(jwtAlg, keyBytes)
-    }
-    default: {
-      // Should never happen
-      throw new Error(`Unsupported verification method type: ${key.type}`)
-    }
-  }
 }

@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "System endpoint to send notifications related to contact imports. Requires role authentication.",
+      "description": "[DEPRECATION NOTICE: This has been deprecated, use internal.bsky.contact.sendNotification instead] System endpoint to send notifications related to contact imports. Requires internal service authentication.",
       "input": {
         "encoding": "application/json",
         "schema": {

@@ -6,7 +6,6 @@ This is the service entrypoint for the bsky appview. The entrypoint command shou
 - `BSKY_DID_PLC_URL` - (required) the url of the PLC service used for looking up did documents, e.g. `https://plc.directory`.
 - `BSKY_DATAPLANE_URL` - (required) the url where the backing dataplane service lives.
 - `BSKY_SERVICE_SIGNING_KEY` - (required) the public signing key in the form of a `did:key`, used for service-to-service auth. Advertised in the appview's `did:web` document.
-- `BSKY_ADMIN_PASSWORDS` - (alt. `BSKY_ADMIN_PASSWORD`) (required) comma-separated list of admin passwords used for role-based auth.
 - `NODE_ENV` - (recommended) for production usage, should be set to `production`. Otherwise all responses are validated on their way out. There may be other effects of not setting this to `production`, as dependencies may also implement debug modes based on its value.
 - `BSKY_VERSION` - (recommended) version of the bsky service. This is advertised by the health endpoint.
 - `BSKY_PORT` - (recommended) the port that the service will run on.
@@ -18,6 +17,6 @@ This is the service entrypoint for the bsky appview. The entrypoint command shou
 - `BSKY_COURIER_API_KEY` - API key for courier service.
 - `BSKY_BSYNC_URL` - URL of bsync service.
 - `BSKY_BSYNC_API_KEY` - API key for bsync service.
-- `BSKY_SEARCH_URL` - (alt. `BSKY_SEARCH_ENDPOINT`) -
+- `BSKY_SEARCH_URL` - URL of the Search service.
 - `BSKY_LABELS_FROM_ISSUER_DIDS` - comma-separated list of labelers to always use for record labels.
 - `MOD_SERVICE_DID` - the DID of the mod service, used to receive service authed requests.

@@ -29,19 +29,16 @@ import {
 import { AuthRequiredError, createServer } from '@atproto/xrpc-server'
 import registerApps from '../src/api/app/bsky/unspecced/getAtmosphereApps.js'
 import register from '../src/api/app/bsky/unspecced/getAtmosphereExploreTab.js'
-import { ServerConfig } from '../src/config.js'
+import registerRecommendations from '../src/api/app/bsky/unspecced/getAtmosphereRecommendations.js'
+import registerRecommendedActivity from '../src/api/app/bsky/unspecced/getAtmosphereRecommendedActivity.js'
 import type { AppContext } from '../src/context.js'
 import { Gate } from '../src/feature-gates/gates.js'
 import { FeatureGatesClient } from '../src/feature-gates/index.js'
 import { Hydrator } from '../src/hydration/hydrator.js'
 import { ImageUriBuilder } from '../src/image/uri.js'
 import { app, type com, place, site, social } from '../src/lexicons/index.js'
-import { httpLogger } from '../src/logger.js'
 import { Service } from '../src/proto/bsky_connect.js'
-import {
-  GetAtmosphereBacklinksResponse,
-  RecordLookupStatus,
-} from '../src/proto/bsky_pb.js'
+import { RecordLookupStatus } from '../src/proto/bsky_pb.js'
 import { Views } from '../src/views/index.js'
 import { VideoUriBuilder } from '../src/views/util.js'
 
@@ -82,30 +79,27 @@ afterEach(() => {
 })
 const lists = [
   {
-    key: 'articles',
-    baseUri: docUri,
-    uriFor: (name: string) => atUri(author, site.standard.document.$type, name),
-  },
-  {
     key: 'publications',
     baseUri: pubUri,
     uriFor: (name: string) =>
       atUri(author, site.standard.publication.$type, name),
   },
-  {
-    key: 'photos',
-    baseUri: galleryUri,
-    uriFor: (name: string) => atUri(author, grainGallery.$type, name),
-  },
-  {
-    key: 'livestreams',
-    baseUri: liveUri,
-    uriFor: (name: string) => atUri(author, streamLivestream.$type, name),
-  },
 ] as const
 type ListKey = (typeof lists)[number]['key']
-// Only livestreams honor schedule fields.
-const unscheduledLists = lists.filter(({ key }) => key !== 'livestreams')
+const unscheduledLists = lists
+
+// The explore tab only shows `featured: true` apps, so fixture apps default to
+// featured. Override with `featured: false`/`undefined` to exercise the filter.
+function workerBody(config: unknown) {
+  const { apps, ...rest } = (config ?? {}) as { apps?: unknown }
+  if (!Array.isArray(apps)) return config
+  const isObject = (a: unknown): a is object =>
+    typeof a === 'object' && a !== null && !Array.isArray(a)
+  return {
+    ...rest,
+    apps: apps.map((a) => (isObject(a) ? { featured: true, ...a } : a)),
+  }
+}
 
 async function setup(config: unknown = {}, exploreEnabled = true) {
   const records = new Map<AtUriString, TypedLexMap>([
@@ -204,6 +198,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
   const galleryItems = new Map<AtUriString, AtUriString[]>([
     [galleryUri, [itemUri]],
   ])
+  const viewerActions = new Map<AtUriString, AtUriString>()
   const takenDown = new Set<string>()
   const takenDownActors = new Set<string>()
   // Per-DID actor overrides; unlisted DIDs are existing, profile-less actors.
@@ -212,6 +207,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
     { exists?: boolean; handle?: string; profile?: TypedLexMap }
   >()
   const blockedActors = new Set<string>()
+  const mutedActors = new Set<string>()
   const knownFollowers = new Map<string, string[]>()
   const labels: com.atproto.label.defs.Label[] = []
   const lookup = (uri: string) => {
@@ -258,6 +254,22 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
                 )
               : [],
         }),
+        getAtmosphereBacklinksByActor: ({
+          targetUris,
+          actorDid,
+          collection,
+        }) => ({
+          results: targetUris.map((targetUri) => {
+            const action =
+              actorDid === viewer
+                ? viewerActions.get(targetUri as AtUriString)
+                : undefined
+            return {
+              targetUri,
+              uris: action?.includes(`/${collection}/`) ? [action] : [],
+            }
+          }),
+        }),
         getActors: ({ dids }) => ({
           actors: dids.map((did) => {
             const actor = actors.get(did)
@@ -289,6 +301,7 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
         getRelationships: ({ targetDids }) => ({
           relationships: targetDids.map((did) => ({
             following: atUri(viewer, app.bsky.graph.follow.$type, 'follow'),
+            muted: mutedActors.has(did),
             blockedBy: blockedActors.has(did)
               ? atUri(did as typeof author, app.bsky.graph.block.$type, 'block')
               : '',
@@ -297,6 +310,30 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
         getLabels: () => ({
           labels: labels.map((label) => Buffer.from(lexStringify(label))),
         }),
+        getPostRecords: ({ uris }) => ({
+          records: uris.map((uri) => {
+            const record = records.get(uri as AtUriString)
+            return {
+              cid,
+              takedownRef: takenDown.has(uri) ? 'takedown' : undefined,
+              record: record ? Buffer.from(lexStringify(record)) : undefined,
+            }
+          }),
+          meta: uris.map(() => ({})),
+        }),
+        getRecordsByRef: ({ refs }) => ({
+          results: refs.map(({ uri }) => lookup(uri)),
+        }),
+        getInteractionCounts: ({ refs }) => ({
+          likes: refs.map(() => 12),
+          replies: refs.map(() => 3),
+        }),
+        getLikesByActorAndSubjects: ({ refs }) => ({
+          uris: refs.map(() => atUri(viewer, app.bsky.feed.like.$type, 'like')),
+        }),
+        getRepostsByActorAndSubjects: () => ({}),
+        getBookmarksByActorAndSubjects: () => ({}),
+        getThreadMutesOnSubjects: () => ({}),
       })
     }),
   )
@@ -321,14 +358,33 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
   // Independent Iris upstream with its own client and fetch; never derived from
   // worker content.
   const iris = {
-    response: { articles: [], recIdStr: '123' } as unknown,
+    response: { articles: [], recIdStr: 'articles-123' } as unknown,
+    galleryResponse: { galleries: [], recIdStr: 'galleries-123' } as unknown,
+    publicationResponse: {
+      publications: [],
+      recIdStr: 'publications-123',
+    } as unknown,
+    activityResponse: { items: [], recIdStr: 'activity-123' } as unknown,
     respond: undefined as
       undefined | ((request: Request) => Response | Promise<Response>),
     fetchMock: vi.fn<typeof globalThis.fetch>(),
   }
   iris.fetchMock.mockImplementation(async (input, init) => {
     const request = new Request(input, init)
-    return iris.respond ? iris.respond(request) : Response.json(iris.response)
+    if (iris.respond) return iris.respond(request)
+    const pathname = new URL(request.url).pathname
+    return Response.json(
+      pathname ===
+        `/xrpc/${app.bsky.unspecced.getAtmosphereActivityRecommendations.$lxm}`
+        ? iris.activityResponse
+        : pathname ===
+            `/xrpc/${app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations.$lxm}`
+          ? iris.galleryResponse
+          : pathname ===
+              `/xrpc/${app.bsky.unspecced.getAtmosphereExplorePublicationRecommendations.$lxm}`
+            ? iris.publicationResponse
+            : iris.response,
+    )
   })
   const ctx = {
     cfg,
@@ -345,30 +401,39 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
     ) as Client | undefined,
     reqLabelers: () => ({ dids: [labeler], redact: new Set([labeler]) }),
     authVerifier: {
-      standardOptional: async ({ req }) => {
-        if (
-          req.headers.authorization &&
-          req.headers.authorization !== 'Bearer valid'
-        )
-          throw new AuthRequiredError()
-        return req.headers.authorization
-          ? {
-              credentials: {
-                type: 'standard',
-                iss: viewer,
-                aud: 'did:plc:appview',
-              },
-            }
-          : { credentials: { type: 'none', iss: null } }
-      },
-    } satisfies Pick<AppContext['authVerifier'], 'standardOptional'>,
+      standardReadOptional:
+        () =>
+        async ({ req }) => {
+          if (
+            req.headers.authorization &&
+            req.headers.authorization !== 'Bearer valid'
+          )
+            throw new AuthRequiredError()
+          return req.headers.authorization
+            ? {
+                credentials: {
+                  type: 'standard',
+                  iss: viewer,
+                  aud: 'did:plc:appview',
+                },
+              }
+            : { credentials: { type: 'none', iss: null } }
+        },
+    } satisfies Pick<AppContext['authVerifier'], 'standardReadOptional'>,
   } as unknown as AppContext
   const xrpc = createServer([], { validateResponse: true })
   const fetchMock = vi
     .spyOn(globalThis, 'fetch')
-    .mockImplementation(async () => Response.json(config))
+    .mockImplementation(async () => Response.json(workerBody(config)))
+  // Sends its requests through the spy, which stands for the network, as a
+  // Request (as the SSRF-protected fetch does)
+  const federatedFetch: typeof globalThis.fetch = (input, init) =>
+    globalThis.fetch(new Request(input, init))
+  Object.assign(ctx, { federatedFetch })
   register(xrpc, ctx)
   registerApps(xrpc, ctx)
+  registerRecommendedActivity(xrpc, ctx)
+  registerRecommendations(xrpc, ctx)
   const enabledGates = new Set(
     exploreEnabled ? [Gate.AtmosphereScreenEndpointsEnable] : [],
   )
@@ -380,19 +445,22 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       checkGates: (gates) =>
         new Map(gates.map((gate) => [gate, enabledGates.has(gate)])),
     }))
-  const server = createHttpServer(xrpc.router)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
+  await using stack = new AsyncDisposableStack()
+  const server = stack.use(createHttpServer(xrpc.router))
+  await once(server.listen(0, '127.0.0.1'), 'listening')
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('Missing listen address')
+  const resources = stack.move()
   return {
     records,
     galleryItems,
+    viewerActions,
     takenDown,
     takenDownActors,
     actors,
     blockedActors,
+    mutedActors,
     knownFollowers,
     labels,
     dataplane,
@@ -403,12 +471,6 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
     iris,
     featureGatesClient,
     gateScope,
-    /** Turns the Iris article gate on (or off) for this fixture's requests. */
-    setIrisGate(enabled = true) {
-      if (enabled) enabledGates.add(Gate.AtmosphereExploreArticlesIrisEnable)
-      else enabledGates.delete(Gate.AtmosphereExploreArticlesIrisEnable)
-      return gateScope
-    },
     query: async (
       authenticated = false,
       params: app.bsky.unspecced.getAtmosphereExploreTab.$Params = {},
@@ -435,7 +497,46 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       const body = await response.json()
       return {
         status: response.status,
+        headers: response.headers,
         body: body as app.bsky.unspecced.getAtmosphereExploreTab.$OutputBody,
+      }
+    },
+    // Omit `kind` for the mixed Activity endpoint; otherwise query the
+    // dedicated per-kind endpoint.
+    queryRecommendations: async (
+      authenticated = false,
+      {
+        kind,
+        ...params
+      }: Partial<
+        app.bsky.unspecced.getAtmosphereRecommendedActivity.$Params & {
+          kind: app.bsky.unspecced.getAtmosphereRecommendations.$Params['kind']
+        }
+      > = {},
+      headers: Record<string, string> = {},
+    ) => {
+      const url = new URL(
+        `http://127.0.0.1:${address.port}/xrpc/${
+          kind === undefined
+            ? app.bsky.unspecced.getAtmosphereRecommendedActivity.$lxm
+            : app.bsky.unspecced.getAtmosphereRecommendations.$lxm
+        }`,
+      )
+      if (params.limit !== undefined)
+        url.searchParams.set('limit', String(params.limit))
+      if (kind !== undefined) url.searchParams.set('kind', kind)
+      for (const lang of params.langs ?? [])
+        url.searchParams.append('langs', lang)
+      const response = await nativeFetch(url, {
+        headers: {
+          ...(authenticated ? { authorization: 'Bearer valid' } : {}),
+          ...headers,
+        },
+      })
+      return {
+        status: response.status,
+        headers: response.headers,
+        body: (await response.json()) as app.bsky.unspecced.getAtmosphereRecommendations.$OutputBody,
       }
     },
     queryApps: async (
@@ -452,13 +553,14 @@ async function setup(config: unknown = {}, exploreEnabled = true) {
       })
       return {
         status: response.status,
+        headers: response.headers,
         body: (await response.json()) as app.bsky.unspecced.getAtmosphereApps.$OutputBody,
       }
     },
     async [Symbol.asyncDispose]() {
       gateScope.mockRestore()
       fetchMock.mockRestore()
-      await server[Symbol.asyncDispose]()
+      await resources.disposeAsync()
     },
   }
 }
@@ -482,10 +584,10 @@ describe('Atmosphere Explore access gate', () => {
     'returns 403 when disabled (authenticated: %s)',
     async (authenticated) => {
       await using fixture = await setup(curated, false)
-      fixture.setIrisGate()
       using hydrate = vi.spyOn(fixture.hydrator, 'createContext')
       expect(await fixture.query(authenticated)).toEqual({
         status: 403,
+        headers: expect.any(Headers),
         body: {
           error: 'Forbidden',
           message: 'Atmosphere Explore is not enabled',
@@ -517,265 +619,101 @@ describe('Atmosphere Explore access gate', () => {
 })
 
 describe('Atmosphere Explore', () => {
-  it('hydrates canonical views, associations, and ordering', async () => {
-    await using fixture = await setup(curated)
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    const { status, body } = await fixture.query()
-    expect(hydrate).toHaveBeenCalledWith(
-      [missingUri, docUri, pubUri, galleryUri, liveUri],
-      expect.objectContaining({
-        viewer: null,
-        xrpcEndpoint: app.bsky.unspecced.getAtmosphereExploreTab.$lxm,
-      }),
-    )
-    expect(hydrate.mock.calls.filter(([, , seen]) => !seen)).toHaveLength(1)
-    expect(status).toBe(200)
-    expect(body.announcementBanner).toEqual(curatedBanner)
-    expect(body.apps).toEqual(curated.apps)
-    const article = body.articles.items[0].view
-    expect(app.bsky.embed.external.viewArticle.$matches(article)).toBe(true)
-    expect(article).toMatchObject({
-      title: 'Article',
-      uri: 'https://example.com/blog/story',
-      likeCount: 7,
-      readingTime: 1,
-    })
-    expect(
-      body.articles.items[1].view.associatedRefs?.map(({ uri }) => uri),
-    ).toEqual([docUri, pubUri])
-    expect(article.publisher).toMatchObject({
-      title: 'Publication',
-      subscriptionCount: 4,
-      theme: { background: '#ffffff', accent: '#0064ff' },
-    })
-    expect(
-      app.bsky.embed.external.viewArticlePublication.$matches(
-        body.publications.items[0].view,
-      ),
-    ).toBe(true)
-    const gallery = body.photos.items[0].view
-    expect(app.bsky.embed.external.viewGallery.$matches(gallery)).toBe(true)
-    expect(gallery.uri).toBe(
-      `https://grain.social/profile/${author}/gallery/gallery`,
-    )
-    expect(gallery.associatedRefs?.map(({ uri }) => uri)).toEqual([
-      galleryUri,
-      itemUri,
-      photoUri,
-    ])
-    expect(gallery.items[0]).toMatchObject({
-      $type: app.bsky.embed.external.viewGalleryImage.$type,
-      thumbnail: `https://images.example.com/feed_thumbnail/plain/${author}/${photoCid}`,
-      alt: 'A photo',
-    })
-    expect(body.livestreams.items[0].view).toMatchObject({
-      $type: app.bsky.embed.external.viewLivestream.$type,
-      uri: 'https://stream.place/author',
-      image: `https://images.example.com/feed_thumbnail/plain/${author}/${photoCid}`,
-      active: true,
-      startedAt: publishedAt,
-    })
-    const request = fixture.fetchMock.mock.calls[0][0] as Request
-    expect(request.url).toBe(service)
-    expect(request.headers.get('authorization')).toBeNull()
-    expect(request.redirect).toBe('error')
-  })
-
-  it('uses only canonicalUri as the root for every section, ignoring uris', async () => {
-    await using fixture = await setup({
-      articles: [{ canonicalUri: docUri, uris: [missingUri, pubUri] }],
-      publications: [{ canonicalUri: pubUri, uris: ['bad'] }],
-      photos: [{ canonicalUri: galleryUri, uris: [photoUri, null] }],
-      livestreams: [{ canonicalUri: liveUri, uris: [missingUri] }],
-    })
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    const { status, body } = await fixture.query()
-
-    expect(status).toBe(200)
-    expect(hydrate).toHaveBeenCalledWith(
-      [docUri, pubUri, galleryUri, liveUri],
-      expect.objectContaining({ viewer: null }),
-    )
-    expect(hydrate.mock.calls.filter(([, , seen]) => !seen)).toHaveLength(1)
-    expect(lookup.mock.calls[0][0].uris).toEqual([
-      docUri,
-      pubUri,
-      galleryUri,
-      liveUri,
-    ])
-    expect(lookup.mock.calls.flatMap(([params]) => params.uris)).not.toContain(
-      missingUri,
-    )
-    expect(body.articles.items).toHaveLength(1)
-    expect(body.publications.items).toHaveLength(1)
-    expect(body.photos.items).toHaveLength(1)
-    expect(
-      body.photos.items[0].view.associatedRefs?.map(({ uri }) => uri),
-    ).toEqual([galleryUri, itemUri, photoUri])
-    expect(body.livestreams.items).toHaveLength(1)
-  })
-
-  it('renders canonical-only entries and discovers their dependencies', async () => {
-    await using fixture = await setup({
-      articles: [{ canonicalUri: docUri }],
-      photos: [{ canonicalUri: galleryUri }],
-    })
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    const { status, body } = await fixture.query()
-
-    expect(status).toBe(200)
-    expect(lookup.mock.calls[0][0].uris).toEqual([docUri, galleryUri])
-    const looked = lookup.mock.calls.flatMap(([params]) => params.uris)
-    expect(looked).toEqual(expect.arrayContaining([pubUri, photoUri]))
-    expect(body.articles.items[0].view.publisher).toMatchObject({
-      title: 'Publication',
-    })
-    expect(
-      body.photos.items[0].view.associatedRefs?.map(({ uri }) => uri),
-    ).toEqual([galleryUri, itemUri, photoUri])
-  })
-
-  it('renders a selected gallery whose photos all omit alt', async () => {
-    const noAltGalleryUri = atUri(author, grainGallery.$type, 'no-alt')
-    await using fixture = await setup({
-      photos: [group(galleryUri), group(noAltGalleryUri)],
-    })
-    fixture.records.set(
-      noAltGalleryUri,
-      grainGallery.$build({ title: 'No alt', createdAt: publishedAt }),
-    )
-    const noAltItems = Array.from({ length: 2 }, (_, i) => {
-      const rkey = `no-alt-${i}`
-      const item = atUri(author, grainGalleryItem.$type, rkey)
-      const photo = atUri(author, grainPhoto.$type, rkey)
-      fixture.records.set(
-        item,
-        grainGalleryItem.$build({
-          gallery: noAltGalleryUri,
-          item: photo,
-          position: i,
-          createdAt: publishedAt,
-        }),
-      )
-      fixture.records.set(
-        photo,
-        grainPhoto.$build({
-          photo: {
-            $type: 'blob',
-            ref: parseCid(photoCid),
-            mimeType: 'image/jpeg',
-            size: 12,
-          },
-          aspectRatio: { width: 4, height: 3 },
-        }),
-      )
-      return { item, photo }
-    })
-    fixture.galleryItems.set(
-      noAltGalleryUri,
-      noAltItems.map(({ item }) => item),
-    )
-    const { status, body } = await fixture.query()
-
-    expect(status).toBe(200)
-    expect(body.photos.items.map(({ view }) => view.uri)).toEqual([
-      `https://grain.social/profile/${author}/gallery/gallery`,
-      `https://grain.social/profile/${author}/gallery/no-alt`,
-    ])
-    const gallery = body.photos.items[1].view
-    assert(app.bsky.embed.external.viewGallery.$matches(gallery))
-    expect(gallery.associatedRefs?.map(({ uri }) => uri)).toEqual([
-      noAltGalleryUri,
-      ...noAltItems.flatMap(({ item, photo }) => [item, photo]),
-    ])
-    expect(gallery.items).toHaveLength(2)
-    for (const image of gallery.items) {
-      expect(image).toMatchObject({
-        $type: app.bsky.embed.external.viewGalleryImage.$type,
-        thumbnail: `https://images.example.com/feed_thumbnail/plain/${author}/${photoCid}`,
-        aspectRatio: { width: 4, height: 3 },
+  test.each([false, true])(
+    'only fetches and hydrates publications and featured apps (authenticated: %s)',
+    async (authenticated) => {
+      await using f = await setup({
+        ...curated,
+        publications: [group(pubUri), group(docUri), group(galleryUri)],
+        apps: [{ ...curated.apps[0], did: author }],
       })
-      expect(image).not.toHaveProperty('alt')
-    }
-  })
+      f.ctx.irisClient = undefined
+      using external = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
+      using records = vi.spyOn(f.dataplane, 'getRecordsByURI')
+      using profiles = vi.spyOn(f.hydrator, 'hydrateProfilesDetailed')
+      using posts = vi.spyOn(f.hydrator, 'hydratePosts')
+      const { status, body } = await f.query(authenticated)
+      expect(status).toBe(200)
+      expect(body.articles).toEqual({ items: [] })
+      expect(body.photos).toEqual({ items: [] })
+      expect(body.livestreams).toEqual({ items: [] })
+      expect(body).not.toHaveProperty('announcementBanner')
+      expect(body.publications.items).toMatchObject([
+        { featured: false, view: { title: 'Publication' } },
+      ])
+      expect(body.apps[0].profile?.did).toBe(author)
+      expect(external.mock.calls[0][0]).toEqual([pubUri])
+      expect(records.mock.calls.flatMap(([req]) => req.uris)).toEqual([pubUri])
+      expect(profiles).toHaveBeenCalledOnce()
+      expect(profiles.mock.calls[0][0]).toEqual([author])
+      expect(posts).not.toHaveBeenCalled()
+      expect(f.iris.fetchMock).not.toHaveBeenCalled()
+      expect(f.fetchMock).toHaveBeenCalledOnce()
+    },
+  )
 
-  it('renders dependency passes larger than one record request', async () => {
-    const galleries = Array.from({ length: 10 }, (_, i) =>
-      atUri(author, grainGallery.$type, `large${i}`),
-    )
-    // The publication is not a root, so the first dependency pass is the
-    // publication plus 100 items, and the next is 100 photos.
-    await using fixture = await setup({
-      articles: [group(docUri)],
-      photos: galleries.map(group),
+  it('filters muted publications without filtering app cards or anonymous requests', async () => {
+    const other = 'did:plc:other'
+    const otherPub = atUri(other, site.standard.publication.$type, 'other')
+    await using f = await setup({
+      publications: [group(pubUri), group(otherPub)],
+      apps: [{ id: 'muted-app', did: author }],
     })
-    const alts = galleries.map((gallery, g) => {
-      fixture.records.set(
-        gallery,
-        grainGallery.$build({ title: `Gallery ${g}`, createdAt: publishedAt }),
-      )
-      const items = Array.from({ length: 10 }, (_, i) => {
-        const rkey = `large${g}-${i}`
-        const item = atUri(author, grainGalleryItem.$type, rkey)
-        const photo = atUri(author, grainPhoto.$type, rkey)
-        fixture.records.set(
-          item,
-          grainGalleryItem.$build({
-            gallery,
-            item: photo,
-            position: i,
-            createdAt: publishedAt,
-          }),
-        )
-        fixture.records.set(
-          photo,
-          grainPhoto.$build({
-            photo: {
-              $type: 'blob',
-              ref: parseCid(photoCid),
-              mimeType: 'image/jpeg',
-              size: 12,
-            },
-            alt: `Photo ${rkey}`,
-          }),
-        )
-        return item
-      })
-      fixture.galleryItems.set(gallery, items)
-      return items.map((_, i) => `Photo large${g}-${i}`)
+    f.records.set(otherPub, {
+      ...f.records.get(pubUri)!,
+      name: 'Other publication',
     })
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    const { status, body } = await fixture.query()
-
+    f.mutedActors.add(author)
+    const anonymous = await f.query()
+    expect(anonymous.status).toBe(200)
+    expect(anonymous.body.publications.items).toHaveLength(2)
+    const { status, body } = await f.query(true)
     expect(status).toBe(200)
-    const requests = lookup.mock.calls.map(([params]) => params.uris ?? [])
-    expect(requests.map((uris) => uris.length)).toEqual([11, 100, 1, 100])
-    expect(new Set(requests.flat()).size).toBe(212)
-    expect(body.articles.items).toHaveLength(1)
-    expect(body.articles.items[0].view.publisher).toMatchObject({
-      title: 'Publication',
-    })
-    expect(body.photos.items.map(({ view }) => view.uri)).toEqual(
-      galleries.map(
-        (_, i) => `https://grain.social/profile/${author}/gallery/large${i}`,
-      ),
-    )
-    expect(
-      body.photos.items.map(({ view }) =>
-        view.items.map(
-          (item) =>
-            app.bsky.embed.external.viewGalleryImage.$ifMatches(item)?.alt,
-        ),
-      ),
-    ).toEqual(alts)
+    expect(body.publications.items.map(({ view }) => view.title)).toEqual([
+      'Other publication',
+    ])
+    expect(body.apps).toMatchObject([
+      { id: 'muted-app', profile: { did: author } },
+    ])
   })
+
+  it('populates publication subscriptions only for authenticated viewers', async () => {
+    await using f = await setup(curated)
+    const subscription = atUri(
+      viewer,
+      site.standard.graph.subscription.$type,
+      'sub',
+    )
+    f.viewerActions.set(pubUri, subscription)
+    const anonymous = await f.query()
+    expect(anonymous.status).toBe(200)
+    expect(anonymous.body.publications.items[0].view.viewer).toBeUndefined()
+    const authenticated = await f.query(true)
+    expect(authenticated.status).toBe(200)
+    expect(authenticated.body.publications.items[0].view.viewer).toEqual({
+      subscription,
+    })
+  })
+
+  test.each(['record', 'label', 'actor', 'block'] as const)(
+    'omits moderated publications: %s',
+    async (kind) => {
+      await using f = await setup(curated)
+      if (kind === 'record') f.takenDown.add(pubUri)
+      if (kind === 'label')
+        f.labels.push({
+          src: labeler,
+          uri: pubUri,
+          val: '!takedown',
+          cts: publishedAt,
+        })
+      if (kind === 'actor') f.takenDownActors.add(author)
+      if (kind === 'block') f.blockedActors.add(author)
+      const { status, body } = await f.query(true)
+      expect(status).toBe(200)
+      expect(body.publications.items).toEqual([])
+    },
+  )
 
   describe('invalid canonical roots', () => {
     const badRoots = (baseUri: AtUriString) => {
@@ -841,7 +779,9 @@ describe('Atmosphere Explore', () => {
 
           expect(status).toBe(200)
           expect(body[key].items).toEqual([])
-          expect(hydrate.mock.calls[0][0]).toEqual([canonicalUri])
+          expect(hydrate.mock.calls[0][0]).toEqual(
+            canonicalUri === wrongModality[key] ? [] : [canonicalUri],
+          )
           expect(
             lookup.mock.calls.flatMap(([params]) => params.uris),
           ).not.toContain(baseUri)
@@ -910,23 +850,30 @@ describe('Atmosphere Explore', () => {
     })
   })
 
-  test.each<app.bsky.unspecced.getAtmosphereExploreTab.$Params>([
+  test.each([
     {},
-    { langs: ['en', 'es'] },
-    { countryCode: 'US' },
-    { regionCode: 'WI' },
-    { langs: ['en', 'es'], countryCode: 'US', regionCode: 'WI' },
-    { countryCode: 'US&extra=value', regionCode: 'WI +/?#' },
+    { 'x-atproto-bsky-geo-country': 'US' },
+    { 'x-atproto-bsky-geo-region': 'WI' },
+    { 'x-atproto-bsky-geo-country': 'US', 'x-atproto-bsky-geo-region': 'WI' },
+    {
+      'x-atproto-bsky-geo-country': 'US&extra=value',
+      'x-atproto-bsky-geo-region': 'WI +/?#',
+    },
   ])(
-    'always fetches the full config regardless of request params: %j',
-    async (params) => {
+    'always fetches the full config regardless of request headers: %j',
+    async (headers) => {
       await using fixture = await setup()
       expect(
         (
-          await fixture.query(true, params, {
-            'x-atproto-bsky-topics': 'news',
-            'x-bsky-topics': 'news',
-          })
+          await fixture.query(
+            true,
+            { langs: ['en', 'es'] },
+            {
+              ...headers,
+              'x-atproto-bsky-topics': 'news',
+              'x-bsky-topics': 'news',
+            },
+          )
         ).status,
       ).toBe(200)
       const request = fixture.fetchMock.mock.calls[0][0] as Request
@@ -934,482 +881,52 @@ describe('Atmosphere Explore', () => {
       expect(request.headers.get('authorization')).toBeNull()
       expect(request.headers.get('x-atproto-bsky-topics')).toBeNull()
       expect(request.headers.get('x-bsky-topics')).toBeNull()
+      expect(request.headers.get('x-atproto-bsky-geo-country')).toBeNull()
+      expect(request.headers.get('x-atproto-bsky-geo-region')).toBeNull()
     },
   )
 
   it('fetches the configured service URL as-is', async () => {
     await using fixture = await setup()
-    fixture.cfg.atmosphereExploreTabService = `${service}?config=curated&countryCode=CA`
+    fixture.cfg.atmosphereExploreTabService = `${service}?config=curated`
     expect(
-      (await fixture.query(false, { countryCode: 'US', regionCode: 'WI' }))
-        .status,
+      (
+        await fixture.query(
+          false,
+          {},
+          {
+            'x-atproto-bsky-geo-country': 'US',
+            'x-atproto-bsky-geo-region': 'WI',
+          },
+        )
+      ).status,
     ).toBe(200)
     const request = fixture.fetchMock.mock.calls[0][0] as Request
-    expect(request.url).toBe(`${service}?config=curated&countryCode=CA`)
-  })
-
-  describe('announcement banner', () => {
-    const now = Date.parse(publishedAt)
-    const at = (offsetMs: number) => new Date(now + offsetMs).toISOString()
-    const day = 24 * 60 * 60 * 1000
-    const banner = (id: string, extra: object = {}) => ({
-      id,
-      status: 'enabled',
-      ...extra,
-    })
-    const us = { countryCode: 'US', regionCode: 'WI' }
-
-    async function pickBanner(
-      banners: unknown,
-      params: app.bsky.unspecced.getAtmosphereExploreTab.$Params = {},
-    ) {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(now)
-      await using fixture = await setup({ announcementBanners: banners })
-      const { status, body } = await fixture.query(false, params)
-      expect(status).toBe(200)
-      return body.announcementBanner?.id
-    }
-
-    test.each([undefined, [], [banner('off', { status: 'disabled' })]])(
-      'omits the banner when none is eligible: %j',
-      async (banners) => {
-        expect(await pickBanner(banners)).toBeUndefined()
-      },
-    )
-
-    it('returns only presentation fields', async () => {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(now)
-      const presentation = {
-        id: 'full',
-        title: 'Title',
-        description: 'Description',
-        url: 'https://example.com/url',
-        image: 'https://example.com/image.jpg',
-        overlayColor: '#000000',
-        textColor: '#ffffff',
-      }
-      await using fixture = await setup({
-        announcementBanners: [
-          {
-            ...presentation,
-            status: 'enabled',
-            startsAt: at(-day),
-            endsAt: at(day),
-            locations: [],
-            tags: ['news'],
-            extra: 'value',
-          },
-        ],
-      })
-      const { status, body } = await fixture.query()
-      expect(status).toBe(200)
-      expect(body.announcementBanner).toStrictEqual(presentation)
-      // The fixture server validates responses against the lexicon too.
-      expect(
-        app.bsky.unspecced.getAtmosphereExploreTab.announcementBanner.$matches(
-          body.announcementBanner,
-        ),
-      ).toBe(true)
-    })
-
-    it('ignores the legacy singular worker input', async () => {
-      await using fixture = await setup({ announcementBanner: curatedBanner })
-      expect((await fixture.query()).body.announcementBanner).toBeUndefined()
-    })
-
-    it('prefers an eligible matching-location banner over later-expiring unrestricted ones', async () => {
-      const banners = [
-        banner('open', { endsAt: at(30 * day) }),
-        banner('none'),
-        banner('first-match', { locations: ['US'], endsAt: at(day) }),
-        banner('second-match', { locations: ['US-WI'] }),
-      ]
-      expect(await pickBanner(banners, us)).toBe('first-match')
-      expect(await pickBanner(banners, { countryCode: 'JP' })).toBe('none')
-    })
-
-    it('does not let ineligible targeted banners override an eligible unrestricted one', async () => {
-      expect(
-        await pickBanner(
-          [
-            banner('future', { locations: ['US'], startsAt: at(1) }),
-            banner('expired', { locations: ['US'], endsAt: at(0) }),
-            banner('off', { locations: ['US'], status: 'disabled' }),
-            banner('open', { endsAt: at(day) }),
-          ],
-          us,
-        ),
-      ).toBe('open')
-    })
-
-    it('falls back to the eligible unrestricted banner with the furthest endsAt', async () => {
-      expect(
-        await pickBanner([
-          banner('soon', { endsAt: at(day) }),
-          banner('latest', { endsAt: at(3 * day), locations: [] }),
-          banner('mid', { endsAt: at(2 * day) }),
-          banner('future-latest', { startsAt: at(1), endsAt: at(9 * day) }),
-          banner('expired-latest', { startsAt: at(-day), endsAt: at(-1) }),
-          banner('disabled-latest', {
-            status: 'disabled',
-            endsAt: at(9 * day),
-          }),
-          banner('wrong-place', { locations: ['JP'], endsAt: at(9 * day) }),
-        ]),
-      ).toBe('latest')
-    })
-
-    it('chooses furthest unrestricted banner when other targeted banners do not match', async () => {
-      expect(
-        await pickBanner(
-          [
-            banner('jp', { locations: ['JP'], endsAt: at(30 * day) }),
-            banner('us-ca', { locations: ['US-CA'], endsAt: at(30 * day) }),
-            banner('short', { endsAt: at(day) }),
-            banner('long', { endsAt: at(2 * day) }),
-          ],
-          us,
-        ),
-      ).toBe('long')
-    })
-
-    it('breaks equal expirations by worker order and ranks no expiration furthest', async () => {
-      expect(
-        await pickBanner([
-          banner('a', { endsAt: at(day) }),
-          banner('b', { endsAt: at(day) }),
-        ]),
-      ).toBe('a')
-      expect(
-        await pickBanner([
-          banner('finite', { endsAt: at(100 * day) }),
-          banner('missing'),
-          banner('null', { endsAt: null }),
-        ]),
-      ).toBe('missing')
-    })
-
-    test.each([
-      { note: 'start inclusive', extra: { startsAt: at(0) }, eligible: true },
-      { note: 'before start', extra: { startsAt: at(1) }, eligible: false },
-      { note: 'end exclusive', extra: { endsAt: at(0) }, eligible: false },
-      { note: 'before end', extra: { endsAt: at(1) }, eligible: true },
-      {
-        note: 'null bounds',
-        extra: { startsAt: null, endsAt: null },
-        eligible: true,
-      },
-      {
-        note: 'reversed window',
-        extra: { startsAt: at(day), endsAt: at(-day) },
-        eligible: false,
-      },
-      {
-        note: 'empty window',
-        extra: { startsAt: at(0), endsAt: at(0) },
-        eligible: false,
-      },
-    ])('applies the scheduling window: $note', async ({ extra, eligible }) => {
-      expect(await pickBanner([banner('b', extra)])).toBe(
-        eligible ? 'b' : undefined,
-      )
-    })
-
-    test.each([
-      { locations: ['US'], params: { countryCode: 'US' }, match: true },
-      { locations: ['US'], params: us, match: true },
-      { locations: ['US-WI'], params: us, match: true },
-      {
-        locations: ['US-WI'],
-        params: { countryCode: 'US', regionCode: 'US-WI' },
-        match: true,
-      },
-      { locations: ['US-WI'], params: { countryCode: 'US' }, match: false },
-      {
-        locations: ['US-WI'],
-        params: { countryCode: 'US', regionCode: 'CA' },
-        match: false,
-      },
-      {
-        locations: ['US-WI'],
-        params: { countryCode: 'CA', regionCode: 'WI' },
-        match: false,
-      },
-      { locations: ['US'], params: { regionCode: 'WI' }, match: false },
-      { locations: ['JP'], params: {}, match: false },
-      { locations: ['JP'], params: us, match: false },
-    ])(
-      'location $locations with $params matches: $match',
-      async ({ locations, params, match }) => {
-        // A wrong-location banner never leaks through, even as the only banner.
-        expect(await pickBanner([banner('t', { locations })], params)).toBe(
-          match ? 't' : undefined,
-        )
-      },
-    )
-
-    test.each([{}, { locations: [] }])(
-      'treats missing or empty locations as unrestricted: %j',
-      async (extra) => {
-        expect(await pickBanner([banner('open', extra)], {})).toBe('open')
-        expect(await pickBanner([banner('open', extra)], us)).toBe('open')
-      },
-    )
-  })
-
-  it('accepts worker-shaped groups and ignores retired metadata', async () => {
-    const metadata = { startsAt: null, endsAt: null, uris: ['ignored'] }
-    await using fixture = await setup({
-      ...curated,
-      articles: [
-        { canonicalUri: docUri, ...metadata },
-        { canonicalUri: docUri, featured: true, tags: [], locations: [] },
-        {
-          canonicalUri: docUri,
-          featured: false,
-          tags: ['general'],
-          ...metadata,
-        },
-      ],
-      publications: [{ canonicalUri: pubUri, ...metadata }],
-      photos: [{ canonicalUri: galleryUri, tags: ['general'] }],
-      livestreams: [{ canonicalUri: liveUri, locations: [] }],
-    })
-    const { status, body } = await fixture.query()
-    expect(status).toBe(200)
-    expect(body.articles.items).toHaveLength(3)
-    expect(body.publications.items).toHaveLength(1)
-    expect(body.photos.items).toHaveLength(1)
-    expect(body.livestreams.items).toHaveLength(1)
-    expect(body.announcementBanner).toEqual(curatedBanner)
-    expect(body.apps).toEqual(curated.apps)
-    for (const key of lists.map(({ key }) => key))
-      for (const item of body[key].items)
-        expect(item).toEqual({ featured: false, view: expect.anything() })
-  })
-
-  test.each([
-    ['articles', app.bsky.unspecced.getAtmosphereExploreTab.articleItem],
-    [
-      'publications',
-      app.bsky.unspecced.getAtmosphereExploreTab.publicationItem,
-    ],
-    ['photos', app.bsky.unspecced.getAtmosphereExploreTab.galleryItem],
-    ['livestreams', app.bsky.unspecced.getAtmosphereExploreTab.livestreamItem],
-  ] as const)('requires featured on %s items', async (key, schema) => {
-    await using fixture = await setup(curated)
-    const { body } = await fixture.query()
-    const item = body[key].items[0]
-    expect(schema.$matches(item)).toBe(true)
-    const { featured: _featured, ...withoutFeatured } = item
-    expect(schema.$matches(withoutFeatured)).toBe(false)
-  })
-
-  describe('retired schedules and featured flags', () => {
-    test.each([
-      { note: 'active window', extra: { startsAt: at(-1), endsAt: at(1) } },
-      { note: 'expired window', extra: { startsAt: at(-2), endsAt: at(-1) } },
-      { note: 'future window', extra: { startsAt: at(1), endsAt: at(2) } },
-      { note: 'raw featured flag', extra: { featured: true } },
-      { note: 'malformed startsAt', extra: { startsAt: 'tomorrow' } },
-      { note: 'malformed endsAt', extra: { endsAt: 1 } },
-      { note: 'null dates', extra: { startsAt: null, endsAt: null } },
-    ])(
-      'does not reject, select on, or emit them in any other list: $note',
-      async ({ extra }) => {
-        using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-        await using fixture = await setup({
-          articles: [{ canonicalUri: docUri, ...extra }],
-          publications: [{ canonicalUri: pubUri, ...extra }],
-          photos: [{ canonicalUri: galleryUri, ...extra }],
-        })
-        const { status, body } = await fixture.query()
-        expect(status).toBe(200)
-        for (const { key } of unscheduledLists) {
-          expect(body[key].items).toHaveLength(1)
-          expect(body[key].items[0].featured).toBe(false)
-        }
-      },
-    )
-  })
-
-  describe('livestream preview window', () => {
-    const day = 24 * 60 * 60 * 1000
-    const liveName = (name: string) =>
-      atUri(author, streamLivestream.$type, name)
-
-    async function setupStreams(
-      entries: Record<string, unknown>[],
-      lastSeenAt = at(0),
-    ) {
-      const fixture = await setup({
-        livestreams: entries.map(({ name, ...schedule }) => ({
-          canonicalUri: liveName(name as string),
-          ...schedule,
-        })),
-      })
-      for (const { name } of entries)
-        fixture.records.set(
-          liveName(name as string),
-          streamLivestream.$build({
-            title: name as string,
-            createdAt: publishedAt,
-            lastSeenAt,
-          }),
-        )
-      return fixture
-    }
-
-    test.each([
-      { note: 'preview start is inclusive', schedule: { previewAt: at(0) } },
-      {
-        note: 'preview takes precedence over an earlier start',
-        schedule: { previewAt: at(1), startsAt: at(-1) },
-        hidden: true,
-      },
-      {
-        note: 'preview takes precedence over a later start',
-        schedule: { previewAt: at(-1), startsAt: at(day) },
-      },
-      { note: 'start is the fallback bound', schedule: { startsAt: at(0) } },
-      {
-        note: 'future start without preview',
-        schedule: { startsAt: at(1) },
-        hidden: true,
-      },
-      {
-        note: 'null preview falls back to a future start',
-        schedule: { previewAt: null, startsAt: at(1) },
-        hidden: true,
-      },
-      {
-        note: 'end is exclusive',
-        schedule: { previewAt: at(-1), endsAt: at(0) },
-        hidden: true,
-      },
-      { note: 'before end', schedule: { endsAt: at(1) } },
-      { note: 'no bounds', schedule: {} },
-      {
-        note: 'null bounds',
-        schedule: { previewAt: null, startsAt: null, endsAt: null },
-      },
-    ])('shows only inside the window: $note', async ({ schedule, hidden }) => {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-      await using fixture = await setupStreams([{ name: 'live', ...schedule }])
-      const { status, body } = await fixture.query()
-      expect(status).toBe(200)
-      expect(body.livestreams.items).toHaveLength(hidden ? 0 : 1)
-    })
-
-    it('filters hidden entries before selection, the cap, and hydration', async () => {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-      const hidden = Array.from({ length: 12 }, (_, i) => ({
-        name: `hidden-${i}`,
-        ...(i % 2 ? { startsAt: at(1) } : { endsAt: at(0) }),
-      }))
-      const shown = [{ name: 'shown-1' }, { name: 'shown-2', startsAt: at(-1) }]
-      await using fixture = await setupStreams([...hidden, ...shown])
-      using hydrate = vi.spyOn(
-        fixture.hydrator,
-        'hydrateEmbedExternalViewFromUris',
-      )
-      const { body } = await fixture.query()
-      expect(hydrate.mock.calls[0][0]).toEqual(
-        shown.map(({ name }) => liveName(name)),
-      )
-      expect(body.livestreams.items.map(({ view }) => view.title)).toEqual([
-        'shown-1',
-        'shown-2',
-      ])
-      for (const item of body.livestreams.items)
-        expect(item.featured).toBe(false)
-    })
-
-    it('skips only entries with malformed dates', async () => {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-      await using fixture = await setupStreams([
-        { name: 'bad-start', startsAt: 'tomorrow' },
-        { name: 'bad-end', endsAt: 1 },
-        { name: 'bad-preview', previewAt: '2026-10-01' },
-        { name: 'ok' },
-      ])
-      const { status, body } = await fixture.query()
-      expect(status).toBe(200)
-      expect(body.livestreams.items.map(({ view }) => view.title)).toEqual([
-        'ok',
-      ])
-    })
-
-    it('keeps a previewed stream inactive despite a fresh heartbeat', async () => {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-      await using fixture = await setupStreams([
-        { name: 'live', previewAt: at(-day), startsAt: at(1) },
-      ])
-      const { body } = await fixture.query()
-      expect(body.livestreams.items[0].view).toMatchObject({
-        title: 'live',
-        active: false,
-        startedAt: publishedAt,
-      })
-      expect(body.livestreams.items[0].featured).toBe(false)
-    })
-
-    test.each([
-      { note: 'fresh heartbeat', lastSeenAt: at(0), active: true },
-      { note: 'stale heartbeat', lastSeenAt: at(-3 * 60_000), active: false },
-    ])(
-      'defers to the shared heartbeat rule after startsAt: $note',
-      async ({ lastSeenAt, active }) => {
-        using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-        await using fixture = await setupStreams(
-          [{ name: 'live', previewAt: at(-day), startsAt: at(0) }],
-          lastSeenAt,
-        )
-        const { body } = await fixture.query()
-        expect(body.livestreams.items[0].view.active).toBe(active)
-      },
-    )
-
-    it('keeps an ended stream inactive after startsAt', async () => {
-      using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-      await using fixture = await setupStreams([
-        { name: 'live', startsAt: at(-1) },
-      ])
-      fixture.records.set(
-        liveName('live'),
-        streamLivestream.$build({
-          title: 'live',
-          createdAt: publishedAt,
-          lastSeenAt: at(0),
-          endedAt: at(0),
-        }),
-      )
-      const { body } = await fixture.query()
-      expect(body.livestreams.items[0].view).toMatchObject({
-        active: false,
-        endedAt: at(0),
-      })
-    })
+    expect(request.url).toBe(`${service}?config=curated`)
   })
 
   describe('apps endpoint', () => {
+    // Titles run against worker order: alphabetical order is reversed.
     const apps = Array.from({ length: 12 }, (_, i) => ({
       id: `${i}`,
+      title: i % 2 ? `app ${11 - i}` : `App ${11 - i}`,
       category: i < 10 ? 'Social' : 'Writing',
       did: `did:plc:app${i}`,
     }))
 
-    it('returns all apps in worker order, independently of article recommendations', async () => {
+    it('returns all apps sorted by title without an Iris client', async () => {
       await using fixture = await setup({ apps })
-      fixture.setIrisGate()
       fixture.ctx.irisClient = undefined
       using external = vi.spyOn(
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      const { status, body } = await fixture.queryApps()
+      const { status, headers, body } = await fixture.queryApps()
       expect(status).toBe(200)
-      expect(body.apps.map(({ id }) => id)).toEqual(apps.map(({ id }) => id))
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
+      expect(body.apps.map(({ id }) => id)).toEqual(
+        apps.map(({ id }) => id).toReversed(),
+      )
       expect(body.apps.every(({ profile }) => profile)).toBe(true)
       expect(external).not.toHaveBeenCalled()
       expect(fixture.iris.fetchMock).not.toHaveBeenCalled()
@@ -1417,10 +934,79 @@ describe('Atmosphere Explore', () => {
       expect(new Request(...fixture.fetchMock.mock.calls[0]).url).toBe(service)
     })
 
+    test.each([false, true])(
+      'returns the first 10 featured apps in worker order (authenticated: %s)',
+      async (authenticated) => {
+        await using fixture = await setup({
+          apps: [
+            { id: 'category-only', category: 'featured', featured: false },
+            { id: 'missing-flag', featured: undefined },
+            { id: 'string-flag', featured: 'true' },
+            { id: 'invalid', featured: true, did: 'invalid' },
+            ...apps.map((app) => ({ ...app, featured: true })),
+          ],
+        })
+        using profiles = vi.spyOn(fixture.hydrator, 'hydrateProfilesDetailed')
+        using external = vi.spyOn(
+          fixture.hydrator,
+          'hydrateEmbedExternalViewFromUris',
+        )
+        const { status, body } = await fixture.queryApps(authenticated, {
+          category: 'featured',
+        })
+        expect(status).toBe(200)
+        expect(body.apps.map(({ id }) => id)).toEqual(
+          apps.slice(0, 10).map(({ id }) => id),
+        )
+        expect(body.apps.every(({ category }) => category === 'Social')).toBe(
+          true,
+        )
+        expect(body.apps.every((card) => !('featured' in card))).toBe(true)
+        expect(profiles).toHaveBeenCalledOnce()
+        expect(profiles.mock.calls[0][0]).toEqual(
+          apps.slice(0, 10).map(({ did }) => did),
+        )
+        expect(profiles.mock.calls[0][2]).toEqual({
+          knownFollowersDids: apps.slice(0, 10).map(({ did }) => did),
+        })
+        expect(external).not.toHaveBeenCalled()
+      },
+    )
+
+    it('returns cards without requiring profiles', async () => {
+      const cards = [{ id: 'one' }, { id: 'two' }]
+      await using fixture = await setup({
+        apps: [cards[0], { ...cards[1], did: null, profileUrl: null }],
+      })
+      using profiles = vi.spyOn(fixture.hydrator, 'hydrateProfilesDetailed')
+      const { status, body } = await fixture.queryApps()
+      expect(status).toBe(200)
+      expect(body.apps).toEqual(cards)
+      expect(profiles).not.toHaveBeenCalled()
+    })
+
+    it('returns valid avatar colors as the overlay color', async () => {
+      await using fixture = await setup({
+        apps: [
+          { id: 'a', avatarColor: '#21DD67' },
+          { id: 'b', avatarColor: 'red' },
+          { id: 'c', avatarColor: null },
+        ],
+      })
+      const { status, body } = await fixture.queryApps()
+      expect(status).toBe(200)
+      expect(body.apps).toEqual([
+        { id: 'a', overlayColor: '#21DD67' },
+        { id: 'b' },
+        { id: 'c' },
+      ])
+    })
+
     test.each([
-      { category: 'Writing', expected: ['10', '11'] },
+      { category: 'Writing', expected: ['11', '10'] },
       { category: 'writing', expected: [] },
       { category: 'unknown', expected: [] },
+      { category: 'Featured', expected: [] },
     ])(
       'filters category "$category" before hydration',
       async ({ category, expected }) => {
@@ -1585,9 +1171,9 @@ describe('Atmosphere Explore', () => {
         displayName,
         ...(withImages ? { avatar: blob, banner: blob } : {}),
       })
-    const legacy = {
-      logo: 'https://example.com/legacy-logo.png',
-      backgroundImage: 'https://example.com/legacy-bg.png',
+    const overrides = {
+      logo: 'https://example.com/override-logo.png',
+      backgroundImage: 'https://example.com/override-bg.png',
     }
     const card = (id: string, extra: object = {}) => ({
       id,
@@ -1596,7 +1182,7 @@ describe('Atmosphere Explore', () => {
       ...extra,
     })
 
-    it('hydrates a detailed profile backing the card images', async () => {
+    it('prefers profile images and preserves editorial metadata', async () => {
       const did = appDid('appone')
       const editorial = {
         id: 'one',
@@ -1606,7 +1192,7 @@ describe('Atmosphere Explore', () => {
         category: 'Social',
         overlayColor: '#000000',
         textColor: '#ffffff',
-        ...legacy,
+        ...overrides,
       }
       await using fixture = await setup({
         apps: [
@@ -1666,11 +1252,15 @@ describe('Atmosphere Explore', () => {
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      const { status, body } = await fixture.query(true)
+      const { status, headers, body } = await fixture.query(true)
       expect(status).toBe(200)
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
       expect(profiles).toHaveBeenCalledTimes(1)
       expect(profiles.mock.calls[0][0]).toEqual(names.map(appDid))
       expect(profiles.mock.calls[0][1]).toBe(external.mock.calls[0][1])
+      expect(profiles.mock.calls[0][2]).toEqual({
+        knownFollowersDids: names.map(appDid),
+      })
       expect(body.apps).toHaveLength(10)
       expect(body.apps.map(({ profile }) => profile?.did)).toEqual(
         Array.from({ length: 10 }, (_, i) => appDid(names[i % 3])),
@@ -1686,12 +1276,46 @@ describe('Atmosphere Explore', () => {
       expect(body.apps).toEqual(curated.apps)
     })
 
+    it('only returns featured apps, but still lists them all in the apps endpoint', async () => {
+      await using fixture = await setup({
+        apps: [
+          card('yes'),
+          card('no', { featured: false }),
+          card('missing', { featured: undefined }),
+          card('string', { featured: 'true' }),
+        ],
+      })
+      const { status, body } = await fixture.query()
+      expect(status).toBe(200)
+      expect(body.apps.map(({ id }) => id)).toEqual(['yes'])
+      const all = await fixture.queryApps()
+      expect(all.body.apps.map(({ id }) => id)).toEqual([
+        'missing',
+        'no',
+        'string',
+        'yes',
+      ])
+    })
+
+    it('returns no apps when none are featured', async () => {
+      await using fixture = await setup({
+        apps: [card('no', { featured: false })],
+      })
+      const { status, body } = await fixture.query()
+      expect(status).toBe(200)
+      expect(body.apps).toEqual([])
+    })
+
     it('keeps apps with a missing or null DID and drops a malformed one', async () => {
       const did = appDid('valid')
       await using fixture = await setup({
         apps: [
-          card('missing', legacy),
-          card('null', { did: null, ...legacy }),
+          card('missing', overrides),
+          card('null', {
+            did: null,
+            profileUrl: null,
+            ...overrides,
+          }),
           card('invalid', { did: 'not-a-did' }),
           card('number', { did: 5 }),
           card('valid', { did }),
@@ -1707,8 +1331,8 @@ describe('Atmosphere Explore', () => {
         'null',
         'valid',
       ])
-      expect(body.apps[0]).toEqual(card('missing', legacy))
-      expect(body.apps[1]).toEqual(card('null', legacy))
+      expect(body.apps[0]).toEqual(card('missing', overrides))
+      expect(body.apps[1]).toEqual(card('null', overrides))
       expect(body.apps[2].profile?.did).toBe(did)
     })
 
@@ -1722,7 +1346,7 @@ describe('Atmosphere Explore', () => {
       ].map(appDid)
       await using fixture = await setup({
         apps: [gone, down, labeled, bare, good].map((did) =>
-          card(did, { did, ...legacy }),
+          card(did, { did, ...overrides }),
         ),
       })
       fixture.actors.set(gone, { exists: false })
@@ -1747,11 +1371,10 @@ describe('Atmosphere Explore', () => {
         good,
       ])
       for (const result of body.apps.slice(0, 3)) {
-        expect(result).toMatchObject(legacy)
+        expect(result).toMatchObject(overrides)
         expect(result).not.toHaveProperty('profile')
       }
-      // Profile without images: legacy images stay on the card only.
-      expect(body.apps[3]).toMatchObject(legacy)
+      expect(body.apps[3]).toMatchObject(overrides)
       expect(body.apps[3].profile).toMatchObject({ displayName: 'Bare' })
       expect(body.apps[3].profile).not.toHaveProperty('avatar')
       expect(body.apps[3].profile).not.toHaveProperty('banner')
@@ -1781,13 +1404,16 @@ describe('Atmosphere Explore', () => {
 
   describe('selection before hydration', () => {
     const topics = { 'x-atproto-bsky-topics': ' news , ,news,sports' }
-    const us = { countryCode: 'US', regionCode: 'WI' }
+    const us = {
+      'x-atproto-bsky-geo-country': 'US',
+      'x-atproto-bsky-geo-region': 'WI',
+    }
 
     async function selectedRoots(
       key: ListKey,
       entries: unknown[],
-      params: app.bsky.unspecced.getAtmosphereExploreTab.$Params = {},
-      headers: Record<string, string> = {},
+      locationHeaders: Partial<Record<string, string>> = {},
+      headers: Partial<Record<string, string>> = {},
     ) {
       using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
       await using fixture = await setup({ [key]: entries })
@@ -1795,10 +1421,14 @@ describe('Atmosphere Explore', () => {
         fixture.hydrator,
         'hydrateEmbedExternalViewFromUris',
       )
-      expect((await fixture.query(false, params, headers)).status).toBe(200)
+      expect(
+        (await fixture.query(false, {}, { ...locationHeaders, ...headers }))
+          .status,
+      ).toBe(200)
       return (
-        hydrate.mock.calls.find(([, , seen]) => !seen)?.[0] ??
-        ([] as AtUriString[])
+        hydrate.mock.calls.find(
+          ([, , options]) => !options?.seenRecordKeys,
+        )?.[0] ?? ([] as AtUriString[])
       )
     }
 
@@ -1860,9 +1490,13 @@ describe('Atmosphere Explore', () => {
           'hydrateEmbedExternalViewFromUris',
         )
         using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-        expect((await fixture.query(false, us)).status).toBe(200)
+        expect((await fixture.query(false, {}, us)).status).toBe(200)
         const selected = [roots[11], ...roots.slice(0, 9)]
-        expect(hydrate.mock.calls.filter(([, , seen]) => !seen)).toHaveLength(1)
+        expect(
+          hydrate.mock.calls.filter(
+            ([, , options]) => !options?.seenRecordKeys,
+          ),
+        ).toHaveLength(1)
         expect(hydrate.mock.calls[0][0]).toEqual(selected)
         expect(lookup.mock.calls[0][0].uris).toEqual(selected)
         const looked = lookup.mock.calls.flatMap(([params]) => params.uris)
@@ -1981,79 +1615,156 @@ describe('Atmosphere Explore', () => {
       },
     ])('matches request topics: $note', async ({ headers, expected }) => {
       const entries = [
-        { canonicalUri: liveUri, tags: [] },
-        { canonicalUri: docUri, tags: ['general'] },
+        {
+          canonicalUri: atUri(
+            author,
+            site.standard.publication.$type,
+            'untagged',
+          ),
+          tags: [],
+        },
+        {
+          canonicalUri: atUri(
+            author,
+            site.standard.publication.$type,
+            'general',
+          ),
+          tags: ['general'],
+        },
         { canonicalUri: pubUri, tags: ['news-today'] },
-        { canonicalUri: galleryUri, tags: ['Newsletter'] },
-        { canonicalUri: itemUri, tags: ['New'] },
-        { canonicalUri: photoUri, tags: ['news'] },
-        { canonicalUri: missingUri, tags: ['News'] },
+        {
+          canonicalUri: atUri(
+            author,
+            site.standard.publication.$type,
+            'location',
+          ),
+          tags: ['Newsletter'],
+        },
+        {
+          canonicalUri: atUri(author, site.standard.publication.$type, 'new'),
+          tags: ['New'],
+        },
+        {
+          canonicalUri: atUri(author, site.standard.publication.$type, 'news'),
+          tags: ['news'],
+        },
+        {
+          canonicalUri: atUri(author, site.standard.publication.$type, 'News'),
+          tags: ['News'],
+        },
       ]
       const names = new Map<AtUriString, string>([
-        [liveUri, 'untagged'],
-        [docUri, 'general'],
-        [photoUri, 'news'],
-        [missingUri, 'News'],
+        [
+          atUri(author, site.standard.publication.$type, 'untagged'),
+          'untagged',
+        ],
+        [atUri(author, site.standard.publication.$type, 'general'), 'general'],
+        [atUri(author, site.standard.publication.$type, 'news'), 'news'],
+        [atUri(author, site.standard.publication.$type, 'News'), 'News'],
       ])
-      const roots = await selectedRoots('articles', entries, {}, headers)
+      const roots = await selectedRoots('publications', entries, {}, headers)
       expect(roots.map((uri) => names.get(uri))).toEqual(expected)
     })
 
     test.each([
-      { locations: ['US'], params: { countryCode: 'US' }, match: true },
-      {
-        locations: ['us'],
-        params: { countryCode: 'us', regionCode: 'wi' },
-        match: true,
-      },
-      { locations: ['US'], params: us, match: true },
-      { locations: ['US-WI'], params: us, match: true },
-      {
-        locations: ['US-WI'],
-        params: { countryCode: 'US', regionCode: 'US-WI' },
-        match: true,
-      },
-      { locations: ['JP', 'US-WI'], params: us, match: true },
       {
         locations: ['US'],
-        params: { countryCode: 'US', regionCode: 'CA-ON' },
+        headers: { 'x-atproto-bsky-geo-country': 'US' },
+        match: true,
+      },
+      {
+        locations: ['us'],
+        headers: {
+          'x-atproto-bsky-geo-country': 'us',
+          'x-atproto-bsky-geo-region': 'wi',
+        },
+        match: true,
+      },
+      { locations: ['US'], headers: us, match: true },
+      { locations: ['US-WI'], headers: us, match: true },
+      {
+        locations: ['US-WI'],
+        headers: {
+          'x-atproto-bsky-geo-country': 'US',
+          'x-atproto-bsky-geo-region': 'US-WI',
+        },
+        match: true,
+      },
+      { locations: ['JP', 'US-WI'], headers: us, match: true },
+      {
+        locations: ['US'],
+        headers: {
+          'x-atproto-bsky-geo-country': 'US',
+          'x-atproto-bsky-geo-region': 'CA-ON',
+        },
         match: true,
       },
       {
         locations: ['US-WI'],
-        params: { countryCode: 'US', regionCode: 'CA-WI' },
+        headers: {
+          'x-atproto-bsky-geo-country': 'US',
+          'x-atproto-bsky-geo-region': 'CA-WI',
+        },
         match: false,
       },
       {
         locations: ['US-WI'],
-        params: { countryCode: 'US', regionCode: 'US-CA' },
+        headers: {
+          'x-atproto-bsky-geo-country': 'US',
+          'x-atproto-bsky-geo-region': 'US-CA',
+        },
         match: false,
       },
-      { locations: ['US-WI'], params: { countryCode: 'US' }, match: false },
       {
         locations: ['US-WI'],
-        params: { countryCode: 'CA', regionCode: 'WI' },
+        headers: { 'x-atproto-bsky-geo-country': 'US' },
         match: false,
       },
-      { locations: ['US-WI'], params: { regionCode: 'WI' }, match: false },
-      { locations: ['US-WI'], params: { regionCode: 'US-WI' }, match: false },
-      { locations: ['US'], params: { regionCode: 'WI' }, match: false },
+      {
+        locations: ['US-WI'],
+        headers: {
+          'x-atproto-bsky-geo-country': 'CA',
+          'x-atproto-bsky-geo-region': 'WI',
+        },
+        match: false,
+      },
+      {
+        locations: ['US-WI'],
+        headers: { 'x-atproto-bsky-geo-region': 'WI' },
+        match: false,
+      },
+      {
+        locations: ['US-WI'],
+        headers: { 'x-atproto-bsky-geo-region': 'US-WI' },
+        match: false,
+      },
+      {
+        locations: ['US'],
+        headers: { 'x-atproto-bsky-geo-region': 'WI' },
+        match: false,
+      },
       {
         locations: ['US-'],
-        params: { countryCode: 'US', regionCode: '' },
+        headers: {
+          'x-atproto-bsky-geo-country': 'US',
+          'x-atproto-bsky-geo-region': '',
+        },
         match: false,
       },
-      { locations: ['WI'], params: us, match: false },
-      { locations: ['JP'], params: us, match: false },
-      { locations: ['JP'], params: {}, match: false },
+      { locations: ['WI'], headers: us, match: false },
+      { locations: ['JP'], headers: us, match: false },
+      { locations: ['JP'], headers: {}, match: false },
       {
         locations: ['JP-13'],
-        params: { countryCode: 'US', regionCode: '13' },
+        headers: {
+          'x-atproto-bsky-geo-country': 'US',
+          'x-atproto-bsky-geo-region': '13',
+        },
         match: false,
       },
     ])(
-      'location $locations with $params matches: $match',
-      async ({ locations, params, match }) => {
+      'location $locations with $headers matches: $match',
+      async ({ locations, headers, match }) => {
         for (const key of lists.map((list) => list.key)) {
           const uri = lists.find((list) => list.key === key)!.uriFor('x')
           // Tags that would otherwise qualify never override a location miss.
@@ -2063,7 +1774,7 @@ describe('Atmosphere Explore', () => {
             { canonicalUri: uri, locations },
             { canonicalUri: uri, locations, tags: [] },
           ]
-          expect(await selectedRoots(key, entries, params, topics)).toEqual(
+          expect(await selectedRoots(key, entries, headers, topics)).toEqual(
             match ? [uri] : [],
           )
         }
@@ -2073,46 +1784,43 @@ describe('Atmosphere Explore', () => {
     it('treats missing or empty locations as unrestricted, not as a location match', async () => {
       const entries = [
         { canonicalUri: pubUri, locations: [] },
-        { canonicalUri: docUri, tags: ['general'], locations: [] },
-        { canonicalUri: liveUri, tags: ['news'] },
-        { canonicalUri: galleryUri, locations: ['US'] },
+        {
+          canonicalUri: atUri(
+            author,
+            site.standard.publication.$type,
+            'general',
+          ),
+          tags: ['general'],
+          locations: [],
+        },
+        {
+          canonicalUri: atUri(
+            author,
+            site.standard.publication.$type,
+            'untagged',
+          ),
+          tags: ['news'],
+        },
+        {
+          canonicalUri: atUri(
+            author,
+            site.standard.publication.$type,
+            'location',
+          ),
+          locations: ['US'],
+        },
       ]
-      expect(await selectedRoots('articles', entries, us, topics)).toEqual([
-        galleryUri,
-        liveUri,
-        docUri,
+      expect(await selectedRoots('publications', entries, us, topics)).toEqual([
+        atUri(author, site.standard.publication.$type, 'location'),
+        atUri(author, site.standard.publication.$type, 'untagged'),
+        atUri(author, site.standard.publication.$type, 'general'),
         pubUri,
       ])
-      expect(await selectedRoots('articles', entries, {}, topics)).toEqual([
-        liveUri,
-        docUri,
+      expect(await selectedRoots('publications', entries, {}, topics)).toEqual([
+        atUri(author, site.standard.publication.$type, 'untagged'),
+        atUri(author, site.standard.publication.$type, 'general'),
         pubUri,
       ])
-    })
-
-    it('selects each list independently', async () => {
-      await using fixture = await setup({
-        articles: Array.from({ length: 11 }, (_, i) => ({
-          canonicalUri: atUri(author, site.standard.document.$type, `a${i}`),
-        })),
-        publications: [{ canonicalUri: pubUri, locations: ['JP'] }],
-        photos: [{ canonicalUri: galleryUri }],
-        livestreams: [{ canonicalUri: liveUri, tags: ['other'] }],
-      })
-      using hydrate = vi.spyOn(
-        fixture.hydrator,
-        'hydrateEmbedExternalViewFromUris',
-      )
-      const { body } = await fixture.query(false, us)
-      expect(hydrate.mock.calls[0][0]).toEqual([
-        ...Array.from({ length: 10 }, (_, i) =>
-          atUri(author, site.standard.document.$type, `a${i}`),
-        ),
-        galleryUri,
-      ])
-      expect(body.publications.items).toEqual([])
-      expect(body.photos.items).toHaveLength(1)
-      expect(body.livestreams.items).toEqual([])
     })
 
     const active = { startsAt: at(-1), endsAt: at(1) }
@@ -2192,355 +1900,12 @@ describe('Atmosphere Explore', () => {
       },
     )
   })
-
-  it('uses viewer-specific profile state only on authenticated requests', async () => {
-    await using fixture = await setup(curated)
-    using relationships = vi.spyOn(fixture.dataplane, 'getRelationships')
-    const anonymous = await fixture.query()
-    expect(
-      anonymous.body.articles.items[0].view.associatedProfiles?.[0].viewer,
-    ).toBeUndefined()
-    expect(relationships).not.toHaveBeenCalled()
-    const authenticated = await fixture.query(true)
-    expect(authenticated.status).toBe(200)
-    expect(
-      authenticated.body.articles.items[0].view.associatedProfiles?.[0].viewer
-        ?.following,
-    ).toBe(atUri(viewer, app.bsky.graph.follow.$type, 'follow'))
-    expect(relationships.mock.calls[0][0].actorDid).toBe(viewer)
-    expect(
-      (fixture.fetchMock.mock.calls[1][0] as Request).headers.get(
-        'authorization',
-      ),
-    ).toBeNull()
-  })
-
-  it('omits articles with unavailable publication dependencies', async () => {
-    await using fixture = await setup({
-      articles: [group(docUri)],
-    })
-    fixture.takenDown.add(pubUri)
-    expect((await fixture.query()).body.articles.items).toEqual([])
-    fixture.takenDown.clear()
-    fixture.records.set(
-      docUri,
-      site.standard.document.$build({
-        title: 'Wrong site',
-        site: atUri(author, site.standard.publication.$type, 'other'),
-        publishedAt,
-      }),
-    )
-    expect((await fixture.query()).body.articles.items).toEqual([])
-  })
-
-  test.each([
-    { note: 'automatically discovered', publications: [] },
-    { note: 'explicitly in another group', publications: [group(pubUri)] },
-  ])(
-    'renders a canonical document root with its publication $note',
-    async ({ publications }) => {
-      await using fixture = await setup({
-        articles: [group(docUri)],
-        publications,
-      })
-      using dependencies = vi.spyOn(
-        fixture.hydrator,
-        'hydrateExternalViewDependencies',
-      )
-      const { status, body } = await fixture.query()
-
-      expect(status).toBe(200)
-      expect(
-        dependencies.mock.calls.some(
-          ([state]) => state.externalRecords?.get(pubUri)?.record,
-        ),
-      ).toBe(true)
-      expect(body.articles.items).toHaveLength(1)
-      expect(body.articles.items[0].view).toMatchObject({
-        title: 'Article',
-        uri: 'https://example.com/blog/story',
-        publisher: { title: 'Publication', subscriptionCount: 4 },
-      })
-      expect(
-        body.articles.items[0].view.associatedRefs?.map(({ uri }) => uri),
-      ).toEqual([docUri, pubUri])
-      expect(body.publications.items).toHaveLength(publications.length)
-    },
-  )
-
-  test.each(['record', 'label', 'actor', 'block'] as const)(
-    'omits moderated content: %s',
-    async (kind) => {
-      await using fixture = await setup(curated)
-      if (kind === 'record') fixture.takenDown.add(docUri)
-      if (kind === 'label')
-        fixture.labels.push({
-          src: labeler,
-          uri: docUri,
-          val: '!takedown',
-          cts: publishedAt,
-        })
-      if (kind === 'actor') fixture.takenDownActors.add(author)
-      if (kind === 'block') fixture.blockedActors.add(author)
-      const { status, body } = await fixture.query(true)
-      expect(status).toBe(200)
-      expect(body.articles.items).toEqual([])
-    },
-  )
-
-  it('hydrates URI-only gallery items without applying position defaults', async () => {
-    await using fixture = await setup(curated)
-    fixture.records.set(
-      itemUri,
-      grainGalleryItem.$build({
-        gallery: galleryUri,
-        item: photoUri,
-        createdAt: publishedAt,
-      }),
-    )
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    expect((await fixture.query()).body.photos.items).toHaveLength(1)
-    expect(lookup).toHaveBeenCalledWith({ uris: [photoUri] })
-    expect(fixture.records.get(itemUri)).not.toHaveProperty('position')
-    fixture.takenDown.add(photoUri)
-    expect((await fixture.query()).body.photos.items).toEqual([])
-  })
-
-  it('preserves gallery position ordering through nested hydration in mixed input', async () => {
-    await using fixture = await setup(curated)
-    const item2Uri = atUri(author, grainGalleryItem.$type, 'item2')
-    const photo2Uri = atUri(author, grainPhoto.$type, 'photo2')
-    fixture.records.set(itemUri, {
-      ...fixture.records.get(itemUri)!,
-      position: 1,
-    })
-    fixture.records.set(
-      item2Uri,
-      grainGalleryItem.$build({
-        gallery: galleryUri,
-        item: photo2Uri,
-        position: 0,
-        createdAt: publishedAt,
-      }),
-    )
-    fixture.records.set(photo2Uri, {
-      ...fixture.records.get(photoUri)!,
-      alt: 'Earlier photo',
-    })
-    using backlinks = vi
-      .spyOn(fixture.dataplane, 'getAtmosphereBacklinks')
-      .mockImplementation(
-        async ({ collection, targetUri }) =>
-          new GetAtmosphereBacklinksResponse({
-            backlinks:
-              collection === grainGalleryItem.$type && targetUri === galleryUri
-                ? [{ uri: itemUri }, { uri: item2Uri }]
-                : [],
-          }),
-      )
-
-    const { status, body } = await fixture.query()
-    expect(status).toBe(200)
-    expect(body.articles.items).toHaveLength(2)
-    expect(body.publications.items).toHaveLength(1)
-    expect(body.livestreams.items).toHaveLength(1)
-    expect(
-      body.photos.items[0].view.items.map(
-        (item) =>
-          app.bsky.embed.external.viewGalleryImage.$ifMatches(item)?.alt,
-      ),
-    ).toEqual(['Earlier photo', 'A photo'])
-    expect(
-      body.photos.items[0].view.associatedRefs?.map(({ uri }) => uri),
-    ).toEqual([galleryUri, item2Uri, photo2Uri, itemUri, photoUri])
-    expect(backlinks).toHaveBeenCalledWith({
-      targetUri: galleryUri,
-      collection: grainGalleryItem.$type,
-      limit: 10,
-    })
-  })
-
-  it('rejects gallery item shapes outside the canonical lexicon', async () => {
-    await using fixture = await setup(curated)
-    fixture.records.set(itemUri, {
-      ...fixture.records.get(itemUri)!,
-      item: { uri: photoUri, cid },
-    })
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    expect((await fixture.query()).body.photos.items).toEqual([])
-    expect(lookup.mock.calls.flatMap(([params]) => params.uris)).not.toContain(
-      photoUri,
-    )
-  })
-
-  it('keeps loose documents, but skips invalid canonical roots and invalid records', async () => {
-    await using fixture = await setup({
-      articles: [
-        group(docUri),
-        { canonicalUri: 'bad', uris: [docUri] },
-        { canonicalUri: null, uris: [docUri] },
-      ],
-    })
-    fixture.records.set(
-      docUri,
-      site.standard.document.$build({
-        title: 'Loose',
-        site: 'https://example.com',
-        path: '/loose',
-        publishedAt,
-      }),
-    )
-    const { body } = await fixture.query()
-    expect(body.articles.items).toHaveLength(1)
-    expect(body.articles.items[0].view.uri).toBe('https://example.com/loose')
-    expect(body.articles.items[0].view.publisher).toBeUndefined()
-    fixture.records.set(docUri, {
-      $type: site.standard.document.$type,
-      title: 42,
-      site: pubUri,
-    })
-    expect((await fixture.query()).body.articles.items).toEqual([])
-  })
-
-  it('uses bounded, deduplicated profile previews', async () => {
-    await using fixture = await setup({ articles: [group(docUri)] })
-    using backlinks = vi
-      .spyOn(fixture.dataplane, 'getAtmosphereBacklinks')
-      .mockResolvedValue(
-        new GetAtmosphereBacklinksResponse({
-          backlinks: [
-            {
-              uri: atUri(
-                'did:plc:z',
-                site.standard.graph.recommend.$type,
-                'one',
-              ),
-            },
-            {
-              uri: atUri(
-                'did:plc:a',
-                site.standard.graph.recommend.$type,
-                'one',
-              ),
-            },
-            {
-              uri: atUri(
-                'did:plc:a',
-                site.standard.graph.recommend.$type,
-                'two',
-              ),
-            },
-          ],
-        }),
-      )
-    for (const [did, rkey] of [
-      ['did:plc:z', 'one'],
-      ['did:plc:a', 'one'],
-      ['did:plc:a', 'two'],
-    ] as const) {
-      fixture.records.set(
-        atUri(did, site.standard.graph.recommend.$type, rkey),
-        site.standard.graph.recommend.$build({
-          document: docUri,
-          createdAt: publishedAt,
-        }),
-      )
-    }
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    const { body } = await fixture.query()
-    expect(lookup).toHaveBeenCalledWith({
-      uris: [
-        pubUri,
-        atUri('did:plc:z', site.standard.graph.recommend.$type, 'one'),
-        atUri('did:plc:a', site.standard.graph.recommend.$type, 'one'),
-        atUri('did:plc:a', site.standard.graph.recommend.$type, 'two'),
-      ],
-    })
-    expect(body.articles.items[0].view.likers?.map(({ did }) => did)).toEqual([
-      'did:plc:a',
-      'did:plc:z',
-    ])
-    expect(backlinks.mock.calls.every(([params]) => params.limit === 3)).toBe(
-      true,
-    )
-    for (const [uri, record] of fixture.records) {
-      if (site.standard.graph.recommend.$isTypeOf(record)) {
-        fixture.takenDown.add(uri)
-      }
-    }
-    const moderated = (await fixture.query()).body.articles.items[0].view
-    expect(moderated.likers).toEqual([])
-    expect(moderated.likeCount).toBe(7)
-  })
-
-  it('rejects gallery items associated with a different gallery', async () => {
-    await using fixture = await setup(curated)
-    fixture.records.set(
-      itemUri,
-      grainGalleryItem.$build({
-        gallery: atUri(author, grainGallery.$type, 'other'),
-        item: photoUri,
-        position: 0,
-        createdAt: publishedAt,
-      }),
-    )
-    expect((await fixture.query()).body.photos.items).toEqual([])
-  })
-
-  it('returns ended livestreams with their end timestamp', async () => {
-    await using fixture = await setup(curated)
-    fixture.records.set(
-      liveUri,
-      streamLivestream.$build({
-        title: 'Ended',
-        url: 'https://stream.place/author',
-        createdAt: publishedAt,
-        endedAt: publishedAt,
-      }),
-    )
-    expect(
-      (await fixture.query()).body.livestreams.items[0].view,
-    ).toMatchObject({
-      active: false,
-      endedAt: publishedAt,
-    })
-  })
-
-  test.each([
-    { lastSeenAt: undefined, active: false },
-    {
-      lastSeenAt: toDatetimeString(Date.parse(publishedAt) - 3 * 60_000),
-      active: false,
-    },
-    { lastSeenAt: publishedAt, active: true },
-  ] as const)(
-    'uses shared livestream heartbeat semantics: $lastSeenAt',
-    async ({ lastSeenAt, active }) => {
-      using now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(publishedAt))
-      await using fixture = await setup({ livestreams: [group(liveUri)] })
-      fixture.records.set(
-        liveUri,
-        streamLivestream.$build({
-          title: 'Stream',
-          createdAt: publishedAt,
-          lastSeenAt,
-        }),
-      )
-      expect(
-        (await fixture.query()).body.livestreams.items[0].view,
-      ).toMatchObject({
-        uri: liveUri,
-        active,
-      })
-      expect(now).toHaveBeenCalled()
-    },
-  )
-
   it('returns empty sections for absent config sections', async () => {
     await using fixture = await setup()
     using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
     expect(await fixture.query()).toEqual({
       status: 200,
+      headers: expect.any(Headers),
       body: {
         articles: { items: [] },
         publications: { items: [] },
@@ -2626,7 +1991,7 @@ describe('Atmosphere Explore', () => {
       expect(body.articles.items).toEqual([])
       expect(body.publications.items).toEqual([])
       expect(body.photos.items).toEqual([])
-      expect(body.livestreams.items).toHaveLength(1)
+      expect(body.livestreams.items).toEqual([])
       expect(body.apps).toEqual([])
       expect(body.announcementBanner).toBeUndefined()
     })
@@ -2638,6 +2003,7 @@ describe('Atmosphere Explore', () => {
         using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
         expect(await fixture.query()).toEqual({
           status: 200,
+          headers: expect.any(Headers),
           body: {
             articles: { items: [] },
             publications: { items: [] },
@@ -2682,71 +2048,19 @@ describe('Atmosphere Explore', () => {
         expect(body.apps).toEqual([])
       })
     })
+  })
 
-    describe('announcement banners', () => {
-      const banner = (id: string, extra: object = {}) => ({
-        id,
-        status: 'enabled',
-        ...extra,
-      })
-      const us = { countryCode: 'US', regionCode: 'WI' }
-      const malformed = [
-        { status: 'enabled', title: 123 },
-        { id: 'x', status: 'enabled', title: 123 },
-        { id: 'x', status: 'enabled', url: 'not a uri' },
-        { id: 'x', title: 'No status' },
-        { id: 'x', status: 1 },
-        { id: 'x', status: 'x'.repeat(129) },
-        { id: 'x', status: 'enabled', startsAt: 'tomorrow' },
-        { id: 'x', status: 'enabled', endsAt: 1 },
-        { id: 'x', status: 'enabled', locations: 'US' },
-        { id: 'x', status: 'enabled', locations: [1] },
-        { id: 'x', status: 'enabled', locations: ['U'.repeat(17)] },
-        null,
-        'banner',
-      ]
+  it('fetches the configuration without following redirects, with a timeout', async () => {
+    await using fixture = await setup()
+    await fixture.query()
+    await fixture.queryApps()
 
-      async function pick(banners: unknown, params = {}) {
-        await using fixture = await setup({
-          announcementBanners: banners,
-          articles: [group(docUri)],
-        })
-        const { status, body } = await fixture.query(false, params)
-        expect(status).toBe(200)
-        // Nonbanner content always survives bad banners.
-        expect(body.articles.items).toHaveLength(1)
-        return body.announcementBanner?.id
-      }
-
-      test.each(malformed.map((entry, i) => [i, entry] as const))(
-        'keeps a valid banner despite malformed later banner %i',
-        async (_, entry) => {
-          expect(await pick([banner('valid'), entry])).toBe('valid')
-        },
-      )
-
-      test.each(malformed.map((entry, i) => [i, entry] as const))(
-        'lets a valid alternative win over malformed preferred banner %i',
-        async (_, entry) => {
-          const preferred =
-            entry && typeof entry === 'object'
-              ? { locations: ['US'], ...entry }
-              : entry
-          const expected = 'unrestricted'
-          expect(await pick([preferred, banner(expected)], us)).toBe(expected)
-          expect(
-            await pick(
-              [preferred, banner('targeted', { locations: ['US'] })],
-              us,
-            ),
-          ).toBe('targeted')
-        },
-      )
-
-      it('omits the banner when every banner is malformed', async () => {
-        expect(await pick(malformed)).toBeUndefined()
-      })
-    })
+    expect(fixture.fetchMock).toHaveBeenCalledTimes(2)
+    for (const [request] of fixture.fetchMock.mock.calls) {
+      assert(request instanceof Request)
+      expect(request.redirect).toBe('error')
+      expect(request.signal).toBeInstanceOf(AbortSignal)
+    }
   })
 
   it('rejects oversized decoded bodies even without Content-Length', async () => {
@@ -2785,125 +2099,48 @@ describe('Atmosphere Explore', () => {
     expect((await fixture.query()).status).toBe(501)
     expect(fixture.fetchMock).not.toHaveBeenCalled()
   })
-
-  it('reads the service URL from BSKY_ATMOSPHERE_EXPLORE_TAB_SERVICE', () => {
-    vi.stubEnv('BSKY_ATMOSPHERE_EXPLORE_TAB_SERVICE', service)
-    vi.stubEnv('BSKY_BSYNC_URL', 'http://localhost:3000')
-    vi.stubEnv('MOD_SERVICE_DID', labeler)
-    try {
-      expect(
-        ServerConfig.readEnv({ dataplaneUrls: ['http://localhost:3001'] })
-          .atmosphereExploreTabService,
-      ).toBe(service)
-    } finally {
-      vi.unstubAllEnvs()
-    }
-  })
 })
 
-type Fixture = Awaited<ReturnType<typeof setup>>
-
-const articleUris = (...uris: string[]) => uris.map((uri) => ({ uri }))
-// Worker article content that must never matter once Iris is the source.
-const conflictingArticles = [group(missingUri), group(doc2Uri)]
-const sections = ['articles', 'publications', 'photos', 'livestreams'] as const
-
-async function setupIris(
-  uris: string[] = [],
-  config: Record<string, unknown> = {},
-  recIdStr = 'rec-1',
-) {
-  const fixture = await setup({ articles: conflictingArticles, ...config })
-  fixture.setIrisGate()
-  fixture.iris.response = { articles: articleUris(...uris), recIdStr }
-  return fixture
-}
-
-function irisRequests(fixture: Fixture) {
-  return fixture.iris.fetchMock.mock.calls.map(
-    ([input, init]) => new Request(input, init),
-  )
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => (resolve = res))
-  return { promise, resolve }
-}
-
-describe('Atmosphere Explore list ordering and caps', () => {
-  const active = { startsAt: at(-1), endsAt: at(1) }
-  const names = ['f1', 'f2', 'n1', 'n2']
-  const titleField = {
-    articles: 'title',
-    publications: 'name',
-    livestreams: 'title',
-  } as const
-
-  const rootOf = (view: { associatedRefs?: { uri: string }[] }) =>
-    view.associatedRefs?.[0]?.uri
-
-  it('shuffles each selected list before hydration', async () => {
-    using _now = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
-    // Index 0 on every swap: [f1, f2, n1, n2] shuffles to [f2, n1, n2, f1].
-    // Retired schedules on the `f` entries must not change that order.
-    using _random = vi.spyOn(Math, 'random').mockReturnValue(0)
-    await using fixture = await setup(
-      Object.fromEntries(
-        lists.map(({ key, uriFor }) => [
-          key,
-          names.map((name) => ({
-            canonicalUri: uriFor(name),
-            ...(name.startsWith('f') ? active : {}),
-          })),
-        ]),
+describe('Atmosphere Explore ordering and caps', () => {
+  it('samples publications from the full list before the selection cap', async () => {
+    const roots = Array.from({ length: 12 }, (_, i) =>
+      atUri(author, site.standard.publication.$type, `publication-${i}`),
+    )
+    await using fixture = await setup({ publications: roots.map(group) })
+    for (const [i, uri] of roots.entries()) {
+      fixture.records.set(uri, {
+        ...fixture.records.get(pubUri)!,
+        name: `Publication ${i}`,
+      })
+    }
+    using hydrate = vi.spyOn(
+      fixture.hydrator,
+      'hydrateEmbedExternalViewFromUris',
+    )
+    const first = await fixture.query()
+    expect(first.status).toBe(200)
+    expect(
+      first.body.publications.items.map(
+        ({ view }) => view.associatedRefs?.[0]?.uri,
       ),
-    )
-    for (const { key, baseUri, uriFor } of lists) {
-      if (key === 'photos') continue
-      for (const name of names)
-        fixture.records.set(uriFor(name), {
-          ...fixture.records.get(baseUri)!,
-          [titleField[key]]: name,
-        })
-    }
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    const { status, body } = await fixture.query()
-    expect(status).toBe(200)
+    ).toEqual(roots.slice(0, 10))
 
-    const expected = ['f2', 'n1', 'n2', 'f1']
-    expect(hydrate.mock.calls[0][0]).toEqual(
-      lists.flatMap(({ uriFor }) => expected.map((name) => uriFor(name))),
-    )
-    for (const { key, uriFor } of lists) {
-      if (key === 'photos') continue
-      const items = body[key].items
-      expect(items.map(({ view }) => rootOf(view))).toEqual(
-        expected.map((name) => uriFor(name)),
-      )
-    }
-  })
-
-  it('shuffles Iris articles', async () => {
-    using _random = vi.spyOn(Math, 'random').mockReturnValue(0)
-    await using fixture = await setupIris([docUri, doc2Uri, docUri], {}, '9')
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    const { body } = await fixture.query()
-    // [docUri, doc2Uri, docUri] -> [doc2Uri, docUri, docUri] under index 0.
-    expect(hydrate.mock.calls[0][0]).toEqual([doc2Uri, docUri])
-    expect(body.articles.items.map(({ view }) => rootOf(view))).toEqual([
-      doc2Uri,
-      docUri,
-      docUri,
-    ])
-    expect(body.articles.recIdStr).toBe('9')
-    for (const item of body.articles.items) expect(item.featured).toBe(false)
+    // Swap the last candidate into the first slot; all other swaps are no-ops.
+    using _random = vi
+      .spyOn(Math, 'random')
+      .mockReturnValue(1 - Number.EPSILON)
+      .mockReturnValueOnce(0)
+    const second = await fixture.query()
+    const expected = [roots[11], ...roots.slice(1, 10)]
+    expect(second.status).toBe(200)
+    expect(
+      second.body.publications.items.map(
+        ({ view }) => view.associatedRefs?.[0]?.uri,
+      ),
+    ).toEqual(expected)
+    expect(hydrate).toHaveBeenLastCalledWith(expected, expect.anything(), {
+      knownInteractors: true,
+    })
   })
 
   it('returns at most 10 apps in worker order without hydrating them', async () => {
@@ -2920,679 +2157,876 @@ describe('Atmosphere Explore list ordering and caps', () => {
   })
 })
 
-describe('Atmosphere Explore article source (gate off)', () => {
-  it('uses worker-curated articles without touching Iris or its client', async () => {
-    await using fixture = await setup(curated)
-    fixture.ctx.irisClient = undefined
-    const { status, body } = await fixture.query(true)
-    expect(status).toBe(200)
-    expect(body.articles.items).toHaveLength(2)
-    expect(fixture.fetchMock).toHaveBeenCalledOnce()
-    expect(fixture.iris.fetchMock).not.toHaveBeenCalled()
-    for (const section of sections) {
-      expect(body[section]).not.toHaveProperty('recIdStr')
-    }
-  })
+type Fixture = Awaited<ReturnType<typeof setup>>
 
-  it('stays off when only the endpoint gate is enabled, even with Iris configured', async () => {
-    await using fixture = await setup(curated)
-    const { status, body } = await fixture.query(true)
-    expect(status).toBe(200)
-    expect(body.articles.items).toHaveLength(2)
-    expect(fixture.iris.fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('does not fetch Iris when the gate is explicitly off', async () => {
-    await using fixture = await setup(curated)
-    using scope = fixture.setIrisGate(false)
-    expect((await fixture.query()).status).toBe(200)
-    expect(scope).toHaveBeenCalledOnce()
-    expect(fixture.iris.fetchMock).not.toHaveBeenCalled()
-  })
-
-  test.each([
-    {
-      name: 'authenticated with device and session',
-      authenticated: true,
-      headers: { 'x-atproto-device-id': 'dev', 'x-atproto-session-id': 'sess' },
-      expected: { did: viewer, deviceId: 'dev', sessionId: 'sess' },
-    },
-    {
-      name: 'anonymous with device and session',
-      authenticated: false,
-      headers: { 'x-atproto-device-id': 'dev', 'x-atproto-session-id': 'sess' },
-      expected: { did: undefined, deviceId: 'dev', sessionId: 'sess' },
-    },
-    {
-      name: 'anonymous without analytics headers',
-      authenticated: false,
-      headers: {},
-      expected: {
-        did: undefined,
-        deviceId: expect.stringMatching(/^anon-/),
-        sessionId: expect.stringMatching(/^anon-/),
-      },
-    },
-  ])(
-    'evaluates the gate once, scoped to the request: $name',
-    async ({ authenticated, headers, expected }) => {
-      await using fixture = await setup()
-      using scope = fixture.setIrisGate(false)
-      using hydrate = vi.spyOn(
-        fixture.hydrator,
-        'hydrateEmbedExternalViewFromUris',
-      )
-      expect((await fixture.query(authenticated, {}, headers)).status).toBe(200)
-      expect(scope).toHaveBeenCalledOnce()
-      expect(scope.mock.calls[0][0]).toEqual(expected)
-      // The same scoped client is shared with hydration.
-      expect(hydrate.mock.calls[0][1].features.checkGate(Gate.AATest)).toBe(
-        false,
-      )
-    },
+function seedGallery(fixture: Fixture, rkey: string) {
+  const uri = atUri(author, grainGallery.$type, rkey)
+  const item = atUri(author, grainGalleryItem.$type, rkey)
+  fixture.records.set(
+    uri,
+    grainGallery.$build({ title: rkey, createdAt: publishedAt }),
   )
+  fixture.records.set(
+    item,
+    grainGalleryItem.$build({
+      gallery: uri,
+      item: photoUri,
+      createdAt: publishedAt,
+    }),
+  )
+  fixture.galleryItems.set(uri, [item])
+  return uri
+}
+
+// Feedback routing belongs to the recommendation source, not the item kind.
+const feedbackFor = (
+  kind?: app.bsky.unspecced.getAtmosphereRecommendations.$Params['kind'],
+) => ({
+  feedUri: `at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/atmosphere-${kind ?? 'activity'}`,
+  feedDid: 'did:web:discover.bsky.app',
 })
 
-describe('Atmosphere Explore article source (gate on)', () => {
-  it('validates Iris responses even when shared-client validation is off', async () => {
-    await using fixture = await setupIris([docUri])
-    const client = fixture.ctx.irisClient
-    if (!client) throw new Error('Expected configured Iris client')
-    using call = vi.spyOn(client, 'call')
-
-    expect((await fixture.query()).status).toBe(200)
-    expect(call).toHaveBeenCalledExactlyOnceWith(
-      app.bsky.unspecced.getAtmosphereExploreArticleRecommendations,
-      { limit: 10, viewer: undefined },
-      {
-        headers: expect.any(Object),
-        signal: expect.any(AbortSignal),
-        validateResponse: true,
-      },
-    )
-    expect(client.xrpcDefaults.validateResponse).toBe(false)
-  })
-
-  it('uses Iris as the exclusive article source', async () => {
-    await using fixture = await setupIris(
-      [doc2Uri, docUri, doc2Uri],
-      curated,
-      '4242',
-    )
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    const { status, body } = await fixture.query()
-
-    expect(status).toBe(200)
-    expect(fixture.fetchMock).toHaveBeenCalledOnce()
-    expect(fixture.iris.fetchMock).toHaveBeenCalledOnce()
-    // Presentation keeps duplicates; hydration roots are deduplicated, and
-    // worker-only article roots are never hydrated.
-    expect(body.articles.items.map(({ view }) => view.title)).toEqual([
-      'Second article',
-      'Article',
-      'Second article',
-    ])
-    expect(hydrate).toHaveBeenCalledWith(
-      [doc2Uri, docUri, pubUri, galleryUri, liveUri],
-      expect.objectContaining({ viewer: null }),
-    )
-    expect(hydrate.mock.calls.filter(([, , seen]) => !seen)).toHaveLength(1)
-    expect(lookup.mock.calls.flatMap(([params]) => params.uris)).not.toContain(
-      missingUri,
-    )
-    expect(body.articles.recIdStr).toBe('4242')
-    for (const section of ['publications', 'photos', 'livestreams'] as const) {
-      expect(body[section]).not.toHaveProperty('recIdStr')
-    }
-    expect(body).not.toHaveProperty('recIdStr')
-    expect(body.articles.items.some((item) => 'recIdStr' in item)).toBe(false)
-    // Other sections are unchanged worker content.
-    expect(body.publications.items).toHaveLength(1)
-    expect(body.photos.items).toHaveLength(1)
-    expect(body.livestreams.items).toHaveLength(1)
-    expect(body.announcementBanner).toEqual(curatedBanner)
-    expect(body.apps).toEqual(curated.apps)
-  })
-
-  it('ignores worker article selection and hydration', async () => {
-    await using fixture = await setupIris([docUri], {
-      articles: Array.from({ length: 6 }, () => group(doc2Uri)),
-    })
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-    const { status, body } = await fixture.query()
-    expect(status).toBe(200)
-    expect(hydrate.mock.calls[0][0]).toEqual([docUri])
-    expect(lookup.mock.calls.flatMap(([params]) => params.uris)).not.toContain(
-      doc2Uri,
-    )
-    expect(body.articles.items).toHaveLength(1)
-    expect(body.articles.items[0].view.title).toBe('Article')
-  })
-
-  it('drops malformed worker apps and non-article entries without failing', async () => {
-    const goodApp = { id: 'ok', title: 'OK', url: 'https://example.com/ok' }
-    await using fixture = await setupIris([docUri], {
-      apps: [{ url: 123 }, goodApp],
-      publications: ['bad', group(pubUri)],
-    })
-    const { status, body } = await fixture.query()
-    expect(status).toBe(200)
-    expect(body.apps).toEqual([goodApp])
-    expect(body.publications.items).toHaveLength(1)
-    expect(body.articles.items).toHaveLength(1)
-  })
-
-  test.each(['garbage', null, [null, { tags: 5 }, 'x'], { a: 1 }])(
-    'ignores malformed worker articles: %j',
-    async (articles) => {
-      await using fixture = await setupIris([docUri], { articles })
-      const { status, body } = await fixture.query()
-      expect(status).toBe(200)
-      expect(body.articles.items).toHaveLength(1)
-    },
-  )
-
-  it('caps Iris articles at 10 while selecting other sections locally', async () => {
-    const ten = Array.from({ length: 10 }, () => docUri)
-    await using fixture = await setupIris(ten, {
-      photos: [
-        { canonicalUri: photoUri, locations: ['JP'] },
-        { canonicalUri: galleryUri, locations: ['US-WI'] },
-      ],
-    })
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    const { status, body } = await fixture.query(false, {
-      countryCode: 'US',
-      regionCode: 'US-WI',
-    })
-    expect(status).toBe(200)
-    // Worker location/topic selection never applies to Iris articles.
-    expect(body.articles.items).toHaveLength(10)
-    expect(hydrate.mock.calls[0][0]).toEqual([docUri, galleryUri])
-    expect(body.photos.items).toHaveLength(1)
-  })
-
-  it('falls back to worker articles for an empty Iris list, but not a fully filtered one', async () => {
-    await using fixture = await setupIris([], curated, '77')
-    const { body } = await fixture.query()
-    // Worker articles [missing, doc, doc]: the missing root is dropped.
-    expect(body.articles.items.map(({ view }) => view.title)).toEqual([
-      'Article',
-      'Article',
-    ])
-    expect(body.articles.recIdStr).toBe('77')
-    fixture.iris.response = {
-      articles: articleUris(missingUri, pubUri),
-      recIdStr: '78',
-    }
-    fixture.takenDown.add(docUri)
-    expect((await fixture.query()).body.articles).toEqual({
-      items: [],
-      recIdStr: '78',
-    })
-  })
-
-  it('skips incomplete, handle-based, and wrong-collection roots', async () => {
-    await using fixture = await setupIris(
-      [
-        pubUri,
-        `at://${author}`,
-        `at://${author}/${site.standard.document.$type}`,
-        `at://author.test/${site.standard.document.$type}/story`,
-        galleryUri,
-        docUri,
-      ],
-      {},
-    )
-    using hydrate = vi.spyOn(
-      fixture.hydrator,
-      'hydrateEmbedExternalViewFromUris',
-    )
-    const { status, body } = await fixture.query()
-    expect(status).toBe(200)
-    expect(hydrate).toHaveBeenCalledWith(
-      [docUri],
-      expect.objectContaining({ viewer: null }),
-    )
-    expect(body.articles.items).toHaveLength(1)
-    expect(body.articles.recIdStr).toBe('rec-1')
-  })
-
-  test.each([
-    {
-      name: 'authenticated viewer, request language header',
-      authenticated: true,
-      params: {},
-      headers: {
-        'accept-language': 'fr',
-        'x-atproto-bsky-topics': 'a,b;2026-09-03T17:00:00.000Z',
-      },
-      viewer: viewer as string | null,
-      language: 'fr',
-    },
-    {
-      name: 'anonymous viewer, params.langs overrides the header',
-      authenticated: false,
-      params: { langs: ['en', 'es'], countryCode: 'US', regionCode: 'WI' },
-      headers: { 'accept-language': 'fr', 'x-bsky-topics': 'legacy' },
-      viewer: null,
-      language: 'en,es',
-    },
-    {
-      name: 'anonymous viewer, default client language header',
-      authenticated: false,
-      params: {},
-      headers: { 'x-atproto-device-id': 'dev', 'x-atproto-session-id': 's' },
-      viewer: null,
-      language: '*',
-    },
-  ])('routes headers and query correctly: $name', async (route) => {
-    await using fixture = await setupIris([docUri])
-    const response = await fixture.query(
-      route.authenticated,
-      route.params,
-      route.headers,
-    )
-    expect(response.status).toBe(200)
-
-    const [iris] = irisRequests(fixture)
-    const irisUrl = new URL(iris.url)
-    expect(irisUrl.origin + irisUrl.pathname).toBe(
-      `https://iris.test/xrpc/${app.bsky.unspecced.getAtmosphereExploreArticleRecommendations.$lxm}`,
-    )
-    expect(Object.fromEntries(irisUrl.searchParams)).toEqual({
-      limit: '10',
-      ...(route.viewer ? { viewer: route.viewer } : {}),
-    })
-    // The Iris bearer authenticates anonymous and authenticated viewers alike.
-    expect(iris.headers.get('authorization')).toBe('Bearer iris-key')
-    expect(iris.headers.get('accept-language')).toBe(route.language)
-    for (const [name, value] of Object.entries(route.headers)) {
-      if (name === 'accept-language') continue
-      const forwarded =
-        name === 'x-bsky-topics'
-          ? iris.headers.get('x-atproto-bsky-topics')
-          : iris.headers.get(name)
-      expect(forwarded).toBe(value)
-    }
-
-    // Location is applied locally: it reaches neither upstream. Recommendation
-    // headers go only to Iris.
-    const worker = fixture.fetchMock.mock.calls[0][0] as Request
-    expect([...new URL(worker.url).searchParams]).toEqual([])
-    expect(worker.headers.get('authorization')).toBeNull()
-    expect(worker.headers.get('accept-language')).toBeNull()
-    expect(
-      [...worker.headers.keys()].filter((name) => name.startsWith('x-')),
-    ).toEqual([])
-  })
-
-  it('does not forward the user Authorization header to Iris or the worker', async () => {
-    await using fixture = await setupIris([docUri])
-    await fixture.query(true)
-    expect(irisRequests(fixture)[0].headers.get('authorization')).toBe(
-      'Bearer iris-key',
-    )
-    expect(
-      (fixture.fetchMock.mock.calls[0][0] as Request).headers.get(
-        'authorization',
-      ),
-    ).toBeNull()
-  })
-
-  it('scopes the gate to the verified viewer and request attributes', async () => {
-    await using fixture = await setupIris([docUri])
-    const scope = fixture.setIrisGate()
-    await fixture.query(true, {}, { 'x-atproto-device-id': 'dev' })
-    expect(scope).toHaveBeenCalledOnce()
-    expect(scope.mock.calls[0][0]).toMatchObject({
-      did: viewer,
-      deviceId: 'dev',
-    })
-  })
-
-  it('starts the worker and Iris requests concurrently', async () => {
-    await using fixture = await setupIris([docUri])
-    const worker = deferred<Response>()
-    const iris = deferred<Response>()
-    fixture.fetchMock.mockImplementation(() => worker.promise)
-    fixture.iris.respond = () => iris.promise
-    const pending = fixture.query()
-
-    // Both started before either is released.
-    await vi.waitFor(() => {
-      expect(fixture.fetchMock).toHaveBeenCalledTimes(1)
-      expect(fixture.iris.fetchMock).toHaveBeenCalledTimes(1)
-    })
-    worker.resolve(Response.json(curated))
-    iris.resolve(
-      Response.json({ articles: articleUris(docUri), recIdStr: 'late' }),
-    )
-    const { status, body } = await pending
-    expect(status).toBe(200)
-    expect(body.articles.recIdStr).toBe('late')
-    expect(fixture.fetchMock).toHaveBeenCalledOnce()
-    expect(fixture.iris.fetchMock).toHaveBeenCalledOnce()
-  })
-
-  describe('existing article scenarios', () => {
-    it('omits articles with unavailable publication dependencies', async () => {
-      await using fixture = await setupIris([docUri])
-      fixture.takenDown.add(pubUri)
-      expect((await fixture.query()).body.articles).toEqual({
-        items: [],
-        recIdStr: 'rec-1',
-      })
-      fixture.takenDown.clear()
-      fixture.records.set(
-        docUri,
+describe('Atmosphere recommendations', () => {
+  test.each([undefined, 'articles', 'galleries', 'publications'] as const)(
+    'filters muted authors without backfilling and preserves context (kind: %s)',
+    async (kind) => {
+      await using f = await setup()
+      const visibleAuthor = 'did:plc:visible'
+      const visible = atUri(
+        visibleAuthor,
+        site.standard.document.$type,
+        'visible',
+      )
+      const visibleGallery = atUri(visibleAuthor, grainGallery.$type, 'visible')
+      const visibleItem = atUri(
+        visibleAuthor,
+        grainGalleryItem.$type,
+        'visible',
+      )
+      f.records.set(
+        visible,
         site.standard.document.$build({
-          title: 'Wrong site',
-          site: atUri(author, site.standard.publication.$type, 'other'),
+          title: 'Visible article',
+          site: 'https://visible.example.com',
           publishedAt,
         }),
       )
-      expect((await fixture.query()).body.articles.items).toEqual([])
+      f.records.set(
+        visibleGallery,
+        grainGallery.$build({
+          title: 'Visible gallery',
+          createdAt: publishedAt,
+        }),
+      )
+      f.records.set(
+        visibleItem,
+        grainGalleryItem.$build({
+          gallery: visibleGallery,
+          item: photoUri,
+          createdAt: publishedAt,
+        }),
+      )
+      // Use a photo owned by the visible author as well.
+      const visiblePhoto = atUri(visibleAuthor, grainPhoto.$type, 'visible')
+      f.records.set(visiblePhoto, f.records.get(photoUri)!)
+      f.records.get(visibleItem)!.item = visiblePhoto
+      f.galleryItems.set(visibleGallery, [visibleItem])
+      const visiblePublication = atUri(
+        visibleAuthor,
+        site.standard.publication.$type,
+        'visible',
+      )
+      f.records.set(visiblePublication, {
+        ...f.records.get(pubUri)!,
+        name: 'Visible publication',
+      })
+      const mutedRoot =
+        kind === 'publications'
+          ? pubUri
+          : kind === 'galleries'
+            ? galleryUri
+            : docUri
+      const visibleRoot =
+        kind === 'publications'
+          ? visiblePublication
+          : kind === 'galleries'
+            ? visibleGallery
+            : visible
+      const items = [
+        { uri: mutedRoot, feedContext: 'muted' },
+        { uri: visibleRoot, feedContext: 'visible' },
+      ]
+      f.iris.activityResponse = { items, recIdStr: 'mute-filtered' }
+      f.iris.response = { articles: items, recIdStr: 'mute-filtered' }
+      f.iris.galleryResponse = { galleries: items, recIdStr: 'mute-filtered' }
+      f.iris.publicationResponse = {
+        publications: items,
+        recIdStr: 'mute-filtered',
+      }
+      f.mutedActors.add(author)
+      const anonymous = await f.queryRecommendations(false, { kind })
+      expect(anonymous.status).toBe(200)
+      expect(anonymous.body.items).toHaveLength(2)
+      const { status, body } = await f.queryRecommendations(true, { kind })
+      expect(status).toBe(200)
+      expect(body).toMatchObject({
+        items: [
+          {
+            feedContext: 'visible',
+            view: {
+              title:
+                kind === 'publications'
+                  ? 'Visible publication'
+                  : kind === 'galleries'
+                    ? 'Visible gallery'
+                    : 'Visible article',
+            },
+          },
+        ],
+        recIdStr: 'mute-filtered',
+        ...feedbackFor(kind),
+      })
+      expect(body.items).toHaveLength(1)
+      const capped = await f.queryRecommendations(true, { kind, limit: 1 })
+      expect(capped.status).toBe(200)
+      expect(capped.body).toEqual({
+        items: [],
+        recIdStr: 'mute-filtered',
+        ...feedbackFor(kind),
+      })
+    },
+  )
+
+  test.each([
+    { kind: undefined, dependency: 'publisher' },
+    { kind: 'articles', dependency: 'publisher' },
+    { kind: undefined, dependency: 'photo' },
+    { kind: 'galleries', dependency: 'photo' },
+  ] as const)(
+    'omits the whole recommendation for a muted $dependency (kind: $kind)',
+    async ({ kind, dependency }) => {
+      await using f = await setup()
+      const dependencyOwner = 'did:plc:dependency'
+      const publication = atUri(
+        dependencyOwner,
+        site.standard.publication.$type,
+        'publications',
+      )
+      const photo = atUri(dependencyOwner, grainPhoto.$type, 'photo')
+      f.records.set(publication, f.records.get(pubUri)!)
+      f.records.set(photo, f.records.get(photoUri)!)
+      f.records.get(docUri)!.site = publication
+      f.records.get(itemUri)!.item = photo
+      const uri = dependency === 'publisher' ? docUri : galleryUri
+      const items = [{ uri }]
+      f.iris.activityResponse = { items, recIdStr: 'dependency' }
+      f.iris.response = { articles: items, recIdStr: 'dependency' }
+      f.iris.galleryResponse = { galleries: items, recIdStr: 'dependency' }
+      const before = await f.queryRecommendations(true, { kind })
+      expect(before.status).toBe(200)
+      expect(before.body.items).toHaveLength(1)
+      f.mutedActors.add(dependencyOwner)
+      const { status, body } = await f.queryRecommendations(true, { kind })
+      expect(status).toBe(200)
+      expect(body).toEqual({
+        items: [],
+        recIdStr: 'dependency',
+        ...feedbackFor(kind),
+      })
+    },
+  )
+
+  test.each([
+    { kind: 'articles', authenticated: false },
+    { kind: 'articles', authenticated: true },
+    { kind: 'galleries', authenticated: false },
+    { kind: 'galleries', authenticated: true },
+    { kind: 'publications', authenticated: false },
+    { kind: 'publications', authenticated: true },
+  ] as const)(
+    'selects $kind upstream before limit and preserves order (authenticated: $authenticated)',
+    async ({ kind, authenticated }) => {
+      await using f = await setup(curated)
+      const secondGallery = seedGallery(f, 'second-gallery')
+      const thirdGallery = seedGallery(f, 'third-gallery')
+      f.iris.activityResponse = {
+        items: [{ uri: kind === 'articles' ? galleryUri : docUri }],
+        recIdStr: 'wrong-source',
+      }
+      f.iris.response = {
+        articles: [doc2Uri, docUri, missingUri].map((uri, i) => ({
+          uri,
+          feedContext: `articles-source-${i}`,
+        })),
+        recIdStr: 'articles-selection',
+      }
+      f.iris.galleryResponse = {
+        galleries: [secondGallery, galleryUri, thirdGallery].map((uri, i) => ({
+          uri,
+          feedContext: `galleries-source-${i}`,
+        })),
+        recIdStr: 'galleries-selection',
+      }
+      const secondPublication = atUri(
+        author,
+        site.standard.publication.$type,
+        'second-publication',
+      )
+      f.records.set(secondPublication, {
+        ...f.records.get(pubUri)!,
+        name: 'Second publication',
+      })
+      f.iris.publicationResponse = {
+        publications: [secondPublication, pubUri, pubUri].map((uri, i) => ({
+          uri,
+          feedContext: `publications-source-${i}`,
+        })),
+        recIdStr: 'publications-selection',
+      }
+      vi.mocked(Math.random).mockReturnValue(0)
+      const { status, body } = await f.queryRecommendations(authenticated, {
+        kind,
+        limit: 2,
+      })
+      expect(status).toBe(200)
+      expect(body).toMatchObject({
+        recIdStr: `${kind}-selection`,
+        ...feedbackFor(kind),
+      })
+      const expected = {
+        articles: {
+          titles: ['Second article', 'Article'],
+          type: app.bsky.embed.external.viewArticle.$type,
+        },
+        galleries: {
+          titles: ['second-gallery', 'Gallery'],
+          type: app.bsky.embed.external.viewGallery.$type,
+        },
+        publications: {
+          titles: ['Second publication', 'Publication'],
+          type: app.bsky.embed.external.viewArticlePublication.$type,
+        },
+      }[kind]
+      expect(body.items).toMatchObject(
+        expected.titles.map((title) => ({ view: { title } })),
+      )
+      expect(body.items.map(({ view }) => view.$type)).toEqual([
+        expected.type,
+        expected.type,
+      ])
+      expect(body.items.map(({ feedContext }) => feedContext)).toEqual([
+        `${kind}-source-0`,
+        `${kind}-source-1`,
+      ])
+      const [input, init] = f.iris.fetchMock.mock.calls[0]
+      const url = new URL(new Request(input, init).url)
+      expect(url.pathname).toBe(
+        `/xrpc/${
+          kind === 'articles'
+            ? app.bsky.unspecced.getAtmosphereExploreArticleRecommendations.$lxm
+            : kind === 'galleries'
+              ? app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations
+                  .$lxm
+              : app.bsky.unspecced
+                  .getAtmosphereExplorePublicationRecommendations.$lxm
+        }`,
+      )
+      expect(url.searchParams.get('limit')).toBe('2')
+      expect(url.searchParams.get('viewer')).toBe(authenticated ? viewer : null)
+      expect(f.iris.fetchMock).toHaveBeenCalledOnce()
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('returns a gallery containing multiple images, not individual photos', async () => {
+    await using f = await setup()
+    const secondPhoto = atUri(author, grainPhoto.$type, 'second-photo')
+    const secondItem = atUri(author, grainGalleryItem.$type, 'second-item')
+    f.records.set(secondPhoto, {
+      ...f.records.get(photoUri)!,
+      alt: 'Second photo',
     })
-
-    test.each([
-      { note: 'automatically discovered', publications: [] },
-      { note: 'explicitly in another group', publications: [group(pubUri)] },
-    ])(
-      'renders an Iris document root with its publication $note',
-      async ({ publications }) => {
-        await using fixture = await setupIris([docUri], { publications })
-        using dependencies = vi.spyOn(
-          fixture.hydrator,
-          'hydrateExternalViewDependencies',
-        )
-        const { status, body } = await fixture.query()
-
-        expect(status).toBe(200)
-        expect(
-          dependencies.mock.calls.some(
-            ([state]) => state.externalRecords?.get(pubUri)?.record,
-          ),
-        ).toBe(true)
-        expect(body.articles.items).toHaveLength(1)
-        expect(body.articles.items[0].view).toMatchObject({
-          title: 'Article',
-          uri: 'https://example.com/blog/story',
-          likeCount: 7,
-          publisher: { title: 'Publication', subscriptionCount: 4 },
-        })
-        expect(
-          body.articles.items[0].view.associatedRefs?.map(({ uri }) => uri),
-        ).toEqual([docUri, pubUri])
-        expect(body.publications.items).toHaveLength(publications.length)
-      },
+    f.records.set(
+      secondItem,
+      grainGalleryItem.$build({
+        gallery: galleryUri,
+        item: secondPhoto,
+        position: 1,
+        createdAt: publishedAt,
+      }),
     )
-
-    it('uses viewer-specific profile state only on authenticated requests', async () => {
-      await using fixture = await setupIris([docUri])
-      using relationships = vi.spyOn(fixture.dataplane, 'getRelationships')
-      const anonymous = await fixture.query()
-      expect(
-        anonymous.body.articles.items[0].view.associatedProfiles?.[0].viewer,
-      ).toBeUndefined()
-      expect(relationships).not.toHaveBeenCalled()
-      const authenticated = await fixture.query(true)
-      expect(
-        authenticated.body.articles.items[0].view.associatedProfiles?.[0].viewer
-          ?.following,
-      ).toBe(atUri(viewer, app.bsky.graph.follow.$type, 'follow'))
-      expect(relationships.mock.calls[0][0].actorDid).toBe(viewer)
+    f.galleryItems.set(galleryUri, [itemUri, secondItem])
+    f.iris.galleryResponse = {
+      galleries: [{ uri: galleryUri }],
+      recIdStr: 'multi-image',
+    }
+    const { status, body } = await f.queryRecommendations(false, {
+      kind: 'galleries',
+      limit: 1,
     })
+    expect(status).toBe(200)
+    expect(body.items).toHaveLength(1)
+    const view = body.items[0].view
+    assert(app.bsky.embed.external.viewGallery.$isTypeOf(view))
+    expect(
+      view.items.map((image) => {
+        assert(app.bsky.embed.external.viewGalleryImage.$isTypeOf(image))
+        return image.alt
+      }),
+    ).toEqual(['A photo', 'Second photo'])
+    expect(body.recIdStr).toBe('multi-image')
+  })
 
-    test.each(['record', 'label', 'actor', 'block'] as const)(
-      'omits moderated Iris articles: %s',
-      async (kind) => {
-        await using fixture = await setupIris([docUri], {}, 'moderated')
-        if (kind === 'record') fixture.takenDown.add(docUri)
-        if (kind === 'label')
-          fixture.labels.push({
+  test.each(['articles', 'galleries', 'publications'] as const)(
+    'omits unavailable, malformed, duplicate, and wrong-kind %s candidates',
+    async (kind) => {
+      const missingGallery = atUri(author, grainGallery.$type, 'missing')
+      await using f = await setup(curated)
+      f.iris.response = {
+        articles: [
+          galleryUri,
+          pubUri,
+          photoUri,
+          missingUri,
+          doc2Uri,
+          docUri,
+          docUri,
+        ].map((uri) => ({ uri })),
+        recIdStr: 'articles-filtered',
+      }
+      f.records.set(doc2Uri, {
+        $type: site.standard.document.$type,
+        title: 'Malformed',
+      })
+      const emptyGallery = seedGallery(f, 'empty')
+      f.galleryItems.set(emptyGallery, [])
+      f.iris.galleryResponse = {
+        galleries: [
+          docUri,
+          pubUri,
+          photoUri,
+          missingGallery,
+          emptyGallery,
+          galleryUri,
+          galleryUri,
+        ].map((uri) => ({ uri })),
+        recIdStr: 'galleries-filtered',
+      }
+      const malformedPublication = atUri(
+        author,
+        site.standard.publication.$type,
+        'malformed',
+      )
+      f.records.set(malformedPublication, {
+        $type: site.standard.publication.$type,
+        name: 'Malformed publication without a URL',
+      })
+      f.iris.publicationResponse = {
+        publications: [
+          docUri,
+          galleryUri,
+          photoUri,
+          atUri(author, site.standard.publication.$type, 'missing'),
+          malformedPublication,
+          `at://author.test/${site.standard.publication.$type}/publication`,
+          `at://${author}/${site.standard.publication.$type}`,
+          `${pubUri}?query=1`,
+          pubUri,
+          pubUri,
+        ].map((uri, i) => ({ uri, feedContext: `source-${i}` })),
+        recIdStr: 'publications-filtered',
+      }
+      const { status, body } = await f.queryRecommendations(true, { kind })
+      expect(status).toBe(200)
+      expect(body.items).toHaveLength(1)
+      expect(body.items[0].view.$type).toBe(
+        kind === 'articles'
+          ? app.bsky.embed.external.viewArticle.$type
+          : kind === 'galleries'
+            ? app.bsky.embed.external.viewGallery.$type
+            : app.bsky.embed.external.viewArticlePublication.$type,
+      )
+      if (kind === 'publications') {
+        expect(body.items[0].feedContext).toBe('source-8')
+      }
+      expect(body.recIdStr).toBe(`${kind}-filtered`)
+    },
+  )
+
+  test.each([
+    'article',
+    'gallery',
+    'publication',
+    'photo',
+    'photos',
+    'app',
+    'apps',
+    'video',
+    'Articles',
+    ' ',
+    '',
+  ])(
+    'rejects unsupported or missing kind=%j through request validation',
+    async (kind) => {
+      await using f = await setup(curated)
+      const { status, body } = await f.queryRecommendations(false, {
+        kind,
+      })
+      expect(status).toBe(400)
+      expect(body).toMatchObject({ error: 'InvalidRequest' })
+      expect(f.iris.fetchMock).not.toHaveBeenCalled()
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('populates viewer states without preview hydration and omits subscribed publications', async () => {
+    await using fixture = await setup()
+    fixture.iris.activityResponse = {
+      items: [docUri, galleryUri, doc2Uri].map((uri) => ({ uri })),
+      recIdStr: 'viewer-states',
+    }
+    fixture.iris.publicationResponse = {
+      publications: [{ uri: pubUri }],
+      recIdStr: 'viewer-states',
+    }
+    // Mixed Activity carries articles and galleries; publications have their
+    // own source.
+    const query = async (authenticated: boolean) => {
+      const mixed = await fixture.queryRecommendations(authenticated)
+      const publications = await fixture.queryRecommendations(authenticated, {
+        kind: 'publications',
+      })
+      expect(mixed.status).toBe(200)
+      expect(publications.status).toBe(200)
+      return [...mixed.body.items, ...publications.body.items]
+    }
+    const subscription = atUri(
+      viewer,
+      site.standard.graph.subscription.$type,
+      'sub',
+    )
+    const recommend = atUri(
+      viewer,
+      site.standard.graph.recommend.$type,
+      'recommend',
+    )
+    const favorite = atUri(viewer, social.grain.favorite.$type, 'favorite')
+    fixture.viewerActions.set(pubUri, subscription)
+    fixture.viewerActions.set(docUri, recommend)
+    fixture.viewerActions.set(galleryUri, favorite)
+    using byActor = vi.spyOn(fixture.dataplane, 'getAtmosphereBacklinksByActor')
+    using previews = vi.spyOn(fixture.dataplane, 'getAtmosphereBacklinks')
+    const anonymous = await query(false)
+    expect(
+      anonymous.map(({ view }) => {
+        assert(
+          app.bsky.embed.external.viewArticle.$isTypeOf(view) ||
+            app.bsky.embed.external.viewGallery.$isTypeOf(view) ||
+            app.bsky.embed.external.viewArticlePublication.$isTypeOf(view),
+        )
+        return view.viewer
+      }),
+    ).toEqual([undefined, undefined, undefined, undefined])
+    const anonymousArticle = anonymous[0].view
+    assert(app.bsky.embed.external.viewArticle.$isTypeOf(anonymousArticle))
+    expect(anonymousArticle.publisher?.viewer).toBeUndefined()
+    expect(byActor).not.toHaveBeenCalled()
+
+    expect(await query(true)).toMatchObject([
+      {
+        view: {
+          viewer: { like: recommend },
+          publisher: { viewer: { subscription } },
+        },
+      },
+      { view: { viewer: { like: favorite } } },
+      { view: { viewer: {}, publisher: { viewer: { subscription } } } },
+    ])
+    expect(
+      byActor.mock.calls.filter(
+        ([req]) => req.collection === site.standard.graph.subscription.$type,
+      ),
+    ).toHaveLength(2)
+    expect(
+      previews.mock.calls.every(
+        ([req]) => req.collection === grainGalleryItem.$type,
+      ),
+    ).toBe(true)
+
+    fixture.viewerActions.clear()
+    expect(await query(true)).toMatchObject([
+      { view: { viewer: {}, publisher: { viewer: {} } } },
+      { view: { viewer: {} } },
+      { view: { viewer: {}, publisher: { viewer: {} } } },
+      { view: { viewer: {}, subscriptionCount: 4 } },
+    ])
+  })
+
+  test.each([false, true])(
+    'preserves mixed recommendation order without publications (authenticated: %s)',
+    async (authenticated) => {
+      await using f = await setup()
+      f.iris.activityResponse = {
+        items: [doc2Uri, galleryUri, pubUri, docUri].map((uri) => ({ uri })),
+        recIdStr: 'mixed-rec',
+      }
+      using hydrate = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
+      const { status, headers, body } = await f.queryRecommendations(
+        authenticated,
+        { limit: 4 },
+      )
+      expect(status).toBe(200)
+      expect(body).toMatchObject({
+        recIdStr: 'mixed-rec',
+        ...feedbackFor(),
+      })
+      expect(body.items).toMatchObject([
+        { view: { title: 'Second article' } },
+        { view: { title: 'Gallery' } },
+        { view: { title: 'Article' } },
+      ])
+      expect(body.items.map(({ view }) => view.$type)).toEqual([
+        app.bsky.embed.external.viewArticle.$type,
+        app.bsky.embed.external.viewGallery.$type,
+        app.bsky.embed.external.viewArticle.$type,
+      ])
+      expect(headers.get('atproto-content-labelers')).toBe(`${labeler};redact`)
+      expect(hydrate).toHaveBeenCalledWith(
+        [doc2Uri, galleryUri, docUri],
+        expect.objectContaining({
+          viewer: authenticated ? viewer : null,
+          xrpcEndpoint:
+            app.bsky.unspecced.getAtmosphereRecommendedActivity.$lxm,
+        }),
+        { hydration: 'basic', knownInteractors: true },
+      )
+      const [input, init] = f.iris.fetchMock.mock.calls[0]
+      const request = new Request(input, init)
+      expect(new URL(request.url).pathname).toBe(
+        `/xrpc/${app.bsky.unspecced.getAtmosphereActivityRecommendations.$lxm}`,
+      )
+      expect(new URL(request.url).searchParams.get('viewer')).toBe(
+        authenticated ? viewer : null,
+      )
+      expect(new URL(request.url).searchParams.get('limit')).toBe('4')
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  test.each(
+    ([undefined, 'articles', 'galleries', 'publications'] as const).flatMap(
+      (kind) => [
+        { kind, langs: [] },
+        { kind, langs: ['fr', 'de'] },
+      ],
+    ),
+  )(
+    'forwards request-scoped recommendation context (kind: $kind, langs: $langs)',
+    async ({ kind, langs }) => {
+      await using f = await setup()
+      const iris = f.ctx.irisClient!
+      using call = vi.spyOn(iris, 'call')
+      const { status } = await f.queryRecommendations(
+        true,
+        { kind, langs },
+        {
+          'accept-language': 'en-US',
+          'x-atproto-bsky-topics': 'art,photography',
+          'x-atproto-device-id': 'device-123',
+          'x-atproto-session-id': 'session-456',
+        },
+      )
+      expect(status).toBe(200)
+      expect(call).toHaveBeenCalledWith(
+        kind === 'articles'
+          ? app.bsky.unspecced.getAtmosphereExploreArticleRecommendations
+          : kind === 'galleries'
+            ? app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations
+            : kind === 'publications'
+              ? app.bsky.unspecced
+                  .getAtmosphereExplorePublicationRecommendations
+              : app.bsky.unspecced.getAtmosphereActivityRecommendations,
+        { viewer, limit: 25 },
+        {
+          headers: {
+            'accept-language': langs.length ? langs.join(',') : 'en-US',
+            'x-atproto-bsky-topics': 'art,photography',
+            'x-atproto-device-id': 'device-123',
+            'x-atproto-session-id': 'session-456',
+          },
+          signal: expect.any(AbortSignal),
+          validateResponse: true,
+        },
+      )
+      const [input, init] = f.iris.fetchMock.mock.calls[0]
+      expect(new Request(input, init).headers.get('authorization')).toBe(
+        'Bearer iris-key',
+      )
+    },
+  )
+
+  test.each(
+    ([undefined, 'articles', 'galleries', 'publications'] as const).flatMap(
+      (kind) => [
+        { kind, authenticated: false },
+        { kind, authenticated: true },
+      ],
+    ),
+  )(
+    'checks the screen gate before fetching (kind: $kind, authenticated: $authenticated)',
+    async ({ kind, authenticated }) => {
+      await using f = await setup(curated, false)
+      expect(
+        (await f.queryRecommendations(authenticated, { kind })).status,
+      ).toBe(403)
+      expect(f.iris.fetchMock).not.toHaveBeenCalled()
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  test.each([undefined, 'articles', 'galleries', 'publications'] as const)(
+    'returns 501 when Iris is unavailable for kind=%s',
+    async (kind) => {
+      await using f = await setup()
+      f.ctx.irisClient = undefined
+      expect((await f.queryRecommendations(false, { kind })).status).toBe(501)
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('filters unsupported roots, deduplicates and omits unavailable views', async () => {
+    await using f = await setup(curated)
+    f.records.set(doc2Uri, {
+      $type: site.standard.document.$type,
+      title: 'Invalid article without a site or date',
+    })
+    f.galleryItems.set(galleryUri, [])
+    const unsupported = atUri(author, app.bsky.feed.post.$type, 'unsupported')
+    f.iris.activityResponse = {
+      items: [
+        unsupported,
+        photoUri,
+        liveUri,
+        `at://author.test/${site.standard.document.$type}/story`,
+        `at://${author}/${site.standard.document.$type}`,
+        `${docUri}?query=1`,
+        missingUri,
+        galleryUri,
+        doc2Uri,
+        docUri,
+        docUri,
+      ].map((uri) => ({ uri })),
+      recIdStr: 'filtered-rec',
+    }
+    using hydrate = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
+    const { status, body } = await f.queryRecommendations()
+    expect(status).toBe(200)
+    expect(body.items).toMatchObject([{ view: { title: 'Article' } }])
+    expect(body.recIdStr).toBe('filtered-rec')
+    expect(hydrate.mock.calls[0][0]).toEqual([
+      missingUri,
+      galleryUri,
+      doc2Uri,
+      docUri,
+    ])
+    expect(f.fetchMock).not.toHaveBeenCalled()
+  })
+
+  test.each(
+    ([undefined, 'articles', 'galleries', 'publications'] as const).flatMap(
+      (kind) =>
+        ['takedown', 'actor', 'block', 'label'].map((unavailable) => ({
+          kind,
+          unavailable,
+        })),
+    ),
+  )(
+    'does not expose moderated recommendations (kind: $kind, unavailable: $unavailable)',
+    async ({ kind, unavailable }) => {
+      await using f = await setup(curated)
+      f.iris.activityResponse = {
+        items: [docUri, galleryUri, pubUri].map((uri) => ({ uri })),
+        recIdStr: 'hidden-rec',
+      }
+      f.iris.response = { articles: [{ uri: docUri }], recIdStr: 'hidden-rec' }
+      f.iris.galleryResponse = {
+        galleries: [{ uri: galleryUri }],
+        recIdStr: 'hidden-rec',
+      }
+      f.iris.publicationResponse = {
+        publications: [{ uri: pubUri }],
+        recIdStr: 'hidden-rec',
+      }
+      if (unavailable === 'takedown') {
+        f.takenDown.add(docUri)
+        f.takenDown.add(galleryUri)
+        f.takenDown.add(pubUri)
+      }
+      if (unavailable === 'label') {
+        for (const uri of [docUri, galleryUri, pubUri]) {
+          f.labels.push({
             src: labeler,
-            uri: docUri,
+            uri,
             val: '!takedown',
             cts: publishedAt,
           })
-        if (kind === 'actor') fixture.takenDownActors.add(author)
-        if (kind === 'block') fixture.blockedActors.add(author)
-        const { status, body } = await fixture.query(true)
-        expect(status).toBe(200)
-        expect(body.articles).toEqual({ items: [], recIdStr: 'moderated' })
-      },
-    )
-  })
-})
-
-describe.each(['worker', 'iris'] as const)(
-  'Atmosphere Explore failure handling (%s articles)',
-  (arm) => {
-    const iris = arm === 'iris'
-    async function arrange(config: unknown = curated) {
-      const fixture = await setup(config)
-      if (iris) {
-        fixture.setIrisGate()
-        fixture.iris.response = { articles: articleUris(docUri), recIdStr: '1' }
+        }
       }
-      return fixture
-    }
-    const upstreamCalls = (fixture: Fixture) =>
-      fixture.fetchMock.mock.calls.length +
-      fixture.iris.fetchMock.mock.calls.length
-
-    it('requires the worker and starts no fetch without it', async () => {
-      await using fixture = await arrange()
-      fixture.cfg.atmosphereExploreTabService = undefined
-      expect((await fixture.query()).status).toBe(501)
-      expect(upstreamCalls(fixture)).toBe(0)
-    })
-
-    test.each([
-      ['http', () => new Response('', { status: 503 }), 502],
-      ['json', () => new Response('{'), 502],
-      ['network', () => Promise.reject(new TypeError('down')), 502],
-      [
-        'timeout',
-        () => Promise.reject(new DOMException('Timed out', 'TimeoutError')),
-        504,
-      ],
-      [
-        'oversized',
-        () => new Response(JSON.stringify({ padding: 'x'.repeat(512 * 1024) })),
-        502,
-      ],
-    ] as const)('fails on worker %s errors', async (_, respond, status) => {
-      await using fixture = await arrange()
-      fixture.fetchMock.mockImplementation(async () => respond())
-      using lookup = vi.spyOn(fixture.dataplane, 'getRecordsByURI')
-      expect((await fixture.query()).status).toBe(status)
-      expect(lookup).not.toHaveBeenCalled()
-    })
-
-    test.each([
-      { apps: [{ url: 123 }] },
-      { articles: 5, publications: 'x', photos: [1], livestreams: [null] },
-      'not an object',
-    ])('ignores malformed worker content: %j', async (config) => {
-      await using fixture = await arrange()
-      fixture.fetchMock.mockImplementation(async () => Response.json(config))
-      expect((await fixture.query()).status).toBe(200)
-    })
-  },
-)
-
-describe('Atmosphere Explore Iris requirements and failures', () => {
-  it('is unavailable without Iris when the gate is on, without fetching', async () => {
-    await using fixture = await setupIris([docUri], curated)
-    fixture.ctx.irisClient = undefined
-    expect((await fixture.query()).status).toBe(501)
-    expect(fixture.fetchMock).not.toHaveBeenCalled()
-  })
-
-  const malformedIrisBodies = [
-    ['null body', null],
-    ['array body', []],
-    ['string body', 'text'],
-    ['boolean body', true],
-    ['number body', 7],
-    ['empty object', {}],
-    ['missing articles', { recIdStr: '1' }],
-    ['null articles', { articles: null, recIdStr: '1' }],
-    ['string articles', { articles: 'text', recIdStr: '1' }],
-    ['object articles', { articles: {}, recIdStr: '1' }],
-    ['missing rec ID', { articles: [] }],
-    ['invalid rec ID', { articles: [{ uri: docUri }], recIdStr: 7 }],
-    ['null article', { articles: [null], recIdStr: '1' }],
-    ['missing article URI', { articles: [{}], recIdStr: '1' }],
-    ['invalid article URI', { articles: [{ uri: 7 }], recIdStr: '1' }],
-    ['malformed article URI', { articles: [{ uri: 'bad' }], recIdStr: '1' }],
-    [
-      'mixed valid and invalid articles',
-      { articles: [{ uri: docUri }, null], recIdStr: '1' },
-    ],
-    [
-      'invalid article beyond the output cap',
-      {
-        articles: [
-          ...articleUris(...Array.from({ length: 10 }, () => docUri)),
-          null,
-        ],
-        recIdStr: '1',
-      },
-    ],
-  ] as const
-
-  const irisFailures = [
-    ['http', () => new Response('', { status: 503 })],
-    ['network', () => Promise.reject(new TypeError('down'))],
-    ['redirect', () => new Response('', { status: 302 })],
-    ['invalid JSON', () => new Response('{')],
-    [
-      'timeout',
-      () => Promise.reject(new DOMException('Timed out', 'TimeoutError')),
-    ],
-  ] as const
-
-  test.each([
-    ...irisFailures,
-    ...malformedIrisBodies.map(
-      ([name, payload]) =>
-        [
-          `malformed 200 response: ${name}`,
-          () => Response.json(payload),
-        ] as const,
-    ),
-  ])(
-    'falls back to worker-curated articles, without a rec ID, on Iris %s',
-    async (_, respond) => {
-      await using fixture = await setupIris([docUri], curated)
-      fixture.iris.respond = async () => respond()
-      using hydrate = vi.spyOn(
-        fixture.hydrator,
-        'hydrateEmbedExternalViewFromUris',
-      )
-      using warn = vi.spyOn(httpLogger, 'warn')
-      const { status, body } = await fixture.query()
-
+      if (unavailable === 'actor') f.takenDownActors.add(author)
+      if (unavailable === 'block') f.blockedActors.add(author)
+      const { status, body } = await f.queryRecommendations(true, { kind })
       expect(status).toBe(200)
-      // Worker articles [missing, doc, doc]: the missing root is dropped.
-      expect(body.articles.items.map(({ view }) => view.title)).toEqual([
-        'Article',
-        'Article',
-      ])
-      expect(body.articles).not.toHaveProperty('recIdStr')
-      expect(body.publications.items).toHaveLength(1)
-      expect(body.photos.items).toHaveLength(1)
-      expect(body.livestreams.items).toHaveLength(1)
-      expect(body.apps).toEqual(curated.apps)
-      expect(body.announcementBanner).toEqual(curatedBanner)
-      // Worker-curated article roots are hydrated; Iris roots never are.
-      expect(hydrate).toHaveBeenCalledWith(
-        [missingUri, docUri, pubUri, galleryUri, liveUri],
-        expect.objectContaining({ viewer: null }),
-      )
-      expect(fixture.fetchMock).toHaveBeenCalledOnce()
-      expect(fixture.iris.fetchMock).toHaveBeenCalledOnce()
-      expect(warn).toHaveBeenCalledOnce()
-      expect(JSON.stringify(warn.mock.calls)).not.toContain('iris-key')
+      expect(body).toEqual({
+        items: [],
+        recIdStr: 'hidden-rec',
+        ...feedbackFor(kind),
+      })
     },
   )
 
-  it('falls back to worker articles when Iris fails while the worker is pending', async () => {
-    await using fixture = await setupIris([docUri], curated)
-    const worker = deferred<Response>()
-    fixture.fetchMock.mockImplementation(() => worker.promise)
-    fixture.iris.respond = async () => new Response('', { status: 503 })
-    const pending = fixture.query()
-
-    // Both started concurrently; Iris has failed before the worker completes.
-    await vi.waitFor(() => {
-      expect(fixture.fetchMock).toHaveBeenCalledTimes(1)
-      expect(fixture.iris.fetchMock).toHaveBeenCalledTimes(1)
+  it('caps upstream results at the requested limit', async () => {
+    await using f = await setup()
+    f.iris.activityResponse = {
+      items: [galleryUri, docUri].map((uri) => ({ uri })),
+      recIdStr: 'capped',
+    }
+    const { status, body } = await f.queryRecommendations(false, {
+      limit: 1,
     })
-    worker.resolve(Response.json(curated))
-    const { status, body } = await pending
     expect(status).toBe(200)
-    expect(body.articles.items).toHaveLength(2)
-    expect(body.articles).not.toHaveProperty('recIdStr')
-    expect(body.publications.items).toHaveLength(1)
-    expect(fixture.fetchMock).toHaveBeenCalledOnce()
-    expect(fixture.iris.fetchMock).toHaveBeenCalledOnce()
+    expect(body.items).toMatchObject([{ view: { title: 'Gallery' } }])
   })
 
-  test.each([
-    ['http', () => new Response('', { status: 503 }), 502],
-    [
-      'timeout',
-      () => Promise.reject(new DOMException('Timed out', 'TimeoutError')),
-      504,
-    ],
-  ] as const)(
-    'still fails on worker %s errors when Iris also fails',
-    async (_, respond, status) => {
-      await using fixture = await setupIris([docUri], curated)
-      fixture.fetchMock.mockImplementation(async () => respond())
-      fixture.iris.respond = async () => new Response('', { status: 503 })
-      expect((await fixture.query()).status).toBe(status)
+  test.each([undefined, 'articles', 'galleries', 'publications'] as const)(
+    'does not backfill a capped unsupported candidate for kind=%s',
+    async (kind) => {
+      await using f = await setup(curated)
+      const items = [
+        { uri: photoUri },
+        {
+          uri:
+            kind === 'publications'
+              ? pubUri
+              : kind === 'galleries'
+                ? galleryUri
+                : docUri,
+        },
+      ]
+      f.iris.activityResponse = { items, recIdStr: 'capped' }
+      f.iris.response = { articles: items, recIdStr: 'capped' }
+      f.iris.galleryResponse = { galleries: items, recIdStr: 'capped' }
+      f.iris.publicationResponse = { publications: items, recIdStr: 'capped' }
+      const { status, body } = await f.queryRecommendations(false, {
+        kind,
+        limit: 1,
+      })
+      expect(status).toBe(200)
+      expect(body).toEqual({
+        items: [],
+        recIdStr: 'capped',
+        ...feedbackFor(kind),
+      })
+      expect(f.fetchMock).not.toHaveBeenCalled()
     },
   )
 
-  it('truncates 11 articles to the 10 requested', async () => {
-    await using fixture = await setupIris(
-      Array.from({ length: 11 }, () => docUri),
-      curated,
-      '1',
-    )
-    const { status, body } = await fixture.query()
+  test.each(['articles', 'galleries', 'publications'] as const)(
+    'preserves the recommendation ID without curated fallback for an empty %s selection',
+    async (kind) => {
+      await using f = await setup(curated)
+      const { status, body } = await f.queryRecommendations(false, { kind })
+      expect(status).toBe(200)
+      expect(body).toEqual({
+        items: [],
+        recIdStr: `${kind}-123`,
+        ...feedbackFor(kind),
+      })
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('passes mixed feedContext through from Iris and preserves the first duplicate', async () => {
+    await using f = await setup()
+    f.iris.activityResponse = {
+      items: [
+        { uri: galleryUri, feedContext: 'atmosphere_friends' },
+        { uri: docUri },
+        { uri: galleryUri, feedContext: 'later-gallery-context' },
+        { uri: docUri, feedContext: 'later-article-context' },
+        { uri: pubUri, feedContext: 'publication-context' },
+        { uri: pubUri, feedContext: 'later-publication-context' },
+      ],
+      recIdStr: 'context',
+    }
+    const { status, body } = await f.queryRecommendations()
     expect(status).toBe(200)
-    expect(body.articles.items).toHaveLength(10)
+    expect(body.items).toMatchObject([
+      { view: { title: 'Gallery' }, feedContext: 'atmosphere_friends' },
+      { view: { title: 'Article' } },
+    ])
+    expect(body.items).toHaveLength(2)
+    expect(body.items[1]).not.toHaveProperty('feedContext')
   })
 
-  it('skips invalid roots within the prefix without backfilling', async () => {
-    await using fixture = await setupIris(
-      [
-        ...Array.from({ length: 3 }, () => pubUri),
-        ...Array.from({ length: 8 }, () => docUri),
-      ],
-      curated,
-      '1',
+  test.each(
+    ([undefined, 'articles', 'galleries', 'publications'] as const).flatMap(
+      (kind) => [0, 101].map((limit) => ({ kind, limit })),
+    ),
+  )('rejects invalid limit=$limit for kind=$kind', async ({ kind, limit }) => {
+    await using f = await setup()
+    expect((await f.queryRecommendations(false, { kind, limit })).status).toBe(
+      400,
     )
-    const { status, body } = await fixture.query()
+    expect(f.iris.fetchMock).not.toHaveBeenCalled()
+    expect(f.fetchMock).not.toHaveBeenCalled()
+  })
+
+  test.each(
+    ([undefined, 'articles', 'galleries', 'publications'] as const).flatMap(
+      (kind) =>
+        ['missing-id', 'invalid-uri'].map((invalid) => ({ kind, invalid })),
+    ),
+  )(
+    'validates Iris responses even outside debug mode (kind: $kind, invalid: $invalid)',
+    async ({ kind, invalid }) => {
+      await using f = await setup()
+      const field =
+        kind === 'articles'
+          ? 'articles'
+          : kind === 'galleries'
+            ? 'galleries'
+            : kind === 'publications'
+              ? 'publications'
+              : 'items'
+      const response =
+        invalid === 'missing-id'
+          ? { [field]: [] }
+          : { [field]: [{ uri: 'not-an-at-uri' }], recIdStr: 'invalid' }
+      f.iris.activityResponse = response
+      f.iris.response = response
+      f.iris.galleryResponse = response
+      f.iris.publicationResponse = response
+      using hydrate = vi.spyOn(f.hydrator, 'hydrateEmbedExternalViewFromUris')
+      expect((await f.queryRecommendations(false, { kind })).status).toBe(502)
+      expect(hydrate).not.toHaveBeenCalled()
+      expect(f.fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('returns only external views without hydrating associated posts', async () => {
+    await using f = await setup()
+    const postUri = atUri(author, app.bsky.feed.post.$type, 'announcement')
+    f.records.get(docUri)!.bskyPostRef = { uri: postUri, cid }
+    using posts = vi.spyOn(f.hydrator, 'hydratePosts')
+    f.iris.activityResponse = {
+      items: [{ uri: docUri }],
+      recIdStr: 'articles',
+    }
+    const { status, body } = await f.queryRecommendations(true)
     expect(status).toBe(200)
-    // @NOTE The first 10 contain 3 wrong-collection roots and 7 valid articles.
-    expect(body.articles.items).toHaveLength(7)
+    expect(body.items).toEqual([
+      { view: expect.objectContaining({ title: 'Article' }) },
+    ])
+    expect(posts).not.toHaveBeenCalled()
   })
 })

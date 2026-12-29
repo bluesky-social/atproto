@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { parseCid } from '@atproto/lex-data'
 import { l } from '@atproto/lex-schema'
 import {
@@ -8,17 +8,68 @@ import {
 import { LexiconIterableIndexer } from './lexicon-iterable-indexer.js'
 import { LexiconSchemaBuilder } from './lexicon-schema-builder.js'
 
-describe('LexiconSchemaBuilder', () => {
-  let schemas: Map<
-    string,
-    | l.Validator<unknown>
-    | l.Query
-    | l.Subscription
-    | l.Procedure
-    | l.PermissionSet
-  >
+const kitchenSink = lexiconDocumentSchema.parse({
+  lexicon: 1,
+  id: 'com.example.kitchenSink',
+  defs: {
+    main: {
+      type: 'record',
+      description: 'A record',
+      key: 'tid',
+      record: {
+        type: 'object',
+        required: [
+          'object',
+          'array',
+          'boolean',
+          'integer',
+          'string',
+          'bytes',
+          'cidLink',
+        ],
+        properties: {
+          object: { type: 'ref', ref: '#object' },
+          array: { type: 'array', items: { type: 'string' } },
+          boolean: { type: 'boolean' },
+          integer: { type: 'integer' },
+          string: { type: 'string' },
+          bytes: { type: 'bytes' },
+          cidLink: { type: 'cid-link' },
+        },
+      },
+    },
+    object: {
+      type: 'object',
+      required: ['object', 'array', 'boolean', 'integer', 'string'],
+      properties: {
+        object: { type: 'ref', ref: '#subObject' },
+        array: { type: 'array', items: { type: 'string' } },
+        boolean: { type: 'boolean' },
+        integer: { type: 'integer' },
+        string: { type: 'string' },
+        refToEnumWithDefault: { type: 'ref', ref: '#enumWithDefault' },
+      },
+    },
+    subObject: {
+      type: 'object',
+      required: ['boolean'],
+      properties: {
+        boolean: { type: 'boolean' },
+      },
+    },
+    enumWithDefault: {
+      type: 'string',
+      default: 'option3',
+      enum: ['option1', 'option2', 'option3'],
+    },
+  },
+})
 
-  const getSchema = <T extends abstract new (...args: any) => any>(
+const it = test.extend('getSchema', { scope: 'file' }, async () => {
+  const schemas = await LexiconSchemaBuilder.buildAll(
+    new LexiconIterableIndexer([kitchenSink]),
+  )
+  return <T extends abstract new (...args: any) => any>(
     ref: string,
     type: T,
   ) => {
@@ -27,70 +78,10 @@ describe('LexiconSchemaBuilder', () => {
     expect(schema).toBeInstanceOf(type)
     return schema as InstanceType<T>
   }
+})
 
-  beforeAll(async () => {
-    const indexer = new LexiconIterableIndexer([
-      lexiconDocumentSchema.parse({
-        lexicon: 1,
-        id: 'com.example.kitchenSink',
-        defs: {
-          main: {
-            type: 'record',
-            description: 'A record',
-            key: 'tid',
-            record: {
-              type: 'object',
-              required: [
-                'object',
-                'array',
-                'boolean',
-                'integer',
-                'string',
-                'bytes',
-                'cidLink',
-              ],
-              properties: {
-                object: { type: 'ref', ref: '#object' },
-                array: { type: 'array', items: { type: 'string' } },
-                boolean: { type: 'boolean' },
-                integer: { type: 'integer' },
-                string: { type: 'string' },
-                bytes: { type: 'bytes' },
-                cidLink: { type: 'cid-link' },
-              },
-            },
-          },
-          object: {
-            type: 'object',
-            required: ['object', 'array', 'boolean', 'integer', 'string'],
-            properties: {
-              object: { type: 'ref', ref: '#subObject' },
-              array: { type: 'array', items: { type: 'string' } },
-              boolean: { type: 'boolean' },
-              integer: { type: 'integer' },
-              string: { type: 'string' },
-              refToEnumWithDefault: { type: 'ref', ref: '#enumWithDefault' },
-            },
-          },
-          subObject: {
-            type: 'object',
-            required: ['boolean'],
-            properties: {
-              boolean: { type: 'boolean' },
-            },
-          },
-          enumWithDefault: {
-            type: 'string',
-            default: 'option3',
-            enum: ['option1', 'option2', 'option3'],
-          },
-        },
-      }),
-    ])
-    schemas = await LexiconSchemaBuilder.buildAll(indexer)
-  })
-
-  it('Validates records correctly', () => {
+describe('LexiconSchemaBuilder', () => {
+  it('Validates records correctly', ({ getSchema }) => {
     const schema = getSchema('com.example.kitchenSink#main', l.RecordSchema)
 
     const value = {
@@ -120,7 +111,7 @@ describe('LexiconSchemaBuilder', () => {
     expect(schema.safeParse(value)).toStrictEqual({ success: true, value })
   })
 
-  it('Validates objects correctly', () => {
+  it('Validates objects correctly', ({ getSchema }) => {
     const schema = getSchema(
       'com.example.kitchenSink#object',
       l.TypedObjectSchema,
@@ -147,7 +138,7 @@ describe('LexiconSchemaBuilder', () => {
     })
   })
 
-  it('rejects invalid enum values', () => {
+  it('rejects invalid enum values', ({ getSchema }) => {
     const schema = getSchema(
       'com.example.kitchenSink#object',
       l.TypedObjectSchema,
@@ -176,7 +167,7 @@ describe('LexiconSchemaBuilder', () => {
     })
   })
 
-  it('does not apply defaults when validating', () => {
+  it('does not apply defaults when validating', ({ getSchema }) => {
     const schema = getSchema(
       'com.example.kitchenSink#object',
       l.TypedObjectSchema,
@@ -202,7 +193,7 @@ describe('LexiconSchemaBuilder', () => {
     })
   })
 
-  it('allows missing optional record fields', () => {
+  it('allows missing optional record fields', ({ getSchema }) => {
     const schema = getSchema(
       'com.example.kitchenSink#object',
       l.TypedObjectSchema,
@@ -219,7 +210,7 @@ describe('LexiconSchemaBuilder', () => {
     ).toBe(true)
   })
 
-  it('Rejects missing required record fields', () => {
+  it('Rejects missing required record fields', ({ getSchema }) => {
     const schema = getSchema(
       'com.example.kitchenSink#object',
       l.TypedObjectSchema,
@@ -296,5 +287,44 @@ describe('LexiconSchemaBuilder', () => {
     }).rejects.toThrow(
       'No definition found for hash ""nonexistent"" in com.example.invalid',
     )
+  })
+
+  describe('space', () => {
+    const postDoc: LexiconDocument = {
+      lexicon: 1,
+      id: 'com.example.post',
+      defs: {
+        main: {
+          type: 'record',
+          key: 'tid',
+          record: { type: 'object', properties: {} },
+        },
+      },
+    }
+
+    const spaceDoc = (collections: l.NsidString[]): LexiconDocument => ({
+      lexicon: 1,
+      id: 'com.example.group',
+      defs: { main: { type: 'space', key: 'any', collections } },
+    })
+
+    it('references the record schemas of its collections', async () => {
+      const schemas = await LexiconSchemaBuilder.buildAll(
+        new LexiconIterableIndexer([spaceDoc(['com.example.post']), postDoc]),
+      )
+      const space = schemas.get('com.example.group#main')
+      expect(space).toBeInstanceOf(l.Space)
+      expect((space as l.Space).collections).toEqual([
+        schemas.get('com.example.post#main'),
+      ])
+    })
+
+    it('fails when a collection is not a record', async () => {
+      await expect(
+        LexiconSchemaBuilder.buildAll(
+          new LexiconIterableIndexer([spaceDoc(['com.example.group'])]),
+        ),
+      ).rejects.toThrow('Space collection com.example.group is not a record')
+    })
   })
 })

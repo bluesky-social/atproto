@@ -1,3 +1,10 @@
+import {
+  type Fetch,
+  type GetSafeFetchOptions,
+  createTimedFetch,
+  fetchMaxSizeProcessor,
+  getSafeFetch,
+} from '@atproto-labs/fetch'
 import { HandleResolverError } from '../handle-resolver-error.js'
 import {
   type HandleResolver,
@@ -7,17 +14,20 @@ import {
   isResolvedHandle,
 } from '../types.js'
 
-export type WellKnownHandleResolverOptions = {
-  /**
-   * Fetch function to use for HTTP requests. Allows customizing the request
-   * behavior, e.g. adding headers, setting a timeout, mocking, etc. The
-   * provided fetch function will be wrapped with a safeFetchWrap function that
-   * adds SSRF protection.
-   *
-   * @default `globalThis.fetch`
-   */
-  fetch?: typeof globalThis.fetch
+/**
+ * Bounds on the well-known request, whatever the `safeFetch` used: it may be
+ * unbounded (e.g. the SSRF-only default of `NodeOAuthClient`, meant for the
+ * requests sent to a PDS). The response is a single DID (at most 2 KiB, per
+ * the atproto DID spec), served as a static document: 256 KiB and 3 seconds
+ * leave room to spare, while bounding what a hostile host can make us wait for
+ * and buffer.
+ */
+export const WELL_KNOWN_HANDLE_TIMEOUT = 3e3
+export const WELL_KNOWN_HANDLE_MAX_SIZE = 256 * 1024
 
+const checkResponseSize = fetchMaxSizeProcessor(WELL_KNOWN_HANDLE_MAX_SIZE)
+
+export type WellKnownHandleResolverOptions = GetSafeFetchOptions & {
   /**
    * Optional observability hook, invoked when resolution fails for a non-abort
    * reason (network error, SSRF block, non-2xx response, redirect, etc.). The
@@ -31,11 +41,14 @@ export type WellKnownHandleResolverOptions = {
 }
 
 export class WellKnownHandleResolver implements HandleResolver {
-  protected readonly fetch: typeof globalThis.fetch
+  protected readonly safeFetch: Fetch
   protected readonly onError?: HandleResolverErrorHandler
 
   constructor(options?: WellKnownHandleResolverOptions) {
-    this.fetch = options?.fetch ?? globalThis.fetch
+    this.safeFetch = createTimedFetch(
+      WELL_KNOWN_HANDLE_TIMEOUT,
+      getSafeFetch(options),
+    )
     this.onError = options?.onError
   }
 
@@ -46,11 +59,13 @@ export class WellKnownHandleResolver implements HandleResolver {
     const url = new URL('/.well-known/atproto-did', `https://${handle}`)
 
     try {
-      const response = await this.fetch.call(null, url, {
-        cache: options?.noCache ? 'no-cache' : undefined,
-        signal: options?.signal,
-        redirect: 'error',
-      })
+      const response = await this.safeFetch
+        .call(null, url, {
+          cache: options?.noCache ? 'no-cache' : undefined,
+          signal: options?.signal,
+          redirect: 'error',
+        })
+        .then(checkResponseSize)
 
       // A non-2xx response (e.g. 5xx upstream, 4xx misconfigured endpoint) is
       // not a resolution success, but fetch() does not throw on it. Route it

@@ -14,6 +14,14 @@ import {
 import { type TapEvent, parseTapEvent } from './types.js'
 import { formatAdminAuthHeader, isCausedBySignal } from './util.js'
 
+const EVENT_PARSE_OPTIONS = Object.freeze({
+  // Reject invalid CIDs and blobs
+  strict: true,
+  maxNestedLevels: Infinity,
+  maxContainerLength: Infinity,
+  maxObjectKeyLen: Infinity,
+})
+
 // Matches the classification the legacy errno-matching client had: reconnect only
 // on a genuine transport failure or an abnormal close (1006). Any other close
 // code, including the synthetic 1005 a bare socket.close() produces, ends the
@@ -186,10 +194,7 @@ export class TapChannel implements AsyncDisposable {
   private async processWsEvent(chunk: string) {
     let evt: TapEvent
     try {
-      const data = lexParse(chunk, {
-        // Reject invalid CIDs and blobs
-        strict: true,
-      })
+      const data = lexParse(chunk, EVENT_PARSE_OPTIONS)
       evt = parseTapEvent(data)
     } catch (cause) {
       const error = new Error(`Failed to parse message`, { cause })

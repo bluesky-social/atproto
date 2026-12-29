@@ -7,8 +7,6 @@ const IS_NODE_RUNTIME =
   typeof process !== 'undefined' && typeof process?.versions?.node === 'string'
 
 export function* jwkAlgorithms(jwk: JwkBase): Generator<string, void, unknown> {
-  // Ed25519, Ed448, and secp256k1 always have "alg"
-
   if (typeof jwk.alg === 'string') {
     yield jwk.alg
     return
@@ -45,11 +43,26 @@ export function* jwkAlgorithms(jwk: JwkBase): Generator<string, void, unknown> {
     }
 
     case 'OKP': {
-      if (!jwk.use) throw new JwkError('Missing "use" Parameter value')
-      yield 'ECDH-ES'
-      yield 'ECDH-ES+A128KW'
-      yield 'ECDH-ES+A192KW'
-      yield 'ECDH-ES+A256KW'
+      // https://datatracker.ietf.org/doc/html/rfc8037#section-3
+      const crv = 'crv' in jwk ? jwk.crv : undefined
+      switch (crv) {
+        case 'Ed25519':
+        case 'Ed448':
+          if (jwkSupportsSig(jwk)) yield 'EdDSA'
+          break
+        case 'X25519':
+        case 'X448':
+          if (jwkSupportsEnc(jwk)) {
+            yield 'ECDH-ES'
+            yield 'ECDH-ES+A128KW'
+            yield 'ECDH-ES+A192KW'
+            yield 'ECDH-ES+A256KW'
+          }
+          break
+        default:
+          throw new JwkError(`Unsupported crv "${crv}"`)
+      }
+
       return
     }
 

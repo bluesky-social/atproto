@@ -3,7 +3,11 @@ import type {
   AtprotoOAuthScope,
   OAuthAuthorizationServerMetadata,
 } from '@atproto/oauth-types'
-import { type Fetch, bindFetch } from '@atproto-labs/fetch'
+import {
+  type Fetch,
+  type GetSafeFetchOptions,
+  getSafeFetch,
+} from '@atproto-labs/fetch'
 import { TokenInvalidError } from './errors/token-invalid-error.js'
 import { TokenRevokedError } from './errors/token-revoked-error.js'
 import { dpopFetchWrapper } from './fetch-dpop.js'
@@ -23,17 +27,22 @@ export type TokenInfo = {
   sub: AtprotoDid
 }
 
+export type OAuthSessionOptions = GetSafeFetchOptions
+
 export class OAuthSession {
-  protected dpopFetch: Fetch<unknown>
+  protected readonly safeFetch: Fetch
+  protected readonly dpopFetch: Fetch
 
   constructor(
     public readonly server: OAuthServerAgent,
     public readonly sub: AtprotoDid,
     private readonly sessionGetter: SessionGetter,
-    fetch: Fetch = globalThis.fetch,
+    options: OAuthSessionOptions,
   ) {
-    this.dpopFetch = dpopFetchWrapper<void>({
-      fetch: bindFetch(fetch),
+    this.safeFetch = getSafeFetch(options)
+    this.dpopFetch = dpopFetchWrapper({
+      fetch: options.fetch,
+      safeFetch: this.safeFetch,
       key: server.dpopKey,
       supportedAlgs: server.serverMetadata.dpop_signing_alg_values_supported,
       sha256: async (v) => server.runtime.sha256(v),
@@ -93,23 +102,54 @@ export class OAuthSession {
     }
   }
 
-  async fetchHandler(pathname: string, init?: RequestInit): Promise<Response> {
+  /**
+   * Makes a request to the resource server (the token audience), with the
+   * access token and a DPoP proof, refreshing the token when it is expired or
+   * rejected.
+   *
+   * Redirects are followed as `fetch()` does. When a redirect leads to another
+   * origin, the `Authorization` header (the access token) is dropped, but the
+   * `DPoP` header is forwarded. This is fine: the DPoP proof is only a proof of
+   * possession, bound to the access token (`ath` claim) and to the initial
+   * request (`htm` and `htu` claims), and grants nothing on its own.
+   *
+   * @param url - The request path, resolved against the token audience. Should
+   * an absolute URL on another origin be passed anyway, the request is made
+   * without credentials.
+   */
+  async fetchHandler(url: `/${string}`, init?: RequestInit): Promise<Response> {
     // This will try and refresh the token if it is known to be expired
     const tokenSet = await this.getTokenSet('auto')
 
-    const initialUrl = new URL(pathname, tokenSet.aud satisfies string)
+    const serviceUrl = new URL(tokenSet.aud)
+    const initialUrl = new URL(url, serviceUrl.origin)
+
+    // The caller passed a full URL. We are not going to send Authorization /
+    // Dpop proof headers for mismatched origins. We **will** make the request
+    // though. This allows the caller to e.g. follow redirects to other origins,
+    // without sending sensitive headers to a different origin, while still
+    // using the safe "fetch" handler that was provided to the constructor.
+    if (initialUrl.origin !== serviceUrl.origin) {
+      return this.safeFetch.call(null, initialUrl, init)
+    }
+
     const initialAuth = `${tokenSet.token_type} ${tokenSet.access_token}`
 
     const headers = new Headers(init?.headers)
     headers.set('Authorization', initialAuth)
 
-    const initialResponse = await this.dpopFetch(initialUrl, {
+    const initialResponse = await this.dpopFetch.call(null, initialUrl, {
       ...init,
       headers,
     })
 
-    // If the token is not expired, we don't need to refresh it
-    if (!isInvalidTokenResponse(initialResponse)) {
+    // If the token is not expired, we don't need to refresh it. A response
+    // from another origin (reached by following a redirect, without the
+    // access token) says nothing about the validity of the token.
+    if (
+      !isResponseFromOrigin(initialResponse, serviceUrl.origin) ||
+      !isInvalidTokenResponse(initialResponse)
+    ) {
       return initialResponse
     }
 
@@ -130,17 +170,31 @@ export class OAuthSession {
     }
 
     const finalAuth = `${tokenSetFresh.token_type} ${tokenSetFresh.access_token}`
-    const finalUrl = new URL(pathname, tokenSetFresh.aud)
+    const serviceOriginFresh = new URL(tokenSetFresh.aud).origin
+    const finalUrl = new URL(url, serviceOriginFresh)
+
+    // The (absolute) URL no longer matches the service origin (e.g. because
+    // the PDS changed when refreshing the session). Do not send credentials.
+    if (finalUrl.origin !== serviceOriginFresh) {
+      headers.delete('Authorization')
+      return this.safeFetch.call(null, finalUrl, { ...init, headers })
+    }
 
     headers.set('Authorization', finalAuth)
 
-    const finalResponse = await this.dpopFetch(finalUrl, { ...init, headers })
+    const finalResponse = await this.dpopFetch.call(null, finalUrl, {
+      ...init,
+      headers,
+    })
 
     // The token was successfully refreshed, but is still not accepted by the
     // resource server. This might be due to the resource server not accepting
     // credentials from the authorization server (e.g. because some migration
     // occurred). Any ways, there is no point in keeping the session.
-    if (isInvalidTokenResponse(finalResponse)) {
+    if (
+      isResponseFromOrigin(finalResponse, serviceOriginFresh) &&
+      isInvalidTokenResponse(finalResponse)
+    ) {
       // @TODO Is there a "softer" way to handle this, e.g. by marking the
       // session as "expired" in the session store, allowing the user to trigger
       // a new login (using login_hint)?
@@ -151,6 +205,19 @@ export class OAuthSession {
     }
 
     return finalResponse
+  }
+}
+
+/**
+ * Whether the response was served by {@link origin}, as opposed to another
+ * origin reached by following a redirect.
+ */
+function isResponseFromOrigin(response: Response, origin: string): boolean {
+  if (!response.redirected) return true
+  try {
+    return new URL(response.url).origin === origin
+  } catch {
+    return false
   }
 }
 

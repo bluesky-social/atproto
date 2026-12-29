@@ -1,5 +1,9 @@
 import { buildAgent, xrpc } from '@atproto/lex-client'
-import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
+import {
+  AuthRequiredError,
+  InvalidRequestError,
+  type Server,
+} from '@atproto/xrpc-server'
 import type { AppContext } from '../../context.js'
 import { app, com, tools } from '../../lexicons/index.js'
 import { createSafeFetch } from '../../safe-fetch.js'
@@ -11,7 +15,12 @@ export default function (server: Server, ctx: AppContext) {
 
   server.add(tools.ozone.moderation.getAccountPreferences, {
     auth: ctx.authVerifier.modOrAdminToken,
-    handler: async ({ params: { did: userDid } }) => {
+    handler: async ({ params: { did: userDid }, auth }) => {
+      if (!auth.credentials.isModerator) {
+        throw new AuthRequiredError(
+          'Must be a full moderator to read account preferences',
+        )
+      }
       const { pds: pdsUrl } = await ctx.idResolver.did
         .resolveAtprotoData(userDid)
         .catch((cause) => {

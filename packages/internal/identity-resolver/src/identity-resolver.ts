@@ -1,5 +1,5 @@
 import type { AtprotoDid, AtprotoDidDocument } from '@atproto-labs/did-resolver'
-import type { HANDLE_INVALID } from './constants.js'
+import type { HANDLE_INVALID, NormalizedHandle } from './handle.js'
 
 export type { AtprotoDid, AtprotoDidDocument }
 
@@ -10,11 +10,13 @@ export type IdentityInfo = {
   didDoc: AtprotoDidDocument
 
   /**
-   * Will be 'handle.invalid' if the handle does not resolve to the
-   * same DID as the input, or if the handle is not present in the DID
+   * Will be `"handle.invalid"` if the handle is invalid, does not resolve to
+   * the same DID as the input, or if the handle is not present in the DID
    * document.
+   *
+   * @see {@link HANDLE_INVALID}
    */
-  handle: typeof HANDLE_INVALID | string
+  handle: typeof HANDLE_INVALID | NormalizedHandle
 }
 
 export type ResolveIdentityOptions = {

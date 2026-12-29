@@ -34,7 +34,11 @@ export class BlobDiverter {
     this.idResolver = services.idResolver
     this.fetch = services.devMode
       ? globalThis.fetch
-      : createSafeFetch({ responseMaxSize: services.serviceConfig.maxBytes })
+      : createSafeFetch({
+          responseMaxSize: services.serviceConfig.maxBytes,
+          // PDSes with S3 blob storage redirect getBlob to presigned URLs
+          followRedirects: true,
+        })
   }
 
   /**

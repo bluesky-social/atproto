@@ -151,9 +151,7 @@ export class LexInstaller implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    // @NOTE This historically required a cleanup, which we might re-introduce
-    // later if needed, so we keep this to maintain the async disposal
-    // interface (future proofing + backward compatibility).
+    await this.resolver[Symbol.asyncDispose]()
   }
 
   /**
@@ -400,6 +398,9 @@ export class LexInstaller implements AsyncDisposable {
       for (const nsid of listDocumentNsidRefs(document, {
         // @TODO should we make this configurable?
         includeKnownValues: false,
+        // The schema of a space references the record schemas of its
+        // collections, which are thus required to build it.
+        includeScopeCollections: true,
       })) {
         if (!this.workingLexicons.has(nsid)) {
           missing.add(nsid)

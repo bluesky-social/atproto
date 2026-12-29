@@ -20,16 +20,17 @@ export async function startServer(
   wssOptions?: ServerOptions,
   port = 0,
 ): Promise<{ url: string } & AsyncDisposable> {
+  await using stack = new AsyncDisposableStack()
   const server = createServer()
   const { terminate } = createHttpTerminator({ server })
+  stack.defer(() => terminate())
   const wss = new WebSocketServer({ ...wssOptions, server })
   wss.on('connection', onConnection)
   await once(server.listen(port), 'listening')
   const boundPort = (server.address() as AddressInfo).port
+  const resources = stack.move()
   return {
     url: `ws://localhost:${boundPort}`,
-    [Symbol.asyncDispose]: async () => {
-      await terminate()
-    },
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
   }
 }

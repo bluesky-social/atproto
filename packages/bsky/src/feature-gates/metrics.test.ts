@@ -1,14 +1,6 @@
-import {
-  type Mock,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { featureGatesLogger } from '../logger.js'
-import { MetricsClient } from './metrics.js'
+import { type Config, MetricsClient } from './metrics.js'
 
 vi.mock('../logger', () => ({
   featureGatesLogger: {
@@ -24,30 +16,44 @@ type TestEvents = {
 // Helper to flush promises and timers
 const flushPromises = () => new Promise((r) => setImmediate(r))
 
-describe('MetricsClient', () => {
-  let fetchMock: Mock
-  let fetchRequests: { body: any }[]
-  let client: MetricsClient<TestEvents>
-
-  beforeEach(() => {
+const it = test
+  .extend('fakeTimers', { auto: true }, ({}, { onCleanup }) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
-    fetchRequests = []
-    fetchMock = vi.fn().mockImplementation(async (_url, options) => {
+    onCleanup(() => {
+      vi.useRealTimers()
+      vi.clearAllMocks()
+    })
+  })
+  .extend('fetchRequests', (): { body: any }[] => [])
+  .extend('fetchMock', { auto: true }, ({ fetchRequests }, { onCleanup }) => {
+    const fetchMock = vi.fn().mockImplementation(async (_url, options) => {
       const body = JSON.parse(options.body)
       fetchRequests.push({ body })
       return { ok: true, status: 200, text: async () => '' }
     })
-    global.fetch = fetchMock
+    const { fetch } = globalThis
+    globalThis.fetch = fetchMock
+    onCleanup(() => {
+      globalThis.fetch = fetch
+    })
+    return fetchMock
+  })
+  // Stops the clients the test creates, while the timers and fetch are fakes
+  .extend('createClient', ({}, { onCleanup }) => {
+    const clients: MetricsClient<TestEvents>[] = []
+    onCleanup(async () => {
+      for (const client of clients) await client.stop()
+    })
+    return (config: Config) => {
+      const client = new MetricsClient<TestEvents>(config)
+      clients.push(client)
+      return client
+    }
   })
 
-  afterEach(async () => {
-    await client?.stop()
-    vi.useRealTimers()
-    vi.clearAllMocks()
-  })
-
-  it('flushes events on interval', async () => {
-    client = new MetricsClient<TestEvents>({
+describe('MetricsClient', () => {
+  it('flushes events on interval', async ({ createClient, fetchRequests }) => {
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
     await client.track('click', { button: 'submit' })
@@ -65,8 +71,11 @@ describe('MetricsClient', () => {
     expect(fetchRequests[0].body.events[1].event).toBe('view')
   })
 
-  it('flushes when maxBatchSize is exceeded', async () => {
-    client = new MetricsClient<TestEvents>({
+  it('flushes when maxBatchSize is exceeded', async ({
+    createClient,
+    fetchRequests,
+  }) => {
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
     client.maxBatchSize = 5
@@ -86,7 +95,7 @@ describe('MetricsClient', () => {
     expect(fetchRequests[0].body.events).toHaveLength(6)
   })
 
-  it('logs error on failed request', async () => {
+  it('logs error on failed request', async ({ createClient, fetchMock }) => {
     fetchMock.mockImplementation(async () => {
       return {
         ok: false,
@@ -95,7 +104,7 @@ describe('MetricsClient', () => {
       }
     })
 
-    client = new MetricsClient<TestEvents>({
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
     await client.track('click', { button: 'submit' })
@@ -113,7 +122,10 @@ describe('MetricsClient', () => {
     )
   })
 
-  it('handles fetch text() error gracefully', async () => {
+  it('handles fetch text() error gracefully', async ({
+    createClient,
+    fetchMock,
+  }) => {
     fetchMock.mockImplementation(async () => {
       return {
         ok: false,
@@ -124,7 +136,7 @@ describe('MetricsClient', () => {
       }
     })
 
-    client = new MetricsClient<TestEvents>({
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
     await client.track('click', { button: 'submit' })
@@ -144,8 +156,11 @@ describe('MetricsClient', () => {
     )
   })
 
-  it('flushes when stop() is called', async () => {
-    client = new MetricsClient<TestEvents>({
+  it('flushes when stop() is called', async ({
+    createClient,
+    fetchRequests,
+  }) => {
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
     await client.track('click', { button: 'submit' })
@@ -161,8 +176,11 @@ describe('MetricsClient', () => {
     expect(fetchRequests[0].body.events[0].event).toBe('click')
   })
 
-  it('does not send if trackingEndpoint is not configured', async () => {
-    client = new MetricsClient<TestEvents>({})
+  it('does not send if trackingEndpoint is not configured', async ({
+    createClient,
+    fetchMock,
+  }) => {
+    const client = createClient({})
     await client.track('click', { button: 'submit' })
 
     // Trigger flush via interval
@@ -172,8 +190,8 @@ describe('MetricsClient', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('start() is idempotent', async () => {
-    client = new MetricsClient<TestEvents>({
+  it('start() is idempotent', async ({ createClient, fetchRequests }) => {
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
 
@@ -189,8 +207,11 @@ describe('MetricsClient', () => {
     expect(fetchRequests).toHaveLength(1)
   })
 
-  it('does not flush if queue is empty', async () => {
-    client = new MetricsClient<TestEvents>({
+  it('does not flush if queue is empty', async ({
+    createClient,
+    fetchMock,
+  }) => {
+    const client = createClient({
       trackingEndpoint: 'https://test.metrics.api',
     })
     client.start()

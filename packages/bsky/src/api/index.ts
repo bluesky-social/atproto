@@ -33,6 +33,7 @@ import getFeedGenerators from './app/bsky/feed/getFeedGenerators.js'
 import getLikes from './app/bsky/feed/getLikes.js'
 import getListFeed from './app/bsky/feed/getListFeed.js'
 import getPostThread from './app/bsky/feed/getPostThread.js'
+import getPostVersions from './app/bsky/feed/getPostVersions.js'
 import getPosts from './app/bsky/feed/getPosts.js'
 import getQuotes from './app/bsky/feed/getQuotes.js'
 import getRepostedBy from './app/bsky/feed/getRepostedBy.js'
@@ -40,6 +41,7 @@ import getSuggestedFeeds from './app/bsky/feed/getSuggestedFeeds.js'
 import getTimeline from './app/bsky/feed/getTimeline.js'
 import searchPosts from './app/bsky/feed/searchPosts.js'
 import searchPostsV2 from './app/bsky/feed/searchPostsV2.js'
+import searchTopics from './app/bsky/feed/searchTopics.js'
 import getActorStarterPacks from './app/bsky/graph/getActorStarterPacks.js'
 import getBlocks from './app/bsky/graph/getBlocks.js'
 import getFollowers from './app/bsky/graph/getFollowers.js'
@@ -79,7 +81,11 @@ import updateSeen from './app/bsky/notification/updateSeen.js'
 import getAgeAssuranceState from './app/bsky/unspecced/getAgeAssuranceState.js'
 import getAtmosphereApps from './app/bsky/unspecced/getAtmosphereApps.js'
 import getAtmosphereExploreTab from './app/bsky/unspecced/getAtmosphereExploreTab.js'
-import getAtmosphereTimeline from './app/bsky/unspecced/getAtmosphereTimeline.js'
+import getAtmosphereRecommendations from './app/bsky/unspecced/getAtmosphereRecommendations.js'
+import getAtmosphereRecommendedActivity from './app/bsky/unspecced/getAtmosphereRecommendedActivity.js'
+import getAtmosphereRecordView from './app/bsky/unspecced/getAtmosphereRecordView.js'
+import getAtmosphereRecordViews from './app/bsky/unspecced/getAtmosphereRecordViews.js'
+import getAtmosphereTimelineV2 from './app/bsky/unspecced/getAtmosphereTimelineV2.js'
 import getConfig from './app/bsky/unspecced/getConfig.js'
 import getOnboardingSuggestedStarterPacks from './app/bsky/unspecced/getOnboardingSuggestedStarterPacks.js'
 import getPopularFeedGenerators from './app/bsky/unspecced/getPopularFeedGenerators.js'
@@ -104,12 +110,22 @@ import queryLabels from './com/atproto/label/queryLabels.js'
 import getRecord from './com/atproto/repo/getRecord.js'
 import fetchLabels from './com/atproto/temp/fetchLabels.js'
 import internalGetProfiles from './internal/bsky/actor/getProfiles.js'
+import internalSendNotification from './internal/bsky/contact/sendNotification.js'
+import internalGetAuthorFeed from './internal/bsky/feed/getAuthorFeed.js'
+import internalGetPostThread from './internal/bsky/feed/getPostThread.js'
+import internalGetPosts from './internal/bsky/feed/getPosts.js'
+import internalGetQuotes from './internal/bsky/feed/getQuotes.js'
+import internalGetRelationships from './internal/bsky/graph/getRelationships.js'
+import internalResolveHandle from './internal/bsky/identity/resolveHandle.js'
+import internalGetTrends from './internal/bsky/unspecced/getTrends.js'
 
 export * as health from './health.js'
 
 export * as wellKnown from './well-known.js'
 
 export * as blobResolver from './blob-resolver.js'
+
+export * as blobSource from './blob-source.js'
 
 export * as external from './external.js'
 
@@ -146,9 +162,11 @@ export default function (server: Server, ctx: AppContext) {
   getPostThread(server, ctx)
   getPostThreadOtherV2(server, ctx)
   getPostThreadV2(server, ctx)
+  getPostVersions(server, ctx)
   getPosts(server, ctx)
   searchPosts(server, ctx)
   searchPostsV2(server, ctx)
+  searchTopics(server, ctx)
   getActorLikes(server, ctx)
   getProfile(server, ctx)
   getProfiles(server, ctx)
@@ -204,7 +222,11 @@ export default function (server: Server, ctx: AppContext) {
   unregisterPush(server, ctx)
   getAtmosphereApps(server, ctx)
   getAtmosphereExploreTab(server, ctx)
-  getAtmosphereTimeline(server, ctx)
+  getAtmosphereRecommendations(server, ctx)
+  getAtmosphereRecommendedActivity(server, ctx)
+  getAtmosphereRecordView(server, ctx)
+  getAtmosphereRecordViews(server, ctx)
+  getAtmosphereTimelineV2(server, ctx)
   getConfig(server, ctx)
   getPopularFeedGenerators(server, ctx)
   getTaggedSuggestions(server, ctx)
@@ -223,4 +245,12 @@ export default function (server: Server, ctx: AppContext) {
   queryLabels(server, ctx)
   // internal.bsky
   internalGetProfiles(server, ctx)
+  internalSendNotification(server, ctx)
+  internalGetAuthorFeed(server, ctx)
+  internalGetPostThread(server, ctx)
+  internalGetPosts(server, ctx)
+  internalGetQuotes(server, ctx)
+  internalGetRelationships(server, ctx)
+  internalResolveHandle(server, ctx)
+  internalGetTrends(server, ctx)
 }

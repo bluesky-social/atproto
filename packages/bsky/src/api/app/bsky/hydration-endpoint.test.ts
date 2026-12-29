@@ -4,7 +4,12 @@ import type { AppContext } from '../../../context.js'
 import { Gate } from '../../../feature-gates/gates.js'
 import type { Hydrator } from '../../../hydration/hydrator.js'
 import { app, internal } from '../../../lexicons/index.js'
-import getInternalProfiles from '../../internal/bsky/actor/getProfiles.js'
+import internalGetProfiles from '../../internal/bsky/actor/getProfiles.js'
+import internalGetAuthorFeed from '../../internal/bsky/feed/getAuthorFeed.js'
+import internalGetPostThread from '../../internal/bsky/feed/getPostThread.js'
+import internalGetPosts from '../../internal/bsky/feed/getPosts.js'
+import internalGetQuotes from '../../internal/bsky/feed/getQuotes.js'
+import internalGetTrends from '../../internal/bsky/unspecced/getTrends.js'
 import getProfile from './actor/getProfile.js'
 import getProfiles from './actor/getProfiles.js'
 import getSuggestions from './actor/getSuggestions.js'
@@ -53,6 +58,7 @@ import listActivitySubscriptions from './notification/listActivitySubscriptions.
 import listNotifications from './notification/listNotifications.js'
 import getAtmosphereApps from './unspecced/getAtmosphereApps.js'
 import getAtmosphereExploreTab from './unspecced/getAtmosphereExploreTab.js'
+import getAtmosphereRecordView from './unspecced/getAtmosphereRecordView.js'
 import getOnboardingSuggestedStarterPacks from './unspecced/getOnboardingSuggestedStarterPacks.js'
 import getPopularFeedGenerators from './unspecced/getPopularFeedGenerators.js'
 import getPostThreadOtherV2 from './unspecced/getPostThreadOtherV2.js'
@@ -71,6 +77,7 @@ const routes: {
   schema: { $lxm: string }
   register: (server: Server, ctx: AppContext) => void
   atmosphere?: boolean
+  params?: object
 }[] = [
   { schema: app.bsky.actor.getProfile, register: getProfile },
   { schema: app.bsky.actor.getProfiles, register: getProfiles },
@@ -159,6 +166,11 @@ const routes: {
     atmosphere: true,
   },
   {
+    schema: app.bsky.unspecced.getAtmosphereRecordView,
+    register: getAtmosphereRecordView,
+    params: { uri: 'at://did:plc:abc/site.standard.document/1' },
+  },
+  {
     schema: app.bsky.unspecced.getOnboardingSuggestedStarterPacks,
     register: getOnboardingSuggestedStarterPacks,
   },
@@ -198,11 +210,17 @@ const routes: {
   },
   { schema: app.bsky.unspecced.getTrendingTopics, register: getTrendingTopics },
   { schema: app.bsky.unspecced.getTrends, register: getTrends },
-  { schema: internal.bsky.actor.getProfiles, register: getInternalProfiles },
+  { schema: internal.bsky.actor.getProfiles, register: internalGetProfiles },
+  { schema: internal.bsky.feed.getAuthorFeed, register: internalGetAuthorFeed },
+  { schema: internal.bsky.feed.getPostThread, register: internalGetPostThread },
+  { schema: internal.bsky.feed.getPosts, register: internalGetPosts },
+  { schema: internal.bsky.feed.getQuotes, register: internalGetQuotes },
+  { schema: internal.bsky.unspecced.getTrends, register: internalGetTrends },
 ]
 
 type HandlerInput = {
   params: object
+  input: { body: object }
   auth: { credentials: { iss: string } }
   req: { header: () => undefined }
 }
@@ -210,7 +228,7 @@ type HandlerInput = {
 describe('hydration endpoint attribution', () => {
   it.each(routes)(
     'passes $schema.$lxm to hydration',
-    async ({ schema, register, atmosphere }) => {
+    async ({ schema, register, atmosphere, params }) => {
       const sentinel = new Error('stop at createContext')
       const createContext = vi
         .fn<Hydrator['createContext']>()
@@ -232,11 +250,12 @@ describe('hydration endpoint attribution', () => {
         : { Gate: { AATest: 'AATest' }, checkGate: () => false }
       const ctx = {
         authVerifier: {
-          standardOptional: () => {},
-          standard: () => {},
-          optionalStandardOrRole: () => {},
-          role: () => {},
-          standardOptionalParameterized: () => () => {},
+          standardReadOptional: () => () => {},
+          standardRead: () => () => {},
+          standardWriteService: () => () => {},
+          standardReadOrModService: () => () => {},
+          standardReadOrModServiceOptional: () => () => {},
+          internal: () => {},
           parseCreds: () => ({ viewer: 'did:plc:viewer' }),
         },
         reqLabelers: () => ({ dids: [], redact: new Set() }),
@@ -257,7 +276,8 @@ describe('hydration endpoint attribution', () => {
       expect(registeredSchema).toBe(schema)
       await expect(
         handler({
-          params: {},
+          params: params ?? {},
+          input: { body: {} },
           auth: { credentials: { iss: 'did:plc:viewer' } },
           req: { header: () => undefined },
         }),

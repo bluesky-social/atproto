@@ -15,6 +15,9 @@ import { isAbortError, isTimeoutError } from './util.js'
 const meter: Meter = metrics.getMeter('@atproto/bsky')
 const logger: Logger = logs.getLogger('@atproto/bsky')
 
+export type AuthenticationMethod =
+  'service' | 'bsg' | 'internal' | 'modService' | 'anonymous'
+
 export type HydrationSource =
   'known_likers' | 'known_followers' | 'activity_subscriptions'
 
@@ -94,6 +97,23 @@ export type ExternalHydrationWork = {
  * essentially free when telemetry is disabled.
  */
 class EventReporter {
+  #authVerifierRequests = meter.createCounter<{
+    verifier: AuthenticationMethod
+  }>('auth.verifier.requests', {
+    description:
+      'Requests by selected authentication method (formerly called verifier), including failed attempts; wrapper verifiers are not counted separately',
+    valueType: ValueType.INT,
+  })
+
+  #internalAuthVerified = meter.createCounter<{ issuer: string }>(
+    'auth.verifier.internal.verified',
+    {
+      description:
+        'Requests verified by the internal verifier, by issuing service. Only verified issuers are counted, so the issuers are the configured services',
+      valueType: ValueType.INT,
+    },
+  )
+
   #hydrationFailedCounter = meter.createCounter<{
     source: HydrationSource
     reason: 'abort' | 'timeout' | 'error'
@@ -251,6 +271,26 @@ class EventReporter {
       eventsLogger.info({ eventName, ...attributes })
     } catch (err) {
       diag.error(`Failed to log event ${eventName}:`, err)
+    }
+  }
+
+  authVerifierRequest(method: AuthenticationMethod) {
+    try {
+      this.#authVerifierRequests.add(1, { verifier: method })
+    } catch (err) {
+      diag.error('Failed to record auth_verifier_request:', err)
+    }
+  }
+
+  /**
+   * @param issuer must be verified: one of the configured internal services,
+   * which bounds the cardinality
+   */
+  internalAuthVerified(issuer: string) {
+    try {
+      this.#internalAuthVerified.add(1, { issuer })
+    } catch (err) {
+      diag.error('Failed to record internal_auth_verified:', err)
     }
   }
 

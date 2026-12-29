@@ -1,52 +1,19 @@
-import { Code, ConnectError } from '@connectrpc/connect'
-import getPort from 'get-port'
+import { describe, expect } from 'vitest'
 import { wait } from '@atproto/common'
-import {
-  type BsyncClient,
-  BsyncService,
-  type Database,
-  authWithApiKey,
-  createClient,
-  envToCfg,
-} from '../src/index.js'
+import type { Database } from '../src/index.js'
 import {
   type MuteOperation,
   MuteOperation_Type,
 } from '../src/proto/bsync_pb.js'
+import { bsyncTest as it } from './_fixtures.js'
 
 describe('mutes', () => {
-  let bsync: BsyncService
-  let client: BsyncClient
-
-  beforeAll(async () => {
-    bsync = await BsyncService.create(
-      envToCfg({
-        port: await getPort(),
-        dbUrl: process.env.DB_POSTGRES_URL,
-        dbSchema: 'bsync_mutes',
-        apiKeys: ['key-1'],
-        longPollTimeoutMs: 500,
-      }),
-    )
-    await bsync.ctx.db.migrateToLatestOrThrow()
-    await bsync.start()
-    client = createClient({
-      httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      interceptors: [authWithApiKey('key-1')],
-    })
-  })
-
-  afterAll(async () => {
-    await bsync.destroy()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ bsync }) => {
     await clearMutes(bsync.ctx.db)
   })
 
   describe('addMuteOperation', () => {
-    it('adds mute operations to add mutes.', async () => {
+    it('adds mute operations to add mutes.', async ({ bsync, client }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -80,7 +47,7 @@ describe('mutes', () => {
       })
     })
 
-    it('adds mute operations to remove mutes.', async () => {
+    it('adds mute operations to remove mutes.', async ({ bsync, client }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -113,7 +80,10 @@ describe('mutes', () => {
       })
     })
 
-    it('upserts mute scopes and removes mutes regardless of scope.', async () => {
+    it('upserts mute scopes and removes mutes regardless of scope.', async ({
+      bsync,
+      client,
+    }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -160,7 +130,10 @@ describe('mutes', () => {
       expect(await dumpMuteScopes(bsync.ctx.db)).toEqual({})
     })
 
-    it('defaults a missing mute scope to a full mute.', async () => {
+    it('defaults a missing mute scope to a full mute.', async ({
+      bsync,
+      client,
+    }) => {
       const { operation } = await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -175,7 +148,7 @@ describe('mutes', () => {
       })
     })
 
-    it('adds mute operations to clear mutes.', async () => {
+    it('adds mute operations to clear mutes.', async ({ bsync, client }) => {
       await client.addMuteOperation({
         type: MuteOperation_Type.ADD,
         actorDid: 'did:example:a',
@@ -199,163 +172,10 @@ describe('mutes', () => {
         'did:example:b': ['did:example:c'],
       })
     })
-
-    it('fails on bad inputs', async () => {
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.ADD,
-          actorDid: 'did:example:a',
-          subject: 'invalid',
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'subject must be a did or aturi on add or remove op',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.ADD,
-          actorDid: 'did:example:a',
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'subject must be a did or aturi on add or remove op',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.ADD,
-          actorDid: 'did:example:a',
-          subject: 'at://did:example:b/bad.collection/rkey1',
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'subject must be a did or aturi on add or remove op',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.ADD,
-          actorDid: 'invalid',
-          subject: 'did:example:b',
-        }),
-      ).rejects.toEqual(
-        new ConnectError('actor_did must be a valid did', Code.InvalidArgument),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.REMOVE,
-          actorDid: 'did:example:a',
-          subject: 'invalid',
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'subject must be a did or aturi on add or remove op',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.CLEAR,
-          actorDid: 'did:example:a',
-          subject: 'did:example:b',
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'subject must not be set on a clear op',
-          Code.InvalidArgument,
-        ),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.CLEAR,
-          actorDid: 'invalid',
-        }),
-      ).rejects.toEqual(
-        new ConnectError('actor_did must be a valid did', Code.InvalidArgument),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: 100 as any,
-          actorDid: 'did:example:a',
-          subject: 'did:example:b',
-        }),
-      ).rejects.toEqual(
-        new ConnectError('bad mute operation type', Code.InvalidArgument),
-      )
-      await expect(
-        client.addMuteOperation({
-          type: MuteOperation_Type.ADD,
-          actorDid: 'did:example:a',
-          subject: 'at://did:example:b/app.bsky.graph.list/rkey1',
-          onlyReposts: true,
-        }),
-      ).rejects.toEqual(
-        new ConnectError(
-          'mute scopes only apply to actor mutes',
-          Code.InvalidArgument,
-        ),
-      )
-    })
-
-    it('requires auth', async () => {
-      // unauthed
-      const unauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      })
-      const tryAddMuteOperation1 = unauthedClient.addMuteOperation({
-        type: MuteOperation_Type.ADD,
-        actorDid: 'did:example:a',
-        subject: 'did:example:b',
-      })
-      await expect(tryAddMuteOperation1).rejects.toEqual(
-        new ConnectError('missing auth', Code.Unauthenticated),
-      )
-      // bad auth
-      const badauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-        interceptors: [authWithApiKey('key-bad')],
-      })
-      const tryAddMuteOperation2 = badauthedClient.addMuteOperation({
-        type: MuteOperation_Type.ADD,
-        actorDid: 'did:example:a',
-        subject: 'did:example:b',
-      })
-      await expect(tryAddMuteOperation2).rejects.toEqual(
-        new ConnectError('invalid api key', Code.Unauthenticated),
-      )
-    })
   })
 
   describe('scanMuteOperations', () => {
-    it('requires auth', async () => {
-      // unauthed
-      const unauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      })
-      const tryScanMuteOperations1 = unauthedClient.scanMuteOperations({})
-      await expect(tryScanMuteOperations1).rejects.toEqual(
-        new ConnectError('missing auth', Code.Unauthenticated),
-      )
-      // bad auth
-      const badauthedClient = createClient({
-        httpVersion: '1.1',
-        baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-        interceptors: [authWithApiKey('key-bad')],
-      })
-      const tryScanMuteOperations2 = badauthedClient.scanMuteOperations({})
-      await expect(tryScanMuteOperations2).rejects.toEqual(
-        new ConnectError('invalid api key', Code.Unauthenticated),
-      )
-    })
-
-    it('pages over created mute ops.', async () => {
+    it('pages over created mute ops.', async ({ client }) => {
       // add 100 mute ops
       for (let i = 0; i < 10; ++i) {
         for (let j = 0; j < 8; ++j) {
@@ -394,7 +214,7 @@ describe('mutes', () => {
       ).toBe(true)
     })
 
-    it('supports long-poll, finding an operation.', async () => {
+    it('supports long-poll, finding an operation.', async ({ client }) => {
       const scanPromise = client.scanMuteOperations({})
       await wait(100) // would be complete by now if it wasn't long-polling for an item
       const { operation } = await client.addMuteOperation({
@@ -408,7 +228,7 @@ describe('mutes', () => {
       expect(res.cursor).toEqual(operation?.id)
     })
 
-    it('supports long-poll, not finding an operation.', async () => {
+    it('supports long-poll, not finding an operation.', async ({ client }) => {
       const res = await client.scanMuteOperations({})
       expect(res.cursor).toEqual('')
       expect(res.operations).toEqual([])

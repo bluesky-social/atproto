@@ -3,7 +3,10 @@ import type { Key } from '@atproto/jwk'
 import {
   type Fetch,
   type FetchContext,
+  FetchResponseError,
+  type GetSafeFetchOptions,
   cancelBody,
+  getSafeFetch,
   peekJson,
 } from '@atproto-labs/fetch'
 import type { SimpleStore } from '@atproto-labs/simple-store'
@@ -14,37 +17,42 @@ const subtle = globalThis.crypto?.subtle as SubtleCrypto | undefined
 const ReadableStream = globalThis.ReadableStream as
   typeof globalThis.ReadableStream | undefined
 
-export type DpopFetchWrapperOptions<C = FetchContext> = {
-  key: Key
-  nonces: SimpleStore<string, string>
-  supportedAlgs?: string[]
-  sha256?: (input: string) => Promise<string>
+export type DpopFetchWrapperOptions<C = FetchContext> =
+  GetSafeFetchOptions<C> & {
+    key: Key
+    nonces: SimpleStore<string, string>
+    supportedAlgs?: string[]
+    sha256?: (input: string) => Promise<string>
 
-  /**
-   * Is the intended server an authorization server (true) or a resource server
-   * (false)? Setting this may allow to avoid parsing the response body to
-   * determine the dpop-nonce.
-   *
-   * @default undefined
-   */
-  isAuthServer?: boolean
-  fetch?: Fetch<C>
-}
+    /**
+     * Is the intended server an authorization server (true) or a resource server
+     * (false)? Setting this may allow to avoid parsing the response body to
+     * determine the dpop-nonce.
+     *
+     * @default undefined
+     */
+    isAuthServer?: boolean
+  }
 
-export function dpopFetchWrapper<C = FetchContext>({
-  key,
-  // @TODO we should provide a default based on specs
-  supportedAlgs,
-  nonces,
-  sha256 = typeof subtle !== 'undefined' ? subtleSha256 : undefined,
-  isAuthServer,
-  fetch = globalThis.fetch,
-}: DpopFetchWrapperOptions<C>): Fetch<C> {
+export function dpopFetchWrapper<C = FetchContext>(
+  options: DpopFetchWrapperOptions<C>,
+): Fetch<C> {
+  const {
+    key,
+    // @TODO we should provide a default based on specs
+    supportedAlgs,
+    nonces,
+    sha256 = typeof subtle !== 'undefined' ? subtleSha256 : undefined,
+    isAuthServer,
+  } = options
+
   if (!sha256) {
     throw new TypeError(
       `crypto.subtle is not available in this environment. Please provide a sha256 function.`,
     )
   }
+
+  const safeFetch = getSafeFetch(options)
 
   // Throws if negotiation fails
   const alg = negotiateAlg(key, supportedAlgs)
@@ -75,7 +83,11 @@ export function dpopFetchWrapper<C = FetchContext>({
     const initProof = await buildProof(key, alg, htm, htu, initNonce, ath)
     request.headers.set('DPoP', initProof)
 
-    const initResponse = await fetch.call(this, request)
+    // An explicit `redirect` keeps the caller's mode: from a lone Request, a
+    // safe fetch that forbids implicit redirects can't tell it from the default.
+    const initResponse = await safeFetch.call(this, request, {
+      redirect: request.redirect,
+    })
 
     // Make sure the response body is consumed. Either by the caller (when the
     // response is returned), of if an error is thrown (catch block).
@@ -94,7 +106,14 @@ export function dpopFetchWrapper<C = FetchContext>({
       // Ignore set errors
     }
 
-    const shouldRetry = await isUseDpopNonceError(initResponse, isAuthServer)
+    let shouldRetry: boolean
+    try {
+      shouldRetry = await isUseDpopNonceError(initResponse, isAuthServer)
+    } catch (err) {
+      await cancelBody(initResponse, 'log')
+      throw err
+    }
+
     if (!shouldRetry) {
       // Not a "use_dpop_nonce" error, so there is no need to retry
       return initResponse
@@ -124,7 +143,9 @@ export function dpopFetchWrapper<C = FetchContext>({
     const nextRequest = new Request(input, init)
     nextRequest.headers.set('DPoP', nextProof)
 
-    const retryRequest = await fetch.call(this, nextRequest)
+    const retryRequest = await safeFetch.call(this, nextRequest, {
+      redirect: nextRequest.redirect,
+    })
     const retryNonce = retryRequest.headers.get('DPoP-Nonce')
     if (!retryNonce || retryNonce === initNonce) {
       // No nonce was returned or it is the same as the one we sent. No need to
@@ -217,9 +238,15 @@ async function isUseDpopNonceError(
       try {
         const json = await peekJson(response, 10 * 1024)
         return (json as any)?.['error'] === 'use_dpop_nonce'
-      } catch {
+      } catch (err) {
         // Response too big (to be "use_dpop_nonce" error) or invalid JSON
-        return false
+        if (err instanceof FetchResponseError) return false
+        if (err instanceof SyntaxError) return false
+
+        // Anything else (e.g. a broken fetch implementation) must not be
+        // mistaken for "not a use_dpop_nonce error", which would silently
+        // prevent the retry.
+        throw err
       }
     }
   }
@@ -228,16 +255,22 @@ async function isUseDpopNonceError(
 }
 
 function negotiateAlg(key: Key, supportedAlgs: string[] | undefined): string {
-  if (supportedAlgs) {
-    // Use order of supportedAlgs as preference
-    const alg = supportedAlgs.find((a) => key.algorithms.includes(a))
-    if (alg) return alg
-  } else {
-    const [alg] = key.algorithms
-    if (alg) return alg
-  }
+  // The key may also support key agreement (e.g. ECDH-ES), but a DPoP proof is
+  // signed with an asymmetric algorithm (RFC 9449, section 4.2), whatever the
+  // server lists. The order of supportedAlgs is the order of preference.
+  const alg = (supportedAlgs ?? key.algorithms).find(
+    (a) => isAsymmetricSigningAlg(a) && key.algorithms.includes(a),
+  )
+  if (alg) return alg
 
   throw new Error('Key does not match any alg supported by the server')
+}
+
+// The JWS algorithms of RFC 7518 (section 3.1) and RFC 8037 that use a key pair
+function isAsymmetricSigningAlg(alg: string): boolean {
+  return /^(?:ES(?:256K?|384|512)|PS(?:256|384|512)|RS(?:256|384|512)|EdDSA)$/.test(
+    alg,
+  )
 }
 
 async function subtleSha256(input: string): Promise<string> {

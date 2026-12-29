@@ -1,11 +1,6 @@
 import { CID } from 'multiformats/cid'
 import { z } from 'zod'
-
-// The longest CID CID.parse() can legitimately produce (CIDv1 with a sha512
-// digest) is 110 characters in base32, 105 in base36 and 93 in base58btc.
-// Longer inputs are rejected before decoding because the base36 and base58btc
-// decoders in multiformats run in time quadratic in the input length.
-const MAX_CID_STRING_LENGTH = 128
+import { MAX_CID_STRING_LENGTH } from '@atproto/lex-data'
 
 /**
  * Length-bounded wrapper around `CID.parse()`.

@@ -1,235 +1,258 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { jest } from '@jest/globals'
 import { sql } from 'kysely'
+import { describe, expect, vi } from 'vitest'
 import { ids } from '@atproto/api'
 import type { ToolsOzoneModerationEmitEvent } from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
 import { asDatetimeString } from '@atproto/lex-schema'
 import { com, tools } from '../src/lexicons/index.js'
 import { createReportActivity } from '../src/report/activity.js'
+import { basicTest } from './_fixtures.js'
 import {
+  createReports,
   inboxHeaders,
   reportForEvent,
   withNotificationInsertFailure,
 } from './_inbox.js'
 
-describe('scheduled action reports', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
-  let fixtureNumber = 0
-  const spam = com.atproto.moderation.defs.ReasonSpam
-  const other = com.atproto.moderation.defs.ReasonOther
+const spam = com.atproto.moderation.defs.ReasonSpam
+const other = com.atproto.moderation.defs.ReasonOther
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_scheduled_action_reports',
-    })
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
+const it = basicTest.extend(
+  'scheduled',
+  { scope: 'file' },
+  ({ network, sc }) => {
+    let fixtureNumber = 0
+    const mod = network.ozone.getModClient()
 
-  afterAll(async () => network?.close())
+    async function fixture() {
+      const name = `scheduledreports${++fixtureNumber}`
+      const { did } = await sc.createAccount(name, {
+        handle: `${name}.test`,
+        email: `${name}@example.com`,
+        password: 'password',
+      })
+      return { did, subject: com.atproto.admin.defs.repoRef.$build({ did }) }
+    }
 
-  async function fixture() {
-    const name = `scheduledreports${++fixtureNumber}`
-    const { did } = await sc.createAccount(name, {
-      handle: `${name}.test`,
-      email: `${name}@example.com`,
-      password: 'password',
-    })
-    return { did, subject: com.atproto.admin.defs.repoRef.$build({ did }) }
-  }
+    async function report(
+      subject: Parameters<typeof createReports>[2][number]['subject'],
+      reasonType: string = spam,
+      reportedBy = sc.dids.bob,
+    ) {
+      const [row] = await createReports(network, sc, [
+        { subject, reasonType, reportedBy },
+      ])
+      return row
+    }
 
-  async function report(
-    subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
-    reasonType: string = spam,
-    reportedBy = sc.dids.bob,
-  ) {
-    const event = await sc.createReport({
-      subject,
-      reasonType,
-      reportedBy,
-    })
-    await network.processAll()
-    return reportForEvent(mod, event.id)
-  }
-
-  async function schedule(
-    did: string,
-    reportAction?: ToolsOzoneModerationEmitEvent.ReportAction,
-    subjects = [did],
-  ) {
-    const { data } = await mod.agent.tools.ozone.moderation.scheduleAction(
-      {
-        subjects,
-        action: {
-          $type: tools.ozone.moderation.scheduleAction.takedown.$type,
-          comment: 'Example scheduled action',
-          policies: ['spam'],
-        },
-        scheduling: { executeAt: new Date(Date.now() + 3600000).toISOString() },
-        createdBy: sc.dids.alice,
-        reportAction,
-        modTool: {
-          name: 'example-tool',
-          meta: {
-            source: 'example',
-            rules: [{ name: 'example/rule', version: 1 }],
+    async function schedule(
+      did: string,
+      reportAction?: ToolsOzoneModerationEmitEvent.ReportAction,
+      subjects = [did],
+    ) {
+      const { data } = await mod.agent.tools.ozone.moderation.scheduleAction(
+        {
+          subjects,
+          action: {
+            $type: tools.ozone.moderation.scheduleAction.takedown.$type,
+            comment: 'Example scheduled action',
+            policies: ['spam'],
+          },
+          scheduling: {
+            executeAt: new Date(Date.now() + 3600000).toISOString(),
+          },
+          createdBy: sc.dids.alice,
+          reportAction,
+          modTool: {
+            name: 'example-tool',
+            meta: {
+              source: 'example',
+              rules: [{ name: 'example/rule', version: 1 }],
+            },
           },
         },
-      },
-      {
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneModerationScheduleAction,
-        ),
-      },
-    )
-    return data
-  }
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneModerationScheduleAction,
+          ),
+        },
+      )
+      return data
+    }
 
-  async function accountAppeal() {
-    const f = await fixture()
-    const label = await mod.emitEvent({
-      subject: f.subject,
-      event: tools.ozone.moderation.defs.modEventLabel.$build({
-        createLabelVals: ['spam'],
-        negateLabelVals: [],
-      }),
-    })
-    await sc.agent.tools.ozone.inbox.appealActionedSubject(
-      {
+    async function accountAppeal() {
+      const f = await fixture()
+      const label = await mod.emitEvent({
         subject: f.subject,
-        action: tools.ozone.inbox.appealActionedSubject.actionRef.$build({
-          id: label.id,
+        event: tools.ozone.moderation.defs.modEventLabel.$build({
+          createLabelVals: ['spam'],
+          negateLabelVals: [],
         }),
-      },
-      { headers: inboxHeaders(network, sc, f.did) },
-    )
-    const { events } = await mod.queryEvents({
-      subject: f.did,
-      types: [tools.ozone.moderation.defs.modEventReport.$type],
-    })
-    const appeal = await reportForEvent(mod, events[0].id)
-    expect(appeal.reportType).toBe(tools.ozone.report.defs.ReasonAppeal)
-    return { ...f, appeal, history: await activities(appeal.id) }
-  }
-
-  async function actions(did: string) {
-    return (
-      await mod.agent.tools.ozone.moderation.listScheduledActions(
-        {
-          subjects: [did],
-          statuses: ['pending', 'executed', 'failed', 'cancelled'],
-        },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneModerationListScheduledActions,
-          ),
-        },
-      )
-    ).data.actions
-  }
-
-  async function activities(reportId: number) {
-    return (
-      await mod.agent.tools.ozone.report.listActivities(
-        { reportId },
-        {
-          headers: await network.ozone.modHeaders(
-            ids.ToolsOzoneReportListActivities,
-          ),
-        },
-      )
-    ).data.activities
-  }
-
-  async function activity(
-    reportId: number,
-    kind:
-      | 'reopenActivity'
-      | 'closeActivity'
-      | 'assignmentActivity'
-      | 'escalationActivity',
-  ) {
-    await mod.agent.tools.ozone.report.createActivity(
-      { reportId, activity: { $type: `tools.ozone.report.defs#${kind}` } },
-      {
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneReportCreateActivity,
-        ),
-      },
-    )
-  }
-
-  function resolution(value: Awaited<ReturnType<typeof report>>) {
-    const { status, actionNote, actionEventIds, updatedAt } = value
-    return { status, actionNote, actionEventIds, updatedAt }
-  }
-
-  const processor = () => network.ozone.daemon.ctx.scheduledActionProcessor
-
-  async function inboxReport(id: number, did = sc.dids.bob) {
-    return (
-      await sc.agent.tools.ozone.inbox.getReport(
-        { id },
-        { headers: inboxHeaders(network, sc, did) },
-      )
-    ).data
-  }
-
-  async function inboxReports(
-    params: Partial<tools.ozone.inbox.listReports.$Params> = {},
-    did = sc.dids.bob,
-  ) {
-    return (
-      await sc.agent.tools.ozone.inbox.listReports(params, {
-        headers: inboxHeaders(network, sc, did),
       })
-    ).data
-  }
-
-  async function reportNotifications(reportId: number, did = sc.dids.bob) {
-    const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
-      { reasons: ['reportResolved', 'reportReopened'], limit: 100 },
-      { headers: inboxHeaders(network, sc, did) },
-    )
-    return data.notifications.filter(
-      (n) => 'reportId' in n.target && n.target.reportId === reportId,
-    )
-  }
-
-  async function assertPendingAppeal(
-    f: Awaited<ReturnType<typeof accountAppeal>>,
-  ) {
-    expect(resolution(await reportForEvent(mod, f.appeal.eventId))).toEqual(
-      resolution(f.appeal),
-    )
-    expect(await activities(f.appeal.id)).toEqual(f.history)
-    const { data: detail } =
-      await sc.agent.tools.ozone.inbox.getActionedSubject(
-        { subject: f.did },
+      await sc.agent.tools.ozone.inbox.appealActionedSubject(
+        {
+          subject: f.subject,
+          action: tools.ozone.inbox.appealActionedSubject.actionRef.$build({
+            id: label.id,
+          }),
+        },
         { headers: inboxHeaders(network, sc, f.did) },
       )
-    expect(detail.appeal?.state).toBe('pending')
-    expect(detail.appeal).not.toHaveProperty('outcome')
-    const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
-      { reasons: ['appealResolved'], limit: 100 },
-      { headers: inboxHeaders(network, sc, f.did) },
-    )
-    expect(data.notifications).toEqual([])
-  }
+      await network.processAll()
+      const { events } = await mod.queryEvents({
+        subject: f.did,
+        types: [tools.ozone.moderation.defs.modEventReport.$type],
+      })
+      const appeal = await reportForEvent(mod, events[0].id)
+      expect(appeal.reportType).toBe(tools.ozone.report.defs.ReasonAppeal)
+      return { ...f, appeal, history: await activities(appeal.id) }
+    }
 
-  it.each(['ids', 'types', 'all'] as const)(
+    async function actions(did: string) {
+      return (
+        await mod.agent.tools.ozone.moderation.listScheduledActions(
+          {
+            subjects: [did],
+            statuses: ['pending', 'executed', 'failed', 'cancelled'],
+          },
+          {
+            headers: await network.ozone.modHeaders(
+              ids.ToolsOzoneModerationListScheduledActions,
+            ),
+          },
+        )
+      ).data.actions
+    }
+
+    async function activities(reportId: number) {
+      return (
+        await mod.agent.tools.ozone.report.listActivities(
+          { reportId },
+          {
+            headers: await network.ozone.modHeaders(
+              ids.ToolsOzoneReportListActivities,
+            ),
+          },
+        )
+      ).data.activities
+    }
+
+    async function activity(
+      reportId: number,
+      kind:
+        | 'reopenActivity'
+        | 'closeActivity'
+        | 'assignmentActivity'
+        | 'escalationActivity',
+    ) {
+      await mod.agent.tools.ozone.report.createActivity(
+        { reportId, activity: { $type: `tools.ozone.report.defs#${kind}` } },
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneReportCreateActivity,
+          ),
+        },
+      )
+    }
+
+    function resolution(value: Awaited<ReturnType<typeof report>>) {
+      const { status, actionNote, actionEventIds, updatedAt } = value
+      return { status, actionNote, actionEventIds, updatedAt }
+    }
+
+    const processor = () => network.ozone.daemon.ctx.scheduledActionProcessor
+
+    async function inboxReport(id: number, did = sc.dids.bob) {
+      return (
+        await sc.agent.tools.ozone.inbox.getReport(
+          { id },
+          { headers: inboxHeaders(network, sc, did) },
+        )
+      ).data
+    }
+
+    async function inboxReports(
+      params: Partial<tools.ozone.inbox.listReports.$Params> = {},
+      did = sc.dids.bob,
+    ) {
+      return (
+        await sc.agent.tools.ozone.inbox.listReports(params, {
+          headers: inboxHeaders(network, sc, did),
+        })
+      ).data
+    }
+
+    async function reportNotifications(reportId: number, did = sc.dids.bob) {
+      const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
+        { reasons: ['reportResolved', 'reportReopened'], limit: 100 },
+        { headers: inboxHeaders(network, sc, did) },
+      )
+      return data.notifications.filter(
+        (n) => 'reportId' in n.target && n.target.reportId === reportId,
+      )
+    }
+
+    async function assertPendingAppeal(
+      f: Awaited<ReturnType<typeof accountAppeal>>,
+    ) {
+      expect(resolution(await reportForEvent(mod, f.appeal.eventId))).toEqual(
+        resolution(f.appeal),
+      )
+      expect(await activities(f.appeal.id)).toEqual(f.history)
+      const { data: detail } =
+        await sc.agent.tools.ozone.inbox.getActionedSubject(
+          { subject: f.did },
+          { headers: inboxHeaders(network, sc, f.did) },
+        )
+      expect(detail.appeal?.state).toBe('pending')
+      expect(detail.appeal).not.toHaveProperty('outcome')
+      const { data } = await sc.agent.tools.ozone.inbox.listNotifications(
+        { reasons: ['appealResolved'], limit: 100 },
+        { headers: inboxHeaders(network, sc, f.did) },
+      )
+      expect(data.notifications).toEqual([])
+    }
+
+    return {
+      mod,
+      fixture,
+      report,
+      schedule,
+      accountAppeal,
+      actions,
+      activities,
+      activity,
+      resolution,
+      processor,
+      inboxReport,
+      inboxReports,
+      reportNotifications,
+      assertPendingAppeal,
+    }
+  },
+)
+
+describe('scheduled action reports', () => {
+  it.for(['ids', 'types', 'all'] as const)(
     'hides scheduled %s closures across report reasons in inbox details and paginated lists',
-    async (selector) => {
+    async (
+      selector,
+      {
+        network,
+        sc,
+        scheduled: {
+          mod,
+          fixture,
+          report,
+          schedule,
+          actions,
+          activity,
+          inboxReport,
+          inboxReports,
+          reportNotifications,
+        },
+      },
+    ) => {
       const reporter = await fixture()
       const f = await fixture()
       const reasonTypes = [
@@ -255,6 +278,10 @@ describe('scheduled action reports', () => {
       }
       const details = await Promise.all(
         pending.map((row) => inboxReport(row.id, reporter.did)),
+      )
+      const initialList = await inboxReports(
+        { filter: 'pending', limit: pending.length },
+        reporter.did,
       )
       const resolved = await report(f.subject, spam, reporter.did)
       await activity(resolved.id, 'closeActivity')
@@ -295,10 +322,12 @@ describe('scheduled action reports', () => {
                   expect(view.status).toBe('resolved')
                   continue
                 }
-                const original = details.find((d) => d.report.id === view.id)
+                const original = initialList.reports.find(
+                  (r) => r.id === view.id,
+                )
                 expect(original).toBeDefined()
                 expect(view).toEqual({
-                  ...original!.report,
+                  ...original,
                   status: 'pending',
                   updatedAt: expect.any(String),
                   isRead: false,
@@ -347,9 +376,25 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it.each(['all', 'types'] as const)(
+  it.for(['all', 'types'] as const)(
     'hides scheduled %s actions from appeal views and notifications',
-    async (selector) => {
+    async (
+      selector,
+      {
+        network,
+        sc,
+        scheduled: {
+          mod,
+          report,
+          schedule,
+          accountAppeal,
+          actions,
+          inboxReport,
+          inboxReports,
+          assertPendingAppeal,
+        },
+      },
+    ) => {
       const f = await accountAppeal()
       const selected = await report(f.subject, spam, f.did)
       const headers = inboxHeaders(network, sc, f.did)
@@ -423,7 +468,22 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it('resolves the inbox and notifies once at the actual execution time', async () => {
+  it('resolves the inbox and notifies once at the actual execution time', async ({
+    network,
+    sc,
+    scheduled: {
+      mod,
+      fixture,
+      report,
+      schedule,
+      actions,
+      activities,
+      processor,
+      inboxReport,
+      inboxReports,
+      reportNotifications,
+    },
+  }) => {
     const reporter = await fixture()
     const f = await fixture()
     const first = await report(f.subject, spam, reporter.did)
@@ -480,16 +540,32 @@ describe('scheduled action reports', () => {
     expect(JSON.stringify(detail)).not.toContain('Example scheduled action')
   })
 
-  it.each(['failed', 'cancelled'] as const)(
+  it.for(['failed', 'cancelled'] as const)(
     'keeps all originally closed inbox reports pending when the schedule is %s',
-    async (outcome) => {
+    async (
+      outcome,
+      {
+        network,
+        scheduled: {
+          mod,
+          fixture,
+          report,
+          schedule,
+          actions,
+          processor,
+          inboxReport,
+          inboxReports,
+          reportNotifications,
+        },
+      },
+    ) => {
       const f = await fixture()
       const reporter = await fixture()
       const first = await report(f.subject, spam, reporter.did)
       const second = await report(f.subject, spam, reporter.did)
       await schedule(f.did, { all: true })
       const [scheduled] = await actions(f.did)
-      using failure = jest.spyOn(processor(), 'performTakedown')
+      using failure = vi.spyOn(processor(), 'performTakedown')
       if (outcome === 'failed') {
         failure.mockRejectedValue(new Error('Example failure'))
       } else {
@@ -527,7 +603,18 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it('commits enforcement when the optional resolution notification fails', async () => {
+  it('commits enforcement when the optional resolution notification fails', async ({
+    network,
+    scheduled: {
+      fixture,
+      report,
+      schedule,
+      actions,
+      processor,
+      inboxReport,
+      reportNotifications,
+    },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })
@@ -543,9 +630,26 @@ describe('scheduled action reports', () => {
     expect(await reportNotifications(first.id)).toEqual([])
   })
 
-  it.each(['success', 'failure'] as const)(
+  it.for(['success', 'failure'] as const)(
     'handles all originally closed reports across batches on %s',
-    async (outcome) => {
+    async (
+      outcome,
+      {
+        network,
+        sc,
+        scheduled: {
+          mod,
+          fixture,
+          report,
+          schedule,
+          actions,
+          activities,
+          processor,
+          inboxReport,
+          inboxReports,
+        },
+      },
+    ) => {
       const f = await fixture()
       const reporter = await fixture()
       const first = await report(f.subject, spam, reporter.did)
@@ -577,7 +681,7 @@ describe('scheduled action reports', () => {
       try {
         await schedule(f.did, { all: true })
         const [scheduled] = await actions(f.did)
-        using failure = jest.spyOn(processor(), 'performTakedown')
+        using failure = vi.spyOn(processor(), 'performTakedown')
         if (outcome === 'failure') {
           failure.mockRejectedValue(new Error('Example batch failure'))
         }
@@ -668,9 +772,12 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it.each(['ids', 'types', 'all'] as const)(
+  it.for(['ids', 'types', 'all'] as const)(
     'closes %s targets immediately with scheduling history',
-    async (selector) => {
+    async (
+      selector,
+      { scheduled: { mod, fixture, report, schedule, actions, activities } },
+    ) => {
       const f = await fixture()
       const first = await report(f.subject)
       const second = await report(f.subject, other)
@@ -724,14 +831,27 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it.each([
+  it.for([
     ['all', 'success'],
     ['types', 'success'],
     ['all', 'failure'],
     ['types', 'failure'],
   ] as const)(
     'preserves appeals selected by %s through scheduled %s',
-    async (selector, outcome) => {
+    async (
+      [selector, outcome],
+      {
+        scheduled: {
+          mod,
+          report,
+          schedule,
+          accountAppeal,
+          actions,
+          processor,
+          assertPendingAppeal,
+        },
+      },
+    ) => {
       const f = await accountAppeal()
       const selected = await report(f.subject)
       expect(
@@ -748,7 +868,7 @@ describe('scheduled action reports', () => {
       await assertPendingAppeal(f)
 
       const [scheduled] = await actions(f.did)
-      using takedown = jest.spyOn(processor(), 'performTakedown')
+      using takedown = vi.spyOn(processor(), 'performTakedown')
       if (outcome === 'failure') {
         takedown.mockRejectedValue(new Error('Example failure'))
       }
@@ -763,9 +883,22 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it.each(['ids', 'ids and all', 'ids and types'] as const)(
+  it.for(['ids', 'ids and all', 'ids and types'] as const)(
     'rejects explicit appeal %s and rolls back scheduling and other closures',
-    async (selector) => {
+    async (
+      selector,
+      {
+        scheduled: {
+          mod,
+          report,
+          schedule,
+          accountAppeal,
+          actions,
+          resolution,
+          assertPendingAppeal,
+        },
+      },
+    ) => {
       const f = await accountAppeal()
       const selected = await report(f.subject)
       const result = await schedule(f.did, {
@@ -791,7 +924,9 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it('allows scheduling when only appeals match a broad selector', async () => {
+  it('allows scheduling when only appeals match a broad selector', async ({
+    scheduled: { schedule, accountAppeal, assertPendingAppeal },
+  }) => {
     const f = await accountAppeal()
     expect(
       await schedule(f.did, { types: [tools.ozone.report.defs.ReasonAppeal] }),
@@ -799,7 +934,9 @@ describe('scheduled action reports', () => {
     await assertPendingAppeal(f)
   })
 
-  it('preserves legacy scheduling without reportAction and allows zero broad matches', async () => {
+  it('preserves legacy scheduling without reportAction and allows zero broad matches', async ({
+    scheduled: { mod, fixture, report, schedule, activities, resolution },
+  }) => {
     for (const selector of [undefined, { types: [other] }]) {
       const f = await fixture()
       const before = await report(f.subject)
@@ -812,7 +949,9 @@ describe('scheduled action reports', () => {
     }
   })
 
-  it('rejects an empty selector before writing schedules', async () => {
+  it('rejects an empty selector before writing schedules', async ({
+    scheduled: { fixture, schedule, actions },
+  }) => {
     const f = await fixture()
     await expect(schedule(f.did, {})).rejects.toThrow(
       'reportAction must specify',
@@ -820,9 +959,22 @@ describe('scheduled action reports', () => {
     expect(await actions(f.did)).toEqual([])
   })
 
-  it.each(['missing', 'foreign', 'closed'] as const)(
+  it.for(['missing', 'foreign', 'closed'] as const)(
     'rolls back the subject when an explicit ID is %s',
-    async (kind) => {
+    async (
+      kind,
+      {
+        scheduled: {
+          mod,
+          fixture,
+          report,
+          schedule,
+          actions,
+          activity,
+          resolution,
+        },
+      },
+    ) => {
       const f = await fixture()
       const own = await report(f.subject)
       let id = -1
@@ -853,7 +1005,11 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it('protects active reviews and owned records while explicit IDs remain deliberate', async () => {
+  it('protects active reviews and owned records while explicit IDs remain deliberate', async ({
+    network,
+    sc,
+    scheduled: { mod, fixture, report, schedule, activity },
+  }) => {
     const f = await fixture()
     const assigned = await report(f.subject)
     const escalated = await report(f.subject)
@@ -907,7 +1063,17 @@ describe('scheduled action reports', () => {
     )
   })
 
-  it('links successful execution once without closing late reports', async () => {
+  it('links successful execution once without closing late reports', async ({
+    scheduled: {
+      mod,
+      fixture,
+      report,
+      schedule,
+      actions,
+      activities,
+      processor,
+    },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })
@@ -941,14 +1107,26 @@ describe('scheduled action reports', () => {
     ).toHaveLength(1)
   })
 
-  it('reopens all linked reports with internal retry guidance exactly once after failure', async () => {
+  it('reopens all linked reports with internal retry guidance exactly once after failure', async ({
+    scheduled: {
+      mod,
+      fixture,
+      report,
+      schedule,
+      actions,
+      activities,
+      processor,
+      inboxReport,
+      reportNotifications,
+    },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     const second = await report(f.subject)
     const unrelated = await report(f.subject, other)
     await schedule(f.did, { types: [spam] })
     const [scheduled] = await actions(f.did)
-    using failure = jest.spyOn(processor(), 'performTakedown')
+    using failure = vi.spyOn(processor(), 'performTakedown')
     failure.mockRejectedValue(new Error('Example execution failure'))
     await Promise.all([
       processor().executeScheduledAction(scheduled.id),
@@ -995,14 +1173,26 @@ describe('scheduled action reports', () => {
     }
   })
 
-  it('resolves every recovered report when a moderator reschedules after failure', async () => {
+  it('resolves every recovered report when a moderator reschedules after failure', async ({
+    sc,
+    scheduled: {
+      mod,
+      fixture,
+      report,
+      schedule,
+      actions,
+      processor,
+      inboxReport,
+      reportNotifications,
+    },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject, spam, sc.dids.bob)
     const second = await report(f.subject, spam, sc.dids.carol)
     await schedule(f.did, { all: true })
     const [failed] = await actions(f.did)
     {
-      using failure = jest.spyOn(processor(), 'performTakedown')
+      using failure = vi.spyOn(processor(), 'performTakedown')
       failure.mockRejectedValue(new Error('Example retryable failure'))
       await processor().executeScheduledAction(failed.id)
     }
@@ -1037,9 +1227,24 @@ describe('scheduled action reports', () => {
     }
   })
 
-  it.each(['failure', 'success'] as const)(
+  it.for(['failure', 'success'] as const)(
     'preserves a later independent closure on %s',
-    async (outcome) => {
+    async (
+      outcome,
+      {
+        scheduled: {
+          mod,
+          fixture,
+          report,
+          schedule,
+          actions,
+          activity,
+          resolution,
+          processor,
+          inboxReport,
+        },
+      },
+    ) => {
       const f = await fixture()
       const first = await report(f.subject)
       const second = await report(f.subject)
@@ -1051,7 +1256,7 @@ describe('scheduled action reports', () => {
         outcome: 'noAction',
       })
       const [scheduled] = await actions(f.did)
-      using failure = jest.spyOn(processor(), 'performTakedown')
+      using failure = vi.spyOn(processor(), 'performTakedown')
       if (outcome === 'failure')
         failure.mockRejectedValue(new Error('Example failure'))
       await processor().executeScheduledAction(scheduled.id)
@@ -1070,13 +1275,15 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it('rolls back partial enforcement and database errors before recovery', async () => {
+  it('rolls back partial enforcement and database errors before recovery', async ({
+    scheduled: { mod, fixture, report, schedule, actions, processor },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })
     const [scheduled] = await actions(f.did)
     const perform = processor().performTakedown.bind(processor())
-    using failure = jest.spyOn(processor(), 'performTakedown')
+    using failure = vi.spyOn(processor(), 'performTakedown')
     failure.mockImplementation(async (args) => {
       const result = await perform(args)
       await sql`select 1 / 0`.execute(args.moderationTxn.db.db)
@@ -1095,7 +1302,9 @@ describe('scheduled action reports', () => {
     ).toEqual([])
   })
 
-  it('recovers reports when the account is already taken down at execution', async () => {
+  it('recovers reports when the account is already taken down at execution', async ({
+    scheduled: { mod, fixture, report, schedule, actions, processor },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })
@@ -1112,7 +1321,9 @@ describe('scheduled action reports', () => {
     expect((await reportForEvent(mod, first.eventId)).status).toBe('open')
   })
 
-  it('keeps successful subjects when another bulk subject fails validation', async () => {
+  it('keeps successful subjects when another bulk subject fails validation', async ({
+    scheduled: { mod, fixture, report, schedule, actions, resolution },
+  }) => {
     const first = await fixture()
     const second = await fixture()
     const selected = await report(first.subject)
@@ -1130,12 +1341,16 @@ describe('scheduled action reports', () => {
     expect(await actions(second.did)).toEqual([])
   })
 
-  it('does not notify reporters about internal closure or failed recovery', async () => {
+  it('does not notify reporters about internal closure or failed recovery', async ({
+    network,
+    sc,
+    scheduled: { fixture, report, schedule, actions, processor },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })
     const [scheduled] = await actions(f.did)
-    using failure = jest.spyOn(processor(), 'performTakedown')
+    using failure = vi.spyOn(processor(), 'performTakedown')
     failure.mockRejectedValue(new Error('Example failure'))
     await processor().executeScheduledAction(scheduled.id)
     await processor().executeScheduledAction(scheduled.id)
@@ -1150,7 +1365,18 @@ describe('scheduled action reports', () => {
     expect(JSON.stringify(rows)).not.toContain('Example failure')
   })
 
-  it('records failure without reopening unrelated or independently resolved reports', async () => {
+  it('records failure without reopening unrelated or independently resolved reports', async ({
+    scheduled: {
+      mod,
+      fixture,
+      report,
+      schedule,
+      actions,
+      activity,
+      resolution,
+      processor,
+    },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })
@@ -1158,7 +1384,7 @@ describe('scheduled action reports', () => {
     await activity(first.id, 'closeActivity')
     const before = await reportForEvent(mod, first.eventId)
     const [scheduled] = await actions(f.did)
-    using failure = jest.spyOn(processor(), 'performTakedown')
+    using failure = vi.spyOn(processor(), 'performTakedown')
     failure.mockRejectedValue(new Error('Example failure'))
     await processor().executeScheduledAction(scheduled.id)
     expect((await actions(f.did))[0].status).toBe('failed')
@@ -1167,7 +1393,10 @@ describe('scheduled action reports', () => {
     )
   })
 
-  it('reopens all reports with matching timestamps', async () => {
+  it('reopens all reports with matching timestamps', async ({
+    network,
+    scheduled: { mod, fixture, report, schedule, actions, processor },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     const second = await report(f.subject)
@@ -1179,23 +1408,37 @@ describe('scheduled action reports', () => {
       .execute()
     await schedule(f.did, { all: true })
     const [scheduled] = await actions(f.did)
-    using failure = jest.spyOn(processor(), 'performTakedown')
+    using failure = vi.spyOn(processor(), 'performTakedown')
     failure.mockRejectedValue(new Error('Example failure'))
     await processor().executeScheduledAction(scheduled.id)
     expect((await reportForEvent(mod, first.eventId)).status).toBe('open')
     expect((await reportForEvent(mod, second.eventId)).status).toBe('open')
   })
 
-  it.each(['failure', 'success'] as const)(
+  it.for(['failure', 'success'] as const)(
     'preserves a moderator closure committed while %s waits for the report lock',
-    async (outcome) => {
+    async (
+      outcome,
+      {
+        network,
+        scheduled: {
+          mod,
+          fixture,
+          report,
+          schedule,
+          actions,
+          activities,
+          processor,
+        },
+      },
+    ) => {
       const f = await fixture()
       const first = await report(f.subject)
       const second = await report(f.subject)
       await schedule(f.did, { all: true })
       const before = await reportForEvent(mod, first.eventId)
       const [scheduled] = await actions(f.did)
-      using failure = jest.spyOn(processor(), 'performTakedown')
+      using failure = vi.spyOn(processor(), 'performTakedown')
       if (outcome === 'failure') {
         failure.mockRejectedValue(new Error('Example failure'))
       }
@@ -1262,7 +1505,10 @@ describe('scheduled action reports', () => {
     },
   )
 
-  it('does not reopen reports when a schedule is cancelled', async () => {
+  it('does not reopen reports when a schedule is cancelled', async ({
+    network,
+    scheduled: { mod, fixture, report, schedule, actions, processor },
+  }) => {
     const f = await fixture()
     const first = await report(f.subject)
     await schedule(f.did, { all: true })

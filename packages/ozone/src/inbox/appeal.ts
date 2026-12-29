@@ -15,14 +15,22 @@ import type { DatabaseSchemaType } from '../db/schema/index.js'
 import { jsonb } from '../db/types.js'
 import { tools } from '../lexicons/index.js'
 import type { AppealView } from '../lexicons/tools/ozone/inbox/defs.js'
-import type { ModSubject } from '../mod-service/subject.js'
+import {
+  CHAT_MESSAGE_COLLECTION,
+  type ModSubject,
+} from '../mod-service/subject.js'
 import type { ModerationSubjectStatusRow } from '../mod-service/types.js'
 import { findMatchingQueue, getQueueRoutingNote } from '../queue/service.js'
 import {
   type AppealOutcome,
+  type AppealResolutionAction,
+  type AppealedAction,
   appealActivityOutcome,
   appealReportSelection,
+  appealResolutionAction,
   appealResolutionFilter,
+  appealedActionFilter,
+  appealedActionType,
 } from './appeal-outcome.js'
 
 export const APPEAL_REASON_TYPE = tools.ozone.report.defs.ReasonAppeal
@@ -47,6 +55,8 @@ export type AppealReport = {
   updatedAt: DatetimeString
   closedAt: DatetimeString | null
   outcome?: AppealOutcome | null
+  appealedAction?: AppealedAction | null
+  resolutionAction?: AppealResolutionAction | null
 }
 
 export type AppealEligibility = {
@@ -164,6 +174,13 @@ export const toAppealState = ({
     if (state === 'resolved' && report.closedAt)
       view.resolvedAt = report.closedAt
     if (state === 'resolved' && report.outcome) view.outcome = report.outcome
+    if (report.appealedAction) view.appealedAction = report.appealedAction
+    if (
+      state === 'resolved' &&
+      report.outcome === 'approved' &&
+      report.resolutionAction
+    )
+      view.resolutionAction = report.resolutionAction
   }
   if (appealableUntil) view.appealableUntil = appealableUntil
 
@@ -262,7 +279,27 @@ export const eventSubjectFilter = (
   return eb.and([
     eb('subjectDid', '=', subjectDid),
     eb('subjectType', '=', subjectType),
+    eb('subjectUri', 'is', null),
   ])
+}
+
+/** Return the configured tags currently present on an account. */
+export async function getAppealableAccountTags(
+  db: Database,
+  subject: ModSubject,
+  tags: readonly string[],
+  lock = false,
+): Promise<string[]> {
+  if (!subject.isRepo() || !tags.length) return []
+  let query = db.db
+    .selectFrom('moderation_subject_status')
+    .where('did', '=', subject.did)
+    .where('recordPath', '=', '')
+    .where('convoId', '=', '')
+    .select('tags')
+  if (lock) query = query.forUpdate()
+  const current = await query.executeTakeFirst()
+  return tags.filter((tag) => current?.tags?.includes(tag))
 }
 
 export const findAppealedEvent = async (
@@ -273,9 +310,8 @@ export const findAppealedEvent = async (
   let query = ctx.db.db
     .selectFrom('moderation_event')
     .where((eb) => eventSubjectFilter(eb, subject))
-    .where('action', '=', action.type === 'label' ? LABEL : TAKEDOWN)
-    .$if(ctx.cfg.inbox.startAt !== undefined, (qb) =>
-      qb.where('createdAt', '>=', ctx.cfg.inbox.startAt!),
+    .where(
+      sql<boolean>`action = ${sql.lit(action.type === 'label' ? LABEL : TAKEDOWN)}`,
     )
 
   if (action.type === 'label') {
@@ -320,7 +356,9 @@ export const resolveAppealAction = async (
  * account.
  */
 export const subjectLabelUri = (subject: ModSubject): UriString =>
-  (subject.info().subjectUri ?? subject.did) as UriString
+  subject.isMessage()
+    ? `at://${subject.did}/${CHAT_MESSAGE_COLLECTION}/${subject.messageId}`
+    : ((subject.info().subjectUri ?? subject.did) as UriString)
 
 /**
  * Whether the subject's appeal history blocks this action.
@@ -396,6 +434,7 @@ export const findAppealEligibility = async (
 const findAppealReport = async (
   db: Database,
   reportId: number,
+  startAt?: DatetimeString,
 ): Promise<AppealReport | null> => {
   const report = await db.db
     .selectFrom(
@@ -422,6 +461,10 @@ const findAppealReport = async (
     .leftJoin('moderation_event as resolution', (join) =>
       join.on(appealResolutionFilter('report', 'closure')),
     )
+    .leftJoin('moderation_event as appealed', (join) => {
+      const matched = join.on(appealedActionFilter())
+      return startAt ? matched.on('appealed.createdAt', '>=', startAt) : matched
+    })
     .select([
       'report.id',
       'report.status',
@@ -430,24 +473,31 @@ const findAppealReport = async (
       'report.closedAt',
     ])
     .select(appealActivityOutcome('report', 'closure').as('outcome'))
+    .select(appealedActionType().as('appealedAction'))
+    .select(appealResolutionAction().as('resolutionAction'))
     .executeTakeFirst()
   return report ?? null
 }
 
-export const findAppealHistory = async (db: Database, subject: ModSubject) => {
+export const findAppealHistory = async (
+  db: Database,
+  subject: ModSubject,
+  startAt?: DatetimeString,
+) => {
   const candidates = await findAppealCandidates(db, subject)
   const reportId = candidates.activeId ?? candidates.closedId
   return {
     eligibility: eligibilityFromCandidates(candidates),
-    report: reportId === null ? null : await findAppealReport(db, reportId),
+    report:
+      reportId === null ? null : await findAppealReport(db, reportId, startAt),
   }
 }
 
 /**
  * Reject an appeal the subject is no longer entitled to.
  *
- * Answers the same question as the `availableActions` the read path
- * advertises, through {@link appealsExhausted}, so the two cannot drift.
+ * Shares {@link appealsExhausted} with the read path. Action-specific window
+ * validation is separate; subject-only submissions retain their legacy rules.
  */
 export const assertAppealAllowed = async (
   dbTxn: Database,
@@ -455,8 +505,9 @@ export const assertAppealAllowed = async (
   options: {
     actionAt?: DatetimeString
     unresolvedAction?: boolean
-    startAt?: DatetimeString
     windowMonths: number
+    appealableTags?: string[]
+    requireAppealableTag?: boolean
   },
 ) => {
   dbTxn.assertTransaction()
@@ -465,6 +516,20 @@ export const assertAppealAllowed = async (
   )`.execute(dbTxn.db)
 
   const eligibility = await findAppealEligibility(dbTxn, subject)
+  // @NOTE Tag writers lock the same status row before changing tags.
+  const activeTags =
+    options.requireAppealableTag ||
+    (!options.actionAt && eligibility.lastClosedAt)
+      ? await getAppealableAccountTags(
+          dbTxn,
+          subject,
+          options.appealableTags ?? [],
+          true,
+        )
+      : []
+  if (options.requireAppealableTag && !activeTags.length) {
+    throw new ForbiddenError('Subject is not appealable', 'NotAppealable')
+  }
   if (
     options.unresolvedAction &&
     (eligibility.hasActiveAppeal ||
@@ -478,18 +543,37 @@ export const assertAppealAllowed = async (
     const latest = await dbTxn.db
       .selectFrom('moderation_event')
       .where((eb) => eventSubjectFilter(eb, subject))
-      .where('action', 'in', [...PUBLIC_EVENT_ACTIONS])
+      .where(sql<boolean>`action IN (${sql.lit(TAKEDOWN)}, ${sql.lit(LABEL)})`)
       .where(appealableEventFilter)
       .where('createdAt', '>', eligibility.lastClosedAt)
-      .$if(options.startAt !== undefined, (qb) =>
-        qb.where('createdAt', '>=', options.startAt!),
-      )
       .orderBy('createdAt', 'desc')
       .orderBy('id', 'desc')
       .select('createdAt')
       .limit(1)
       .executeTakeFirst()
-    actionAt = latest?.createdAt ?? null
+    const tag = activeTags.length
+      ? await dbTxn.db
+          .selectFrom('moderation_event')
+          .where((eb) => eventSubjectFilter(eb, subject))
+          .where('action', '=', tools.ozone.moderation.defs.modEventTag.$type)
+          .where('createdAt', '>', eligibility.lastClosedAt)
+          .where(
+            sql<boolean>`EXISTS (
+            SELECT 1 FROM unnest(${activeTags}::text[]) AS allowed(tag)
+            WHERE "addedTags" ? allowed.tag
+              AND NOT (coalesce("removedTags", '[]'::jsonb) ? allowed.tag)
+          )`,
+          )
+          .orderBy('createdAt', 'desc')
+          .select('createdAt')
+          .limit(1)
+          .executeTakeFirst()
+      : undefined
+    actionAt =
+      [latest?.createdAt, tag?.createdAt]
+        .filter((at) => at != null)
+        .sort()
+        .at(-1) ?? null
     if (actionAt && !isAppealWindowOpen(actionAt, options.windowMonths)) {
       actionAt = null
     }
@@ -515,6 +599,8 @@ export type FileAppealInput = {
   /** Resolved moderation event ID, when one could be found. */
   resolvedActionId?: number
   resolvedActionAt?: DatetimeString
+  /** Eligibility depends on an active configured tag. */
+  requireAppealableTag?: boolean
   /** The action reference supplied by the caller. */
   action?: tools.ozone.inbox.appealActionedSubject.$InputBody['action']
   /** Optional: an appeal is a request for review, not an argued case. */
@@ -667,6 +753,7 @@ export const fileAppeal = async (
     subject,
     resolvedActionId,
     resolvedActionAt,
+    requireAppealableTag,
     action,
     reason,
     modTool,
@@ -684,8 +771,9 @@ export const fileAppeal = async (
     await assertAppealAllowed(dbTxn, subject, {
       actionAt: resolvedActionAt,
       unresolvedAction: !!action && !resolvedActionAt,
-      startAt: ctx.cfg.inbox.startAt,
       windowMonths: ctx.cfg.inbox.appealWindowMonths,
+      appealableTags: ctx.cfg.inbox.appealableTags,
+      requireAppealableTag,
     })
 
     // create event and report row
@@ -701,7 +789,7 @@ export const fileAppeal = async (
         ...(submittedBy ? { appealSubmittedBy: submittedBy } : {}),
       },
     })
-    return ctx.queueService(dbTxn).insertReportFromEvent({
+    return ctx.queueService(dbTxn).assignReportFromEvent({
       event: reportEvent,
       reportType: APPEAL_REASON_TYPE,
       queueId,

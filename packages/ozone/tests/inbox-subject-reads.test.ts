@@ -1,55 +1,49 @@
-import { jest } from '@jest/globals'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
-import { type DidString, toDatetimeString } from '@atproto/lex'
+import { describe, expect, vi } from 'vitest'
+import type { ModeratorClient } from '@atproto/dev-env'
+import { type DidString, jsonToLex, toDatetimeString } from '@atproto/lex'
 import { tools } from '../src/lexicons/index.js'
+import { MessageSubject } from '../src/mod-service/subject.js'
+import { postsTest } from './_fixtures.js'
+
+const it = postsTest.extend(
+  'inbox',
+  { scope: 'file' },
+  async ({ network, sc }) => {
+    const mod = network.ozone.getModClient()
+    function call(did: DidString, method: string, params: object = {}) {
+      return sc.agent.call(method, params, undefined, {
+        headers: {
+          ...sc.getHeaders(did),
+          'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
+        },
+      })
+    }
+    function label(
+      subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
+      vals = ['spam'],
+      negate: string[] = [],
+    ) {
+      return mod.emitEvent({
+        subject,
+        event: {
+          $type: 'tools.ozone.moderation.defs#modEventLabel',
+          createLabelVals: vals,
+          negateLabelVals: negate,
+          comment: 'PRIVATE MODERATOR COMMENT',
+        },
+        meta: { privateAudit: 'PRIVATE METADATA' },
+      })
+    }
+    return { call, label }
+  },
+)
 
 describe('viewer inbox subjects', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let mod: ModeratorClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_inbox_subject_reads',
-    })
-    sc = network.getSeedClient()
-    mod = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-  afterAll(async () => network?.close())
-
-  function call(did: DidString, method: string, params: object = {}) {
-    return sc.agent.call(method, params, undefined, {
-      headers: {
-        ...sc.getHeaders(did),
-        'atproto-proxy': `${network.ozone.ctx.cfg.service.did}#atproto_labeler`,
-      },
-    })
-  }
-  function label(
-    subject: Parameters<ModeratorClient['emitEvent']>[0]['subject'],
-    vals = ['spam'],
-    negate: string[] = [],
-  ) {
-    return mod.emitEvent({
-      subject,
-      event: {
-        $type: 'tools.ozone.moderation.defs#modEventLabel',
-        createLabelVals: vals,
-        negateLabelVals: negate,
-        comment: 'PRIVATE MODERATOR COMMENT',
-      },
-      meta: { privateAudit: 'PRIVATE METADATA' },
-    })
-  }
-
-  it('pages only owned actioned subjects with a fixed query count', async () => {
+  it('pages only owned actioned subjects with a fixed query count', async ({
+    network,
+    sc,
+    inbox: { call, label },
+  }) => {
     const record = sc.posts[sc.dids.alice][0].ref
     await label({
       $type: 'com.atproto.repo.strongRef',
@@ -58,7 +52,7 @@ describe('viewer inbox subjects', () => {
     })
     await label({ $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice })
     await label({ $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.bob })
-    using queries = jest.spyOn(
+    using queries = vi.spyOn(
       network.ozone.ctx.db.db.getExecutor(),
       'executeQuery',
     )
@@ -123,7 +117,11 @@ describe('viewer inbox subjects', () => {
     ).toBe(true)
   })
 
-  it('returns only public history and a de-identified report summary', async () => {
+  it('returns only public history and a de-identified report summary', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
     await sc.createReport({
       reasonType: 'com.atproto.moderation.defs#reasonSpam',
       subject: { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
@@ -152,10 +150,17 @@ describe('viewer inbox subjects', () => {
       expect(JSON.stringify(detail)).not.toContain(secret)
     }
     expect(detail.reports).not.toHaveProperty('count')
-    expect(tools.ozone.inbox.defs.subjectViewDetail.$matches(detail)).toBe(true)
+    const validation = tools.ozone.inbox.defs.subjectViewDetail.$safeValidate(
+      jsonToLex(JSON.parse(JSON.stringify(detail))),
+    )
+    expect(validation).toEqual(expect.objectContaining({ success: true }))
   })
 
-  it('hides other accounts and permits authorized detail previews', async () => {
+  it('hides other accounts and permits authorized detail previews', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
     for (const subject of [
       sc.dids.alice,
       sc.posts[sc.dids.alice][0].ref.uriStr,
@@ -184,7 +189,58 @@ describe('viewer inbox subjects', () => {
     expect(unauthenticated.status).toBe(401)
   })
 
-  it('preserves reversal dates across history pages', async () => {
+  it('returns best-effort account profile information after an app takedown', async ({
+    network,
+    sc,
+    inbox: { call },
+  }) => {
+    const mod = network.ozone.getModClient()
+    const account = await sc.createAccount('preview', {
+      handle: 'preview.test',
+      email: 'preview@test.com',
+      password: 'preview-pass',
+    })
+    await sc.createProfile(account.did, 'Preview name', 'Preview description')
+    await network.processAll()
+    await mod.emitEvent({
+      subject: { $type: 'com.atproto.admin.defs#repoRef', did: account.did },
+      event: {
+        $type: 'tools.ozone.moderation.defs#modEventTakedown',
+        targetServices: ['appview'],
+      },
+    })
+    await network.processAll()
+    const { data } = await call(
+      account.did,
+      tools.ozone.inbox.getActionedSubject.$lxm,
+      { subject: account.did },
+    )
+    expect(data.subject.did).toBe(account.did)
+    expect(data.account).toMatchObject({
+      handle: 'preview.test',
+      profile: { displayName: 'Preview name' },
+    })
+    expect(data.enforcement).toMatchObject({ state: 'takendown', scope: 'app' })
+    expect(data.availableActions).toContain('appeal')
+
+    using unavailable = vi.spyOn(network.ozone.ctx.appviewClient, 'xrpcSafe')
+    unavailable.mockRejectedValue(new Error('Profile service unavailable'))
+    const { data: fallback } = await call(
+      account.did,
+      tools.ozone.inbox.getActionedSubject.$lxm,
+      { subject: account.did },
+    )
+    expect(fallback.subject.did).toBe(account.did)
+    expect(fallback.availableActions).toContain('appeal')
+    expect(fallback.account?.profile).toBeUndefined()
+  })
+
+  it('preserves reversal dates across history pages', async ({
+    network,
+    sc,
+    inbox: { call, label },
+  }) => {
+    const mod = network.ozone.getModClient()
     const post = sc.posts[sc.dids.bob][0].ref
     const subject = {
       $type: 'com.atproto.repo.strongRef' as const,
@@ -241,7 +297,10 @@ describe('viewer inbox subjects', () => {
     ).rejects.toMatchObject({ error: 'InvalidRequest' })
   })
 
-  it('bounds the default history page and continues without duplicates', async () => {
+  it('bounds the default history page and continues without duplicates', async ({
+    sc,
+    inbox: { call, label },
+  }) => {
     const subject = {
       $type: 'com.atproto.admin.defs#repoRef' as const,
       did: sc.dids.dan,
@@ -266,21 +325,28 @@ describe('viewer inbox subjects', () => {
     ).toBe(51)
   })
 
-  it('keeps chat events out of the account list and detail', async () => {
+  it('keeps chat events out of the account list and detail', async ({
+    network,
+    sc,
+    inbox: { call, label },
+  }) => {
     const did = sc.dids.carol
     const accountAction = await label({
       $type: 'com.atproto.admin.defs#repoRef',
       did,
     })
-    await label(
-      {
-        $type: 'chat.bsky.convo.defs#messageRef',
-        did,
-        convoId: 'private-convo',
-        messageId: 'private-message',
-      },
-      ['porn'],
-    )
+    // @NOTE The API rejects new message labels, but historical events must
+    // still be excluded from the account inbox.
+    await network.ozone.ctx.db.transaction(async (db) => {
+      await network.ozone.ctx.modService(db).logEvent({
+        subject: new MessageSubject(did, 'private-convo', 'private-message'),
+        event: tools.ozone.moderation.defs.modEventLabel.$build({
+          createLabelVals: ['porn'],
+          negateLabelVals: [],
+        }),
+        createdBy: did,
+      })
+    })
     await label(
       { $type: 'chat.bsky.convo.defs#convoRef', did, convoId: 'private-convo' },
       ['sexual'],

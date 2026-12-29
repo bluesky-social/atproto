@@ -1,5 +1,3 @@
-import 'core-js/es/symbol/dispose.js'
-
 import { DBTransaction } from './db-transaction.js'
 import type { DatabaseSchema } from './schema.js'
 

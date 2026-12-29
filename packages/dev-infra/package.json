@@ -1,0 +1,47 @@
+{
+  "name": "@atproto/dev-infra",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Ephemeral postgres and redis for atproto tests and the dev-env",
+  "keywords": [
+    "atproto"
+  ],
+  "homepage": "https://atproto.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bluesky-social/atproto",
+    "directory": "packages/dev-infra"
+  },
+  "files": [
+    "./bin",
+    "./src",
+    "./docker-compose.yaml",
+    "./README.md"
+  ],
+  "type": "module",
+  "bin": {
+    "with-dev-infra": "./bin/with-dev-infra.ts"
+  },
+  "exports": {
+    ".": "./src/dev-infra.ts",
+    "./vitest-global-setup": "./src/vitest-global-setup.ts",
+    "./fixtures": "./src/fixtures.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "pg": "^8.10.0"
+  },
+  "peerDependencies": {
+    "vitest": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.5",
+    "vitest": "^5.1.1"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}

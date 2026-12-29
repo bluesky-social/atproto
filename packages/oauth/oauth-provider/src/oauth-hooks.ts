@@ -1,6 +1,11 @@
 import type { Did } from '@atproto/did'
 import type { Jwks } from '@atproto/jwk'
-import type { Account } from '@atproto/oauth-provider-api'
+import type {
+  Account,
+  SignInInput,
+  SignUpInput,
+} from '@atproto/oauth-provider-api'
+import type { LexiconPermissionSet } from '@atproto/oauth-scopes'
 import type {
   OAuthAccessToken,
   OAuthAuthorizationDetails,
@@ -16,15 +21,12 @@ import type {
   EnableEmailAuthFactorInput,
   ResetPasswordConfirmInput,
   ResetPasswordRequestInput,
-  SignUpData,
   UpdateEmailConfirmInput,
   UpdateEmailRequestInput,
   UpdateHandleData,
   VerifyEmailConfirmInput,
   VerifyEmailRequestInput,
 } from './account/account-store.js'
-import type { SignInData } from './account/sign-in-data.js'
-import type { SignUpInput } from './account/sign-up-input.js'
 import type { ClientAuth } from './client/client-auth.js'
 import type { ClientId } from './client/client-id.js'
 import type { ClientInfo } from './client/client-info.js'
@@ -32,21 +34,25 @@ import type { Client } from './client/client.js'
 import type { DeviceId } from './device/device-id.js'
 import type { DpopProof } from './dpop/dpop-proof.js'
 import type { InvalidRequestError } from './errors/invalid-request-error.js'
-import type {
-  HcaptchaClientTokens,
-  HcaptchaConfig,
-  HcaptchaVerifyResult,
-} from './lib/hcaptcha.js'
+import type { HcaptchaClientTokens } from './hcaptcha/hcaptcha-client-tokens.js'
+import type { HcaptchaVerifyData } from './hcaptcha/hcaptcha-verify-data.js'
+import type { HcaptchaConfig, HcaptchaVerifyResult } from './lib/hcaptcha.js'
 import type { RequestMetadata } from './lib/http/request.js'
 import type { Awaitable, OmitKey } from './lib/util/type.js'
 import type { RequestId } from './request/request-id.js'
 import type { AccessTokenPayload } from './signer/access-token-payload.js'
 import type { TokenClaims } from './token/token-claims.js'
+import type {
+  AuthorizationTerms,
+  AuthorizationTermsInput,
+} from './types/authorization-terms.js'
 
 // Make sure all types needed to implement the OAuthHooks are exported
 export type {
   AccessTokenPayload,
   Account,
+  AuthorizationTerms,
+  AuthorizationTermsInput,
   Awaitable,
   Client,
   ClientAuth,
@@ -57,8 +63,10 @@ export type {
   DpopProof,
   HcaptchaClientTokens,
   HcaptchaConfig,
+  HcaptchaVerifyData,
   HcaptchaVerifyResult,
   Jwks,
+  LexiconPermissionSet,
   OAuthAccessToken,
   OAuthAuthorizationDetails,
   OAuthAuthorizationRequestParameters,
@@ -68,8 +76,7 @@ export type {
   RequestMetadata,
   ResetPasswordConfirmInput,
   ResetPasswordRequestInput,
-  SignInData,
-  SignUpData,
+  SignInInput,
   SignUpInput,
   TokenClaims,
   UpdateHandleData,
@@ -363,16 +370,20 @@ export type OAuthHooks = {
   }) => Awaitable<void>
 
   /**
-   * This hook is called when a user attempts to sign up, after the hcaptcha
-   * `/siteverify` request has been made (and before the result is validated).
+   * This hook is called whenever an hCaptcha token is verified, after the
+   * hcaptcha `/siteverify` request has been made (and before the result is
+   * validated). By default, this happens on every sign-up, and on sign-in and
+   * password reset requests and confirmations once a captcha tier rate limit
+   * was exceeded.
    */
-  onHcaptchaResult?: (data: {
-    input: SignUpInput
-    deviceId: DeviceId
-    deviceMetadata: RequestMetadata
-    tokens: HcaptchaClientTokens
-    result: HcaptchaVerifyResult
-  }) => Awaitable<void>
+  onHcaptchaResult?: (
+    data: HcaptchaVerifyData & {
+      deviceId: DeviceId
+      deviceMetadata: RequestMetadata
+      tokens: HcaptchaClientTokens
+      result: HcaptchaVerifyResult
+    },
+  ) => Awaitable<void>
 
   /**
    * This hook is called when a user requests a password reset, before the
@@ -424,7 +435,7 @@ export type OAuthHooks = {
    * @throws {AccessDeniedError} to deny the sign-up
    */
   onSignedUp?: (data: {
-    data: SignUpData
+    input: SignUpInput
     account: Account
     deviceId: DeviceId
     deviceMetadata: RequestMetadata
@@ -438,7 +449,7 @@ export type OAuthHooks = {
    * authorization flow.
    */
   onSignInAttempt?: (data: {
-    data: SignInData
+    input: SignInInput
     deviceId: DeviceId
     deviceMetadata: RequestMetadata
     deviceAccounts: readonly DeviceAccount[]
@@ -454,7 +465,7 @@ export type OAuthHooks = {
    * @throws {InvalidRequestError} when the sign-in should be denied
    */
   onSignedIn?: (data: {
-    data: SignInData
+    input: SignInInput
     account: Account
     remembered: boolean
     deviceId: DeviceId
@@ -481,7 +492,7 @@ export type OAuthHooks = {
    * processed further.
    */
   onSignInFailed?: (data: {
-    data: SignInData
+    input: SignInInput
     error: InvalidRequestError
     did: Did | null
     deviceId: DeviceId
@@ -503,6 +514,31 @@ export type OAuthHooks = {
   }) => Awaitable<void>
 
   /**
+   * Lists the terms (e.g. a terms of service and a privacy policy) `account`
+   * must agree to before authorizing this request, on top of the service's own
+   * terms. The consent screen shows a checkbox for each, and cannot be
+   * submitted until all of them are ticked. Requests authorized without the
+   * consent screen (e.g. `prompt=none` for a client already authorized for
+   * these scopes) are not asked.
+   *
+   * It is called again when the user consents, and
+   * {@link OAuthHooks.onAuthorized} receives the listed terms the user ticked.
+   * This is not enforced: a consent missing some (e.g. because the terms
+   * changed while the consent screen was open) still goes through, so keep
+   * listing terms until they are accepted, and stop listing them then to ask
+   * only once. If this hook throws, the error is logged and nothing is asked.
+   *
+   * @param data.permissionSets - The permission sets the request's `include:`
+   * scopes refer to, for interpreting its scope.
+   */
+  getAuthorizationTerms?: (data: {
+    client: Client
+    account: Account
+    parameters: Readonly<OAuthAuthorizationRequestParameters>
+    permissionSets: ReadonlyMap<string, LexiconPermissionSet>
+  }) => Awaitable<undefined | readonly AuthorizationTermsInput[]>
+
+  /**
    * This hook is called when a client is authorized.
    *
    * @throws {AuthorizationError} to deny the authorization request and redirect
@@ -520,6 +556,13 @@ export type OAuthHooks = {
     deviceId: DeviceId
     deviceMetadata: RequestMetadata
     requestId: RequestId
+    /**
+     * The terms (from {@link OAuthHooks.getAuthorizationTerms}) the user agreed
+     * to on the consent screen for this request. Empty when none were asked
+     * for or ticked, including when the request was authorized without the
+     * consent screen.
+     */
+    acceptedTerms: readonly AuthorizationTerms[]
   }) => Awaitable<void>
 
   /**
@@ -566,6 +609,11 @@ export type OAuthHooks = {
     clientMetadata: RequestMetadata
     account: Account
     parameters: OAuthAuthorizationRequestParameters
+    /**
+     * The scope the token grants: `parameters.scope` with `include:`
+     * permission sets expanded.
+     */
+    scope: string
   }) => Awaitable<void>
 
   /**

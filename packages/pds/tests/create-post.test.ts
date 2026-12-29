@@ -1,34 +1,19 @@
+import { describe, expect } from 'vitest'
 import {
   type AppBskyFeedPost,
   AppBskyRichtextFacet,
   AtUri,
-  type AtpAgent,
   RichText,
   type Un$Typed,
 } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
+import { noAppViewTestWithSeed } from './_fixtures.js'
 import basicSeed from './seeds/basic.js'
 
+const it = noAppViewTestWithSeed(basicSeed)
+
 describe('pds posts record creation', () => {
-  let network: TestNetworkNoAppView
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'views_posts',
-    })
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('allows for creating posts with tags', async () => {
+  it('allows for creating posts with tags', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const post: Un$Typed<AppBskyFeedPost.Record> = {
       text: 'hello world',
       tags: ['javascript', 'hehe'],
@@ -49,7 +34,8 @@ describe('pds posts record creation', () => {
     expect(record.tags).toEqual(['javascript', 'hehe'])
   })
 
-  it('handles RichText tag facets as well', async () => {
+  it('handles RichText tag facets as well', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
     const rt = new RichText({ text: 'hello #world' })
     await rt.detectFacets(agent)
 

@@ -1,49 +1,18 @@
-import getPort from 'get-port'
-import {
-  type BsyncClient,
-  BsyncService,
-  type Database,
-  authWithApiKey,
-  createClient,
-  envToCfg,
-} from '../src/index.js'
+import { sql } from 'kysely'
+import { describe, expect } from 'vitest'
+import type { Database } from '../src/index.js'
 import { Method } from '../src/proto/bsync_pb.js'
+import { bsyncTest as it } from './_fixtures.js'
 
 describe('operations', () => {
-  let bsync: BsyncService
-  let client: BsyncClient
-
   const validPayload0 = Buffer.from(JSON.stringify({ value: 0 }))
   const validPayload1 = Buffer.from(JSON.stringify({ value: 1 }))
 
-  beforeAll(async () => {
-    bsync = await BsyncService.create(
-      envToCfg({
-        port: await getPort(),
-        dbUrl: process.env.DB_POSTGRES_URL,
-        dbSchema: 'bsync_delete_operations',
-        apiKeys: ['key-1'],
-        longPollTimeoutMs: 500,
-      }),
-    )
-    await bsync.ctx.db.migrateToLatestOrThrow()
-    await bsync.start()
-    client = createClient({
-      httpVersion: '1.1',
-      baseUrl: `http://localhost:${bsync.ctx.cfg.service.port}`,
-      interceptors: [authWithApiKey('key-1')],
-    })
-  })
-
-  afterAll(async () => {
-    await bsync.destroy()
-  })
-
-  beforeEach(async () => {
+  it.beforeEach(async ({ bsync }) => {
     await clearOps(bsync.ctx.db)
   })
 
-  it('deletes', async () => {
+  it('deletes', async ({ bsync, client }) => {
     const res1 = await client.putOperation({
       actorDid: 'did:example:a',
       namespace: 'app.bsky.some.col',
@@ -103,6 +72,8 @@ const dumpOps = async (db: Database) => {
     .execute()
 }
 
+// @NOTE Restarts the id sequence too: the tests assert on ids, and the schema
+// outlives the run.
 const clearOps = async (db: Database) => {
-  await db.db.deleteFrom('operation').execute()
+  await sql`truncate table operation restart identity`.execute(db.db)
 }

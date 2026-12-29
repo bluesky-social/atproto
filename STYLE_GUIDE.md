@@ -7,7 +7,7 @@ Prettier (`pnpm run style`) and ESLint (`pnpm run lint`) enforce what can be enf
 ## Modules and imports
 
 - ESM only — every package ships `"type": "module"`.
-- **Always import explicitly**; never rely on globals (e.g. no global `React`). The only exception is jest's ambient test globals.
+- **Always import explicitly**; never rely on globals (e.g. no global `React`, no ambient test globals).
 - Prefer named imports over namespace or barrel imports: `import { useEffect } from 'react'`, not `import * as React from 'react'`.
 - **Relative imports carry an explicit `.js` extension**, even from a `.ts` source: `import { httpLogger } from './logger.js'`. ESLint's `import/extensions` rule is deliberately off, so nothing catches a missing extension for you.
 - **Prefer named exports over `export default`.** Only use a default export when something outside your control requires it (a `vite.config.ts`, a framework's route convention, …).
@@ -16,6 +16,7 @@ Prettier (`pnpm run style`) and ESLint (`pnpm run lint`) enforce what can be enf
 
 - **Files are kebab-case**: `lex-error.ts`, `write-operation-builder.ts`, `input-new-password.tsx`.
 - **Exception — XRPC route handlers.** Under `src/api/**` in the service packages, the file name mirrors the lexicon method name and is therefore camelCase: [packages/bsky/src/api/app/bsky/feed/getAuthorFeed.ts](./packages/bsky/src/api/app/bsky/feed/getAuthorFeed.ts).
+  - By extension, the shared handlers under `src/handlers/*` should also use camelCase, and be named after the last part of the NSID.
 - **Exception — React components.** A file exporting a single component may be named after it, in PascalCase (`ProfileCard.tsx`).
 
 ## TypeScript
@@ -92,7 +93,7 @@ Each service package (`pds`, `ozone`, `bsky`, etc.) should define its own **opti
   - `OTEL_<SIGNAL>_EXPORTER=none` disables a signal, even when other exporter names or a signal endpoint are also configured.
   - `OTEL_SDK_DISABLED` remains a kill switch, per spec.
   - A signal the operator did not opt into exports **nothing** — it does not let `NodeSDK` fall back to its default OTLP pipeline on `http://localhost:4318`.
-- Uses `@opentelemetry/auto-instrumentations-node`'s `getResourceDetectors` for resource detection (honours `OTEL_NODE_RESOURCE_DETECTORS` and `OTEL_RESOURCE_ATTRIBUTES`, and includes the `container` detector), and sets default resource attributes (service name, version, `atproto` namespace, and deployment environment) that the service may extend or override through the `defaultResourceAttributes` option.
+- Detects resources with `@opentelemetry/sdk-node`'s local detectors plus the `container` one (honours `OTEL_NODE_RESOURCE_DETECTORS` and `OTEL_RESOURCE_ATTRIBUTES`). It never probes cloud provider metadata endpoints, so it doesn't depend on `@opentelemetry/auto-instrumentations-node`. It also sets default resource attributes (service name, version, `atproto` namespace, and deployment environment) that the service may extend or override through the `defaultResourceAttributes` option.
 - Shuts down gracefully: listens for the process `beforeExit` event and calls `sdk.shutdown()` to flush pending telemetry. This works because services exit by emptying the event loop (below).
 
 `setup()` already installs the instrumentations shared by every atproto service: the Node runtime, HTTP, Express, Undici and Pino instrumentations. These bring:
@@ -236,6 +237,19 @@ export class UserService {
 ## Resource disposal
 
 - A class owning a resource (server, subscription, DB handle) implements `async [Symbol.asyncDispose]()`, typically delegating to its existing `destroy()` / `close()`. Consumers then use `await using` instead of `try` / `finally`.
+- Tests follow the same rule. A test helper returns what it opens as an `AsyncDisposable` and never registers its own cleanup. A suite registers its resources on an `AsyncDisposableStack` created in `beforeAll` (`pds = stack.use(await TestPds.create(…))`) and returns `() => cleanup.disposeAsync()` after `const cleanup = stack.move()`; a test uses `await using`, and `onTestFinished` only for cleanup that isn't a disposable. The service packages' integration tests take their resources from vitest fixtures instead, which close them in `onCleanup`. Details in the [testing skill](.agents/skills/testing/SKILL.md#tearing-down).
+
+## Outbound requests
+
+- **A request to a host the user controls goes through a safe fetch.** That is any URL named by a DID document, a handle, OAuth or client metadata, a lexicon manifest, or any other user input. Use the `safeFetch` option, resolved with `getSafeFetch()` (`@atproto-labs/fetch`), or a fetch built with `createSafeFetch()` (`@atproto-labs/fetch-node`). Never use `globalThis.fetch` or a `fetch` option there: they are for the hosts the operator configures (e.g. the PLC directory, the AppView).
+- Code taking both options keeps them apart. Opting out of SSRF protection is explicit: `safeFetch: globalThis.fetch`.
+- The caller bounds what it reads, whatever safe fetch it is given (`createTimedFetch()`, `fetchMaxSizeProcessor()`): a `safeFetch` may be unbounded.
+
+## Concurrent work
+
+- Never bound a wait with `Promise.race()` against a timeout: the promise that loses keeps running in the background, unobserved. Pass an `AbortSignal` to the work, have it stop early once the signal aborts, and wait for it to finish.
+- A component that runs background work owns an `AbortController`. Its `destroy()` aborts it, then waits for every task it started.
+- Wait for several promises with `allFulfilled()` (`@atproto/common`) or `Promise.allSettled()`. `Promise.all()` settles on the first rejection and leaves the others running, so use it only when none of them can reject.
 
 ## Scope of a change
 

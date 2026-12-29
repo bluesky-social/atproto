@@ -15,7 +15,7 @@ import {
   verifyCommitSig,
 } from '@atproto/repo'
 import { AtUri, type AtUriString } from '@atproto/syntax'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import { createSafeFetch } from '@atproto-labs/fetch-node'
 import { com } from './lexicons/index.js'
 
 export { AtUri, IdResolver }
@@ -121,7 +121,7 @@ export function buildRecordResolver(
 
 export const resolveRecord = buildRecordResolver()
 
-export const safeFetch = safeFetchWrap({
+export const safeFetch = createSafeFetch({
   allowIpHost: false,
   allowImplicitRedirect: true,
   responseMaxSize: (1024 + 10) * 1024, // 1MB + 10kB, just a bit larger than max record size

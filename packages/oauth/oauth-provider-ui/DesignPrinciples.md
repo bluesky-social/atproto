@@ -59,6 +59,18 @@ password`.
 - Something that needs an action gets a row with the button in it, not an
   alert with a button bolted on: "Email not verified — Verify".
 
+## Severity lives on the permission row
+
+- Every consent row sits on one scale, default, caution or danger
+  (`lib/permission-level.ts`). A raised row tints its icon disc and adds one
+  warning line in that colour. No warning boxes beside the list.
+- On consent, colour means severity and nothing else: access badges and the
+  app's own disc stay neutral, and Authorize keeps its primary colour.
+- Any danger row adds one acknowledgment checkbox that gates Authorize the
+  way the terms do. The long explanation goes in the row's details dialog.
+- An optional grant is a switch (email), so a checkbox only ever agrees to
+  something.
+
 ## Alignment beats decoration
 
 - Lines under the fields (reminder, error, checkbox) share one left edge.
@@ -88,7 +100,7 @@ translation by hand.
 ## Keep the contract
 
 Field `name`s (`username`, `password`, `remember`, `code`, `email`,
-`newEmail`, `handle`, `domain`, `inviteCode`), the heading tags and the
+`newEmail`, `handle`, `domain`, `inviteCode`, `acknowledge`), the heading tags and the
 "real `<button>`" rule from `CLAUDE.md` are load-bearing for the PDS
 end-to-end tests. Restyle around them, never through them.
 

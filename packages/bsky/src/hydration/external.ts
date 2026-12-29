@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks'
-import { chunkArray } from '@atproto/common'
+import { chunkArray, dedupeStrs } from '@atproto/common'
 import { type TypedLexMap, isTypedLexMap } from '@atproto/lex-data'
 import { lexParseJsonBytes } from '@atproto/lex-json'
 import {
@@ -13,9 +13,11 @@ import {
 import { parseAtUriString } from '@atproto/syntax'
 import type { DataPlaneClient } from '../data-plane/client/index.js'
 import { site, social } from '../lexicons/index.js'
+import { hydrationLogger } from '../logger.js'
 import {
   type RecordLookupResult,
   RecordLookupStatus,
+  type WebpageAssociations as WebpageAssociationsResult,
 } from '../proto/bsky_pb.js'
 import {
   type ExternalHydrationOutcome,
@@ -33,6 +35,7 @@ import {
 } from '../views/types.js'
 import type { Actors } from './actor.js'
 import type { Post, Posts } from './feed.js'
+import type { HydrateCtx } from './hydrator.js'
 import type { Labels } from './label.js'
 import {
   HydrationMap,
@@ -48,11 +51,34 @@ export type ExternalRecords = HydrationMap<AtUriString, ExternalRecord>
 /** Keyed by `genericRecordKey({ uri, cid })` to retain versions of a URI. */
 export type ExternalRecordsByRef = HydrationMap<ExactRecordKey, ExternalRecord>
 export type ExternalRecordBacklinks = HydrationMap<AtUriString, AtUriString[]>
-/** Viewer subscription outcomes per publication; null means unknown. */
+/** Distinct followed accounts, excluding the viewer; actors are newest first. */
+export type ExternalKnownInteractors = HydrationMap<
+  AtUriString,
+  { count: number; actors: DidString[] }
+>
+/**
+ * The viewer's recommend/favorite record per target, false when absent,
+ * and null when unknown.
+ */
+export type ExternalRecordLikes = HydrationMap<AtUriString, AtUriString | false>
+/**
+ * The viewer's subscription record per publication, false when not subscribed,
+ * and null when unknown.
+ */
 export type ExternalPublicationSubscriptions = HydrationMap<
   AtUriString,
-  boolean
+  AtUriString | false
 >
+
+/**
+ * Atlantis's last successful observation of a webpage. Not found means no
+ * saved observation; found with no URIs is a successful empty declaration.
+ */
+export type WebpageAssociation =
+  | { found: false }
+  | { found: true; finalUrl: string; uris: string[]; observedAt?: Date }
+/** Keyed by the exact requested embed URL. */
+export type WebpageAssociations = HydrationMap<string, WebpageAssociation>
 
 export type AtmosphereActivityItem = {
   uri: AtUriString
@@ -97,15 +123,23 @@ export type ExternalHydrationLevel = 'basic' | 'detailed'
  * the whole traversal (default `'detailed'`): `'basic'` hydrates renderable
  * content, moderation and aggregate backlink counts; `'detailed'` also samples
  * social-preview backlinks and hydrates their records and participants.
- * `publicationSubscriptions` opts an authenticated viewer into request-cached
- * subscription discovery. The remaining fields are shared traversal state.
+ * Known interactors are a separate authenticated opt-in at either depth;
+ * `knownInteractorsCache` shares their outcomes across traversals. Viewer likes
+ * and publication subscriptions are hydrated for authenticated requests;
+ * `recordLikes` and `publicationSubscriptions` share their caches across
+ * traversals. The remaining fields are shared traversal state.
  */
 export type ExternalHydrationOptions = {
   hydration?: ExternalHydrationLevel
+  /** Opt into personalized social proof independently of hydration depth. */
+  knownInteractors?: boolean
+  /** Request-scoped outcomes, including null for unknown/failed lookups. */
+  knownInteractorsCache?: ExternalKnownInteractors
   seenRecordKeys?: Set<string>
   hydrationPass?: number
   hydrationMetrics?: ExternalHydrationTracker
   publicationSubscriptions?: ExternalPublicationSubscriptions
+  recordLikes?: ExternalRecordLikes
 }
 
 /**
@@ -113,9 +147,8 @@ export type ExternalHydrationOptions = {
  * but keeps gallery items. Direct publication/photo references are singular.
  */
 export const EXTERNAL_HYDRATION_LIMITS = {
-  [site.standard.document.$type]: { recommendationPreviews: 3 },
   [site.standard.publication.$type]: { subscriberPreviews: 3 },
-  [social.grain.gallery.$type]: { items: 10, favoritePreviews: 3 },
+  [social.grain.gallery.$type]: { items: 10 },
 } as const
 
 /** Maximum in-flight backlink sample RPCs, not a dependency-count limit. */
@@ -136,6 +169,8 @@ export class ExternalHydrator {
   static readonly MAX_BACKLINK_COUNT_TARGETS_PER_REQUEST = 100
   /** Target URIs per actor-backlink RPC, bounded by the dataplane. */
   static readonly MAX_BACKLINK_ACTOR_TARGETS_PER_REQUEST = 100
+  /** URLs per webpage-association RPC, bounded by the dataplane. */
+  static readonly MAX_WEBPAGE_ASSOCIATION_URLS_PER_REQUEST = 100
 
   constructor(public dataplane: DataPlaneClient) {}
 
@@ -191,6 +226,19 @@ export class ExternalHydrator {
     return map
   }
 
+  /**
+   * Fetch total distinct followed-account counts and up to three newest actors
+   * per target. Undefined means unavailable, not a successful empty result.
+   */
+  async getKnownInteractors(
+    _targetUris: AtUriString[],
+    _viewer: DidString,
+    _collection: NsidString,
+  ): Promise<ExternalKnownInteractors | undefined> {
+    // @TODO Wire the follow-aware lookup once the dataplane contract is ready.
+    return undefined
+  }
+
   /** Fetch a page of activity refs for subsequent generic record hydration. */
   async getAtmosphereTimeline(
     viewerDid: DidString,
@@ -206,6 +254,49 @@ export class ExternalHydrator {
         sortedAt: parseDate(item.sortedAt) ?? new Date(0),
       })),
       cursor: res.cursor || undefined,
+    }
+  }
+
+  /**
+   * Fetch saved webpage observations for exact embed URLs. Returns undefined
+   * without URLs, and fails open: the kill switch, an error, or a timeout also
+   * returns undefined, so callers treat the evidence as unknown.
+   */
+  async getWebpageAssociations(
+    urls: string[],
+    ctx: Pick<HydrateCtx, 'features'>,
+  ): Promise<WebpageAssociations | undefined> {
+    if (
+      !urls.length ||
+      ctx.features.checkGate(ctx.features.Gate.WebpageAssociationsDisable)
+    ) {
+      return
+    }
+    const map: WebpageAssociations = new HydrationMap()
+    // @NOTE Share one budget across chunks and dataplane host retries.
+    const signal = AbortSignal.timeout(100)
+    try {
+      for (const chunk of chunkArray(
+        dedupeStrs(urls),
+        ExternalHydrator.MAX_WEBPAGE_ASSOCIATION_URLS_PER_REQUEST,
+      )) {
+        const res = await this.dataplane.getWebpageAssociations(
+          { urls: chunk },
+          { signal },
+        )
+        if (res.associations.length !== chunk.length) {
+          throw new Error('Webpage association results do not match request')
+        }
+        // @NOTE Results are positional; returned URLs are normalized and need
+        // not match the requested URL.
+        for (let i = 0; i < chunk.length; i++) {
+          map.set(chunk[i], parseWebpageAssociation(res.associations[i]))
+        }
+      }
+      return map
+    } catch (err) {
+      hydrationLogger.warn({ err }, 'Failed to hydrate webpage associations')
+      return undefined
     }
   }
 
@@ -545,19 +636,31 @@ export function getSiteStandardRecordsFromRefs(
   }
 }
 
+const parseWebpageAssociation = (
+  result: WebpageAssociationsResult,
+): WebpageAssociation =>
+  result.found
+    ? {
+        found: true,
+        finalUrl: result.finalUrl,
+        uris: result.uris,
+        observedAt: parseDate(result.observedAt),
+      }
+    : { found: false }
+
+const externalEmbedOf = (post: Post['record'] | undefined) => {
+  const embed = post?.embed
+  if (!embed) return
+  if (isExternalEmbedType(embed)) return embed.external
+  if (isRecordWithMediaType(embed) && isExternalEmbedType(embed.media)) {
+    return embed.media.external
+  }
+}
+
 const externalAssociatedRefs = (
   post: Post['record'],
-): { uri: AtUriString; cid: string }[] => {
-  const embed = post?.embed
-  if (!embed) return []
-  if (isExternalEmbedType(embed)) {
-    return embed.external.associatedRefs ?? []
-  }
-  if (isRecordWithMediaType(embed) && isExternalEmbedType(embed.media)) {
-    return embed.media.external.associatedRefs ?? []
-  }
-  return []
-}
+): { uri: AtUriString; cid: string }[] =>
+  externalEmbedOf(post)?.associatedRefs ?? []
 
 /**
  * An exact ref needs a nonempty CID and a complete record URI in a DID repo,
@@ -578,6 +681,26 @@ const isHydratableAssociatedRef = (ref: {
     query === undefined &&
     hash === undefined
   )
+}
+
+/**
+ * Collect embed URLs across all layers whose selected root satisfies
+ * `requiresWebpageAssociations`, deduped. Roots are selected as in rendering.
+ */
+export const webpageAssociationUrlsFromPosts = (
+  requiresWebpageAssociations: (root: Required<ItemRef>) => boolean,
+  ...postLayers: Posts[]
+): string[] => {
+  const urls = new Set<string>()
+  for (const layer of postLayers) {
+    for (const item of layer.values()) {
+      const external = externalEmbedOf(item?.record)
+      const root = getExternalRootRef(external?.associatedRefs)
+      if (external && root && requiresWebpageAssociations(root))
+        urls.add(external.uri)
+    }
+  }
+  return [...urls]
 }
 
 /** Collect one root per post across all layers, deduped by exact ref. */

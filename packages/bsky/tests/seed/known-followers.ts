@@ -74,13 +74,7 @@ export async function knownFollowersSeed(
   await sc.createAccount('sp_block_res_1', users.sp_block_res_1)
   await sc.createAccount('sp_block_view', users.sp_block_view)
 
-  await sc.createAccount('mix_sub_1', users.mix_sub_1)
-  await sc.createAccount('mix_sub_2', users.mix_sub_2)
-  await sc.createAccount('mix_sub_3', users.mix_sub_3)
-  await sc.createAccount('mix_res', users.mix_res)
-  await sc.createAccount('mix_fp_block_res', users.mix_fp_block_res)
-  await sc.createAccount('mix_sp_block_res', users.mix_sp_block_res)
-  await sc.createAccount('mix_view', users.mix_view)
+  await createMixAccounts(sc)
 
   const dids = sc.dids
 
@@ -92,6 +86,45 @@ export async function knownFollowersSeed(
 
   await sc.follow(dids.sp_block_res_1, dids.sp_block_sub)
   await sc.follow(dids.sp_block_view, dids.sp_block_res_1)
+
+  await followMix(sc)
+
+  await sc.network.processAll()
+
+  return {
+    users,
+    seedClient: sc,
+  }
+}
+
+/**
+ * Only the "mix" accounts of {@link knownFollowersSeed}, with their follows.
+ */
+export async function mixKnownFollowersSeed(
+  sc: SeedClient<TestNetwork | TestNetworkNoAppView>,
+) {
+  await createMixAccounts(sc)
+  await followMix(sc)
+
+  await sc.network.processAll()
+
+  return sc
+}
+
+async function createMixAccounts(
+  sc: SeedClient<TestNetwork | TestNetworkNoAppView>,
+) {
+  await sc.createAccount('mix_sub_1', users.mix_sub_1)
+  await sc.createAccount('mix_sub_2', users.mix_sub_2)
+  await sc.createAccount('mix_sub_3', users.mix_sub_3)
+  await sc.createAccount('mix_res', users.mix_res)
+  await sc.createAccount('mix_fp_block_res', users.mix_fp_block_res)
+  await sc.createAccount('mix_sp_block_res', users.mix_sp_block_res)
+  await sc.createAccount('mix_view', users.mix_view)
+}
+
+async function followMix(sc: SeedClient<TestNetwork | TestNetworkNoAppView>) {
+  const dids = sc.dids
 
   await sc.follow(dids.mix_res, dids.mix_sub_1)
   await sc.follow(dids.mix_res, dids.mix_sub_2)
@@ -105,11 +138,4 @@ export async function knownFollowersSeed(
   await sc.follow(dids.mix_view, dids.mix_res)
   await sc.follow(dids.mix_view, dids.mix_fp_block_res)
   await sc.follow(dids.mix_view, dids.mix_sp_block_res)
-
-  await sc.network.processAll()
-
-  return {
-    users,
-    seedClient: sc,
-  }
 }

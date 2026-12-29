@@ -1,60 +1,68 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   type $Typed,
-  type AtpAgent,
   ComAtprotoAdminDefs,
   ComAtprotoRepoStrongRef,
 } from '@atproto/api'
-import {
-  type ImageRef,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { wait } from '@atproto/common'
+import { postsTest } from '../_fixtures.js'
 
-describe('moderation', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let repoSubject: $Typed<ComAtprotoAdminDefs.RepoRef>
-  let recordSubject: $Typed<ComAtprotoRepoStrongRef.Main>
-  let blobSubject: $Typed<ComAtprotoAdminDefs.RepoBlobRef>
-  let blobRef: ImageRef
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_moderation',
-    })
-
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-    repoSubject = {
+const it = postsTest
+  .extend('subjects', { scope: 'file' }, async ({ sc }) => {
+    const repoSubject: $Typed<ComAtprotoAdminDefs.RepoRef> = {
       $type: 'com.atproto.admin.defs#repoRef',
       did: sc.dids.bob,
     }
     const post = sc.posts[sc.dids.carol][0]
-    recordSubject = {
+    const recordSubject: $Typed<ComAtprotoRepoStrongRef.Main> = {
       $type: 'com.atproto.repo.strongRef',
       uri: post.ref.uriStr,
       cid: post.ref.cidStr,
     }
-    blobRef = post.images[1]
-    blobSubject = {
+    return { repoSubject, recordSubject }
+  })
+  // An image of carol's first post, once the image server cached it.
+  .extend('blob', { scope: 'file' }, async ({ network, sc }) => {
+    const post = sc.posts[sc.dids.carol][0]
+    const blobRef = post.images[1]
+    const blobSubject: $Typed<ComAtprotoAdminDefs.RepoBlobRef> = {
       $type: 'com.atproto.admin.defs#repoBlobRef',
       did: sc.dids.carol,
       cid: blobRef.image.ref.toString(),
     }
+    const blobUri = `${network.bsky.url}/blob/${blobSubject.did}/${blobSubject.cid}`
+    const imageUri = network.bsky.ctx.views.imgUriBuilder
+      .getPresetUri('feed_thumbnail', blobSubject.did, blobSubject.cid)
+      .replace(network.bsky.ctx.cfg.publicUrl || '', network.bsky.url)
+    // Warm image server cache
+    const res = await fetch(imageUri)
+    await res.arrayBuffer() // flush response
+    assert(res.ok)
+    expect(res.headers.get('content-type')).toEqual('image/webp')
+    // The cache entry is written alongside the response, and can land after it
+    await wait(5) // usually enough for it to land, sparing a miss
+    const cached = await vi.waitFor(
+      async () => {
+        const cached = await fetch(imageUri)
+        await cached.arrayBuffer() // flush response
+        expect(cached.headers.get('x-cache')).toEqual('hit')
+        return cached
+      },
+      { timeout: 10_000 },
+    )
+    assert(cached.ok)
+    expect(cached.headers.get('content-type')).toEqual('image/webp')
+    return { blobSubject, blobUri, imageUri }
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('takes down accounts', async () => {
+describe('moderation', () => {
+  it('takes down accounts', async ({
+    network,
+    sc,
+    subjects: { repoSubject },
+  }) => {
+    const agent = network.bsky.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: repoSubject,
@@ -62,14 +70,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         did: repoSubject.did,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoAdminDefs.isRepoRef(res.data.subject))
     expect(res.data.subject.did).toEqual(sc.dids.bob)
@@ -77,7 +91,12 @@ describe('moderation', () => {
     // expect(res.data.takedown?.ref).toBe('test-repo') @TODO add these checks back in once takedown refs make it into dataplane
   })
 
-  it('restores takendown accounts', async () => {
+  it('restores takendown accounts', async ({
+    network,
+    sc,
+    subjects: { repoSubject },
+  }) => {
+    const agent = network.bsky.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: repoSubject,
@@ -85,14 +104,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         did: repoSubject.did,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoAdminDefs.isRepoRef(res.data.subject))
     expect(res.data.subject.did).toEqual(sc.dids.bob)
@@ -100,7 +125,8 @@ describe('moderation', () => {
     expect(res.data.takedown?.ref).toBeUndefined()
   })
 
-  it('takes down records', async () => {
+  it('takes down records', async ({ network, subjects: { recordSubject } }) => {
+    const agent = network.bsky.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: recordSubject,
@@ -108,14 +134,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         uri: recordSubject.uri,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoRepoStrongRef.isMain(res.data.subject))
     expect(res.data.subject.uri).toEqual(recordSubject.uri)
@@ -123,7 +155,11 @@ describe('moderation', () => {
     // expect(res.data.takedown?.ref).toBe('test-record')
   })
 
-  it('restores takendown records', async () => {
+  it('restores takendown records', async ({
+    network,
+    subjects: { recordSubject },
+  }) => {
+    const agent = network.bsky.getAgent()
     await agent.api.com.atproto.admin.updateSubjectStatus(
       {
         subject: recordSubject,
@@ -131,14 +167,20 @@ describe('moderation', () => {
       },
       {
         encoding: 'application/json',
-        headers: network.bsky.adminAuthHeaders(),
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.updateSubjectStatus',
+        ),
       },
     )
     const res = await agent.api.com.atproto.admin.getSubjectStatus(
       {
         uri: recordSubject.uri,
       },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(
+          'com.atproto.admin.getSubjectStatus',
+        ),
+      },
     )
     assert(ComAtprotoRepoStrongRef.isMain(res.data.subject))
     expect(res.data.subject.uri).toEqual(recordSubject.uri)
@@ -147,27 +189,8 @@ describe('moderation', () => {
   })
 
   describe('blob takedown', () => {
-    let blobUri: string
-    let imageUri: string
-
-    beforeAll(async () => {
-      blobUri = `${network.bsky.url}/blob/${blobSubject.did}/${blobSubject.cid}`
-      imageUri = network.bsky.ctx.views.imgUriBuilder
-        .getPresetUri('feed_thumbnail', blobSubject.did, blobSubject.cid)
-        .replace(network.bsky.ctx.cfg.publicUrl || '', network.bsky.url)
-      // Warm image server cache
-      const res = await fetch(imageUri)
-      await res.arrayBuffer() // flush response
-      assert(res.ok)
-      expect(res.headers.get('content-type')).toEqual('image/webp')
-      const cached = await fetch(imageUri)
-      await cached.arrayBuffer() // flush response
-      assert(cached.ok)
-      expect(cached.headers.get('x-cache')).toEqual('hit')
-      expect(cached.headers.get('content-type')).toEqual('image/webp')
-    })
-
-    it('takes down blobs', async () => {
+    it('takes down blobs', async ({ network, blob: { blobSubject } }) => {
+      const agent = network.bsky.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: blobSubject,
@@ -175,7 +198,9 @@ describe('moderation', () => {
         },
         {
           encoding: 'application/json',
-          headers: network.bsky.adminAuthHeaders(),
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.updateSubjectStatus',
+          ),
         },
       )
       const res = await agent.api.com.atproto.admin.getSubjectStatus(
@@ -183,7 +208,11 @@ describe('moderation', () => {
           did: blobSubject.did,
           blob: blobSubject.cid,
         },
-        { headers: network.bsky.adminAuthHeaders() },
+        {
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.getSubjectStatus',
+          ),
+        },
       )
       assert(ComAtprotoAdminDefs.isRepoBlobRef(res.data.subject))
       expect(res.data.subject.did).toEqual(blobSubject.did)
@@ -192,7 +221,7 @@ describe('moderation', () => {
       // expect(res.data.takedown?.ref).toBe('test-blob')
     })
 
-    it('prevents resolution of blob', async () => {
+    it('prevents resolution of blob', async ({ blob: { blobUri } }) => {
       const resolveBlob = await fetch(blobUri)
       expect(resolveBlob.status).toEqual(404)
       expect(await resolveBlob.json()).toEqual({
@@ -201,7 +230,11 @@ describe('moderation', () => {
       })
     })
 
-    it('restores blob when takedown is removed', async () => {
+    it('restores blob when takedown is removed', async ({
+      network,
+      blob: { blobSubject, blobUri, imageUri },
+    }) => {
+      const agent = network.bsky.getAgent()
       await agent.api.com.atproto.admin.updateSubjectStatus(
         {
           subject: blobSubject,
@@ -209,7 +242,9 @@ describe('moderation', () => {
         },
         {
           encoding: 'application/json',
-          headers: network.bsky.adminAuthHeaders(),
+          headers: await network.modServiceHeaders(
+            'com.atproto.admin.updateSubjectStatus',
+          ),
         },
       )
 

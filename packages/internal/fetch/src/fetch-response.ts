@@ -1,10 +1,10 @@
 import { type Transformer, pipe } from '@atproto-labs/pipe'
+import { cancelBody } from './cancel-body.js'
 import { FetchError } from './fetch-error.js'
+import type { Json } from './json.js'
 import { TransformedResponse } from './transformed-response.js'
 import {
-  type Json,
   MaxBytesTransformStream,
-  cancelBody,
   ifString,
   logCancellationError,
 } from './util.js'
@@ -99,21 +99,60 @@ export async function peekJson(
   if (type !== 'application/json') return undefined
   checkLength(response, maxSize)
 
-  // 1) Clone the request so we can consume the body
+  // 1) Clone the response so we can consume the body
   const clonedResponse = response.clone()
 
-  // 2) Make sure the request's body is not too large
-  const limitedResponse =
-    response.body && maxSize < Infinity
-      ? new TransformedResponse(
-          clonedResponse,
-          new MaxBytesTransformStream(maxSize),
-        )
-      : // Note: some runtimes (e.g. react-native) don't expose a body property
-        clonedResponse
+  // Note: some runtimes (e.g. react-native) don't expose a body property. In
+  // that case, we only rely on the Content-Length check above.
+  if (!clonedResponse.body || maxSize === Infinity) {
+    return clonedResponse.json()
+  }
+
+  // 2) Read the body, making sure it is not too large. This reads the stream
+  // directly rather than wrapping it in a TransformedResponse, because the
+  // global Response is not always able to wrap a ReadableStream (e.g.
+  // react-native's whatwg-fetch polyfill, used alongside Expo's fetch).
+  const bytes = await readStreamBytes(clonedResponse.body, maxSize)
+  if (!bytes) {
+    throw new FetchResponseError(response, 502, 'Response too large')
+  }
 
   // 3) Parse the JSON
-  return limitedResponse.json()
+  return JSON.parse(new TextDecoder().decode(bytes))
+}
+
+/**
+ * @returns the stream's bytes, or `null` (after cancelling the stream) if it
+ * holds more than `maxBytes`.
+ */
+async function readStreamBytes(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    length += r.value.byteLength
+    if (length > maxBytes) {
+      // Don't await: when the stream is a branch of a clone()'s tee, the
+      // promise only settles once the other branch is consumed or cancelled.
+      reader.cancel().catch(logCancellationError)
+      return null
+    }
+    chunks.push(r.value)
+  }
+
+  if (chunks.length === 1) return chunks[0]!
+
+  const bytes = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
 }
 
 export function checkLength(response: Response, maxBytes: number) {
@@ -172,20 +211,32 @@ export function cancelBodyOnError<T>(
   }
 }
 
+export type FetchOkProcessorOptions = FetchOkTransformerOptions
 export function fetchOkProcessor(
-  customMessage?: string | ResponseMessageGetter,
+  options?: FetchOkProcessorOptions,
 ): ResponseTransformer {
   return cancelBodyOnError((response) => {
-    return fetchOkTransformer(response, customMessage)
+    return fetchOkTransformer(response, options)
   })
 }
 
+export type FetchOkTransformerOptions = {
+  customMessage?: string | ResponseMessageGetter
+  /**
+   * The only status codes accepted.
+   * @default any 2xx status ({@link Response.ok})
+   */
+  statusCodes?: readonly number[]
+}
 export async function fetchOkTransformer(
   response: Response,
-  customMessage?: string | ResponseMessageGetter,
+  options?: FetchOkTransformerOptions,
 ) {
-  if (response.ok) return response
-  throw await FetchResponseError.from(response, customMessage)
+  const accepted = options?.statusCodes
+    ? options.statusCodes.includes(response.status)
+    : response.ok
+  if (accepted) return response
+  throw await FetchResponseError.from(response, options?.customMessage)
 }
 
 export function fetchMaxSizeProcessor(maxBytes: number): ResponseTransformer {
@@ -205,11 +256,14 @@ export function fetchResponseMaxSizeChecker(
   if (maxBytes === Infinity) return response
   checkLength(response, maxBytes)
 
-  // Some engines (react-native 👀) don't expose a body property. In that case,
-  // we will only rely on the Content-Length header.
-  if (!response.body) return response
+  // React Native can't wrap the body (see TransformedResponse.canWrap): only
+  // the Content-Length header is checked there.
+  if (!TransformedResponse.canWrap(response)) return response
 
-  const transform = new MaxBytesTransformStream(maxBytes)
+  const transform = new MaxBytesTransformStream(
+    maxBytes,
+    () => new FetchResponseError(response, 502, 'Response too large'),
+  )
   return new TransformedResponse(response, transform)
 }
 
@@ -265,8 +319,12 @@ export type ParsedJsonResponse<T = Json> = {
 export async function fetchResponseJsonTransformer<T = Json>(
   response: Response,
 ): Promise<ParsedJsonResponse<T>> {
+  // Errors while reading the body (size limit, abort, network failure) are not
+  // parse errors: let them propagate as they are.
+  const text = await response.text()
+
   try {
-    const json = (await response.json()) as T
+    const json = JSON.parse(text) as T
     return { response, json }
   } catch (cause) {
     throw new FetchResponseError(

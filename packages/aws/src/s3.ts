@@ -1,14 +1,26 @@
-import type stream from 'node:stream'
-import { NoSuchKey, S3, type S3ClientConfig } from '@aws-sdk/client-s3'
+import { Readable } from 'node:stream'
+import {
+  GetObjectCommand,
+  type ListObjectsV2CommandOutput,
+  NoSuchKey,
+  NotFound,
+  S3,
+  type S3ClientConfig,
+  S3ServiceException,
+} from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
-import type { CID } from 'multiformats/cid'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { SECOND, aggregateErrors, chunkArray } from '@atproto/common-web'
 import { randomStr } from '@atproto/crypto'
 import {
   BlobNotFoundError,
   type BlobStore,
   type BlobStoreCreator,
+  type Cid,
 } from '@atproto/repo'
+
+// The bucket refused to list its objects
+class ListingDeniedError extends Error {}
 
 export type S3Config = {
   bucket: string
@@ -64,9 +76,25 @@ export type S3Config = {
    * Defaults to `Infinity`.
    */
   maxSockets?: number
+  /**
+   * Whether {@link S3BlobStore.getDownloadUrl} issues presigned download URLs.
+   * Only enable this when clients can reach the S3 endpoint. Otherwise,
+   * downloads are streamed through the caller.
+   *
+   * Defaults to `false`.
+   */
+  presignedDownloads?: boolean
 } & Omit<S3ClientConfig, 'apiVersion' | 'requestHandler'>
 
 const DEFAULT_UPLOAD_TIMEOUT_MS = 10 * SECOND
+
+/**
+ * A non-empty HTTP field value of printable ASCII characters, without control
+ * characters or surrounding whitespace.
+ *
+ * @see {@link https://www.rfc-editor.org/rfc/rfc9110#section-5.5}
+ */
+const FIELD_VALUE = /^[\x21-\x7e](?:[\t\x20-\x7e]*[\x21-\x7e])?$/
 
 function createS3Client(cfg: S3Config): S3 {
   const {
@@ -83,6 +111,7 @@ function createS3Client(cfg: S3Config): S3 {
     ),
     connectionTimeoutMs = 5 * SECOND,
     maxSockets = Infinity,
+    presignedDownloads,
     ...rest
   } = cfg
   return new S3({
@@ -108,6 +137,7 @@ export class S3BlobStore implements BlobStore {
   private readonly client: S3
   private readonly bucket: string
   private readonly uploadTimeoutMs: number
+  private readonly presignedDownloads: boolean
 
   /**
    * @param client Shared by every store returned from
@@ -121,6 +151,7 @@ export class S3BlobStore implements BlobStore {
   ) {
     this.bucket = cfg.bucket
     this.uploadTimeoutMs = cfg.uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
+    this.presignedDownloads = cfg.presignedDownloads ?? false
     this.client = client ?? createS3Client(cfg)
     this.clientOwned = client === undefined
   }
@@ -151,15 +182,18 @@ export class S3BlobStore implements BlobStore {
     return `tmp/${this.did}/${key}`
   }
 
-  private getStoredPath(cid: CID): string {
+  private getStoredPath(cid: Cid): string {
     return `blocks/${this.did}/${cid.toString()}`
   }
 
-  private getQuarantinedPath(cid: CID): string {
+  private getQuarantinedPath(cid: Cid): string {
     return `quarantine/${this.did}/${cid.toString()}`
   }
 
-  private async uploadBytes(path: string, bytes: Uint8Array | stream.Readable) {
+  private async uploadBytes(
+    path: string,
+    bytes: Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
+  ) {
     // @NOTE we use Upload rather than client.putObject because stream length is
     // not known in advance. See also aws/aws-sdk-js-v3#2348.
     //
@@ -172,11 +206,15 @@ export class S3BlobStore implements BlobStore {
     const abortController = new AbortController()
     abortSignal.addEventListener('abort', () => abortController.abort())
 
+    const body =
+      ArrayBuffer.isView(bytes) || bytes instanceof Readable
+        ? bytes
+        : Readable.from(bytes)
     const upload = new Upload({
       client: this.client,
       params: {
         Bucket: this.bucket,
-        Body: bytes,
+        Body: body,
         Key: path,
       },
       abortController,
@@ -196,16 +234,22 @@ export class S3BlobStore implements BlobStore {
       }
 
       throw err
+    } finally {
+      if (body instanceof Readable) {
+        body.destroy()
+      }
     }
   }
 
-  async putTemp(bytes: Uint8Array | stream.Readable): Promise<string> {
+  async putTemp(
+    bytes: Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
+  ): Promise<string> {
     const key = this.genKey()
     await this.uploadBytes(this.getTmpPath(key), bytes)
     return key
   }
 
-  async makePermanent(key: string, cid: CID): Promise<void> {
+  async makePermanent(key: string, cid: Cid): Promise<void> {
     try {
       // @NOTE we normally call this method when we know the file is temporary.
       // Because of this, we optimistically move the file, allowing to make
@@ -231,53 +275,109 @@ export class S3BlobStore implements BlobStore {
   }
 
   async putPermanent(
-    cid: CID,
-    bytes: Uint8Array | stream.Readable,
+    cid: Cid,
+    bytes: Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   ): Promise<void> {
     await this.uploadBytes(this.getStoredPath(cid), bytes)
   }
 
-  async quarantine(cid: CID): Promise<void> {
+  async quarantine(cid: Cid): Promise<void> {
     await this.move({
       from: this.getStoredPath(cid),
       to: this.getQuarantinedPath(cid),
     })
   }
 
-  async unquarantine(cid: CID): Promise<void> {
+  async unquarantine(cid: Cid): Promise<void> {
     await this.move({
       from: this.getQuarantinedPath(cid),
       to: this.getStoredPath(cid),
     })
   }
 
-  private async getObject(cid: CID) {
+  private async getObject(cid: Cid) {
     const res = await this.client.getObject({
       Bucket: this.bucket,
       Key: this.getStoredPath(cid),
     })
     if (res.Body) {
-      return res.Body
+      // @NOTE On Node.js, the Body returned by getObject is a Readable stream
+      // (or an IncomingMessage, which extends Readable).
+      return res.Body as typeof res.Body & Readable
     } else {
       throw new BlobNotFoundError()
     }
   }
 
-  async getBytes(cid: CID): Promise<Uint8Array> {
+  async getBytes(cid: Cid): Promise<Uint8Array> {
     const res = await this.getObject(cid)
     return res.transformToByteArray()
   }
 
-  async getStream(cid: CID): Promise<stream.Readable> {
-    const res = await this.getObject(cid)
-    return res as stream.Readable
+  async getStream(cid: Cid): Promise<AsyncIterable<Uint8Array>> {
+    return this.getObject(cid)
   }
 
-  async delete(cid: CID): Promise<void> {
+  /**
+   * Creates a one-minute presigned GET URL with attachment response headers.
+   * Resolves `undefined`, without contacting S3, when
+   * {@link S3Config.presignedDownloads} is disabled.
+   */
+  async getDownloadUrl(
+    cid: Cid,
+    mimeType: string,
+  ): Promise<string | undefined> {
+    if (!this.presignedDownloads) return undefined
+    const params = { Bucket: this.bucket, Key: this.getStoredPath(cid) }
+    try {
+      await this.client.headObject(params)
+    } catch (cause) {
+      if (cause instanceof NotFound || cause instanceof NoSuchKey) {
+        throw new BlobNotFoundError(undefined, { cause })
+      }
+      throw cause
+    }
+    const command = new GetObjectCommand({
+      ...params,
+      // @NOTE The S3 provider returns this as the Content-Type header, so it
+      // must be a valid field value.
+      ResponseContentType: FIELD_VALUE.test(mimeType)
+        ? mimeType
+        : 'application/octet-stream',
+      ResponseContentDisposition: `attachment; filename="${cid}"`,
+      // @NOTE The URL changes on every request, so a freshness lifetime would be
+      // pointless. Unlike "no-store", "private" lets clients store the blob,
+      // while keeping it out of shared caches (e.g. a CDN in front of the
+      // AppView, which forwards this header).
+      ResponseCacheControl: 'private',
+    })
+    // @NOTE Optional checksum parameters can reduce S3-provider compatibility,
+    // and these serve no purpose: the PDS does not consume the download to
+    // validate its checksum, and a GET has no body to check. In the build
+    // step, the SDK sets "x-amz-checksum-mode" and, unless an
+    // "x-amz-checksum-*" header is already present, a CRC32 of the empty body
+    // ("x-amz-checksum-crc32"). The presigner hoists both into the URL. Low
+    // priority removes them after the SDK has added them.
+    command.middlewareStack.add(
+      (next) => async (args) => {
+        const request = args.request as { headers: Record<string, string> }
+        for (const name of Object.keys(request.headers)) {
+          if (name.toLowerCase().startsWith('x-amz-checksum-')) {
+            delete request.headers[name]
+          }
+        }
+        return next(args)
+      },
+      { step: 'build', priority: 'low', name: 'omitDownloadChecksums' },
+    )
+    return getSignedUrl(this.client, command, { expiresIn: 60 })
+  }
+
+  async delete(cid: Cid): Promise<void> {
     await this.deleteKey(this.getStoredPath(cid))
   }
 
-  async deleteMany(cids: CID[]): Promise<void> {
+  async deleteMany(cids: Cid[]): Promise<void> {
     const errors: unknown[] = []
     for (const chunk of chunkArray(cids, 500)) {
       try {
@@ -290,7 +390,95 @@ export class S3BlobStore implements BlobStore {
     if (errors.length) throw aggregateErrors(errors)
   }
 
-  async hasStored(cid: CID): Promise<boolean> {
+  // Deletes current objects only, like every delete here: in a bucket with
+  // versioning, noncurrent versions are left to the bucket's lifecycle rules.
+  // It deletes every object under the DID's prefixes, so a bucket must not be
+  // shared by PDSes that may both hold the same DID. It lists them, which
+  // needs s3:ListBucket on the bucket. A failure doesn't stop it: it deletes
+  // all it can, then throws what failed. An abort stops it, and so does a
+  // listing the bucket refuses, which only granting the permission fixes.
+  async deleteAll(options?: { signal?: AbortSignal }): Promise<void> {
+    const signal = options?.signal
+    const errors: unknown[] = []
+    // The trailing slash keeps a DID from matching another that it prefixes
+    for (const prefix of ['blocks', 'tmp', 'quarantine']) {
+      try {
+        await this.deletePrefix(`${prefix}/${this.did}/`, signal)
+      } catch (err) {
+        signal?.throwIfAborted()
+        errors.push(err)
+        if (err instanceof ListingDeniedError) break
+      }
+    }
+    if (errors.length) {
+      throw aggregateErrors(
+        errors,
+        `Failed to delete blobs for DID ${this.did}`,
+      )
+    }
+  }
+
+  // Goes on past a batch it fails to delete, then throws what failed. A
+  // listing that fails ends it, since the next page can't be found without it.
+  private async deletePrefix(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const errors: unknown[] = []
+    let ContinuationToken: string | undefined
+    do {
+      signal?.throwIfAborted()
+      let page: ListObjectsV2CommandOutput
+      try {
+        page = await this.client.listObjectsV2(
+          { Bucket: this.bucket, Prefix: prefix, ContinuationToken },
+          { abortSignal: signal },
+        )
+      } catch (err) {
+        signal?.throwIfAborted()
+        if (err instanceof S3ServiceException && err.name === 'AccessDenied') {
+          throw new ListingDeniedError(
+            `Listing bucket ${this.bucket} was denied: deleting an account's blobs needs s3:ListBucket on it`,
+            { cause: err },
+          )
+        }
+        errors.push(err)
+        break
+      }
+      const keys = page.Contents?.flatMap(({ Key }) => (Key ? [Key] : []))
+      if (keys?.length) {
+        try {
+          // A 200 can still report keys it failed to delete
+          const { Errors } = await this.client.deleteObjects(
+            {
+              Bucket: this.bucket,
+              Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+            },
+            { abortSignal: signal },
+          )
+          if (Errors?.length) {
+            const [first] = Errors
+            errors.push(
+              new Error(
+                `Failed to delete ${Errors.length} of ${keys.length} objects under ${prefix} (${first.Code}: ${first.Message})`,
+              ),
+            )
+          }
+        } catch (err) {
+          signal?.throwIfAborted()
+          errors.push(err)
+        }
+      }
+      ContinuationToken = page.IsTruncated
+        ? page.NextContinuationToken
+        : undefined
+    } while (ContinuationToken)
+    if (errors.length) {
+      throw aggregateErrors(errors, `Failed to delete prefix ${prefix}`)
+    }
+  }
+
+  async hasStored(cid: Cid): Promise<boolean> {
     return this.hasKey(this.getStoredPath(cid))
   }
 

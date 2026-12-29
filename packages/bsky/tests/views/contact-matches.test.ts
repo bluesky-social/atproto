@@ -1,42 +1,34 @@
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { describe, expect, vi } from 'vitest'
+import { ids } from '@atproto/api'
+import { usersSeed } from '@atproto/dev-env'
 import { GetMatchesResponse } from '../../src/proto/rolodex_pb.js'
+import { networkTestWithSeed } from '../_fixtures.js'
+
+const it = networkTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  await sc.createAccount('eve', {
+    handle: 'eve.test',
+    email: 'eve@test.com',
+    password: 'eve-pass',
+  })
+  await sc.createProfile(sc.dids.eve, 'Eve', 'Eve profile')
+  await sc.block(sc.dids.alice, sc.dids.bob)
+}).extend(
+  'networkOptions',
+  { scope: 'file' },
+  {
+    bsky: { rolodexUrl: 'http://localhost:1' },
+  },
+)
 
 describe('contact matches', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_contact_matches',
-      bsky: { rolodexUrl: 'http://localhost:1' },
-    })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await sc.createAccount('eve', {
-      handle: 'eve.test',
-      email: 'eve@test.com',
-      password: 'eve-pass',
-    })
-    await sc.createProfile(sc.dids.eve, 'Eve', 'Eve profile')
-    await sc.block(sc.dids.alice, sc.dids.bob)
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-
-  it('serves a page short of the limit after filtering blocked matches, and returns a cursor only when more matches are available', async () => {
+  it('serves a page short of the limit after filtering blocked matches, and returns a cursor only when more matches are available', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
     const subjects = [sc.dids.bob, sc.dids.carol, sc.dids.dan, sc.dids.eve]
     const getMatches = vi
       .spyOn(network.bsky.server.ctx.rolodexClient!, 'getMatches')

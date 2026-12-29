@@ -1,9 +1,9 @@
-import type * as http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { describe, expect, test } from 'vitest'
 import type { LexiconDoc } from '@atproto/lexicon'
 import { XRPCError, XRPCInvalidResponseError, XrpcClient } from '@atproto/xrpc'
 import * as xrpcServer from '../src/index.js'
-import { closeServer, createServer } from './_util.js'
+import { serveFixture, serverUrl } from './_fixtures.js'
+import { createServer } from './_util.js'
 
 const UPSTREAM_LEXICONS: LexiconDoc[] = [
   {
@@ -131,69 +131,79 @@ const MISMATCHED_LEXICONS: LexiconDoc[] = [
   },
 ]
 
+const it = test
+  .extend(
+    'upstreamUrl',
+    { scope: 'file' },
+    serveFixture(() => {
+      const upstreamServer = xrpcServer.createServer(UPSTREAM_LEXICONS, {
+        validateResponse: false,
+      }) // disable validateResponse to test client validation
+      upstreamServer.method('io.example.upstreamInvalidResponse', () => {
+        return { encoding: 'json', body: { something: 'else' } }
+      })
+      return upstreamServer
+    }),
+  )
+  .extend(
+    'upstreamClient',
+    { scope: 'file' },
+    ({ upstreamUrl }) => new XrpcClient(upstreamUrl, UPSTREAM_LEXICONS),
+  )
+  .extend(
+    'url',
+    { scope: 'file' },
+    async ({ upstreamClient }, { onCleanup }) => {
+      const server = xrpcServer.createServer(LEXICONS, {
+        validateResponse: false,
+      }) // disable validateResponse to test client validation
+      server.method('io.example.error', (ctx) => {
+        if (ctx.params.which === 'foo') {
+          throw new xrpcServer.InvalidRequestError('It was this one!', 'Foo')
+        } else if (ctx.params.which === 'bar') {
+          return { status: 400, error: 'Bar', message: 'It was that one!' }
+        } else {
+          return { status: 400 }
+        }
+      })
+      server.method('io.example.throwFalsyValue', () => {
+        throw ''
+      })
+      server.method('io.example.query', () => {
+        return undefined
+      })
+      // @ts-ignore We're intentionally giving the wrong response! -prf
+      server.method('io.example.invalidResponse', () => {
+        return { encoding: 'json', body: { something: 'else' } }
+      })
+      server.method('io.example.invalidUpstreamResponse', async () => {
+        await upstreamClient.call('io.example.upstreamInvalidResponse')
+        return {
+          encoding: 'json',
+        }
+      })
+      server.method('io.example.procedure', () => {
+        return undefined
+      })
+
+      const s = await createServer(server)
+      onCleanup(() => s[Symbol.asyncDispose]())
+      return serverUrl(s)
+    },
+  )
+  .extend(
+    'client',
+    { scope: 'file' },
+    ({ url }) => new XrpcClient(url, LEXICONS),
+  )
+  .extend(
+    'badClient',
+    { scope: 'file' },
+    ({ url }) => new XrpcClient(url, MISMATCHED_LEXICONS),
+  )
+
 describe('Errors', () => {
-  let upstreamS: http.Server
-  const upstreamServer = xrpcServer.createServer(UPSTREAM_LEXICONS, {
-    validateResponse: false,
-  }) // disable validateResponse to test client validation
-  upstreamServer.method('io.example.upstreamInvalidResponse', () => {
-    return { encoding: 'json', body: { something: 'else' } }
-  })
-
-  let upstreamClient: XrpcClient
-
-  let s: http.Server
-  const server = xrpcServer.createServer(LEXICONS, { validateResponse: false }) // disable validateResponse to test client validation
-  server.method('io.example.error', (ctx) => {
-    if (ctx.params.which === 'foo') {
-      throw new xrpcServer.InvalidRequestError('It was this one!', 'Foo')
-    } else if (ctx.params.which === 'bar') {
-      return { status: 400, error: 'Bar', message: 'It was that one!' }
-    } else {
-      return { status: 400 }
-    }
-  })
-  server.method('io.example.throwFalsyValue', () => {
-    throw ''
-  })
-  server.method('io.example.query', () => {
-    return undefined
-  })
-  // @ts-ignore We're intentionally giving the wrong response! -prf
-  server.method('io.example.invalidResponse', () => {
-    return { encoding: 'json', body: { something: 'else' } }
-  })
-  server.method('io.example.invalidUpstreamResponse', async () => {
-    await upstreamClient.call('io.example.upstreamInvalidResponse')
-    return {
-      encoding: 'json',
-    }
-  })
-  server.method('io.example.procedure', () => {
-    return undefined
-  })
-
-  let client: XrpcClient
-  let badClient: XrpcClient
-  beforeAll(async () => {
-    upstreamS = await createServer(upstreamServer)
-    const { port: upstreamPort } = upstreamS.address() as AddressInfo
-    upstreamClient = new XrpcClient(
-      `http://localhost:${upstreamPort}`,
-      UPSTREAM_LEXICONS,
-    )
-
-    s = await createServer(server)
-    const { port } = s.address() as AddressInfo
-    client = new XrpcClient(`http://localhost:${port}`, LEXICONS)
-    badClient = new XrpcClient(`http://localhost:${port}`, MISMATCHED_LEXICONS)
-  })
-  afterAll(async () => {
-    await closeServer(s)
-    await closeServer(upstreamS)
-  })
-
-  it('serves requests', async () => {
+  it('serves requests', async ({ client }) => {
     try {
       await client.call('io.example.error', {
         which: 'foo',
@@ -265,7 +275,10 @@ describe('Errors', () => {
     }
   })
 
-  it('serves error for missing/mismatch schemas', async () => {
+  it('serves error for missing/mismatch schemas', async ({
+    client,
+    badClient,
+  }) => {
     await client.call('io.example.query') // No error
     await client.call('io.example.procedure') // No error
     try {

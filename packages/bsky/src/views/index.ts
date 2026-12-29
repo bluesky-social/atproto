@@ -28,12 +28,13 @@ import {
   type AssociatedSiteStandardRecord,
   type SiteStandardDocument,
   type SiteStandardPublication,
+  getExternalRootRef,
   getSiteStandardRecordsFromRefs,
 } from '../hydration/external.js'
 import type { FeedItem, Like, Post, Repost } from '../hydration/feed.js'
 import type { Follow, Verification } from '../hydration/graph.js'
 import type { HydrationState } from '../hydration/hydrator.js'
-import type { Label } from '../hydration/label.js'
+import { type Label, isReservedLabelValue } from '../hydration/label.js'
 import {
   type RecordInfo,
   getStarterPackUriFromNotification,
@@ -41,12 +42,9 @@ import {
 } from '../hydration/util.js'
 import type { ImageUriBuilder } from '../image/uri.js'
 import { app, site } from '../lexicons/index.js'
-import { viewsLogger } from '../logger.js'
 import type { Notification } from '../proto/bsky_pb.js'
-import {
-  estimateReadingTimeMinutes,
-  validateStandardSiteRecordsForUrl,
-} from '../util/external/standard-site.js'
+import { estimateSiteStandardReadingTimeMinutes } from '../util/external/lexicons/site-standard.js'
+import { validateExternalEmbedRecord } from '../util/external/validation.js'
 import {
   postUriToPostgateUri,
   postUriToThreadgateUri,
@@ -191,6 +189,7 @@ export class Views {
       threadTagsHide: readonly string[]
       visibilityTagHide: string
       visibilityTagRankPrefix: string
+      externalRecordsSafeDomains?: readonly string[]
     },
   ) {}
 
@@ -336,13 +335,6 @@ export class Views {
     return {
       ...baseView,
       website: this.profileWebsite(did, state),
-      banner: actor.profile?.banner
-        ? this.imgUriBuilder.getPresetUri(
-            'banner',
-            did,
-            getBlobCidString(actor.profile.banner),
-          )
-        : undefined,
       followersCount: profileAggs?.followers ?? 0,
       followsCount: profileAggs?.follows ?? 0,
       postsCount: profileAggs?.posts ?? 0,
@@ -461,6 +453,13 @@ export class Views {
             'avatar',
             did,
             getBlobCidString(actor.profile.avatar),
+          )
+        : undefined,
+      banner: actor.profile?.banner
+        ? this.imgUriBuilder.getPresetUri(
+            'banner',
+            did,
+            getBlobCidString(actor.profile.banner),
           )
         : undefined,
       // associated.feedgens and associated.lists info not necessarily included
@@ -597,6 +596,23 @@ export class Views {
       new AtUri(uri).did,
       knownLikers.count,
       knownLikers.actors,
+      'actors',
+      state,
+    )
+  }
+
+  /** Personalized social proof for an external record, in interaction order. */
+  externalKnownInteractors(
+    uri: AtUriString,
+    state: HydrationState,
+  ): KnownLikers | undefined {
+    const viewer = state.ctx?.viewer
+    const known = viewer ? state.externalKnownInteractors?.get(uri) : undefined
+    if (!known) return
+    return this.knownSubjects(
+      new AtUri(uri).did,
+      known.count,
+      [...new Set(known.actors)].filter((did) => did !== viewer).slice(0, 3),
       'actors',
       state,
     )
@@ -948,9 +964,11 @@ export class Views {
       typeof record.createdAt === 'string'
         ? normalizeDatetimeAlways(record.createdAt)
         : (new Date(0).toISOString() as DatetimeString)
-    return record.labels.values.map(({ val }) => {
-      return { src, uri, cid, val, cts }
-    })
+    return record.labels.values
+      .filter(({ val }) => !isReservedLabelValue(val))
+      .map(({ val }) => {
+        return { src, uri, cid, val, cts }
+      })
   }
 
   labeler(
@@ -1144,11 +1162,16 @@ export class Views {
           ? this.embed(uri, post.record.embed, state, depth + 1)
           : undefined,
       bookmarkCount: aggs?.bookmarks ?? 0,
+      viewCount:
+        state.ctx?.viewer === authorDid
+          ? (state.postViewCounts?.get(uri) ?? undefined)
+          : undefined,
       replyCount: aggs?.replies ?? 0,
       repostCount: aggs?.reposts ?? 0,
       likeCount: aggs?.likes ?? 0,
       quoteCount: aggs?.quotes ?? 0,
       indexedAt: this.indexedAt(post).toISOString() as DatetimeString,
+      editedAt: post.editedAt?.toISOString() as DatetimeString | undefined,
       viewer: viewer
         ? {
             repost: viewer.repost,
@@ -2364,8 +2387,9 @@ export class Views {
     uri: AtUriString,
     state: HydrationState,
     now = Date.now(),
+    cid?: string,
   ): $Typed<ExternalRecordView> | undefined {
-    return externalRecordViewBase(this, uri, state, now)
+    return externalRecordViewBase(this, uri, state, now, cid)
   }
 
   externalEmbed(
@@ -2379,11 +2403,25 @@ export class Views {
     // records were hydrated `ssView` is `undefined` and the spread is a
     // no-op, leaving the base values in place. `associatedRefs` is set
     // last because the post is authoritative about what was pinned.
-    const ssView = this.externalEmbedFromStandardSite({
-      associatedRefs: embed.external.associatedRefs,
-      state,
-      assumedUrl: embed.external.uri,
-    })
+    const root = getExternalRootRef(embed.external.associatedRefs)
+    const verified =
+      root &&
+      validateExternalEmbedRecord({
+        ref: root,
+        url: embed.external.uri,
+        state,
+        safeDomains: this.opts.externalRecordsSafeDomains,
+      })
+    const ssView = verified
+      ? this.externalEmbedFromStandardSite({
+          associatedRefs: embed.external.associatedRefs,
+          state,
+          assumedUrl: embed.external.uri,
+        })
+      : undefined
+    const data = verified
+      ? this.externalRecordView(root.uri, state, undefined, root.cid)
+      : undefined
     // The author-supplied (scraped) thumbnail always wins when present —
     // it's the per-article OG image. Only when the embed has no thumb do
     // we fall back to whatever the SS overlay provides (the document's
@@ -2405,6 +2443,7 @@ export class Views {
         thumb: embeddedThumb ?? ssView?.thumb,
         associatedRefs: embed.external.associatedRefs,
       },
+      data,
     })
   }
 
@@ -2413,17 +2452,8 @@ export class Views {
    * and the global hydration state. Resolve the selected pinned root and its
    * publication dependency. Used by `externalEmbed`.
    *
-   * Returns a fully-populated `viewExternal['external']` shape (including
-   * the required `uri`/`title`/`description`), or `undefined` if the
-   * records didn't hydrate, didn't pass URL validation, or couldn't
-   * supply the required fields. Callers spread the result over a base
-   * view to layer SS-derived fields on top of post-author-supplied ones.
-   *
-   * `assumedUrl` is the canonical web URL the embed claims to represent
-   * (the post's `external.uri` on the read path, the request's `url` on
-   * compose). Validation logic uses it to confirm the SS records actually
-   * back that URL, and the same value is echoed back as `uri` on the
-   * returned overlay.
+   * The caller must validate the record-to-URL association before rendering.
+   * Returns `undefined` for unavailable records or missing display fields.
    */
   externalEmbedFromStandardSite({
     associatedRefs,
@@ -2460,21 +2490,12 @@ export class Views {
   /**
    * Compose-path entry point: caller already knows which document and
    * publication backed the request and has them in hand (e.g. from
-   * `getStandardSiteRecordsForUri`). Skips the by-ref lookup
+   * `getSiteStandardRecordsForUri`). Skips the by-ref lookup
    * that `externalEmbedFromStandardSite` does. Used by
    * `getEmbedExternalView`.
    *
-   * Returns a fully-populated `viewExternal['external']` shape (including
-   * the required `uri`/`title`/`description`), or `undefined` if any of
-   * the validation gates rejected the pair or the records couldn't
-   * supply the required fields.
-   *
-   * `state` is still needed for label hydration. `assumedUrl` is the
-   * canonical web URL the embed claims to represent (the post's
-   * `external.uri` on the read path, the request's `url` on compose);
-   * validation logic uses it to confirm the SS records actually back that
-   * URL, and the same value is echoed back as `uri` on the returned
-   * overlay.
+   * The caller must validate the record-to-URL association before rendering.
+   * `assumedUrl` is echoed as the overlay's URL, not inferred from the records.
    */
   externalEmbedFromStandardSiteRecords({
     document,
@@ -2488,30 +2509,7 @@ export class Views {
     state: HydrationState
     assumedUrl: string
   }): ExternalEmbedView['external'] | undefined {
-    // Three layers of validation gate this overlay:
-    //
-    //  1. Generic hydration nulls taken-down records individually, and
-    //     `externalEmbedFromStandardSite` rejects a moderated root or dependency.
-    //  2. The read-path selection resolves the pinned root and its named
-    //     publication dependency; an unavailable root never falls back to a
-    //     discarded authored ref. The compose path selects its own pair.
-    //  3. `validateStandardSiteRecordsForUrl` below re-checks the doc/pub
-    //     relationship and that the records back the URL the embed claims
-    //     (see `util/external/standard-site.ts`).
-    //
-    // If any layer rejected, callers see `undefined` and fall back to the
-    // bare embed rather than render partial / disagreeing enrichment.
     if (!document && !publication) return undefined
-    if (!validateStandardSiteRecordsForUrl(document, publication, assumedUrl)) {
-      viewsLogger.warn(
-        {
-          documentUri: document?.ref.uri,
-          publicationUri: publication?.ref.uri,
-        },
-        'site.standard URL validation failed',
-      )
-      return undefined
-    }
 
     // viewExternal requires `title` and `description`. If neither side of
     // the pair supplies usable values for both, there's no enrichment to
@@ -2558,7 +2556,7 @@ export class Views {
       overlay.updatedAt = document.info.record.updatedAt
     }
     const readingTime = document?.info.record.textContent
-      ? estimateReadingTimeMinutes(document.info.record.textContent)
+      ? estimateSiteStandardReadingTimeMinutes(document.info.record.textContent)
       : undefined
     if (readingTime !== undefined) overlay.readingTime = readingTime
 
@@ -2674,6 +2672,7 @@ export class Views {
       opThreadPostIndex: postInfo?.opThreadPostIndex,
       opThreadPostCount: postInfo?.opThreadPostCount,
       indexedAt: postView.indexedAt,
+      editedAt: postView.editedAt,
       embeds: depth > 1 ? undefined : postView.embed ? [postView.embed] : [],
     })
   }

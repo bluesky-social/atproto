@@ -1,5 +1,5 @@
 import type { LexValue } from '@atproto/lex-data'
-import type { InferInput, Schema, Validator } from '../core.js'
+import type { InferInput, InferOutput, Schema, Validator } from '../core.js'
 import { type ObjectSchema, object } from './object.js'
 
 export type { LexValue }
@@ -10,7 +10,7 @@ type ToBodyMime<TEncoding extends string> = TEncoding extends '*/*'
     ? `${T}/${string}`
     : TEncoding
 
-type ToBodyType<
+type ToBodyInput<
   TEncoding extends string,
   TSchema,
   TBinary,
@@ -20,18 +20,54 @@ type ToBodyType<
     ? LexValue
     : TBinary
 
+type ToBodyOutput<
+  TEncoding extends string,
+  TSchema,
+  TBinary,
+> = TSchema extends Schema
+  ? InferOutput<TSchema>
+  : TEncoding extends `application/json`
+    ? LexValue
+    : TBinary
+
 /**
- * Infers the type of a Payload's encoding and body.
+ * Infers the type of a Payload's encoding and body, **pre-parse**: the body as
+ * its producer writes it, accepted by the payload's schema. Fields with
+ * defaults are optional.
  *
  * @template TPayload - The Payload type
- * @template TBody - Fallback body type for non-JSON encodings
+ * @template TBinary - Fallback body type for non-JSON encodings
+ * @see {@link InferPayloadOutput} for the post-parse type
  */
-export type InferPayload<TPayload extends Payload, TBinary> =
+export type InferPayloadInput<TPayload extends Payload, TBinary> =
   TPayload extends Payload<infer TEncoding, infer TSchema>
     ? TEncoding extends string
       ? {
           encoding: ToBodyMime<TEncoding>
-          body: ToBodyType<TEncoding, TSchema, TBinary>
+          body: ToBodyInput<TEncoding, TSchema, TBinary>
+        }
+      : undefined
+    : never
+
+export type {
+  /** @deprecated Use {@link InferPayloadInput} instead */
+  InferPayloadInput as InferPayload,
+}
+
+/**
+ * Infers the type of a Payload's encoding and body, **post-parse**: the body as
+ * returned by parsing it with the payload's schema. Defaults are applied.
+ *
+ * @template TPayload - The Payload type
+ * @template TBinary - Fallback body type for non-JSON encodings
+ * @see {@link InferPayloadInput} for the pre-parse type
+ */
+export type InferPayloadOutput<TPayload extends Payload, TBinary> =
+  TPayload extends Payload<infer TEncoding, infer TSchema>
+    ? TEncoding extends string
+      ? {
+          encoding: ToBodyMime<TEncoding>
+          body: ToBodyOutput<TEncoding, TSchema, TBinary>
         }
       : undefined
     : never
@@ -51,15 +87,38 @@ export type InferPayloadEncoding<TPayload extends Payload> =
     : never
 
 /**
- * Infers the body type from a Payload and fallback type.
+ * Infers the body type of a Payload, **pre-parse**: the body as its producer
+ * writes it, accepted by the payload's schema. Fields with defaults are
+ * optional.
  *
  * @template TPayload - The Payload type
- * @template TBody - Fallback body type for non-JSON encodings without schema
+ * @template TBinary - Fallback body type for non-JSON encodings without schema
+ * @see {@link InferPayloadBodyOutput} for the post-parse type
  */
-export type InferPayloadBody<TPayload extends Payload, TBinary> =
+export type InferPayloadBodyInput<TPayload extends Payload, TBinary> =
   TPayload extends Payload<infer TEncoding, infer TSchema>
     ? TEncoding extends string
-      ? ToBodyType<TEncoding, TSchema, TBinary>
+      ? ToBodyInput<TEncoding, TSchema, TBinary>
+      : undefined
+    : never
+
+export type {
+  /** @deprecated Use {@link InferPayloadBodyInput} instead */
+  InferPayloadBodyInput as InferPayloadBody,
+}
+
+/**
+ * Infers the body type of a Payload, **post-parse**: the body as returned by
+ * parsing it with the payload's schema. Defaults are applied.
+ *
+ * @template TPayload - The Payload type
+ * @template TBinary - Fallback body type for non-JSON encodings without schema
+ * @see {@link InferPayloadBodyInput} for the pre-parse type
+ */
+export type InferPayloadBodyOutput<TPayload extends Payload, TBinary> =
+  TPayload extends Payload<infer TEncoding, infer TSchema>
+    ? TEncoding extends string
+      ? ToBodyOutput<TEncoding, TSchema, TBinary>
       : undefined
     : never
 

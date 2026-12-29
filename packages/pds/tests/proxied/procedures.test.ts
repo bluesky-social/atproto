@@ -1,35 +1,15 @@
-import type { AtpAgent } from '@atproto/api'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { networkTestWithSeed } from '../_fixtures.js'
 import basicSeed from '../seeds/basic.js'
 
+const it = networkTestWithSeed((sc) =>
+  basicSeed(sc, { addModLabels: sc.network.bsky }),
+)
+
 describe('proxies appview procedures', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'proxy_procedures',
-    })
-    agent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc, { addModLabels: network.bsky })
-    await network.processAll()
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('maintains muted actors.', async () => {
+  it('maintains muted actors.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     try {
       // mute actors
       await agent.api.app.bsky.graph.muteActor(
@@ -90,7 +70,9 @@ describe('proxies appview procedures', () => {
     }
   })
 
-  it('maintains muted actor lists.', async () => {
+  it('maintains muted actor lists.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice, bob, carol } = sc.dids
     // setup lists
     const bobList = await agent.api.app.bsky.graph.list.create(
       { repo: bob },
@@ -173,7 +155,9 @@ describe('proxies appview procedures', () => {
     }
   })
 
-  it('maintains notification last seen state.', async () => {
+  it('maintains notification last seen state.', async ({ network, sc }) => {
+    const agent = network.pds.getAgent()
+    const { alice } = sc.dids
     // check original notifs
     const { data: result1 } =
       await agent.api.app.bsky.notification.listNotifications(

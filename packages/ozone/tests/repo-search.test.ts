@@ -1,29 +1,16 @@
-import {
-  type AtpAgent,
-  type ToolsOzoneModerationSearchRepos,
-  ids,
-} from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { type ToolsOzoneModerationSearchRepos, ids } from '@atproto/api'
+import { ozoneTest } from './_fixtures.js'
 import { paginateAll } from './_util.js'
 
-describe('admin repo search view', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-  let headers: { [s: string]: string }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_admin_repo_search',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
+// @NOTE auto: the tests that only read `network` search the accounts this
+// creates.
+const it = ozoneTest.extend(
+  'sc',
+  { scope: 'file', auto: true },
+  async ({ network }) => {
+    const sc = network.getSeedClient()
+    const modClient = network.ozone.getModClient()
     await Promise.all(
       (
         [
@@ -58,17 +45,8 @@ describe('admin repo search view', () => {
         }),
       ),
     )
-    headers = await network.ozone.modHeaders(
-      ids.ToolsOzoneModerationSearchRepos,
-    )
     await network.processAll()
-  }, 120_000) // @NOTE seeding can take a while
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  beforeAll(async () => {
     await modClient.emitEvent({
       event: { $type: 'tools.ozone.moderation.defs#modEventTakedown' },
       subject: {
@@ -76,10 +54,17 @@ describe('admin repo search view', () => {
         did: sc.dids['cara-wiegand69.test'],
       },
     })
-    await network.ozone.processAll()
-  })
+    await network.processAll()
+    return sc
+  },
+)
 
-  it('gives relevant results', async () => {
+describe('admin repo search view', () => {
+  it('gives relevant results', async ({ network }) => {
+    const agent = network.ozone.getAgent()
+    const headers = await network.ozone.modHeaders(
+      ids.ToolsOzoneModerationSearchRepos,
+    )
     const result = await agent.api.tools.ozone.moderation.searchRepos(
       { term: 'car' },
       { headers },
@@ -108,7 +93,11 @@ describe('admin repo search view', () => {
     shouldNotContain.forEach((handle) => expect(handles).not.toContain(handle))
   })
 
-  it('finds repo by did', async () => {
+  it('finds repo by did', async ({ network, sc }) => {
+    const agent = network.ozone.getAgent()
+    const headers = await network.ozone.modHeaders(
+      ids.ToolsOzoneModerationSearchRepos,
+    )
     const term = sc.dids['cara-wiegand69.test']
     const res = await agent.api.tools.ozone.moderation.searchRepos(
       { term },
@@ -119,7 +108,11 @@ describe('admin repo search view', () => {
     expect(res.data.repos[0].did).toEqual(term)
   })
 
-  it('paginates with term', async () => {
+  it('paginates with term', async ({ network }) => {
+    const agent = network.ozone.getAgent()
+    const headers = await network.ozone.modHeaders(
+      ids.ToolsOzoneModerationSearchRepos,
+    )
     const results = (results: ToolsOzoneModerationSearchRepos.OutputSchema[]) =>
       results.flatMap((res) => res.repos)
     const paginator = async (cursor?: string) => {
@@ -144,7 +137,11 @@ describe('admin repo search view', () => {
     expect(results(paginatedAll)).toEqual(results([full.data]))
   })
 
-  it('paginates without term', async () => {
+  it('paginates without term', async ({ network }) => {
+    const agent = network.ozone.getAgent()
+    const headers = await network.ozone.modHeaders(
+      ids.ToolsOzoneModerationSearchRepos,
+    )
     const results = (results: ToolsOzoneModerationSearchRepos.OutputSchema[]) =>
       results.flatMap((res) => res.repos)
     const paginator = async (cursor?: string) => {

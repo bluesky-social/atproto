@@ -18,12 +18,12 @@ import { dbLogger } from '../../../../logger.js'
 import {
   BadCommitSwapError,
   BadRecordSwapError,
-  InvalidRecordError,
   type PreparedCreate,
   type PreparedUpdate,
   prepareCreate,
   prepareUpdate,
 } from '../../../../repo/index.js'
+import { recordWriteInputOptions } from '../../../record-input.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.repo.putRecord, {
@@ -55,6 +55,7 @@ export default function (server: Server, ctx: AppContext) {
     ],
     opts: {
       jsonLimit: 1_000_000,
+      inputProcessingOptions: recordWriteInputOptions(1),
     },
     handler: async ({ auth, input }) => {
       const {
@@ -115,17 +116,9 @@ export default function (server: Server, ctx: AppContext) {
             validate,
           }
 
-          let write: PreparedCreate | PreparedUpdate
-          try {
-            write = isUpdate
-              ? await prepareUpdate(writeInfo)
-              : await prepareCreate(writeInfo)
-          } catch (err) {
-            if (err instanceof InvalidRecordError) {
-              throw new InvalidRequestError(err.message)
-            }
-            throw err
-          }
+          const write: PreparedCreate | PreparedUpdate = isUpdate
+            ? await prepareUpdate(writeInfo)
+            : await prepareCreate(writeInfo)
 
           // no-op
           if (current && current.cid === write.cid.toString()) {

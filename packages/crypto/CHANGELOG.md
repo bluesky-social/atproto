@@ -1,5 +1,23 @@
 # @atproto/crypto
 
+## 0.5.9
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `hmacSha256()`, plus `hkdfExtractSha256()` and `hkdfExpandSha256()` for the extract and expand steps of HKDF-SHA256 (RFC 5869).
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `P256Keypair#ecdh()`, returning the x-coordinate of the ECDH shared point with another P-256 public key.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add a `format` option (`'compact'` or `'der'`) to `VerifyOptions`, so a `verifySignature()` caller can accept high-S signatures (`allowMalleableSig`) while still requiring compact encoding.
+
+## 0.5.8
+
+### Patch Changes
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export the `DidKey` type (`` `did:key:${string}` ``), returned by `formatDidKey()` and `formatDidVerificationMethod()`.
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `formatDidVerificationMethod()` to convert a DID document verification method (`Multikey`, `EcdsaSecp256r1VerificationKey2019` or `EcdsaSecp256k1VerificationKey2019`) into a `did:key`.
+
 ## 0.5.7
 
 ### Patch Changes

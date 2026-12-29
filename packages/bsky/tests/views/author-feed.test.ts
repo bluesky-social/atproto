@@ -1,13 +1,5 @@
 import assert from 'node:assert'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   AppBskyActorProfile,
   AppBskyEmbedGallery,
@@ -17,14 +9,17 @@ import {
   AppBskyFeedDefs,
   type AppBskyFeedGetAuthorFeed,
   AppBskyFeedPost,
-  type AtpAgent,
   asPredicate,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, authorFeedSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import {
+  type SeedClient,
+  type TestNetwork,
+  authorFeedSeed,
+} from '@atproto/dev-env'
 import { Gate } from '../../src/feature-gates/gates.js'
 import { uriToDid } from '../../src/util/uris.js'
+import { networkTestWithSeed } from '../_fixtures.js'
 import {
   forSnapshot,
   paginateAll,
@@ -47,51 +42,61 @@ const removeKnownLikers = (value: unknown): void => {
   Object.values(value).forEach(removeKnownLikers)
 }
 
-describe('pds author feed views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
+const it = networkTestWithSeed(async (sc) => {
+  vi.spyOn(sc.network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
+    () => ({
+      Gate,
+      checkGate: (gate) => gate === Gate.KnownLikersFeedEnable,
+      checkGates: (gates) =>
+        new Map(
+          gates.map((gate) => [gate, gate === Gate.KnownLikersFeedEnable]),
+        ),
+    }),
+  )
+  await authorFeedSeed(sc)
+})
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let dan: DidString
-  let eve: DidString
+async function createAndPinPost(network: TestNetwork, sc: SeedClient) {
+  const pdsAgent = network.pds.getAgent()
+  const { alice } = sc.dids
+  const post = await sc.post(alice, 'pinned post')
+  await network.processAll()
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_author_feed',
-    })
-    vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
-      () => ({
-        Gate,
-        checkGate: (gate) => gate === Gate.KnownLikersFeedEnable,
-        checkGates: (gates) =>
-          new Map(
-            gates.map((gate) => [gate, gate === Gate.KnownLikersFeedEnable]),
-          ),
-      }),
-    )
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await authorFeedSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    dan = sc.dids.dan
-    eve = sc.dids.eve
+  const profile = await pdsAgent.com.atproto.repo.getRecord({
+    repo: alice,
+    collection: 'app.bsky.actor.profile',
+    rkey: 'self',
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+  assert(isValidProfile(profile.data.value))
+
+  const newProfile: AppBskyActorProfile.Record = {
+    ...profile.data.value,
+    pinnedPost: {
+      uri: post.ref.uriStr,
+      cid: post.ref.cid.toString(),
+    },
+  }
+
+  await sc.updateProfile(alice, newProfile)
+
+  await network.processAll()
+
+  return post
+}
+
+describe('pds author feed views', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
   // @TODO(bsky) blocked by actor takedown via labels.
   // @TODO(bsky) blocked by record takedown via labels.
 
-  it('fetches full author feeds for self (sorted, minimal viewer state).', async () => {
+  it('fetches full author feeds for self (sorted, minimal viewer state).', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol, dan } = sc.dids
     const aliceForAlice = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: sc.accounts[alice].handle },
       {
@@ -141,7 +146,9 @@ describe('pds author feed views', () => {
     expect(forSnapshot(danForDan.data.feed)).toMatchSnapshot()
   })
 
-  it("reflects fetching user's state in the feed.", async () => {
+  it("reflects fetching user's state in the feed.", async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol } = sc.dids
     const aliceForCarol = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: sc.accounts[alice].handle },
       {
@@ -161,7 +168,9 @@ describe('pds author feed views', () => {
     expect(forSnapshot(aliceForCarol.data.feed)).toMatchSnapshot()
   })
 
-  it('returns known likers', async () => {
+  it('returns known likers', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol } = sc.dids
     const carolForAlice = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: sc.accounts[carol].handle },
       {
@@ -181,7 +190,9 @@ describe('pds author feed views', () => {
     expect(post?.post.viewer?.knownLikers?.count).toBe(1)
   })
 
-  it('paginates', async () => {
+  it('paginates', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, dan } = sc.dids
     const results = (results: AppBskyFeedGetAuthorFeed.OutputSchema[]) =>
       results.flatMap((res) => res.feed)
     const paginator = async (cursor?: string) => {
@@ -237,7 +248,12 @@ describe('pds author feed views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
-  it('fills a limited author feed after an entirely filtered page', async () => {
+  it('fills a limited author feed after an entirely filtered page', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { dan } = sc.dids
     const author = await sc.createAccount('author-feed-page-fill', {
       handle: 'author-fill.test',
       email: 'author-feed-page-fill@example.com',
@@ -300,7 +316,123 @@ describe('pds author feed views', () => {
     expect(data.cursor).toBeUndefined()
   })
 
-  it('fetches results unauthed.', async () => {
+  it('includes authored posts and replies without reposts only when requested', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { eve } = sc.dids
+    const { data: defaultFeed } = await agent.api.app.bsky.feed.getAuthorFeed({
+      actor: eve,
+    })
+    const { data: mixedFeed } = await agent.api.app.bsky.feed.getAuthorFeed({
+      actor: eve,
+      filter: 'posts_with_replies',
+    })
+    expect(mixedFeed).toEqual(defaultFeed)
+    expect(
+      mixedFeed.feed.some((item) =>
+        AppBskyFeedDefs.isReasonRepost(item.reason),
+      ),
+    ).toBe(true)
+
+    const hydrateFeedItems = vi.spyOn(
+      network.bsky.ctx.hydrator,
+      'hydrateFeedItems',
+    )
+    try {
+      const { data } = await agent.api.app.bsky.feed.getAuthorFeed({
+        actor: eve,
+        filter: 'posts_and_replies_only',
+      })
+      expect(data.feed).toEqual(
+        mixedFeed.feed.filter(
+          (item) => !AppBskyFeedDefs.isReasonRepost(item.reason),
+        ),
+      )
+      expect(data.feed.some((item) => item.reply)).toBe(true)
+      expect(data.feed.some((item) => !item.reply)).toBe(true)
+      expect(data.feed.every((item) => item.post.author.did === eve)).toBe(true)
+      expect(hydrateFeedItems).toHaveBeenCalled()
+      for (const [items] of hydrateFeedItems.mock.calls) {
+        expect(items.every((item) => !item.repost)).toBe(true)
+      }
+    } finally {
+      hydrateFeedItems.mockRestore()
+    }
+  })
+
+  it('bounds repost scanning and continues to older authored content', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const author = await sc.createAccount('author-feed-reposts', {
+      handle: 'author-reposts.test',
+      email: 'author-reposts@example.com',
+      password: 'hunter2',
+    })
+    const source = await sc.createAccount('author-feed-repost-source', {
+      handle: 'repost-source.test',
+      email: 'author-repost-source@example.com',
+      password: 'hunter2',
+    })
+    const post = await sc.post(author.did, 'older authored post')
+    await network.processAll()
+    const reply = await sc.reply(
+      author.did,
+      post.ref,
+      post.ref,
+      'authored reply',
+    )
+    await network.processAll()
+    await sc.repost(author.did, post.ref)
+    for (let i = 0; i < 10; i++) {
+      const otherPost = await sc.post(source.did, `reposted post ${i}`)
+      await sc.repost(author.did, otherPost.ref)
+    }
+    await network.processAll()
+
+    const getAuthorFeed = vi.spyOn(network.bsky.ctx.dataplane, 'getAuthorFeed')
+    try {
+      const params = {
+        actor: author.did,
+        filter: 'posts_and_replies_only',
+        limit: 1,
+      }
+      const { data: first } =
+        await agent.api.app.bsky.feed.getAuthorFeed(params)
+      expect(first.feed).toEqual([])
+      expect(first.cursor).toBeDefined()
+      expect(getAuthorFeed).toHaveBeenCalledTimes(10)
+
+      getAuthorFeed.mockClear()
+      const { data: second } = await agent.api.app.bsky.feed.getAuthorFeed({
+        ...params,
+        cursor: first.cursor,
+      })
+      expect(second.feed.map((item) => item.post.uri)).toEqual([
+        reply.ref.uriStr,
+      ])
+      expect(second.cursor).toBeDefined()
+      expect(second.cursor).not.toBe(first.cursor)
+      expect(getAuthorFeed).toHaveBeenCalledTimes(2)
+
+      const { data: last } = await agent.api.app.bsky.feed.getAuthorFeed({
+        ...params,
+        cursor: second.cursor,
+      })
+      expect(last.feed.map((item) => item.post.uri)).toEqual([post.ref.uriStr])
+      expect(last.feed[0].reason).toBeUndefined()
+      expect(last.cursor).toBeUndefined()
+    } finally {
+      getAuthorFeed.mockRestore()
+    }
+  })
+
+  it('fetches results unauthed.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     const { data: authed } = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: sc.accounts[alice].handle },
       {
@@ -334,7 +466,9 @@ describe('pds author feed views', () => {
     )
   })
 
-  it('non-admins blocked by actor takedown.', async () => {
+  it('non-admins blocked by actor takedown.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol } = sc.dids
     const { data: preBlock } = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: alice },
       {
@@ -364,7 +498,9 @@ describe('pds author feed views', () => {
 
     const attemptAsAdmin = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: alice },
-      { headers: network.bsky.adminAuthHeaders() },
+      {
+        headers: await network.modServiceHeaders(ids.AppBskyFeedGetAuthorFeed),
+      },
     )
     expect(attemptAsAdmin.data.feed.length).toEqual(preBlock.feed.length)
 
@@ -374,7 +510,9 @@ describe('pds author feed views', () => {
     })
   })
 
-  it('blocked by record takedown.', async () => {
+  it('blocked by record takedown.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol } = sc.dids
     const { data: preBlock } = await agent.api.app.bsky.feed.getAuthorFeed(
       { actor: alice },
       {
@@ -406,7 +544,11 @@ describe('pds author feed views', () => {
         ),
         agent.api.app.bsky.feed.getAuthorFeed(
           { actor: alice },
-          { headers: network.bsky.adminAuthHeaders() },
+          {
+            headers: await network.modServiceHeaders(
+              ids.AppBskyFeedGetAuthorFeed,
+            ),
+          },
         ),
       ])
 
@@ -425,7 +567,9 @@ describe('pds author feed views', () => {
     })
   })
 
-  it('can filter by posts_with_media', async () => {
+  it('can filter by posts_with_media', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { bob, carol, dan } = sc.dids
     const { data: carolFeed } = await agent.api.app.bsky.feed.getAuthorFeed({
       actor: carol,
       filter: 'posts_with_media',
@@ -463,7 +607,10 @@ describe('pds author feed views', () => {
     expect(danFeed.feed.length).toEqual(0)
   })
 
-  it('can filter by posts_with_video', async () => {
+  it('can filter by posts_with_video', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { bob, carol, dan } = sc.dids
     const { data: carolFeedBefore } =
       await agent.api.app.bsky.feed.getAuthorFeed({
         actor: carol,
@@ -526,7 +673,10 @@ describe('pds author feed views', () => {
     expect(danFeed.feed.length).toEqual(0)
   })
 
-  it('includes gallery posts in posts_with_media', async () => {
+  it('includes gallery posts in posts_with_media', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
+    const { dan } = sc.dids
     const { data: blob1 } = await pdsAgent.api.com.atproto.repo.uploadBlob(
       Buffer.from('gallery-image-1'),
       {
@@ -572,7 +722,9 @@ describe('pds author feed views', () => {
     assert(AppBskyEmbedGallery.isView(danFeed.feed[0].post.embed))
   })
 
-  it('filters by posts_no_replies', async () => {
+  it('filters by posts_no_replies', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { carol, dan } = sc.dids
     const { data: carolFeed } = await agent.api.app.bsky.feed.getAuthorFeed({
       actor: carol,
       filter: 'posts_no_replies',
@@ -602,7 +754,12 @@ describe('pds author feed views', () => {
     ).toBeTruthy()
   })
 
-  it('posts_and_author_threads includes self-replies', async () => {
+  it('posts_and_author_threads includes self-replies', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { eve } = sc.dids
     const { data: eveFeed } = await agent.api.app.bsky.feed.getAuthorFeed({
       actor: eve,
       filter: 'posts_and_author_threads',
@@ -651,36 +808,14 @@ describe('pds author feed views', () => {
   })
 
   describe('pins', () => {
-    async function createAndPinPost() {
-      const post = await sc.post(alice, 'pinned post')
-      await network.processAll()
-
-      const profile = await pdsAgent.com.atproto.repo.getRecord({
-        repo: alice,
-        collection: 'app.bsky.actor.profile',
-        rkey: 'self',
-      })
-
-      assert(isValidProfile(profile.data.value))
-
-      const newProfile: AppBskyActorProfile.Record = {
-        ...profile.data.value,
-        pinnedPost: {
-          uri: post.ref.uriStr,
-          cid: post.ref.cid.toString(),
-        },
-      }
-
-      await sc.updateProfile(alice, newProfile)
-
-      await network.processAll()
-
-      return post
-    }
-
-    it('params.includePins = true, pin is in first page of results', async () => {
+    it('params.includePins = true, pin is in first page of results', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
       await sc.post(alice, 'not pinned post')
-      const post = await createAndPinPost()
+      const post = await createAndPinPost(network, sc)
       await sc.post(alice, 'not pinned post')
       await network.processAll()
       const { data } = await agent.api.app.bsky.feed.getAuthorFeed(
@@ -708,8 +843,13 @@ describe('pds author feed views', () => {
       expect(forSnapshot(data.feed)).toMatchSnapshot()
     })
 
-    it('params.includePins = true, pin is NOT in first page of results', async () => {
-      const post = await createAndPinPost()
+    it('params.includePins = true, pin is NOT in first page of results', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const post = await createAndPinPost(network, sc)
       await sc.post(alice, 'not pinned post')
       await sc.post(alice, 'not pinned post')
       await network.processAll()
@@ -756,8 +896,10 @@ describe('pds author feed views', () => {
       expect(forSnapshot(page2.feed)).toMatchSnapshot()
     })
 
-    it('params.includePins = false', async () => {
-      const post = await createAndPinPost()
+    it('params.includePins = false', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const { alice } = sc.dids
+      const post = await createAndPinPost(network, sc)
       const { data } = await agent.api.app.bsky.feed.getAuthorFeed(
         { actor: sc.accounts[alice].handle },
         {
@@ -776,7 +918,10 @@ describe('pds author feed views', () => {
       expect(forSnapshot(data.feed)).toMatchSnapshot()
     })
 
-    it("cannot pin someone else's post", async () => {
+    it("cannot pin someone else's post", async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
+      const { alice, bob } = sc.dids
       const bobPost = await sc.post(bob, 'pinned post')
       await sc.post(alice, 'not pinned post')
       await network.processAll()

@@ -1,5 +1,5 @@
 import type { DidString } from '@atproto/lex-schema'
-import { mergeHeaders } from './util.js'
+import { mergeHeaders } from './headers.js'
 
 /**
  * A function that performs HTTP requests towards a service endpoint.
@@ -9,6 +9,15 @@ import { mergeHeaders } from './util.js'
  * configuration. The handler can also be responsible for adding any necessary
  * headers, such as authorization tokens.
  *
+ * Redirects must be handled as WHATWG `fetch()` does, according to
+ * `init.redirect` ("follow" when unset). In particular, when following a
+ * redirect to another origin, the `Authorization` header (along with
+ * `Proxy-Authorization` and `Cookie`) must not be forwarded to that origin.
+ * This is the behavior of handlers that delegate to a spec compliant `fetch()`
+ * implementation. Credentials added by the handler must only ever be sent to
+ * the origin they are intended for.
+ *
+ * @see {@link https://fetch.spec.whatwg.org/#http-redirect-fetch}
  * @param path - The URL path (pathname + query parameters) without the origin
  * @param init - Standard fetch RequestInit options
  * @returns A Promise resolving to the HTTP Response
@@ -22,6 +31,67 @@ export type FetchHandler = (
   path: `/${string}`,
   init: RequestInit,
 ) => Promise<Response>
+
+/**
+ * The per-subscription options a {@link WebSocketHandler} receives.
+ */
+export type WebSocketHandlerOptions = {
+  /**
+   * Ends the stream when aborted, closing its connection. The iterator rejects
+   * with the abort reason.
+   */
+  signal?: AbortSignal
+  /**
+   * Headers of the upgrade requests, taking precedence over the handler's own.
+   */
+  headers?: HeadersInit
+}
+
+/**
+ * A function that opens a stream of binary WebSocket messages towards a
+ * service endpoint, used for XRPC subscriptions. The WebSocket counterpart of
+ * {@link FetchHandler}: the handler is responsible for adding the origin (with
+ * a `ws(s)` protocol) to the provided path, and any connection configuration
+ * (headers, liveness, …).
+ *
+ * The handler owns the connection lifecycle, and may reconnect (with a new
+ * path) when a connection fails, so a stream can span several connections. A
+ * frame that fails to decode or validate is handed back through the iterator's
+ * `throw()`, when it implements one, so the handler can drop the connection
+ * that delivered it and decide whether to reconnect, typically with
+ * `isRetryableSubscriptionError()`.
+ *
+ * @throws {TransientError} if the connection fails and the error is classified as transient or not.
+ * @see {@link AgentConfig.websocket} for building one with {@link buildAgent}.
+ */
+export type WebSocketHandler = (
+  /**
+   * Returns the URL (pathname + query parameters) to connect to, without the
+   * origin. Must be invoked before every connection, reconnects included, since
+   * the query parameters (e.g. a cursor) can change between connections.
+   */
+  path: () => Promise<`/${string}`>,
+  options: WebSocketHandlerOptions,
+) => AsyncIterable<Uint8Array<ArrayBuffer>>
+
+/**
+ * A function that opens a stream of binary WebSocket messages towards a URL:
+ * the WebSocket counterpart of `fetch()`, from which {@link buildAgent} builds
+ * a {@link WebSocketHandler}. `@atproto/lex-rpc/subscription` exports
+ * `defaultWebsocket`, over `@atproto/ws-client` (whose `websocket()` is
+ * compatible once set to binary frames), and `createWebSocketFactory()`, to
+ * create one with other connection options.
+ *
+ * The (`ws:` or `wss:`) URL is given as a function, that must be invoked before
+ * every connection (reconnects included), since its query parameters (e.g. a
+ * cursor) can change between connections.
+ *
+ * @see {@link WebSocketHandler} for the expected behavior of the stream.
+ */
+export type WebSocketFactory = (
+  url: () => Promise<URL>,
+  options: WebSocketHandlerOptions,
+) => AsyncIterable<Uint8Array<ArrayBuffer>>
 
 /**
  * Core interface for making XRPC requests towards a specific service.
@@ -55,6 +125,11 @@ export interface Agent {
   readonly did?: DidString
   /** The fetch handler used to make HTTP requests. */
   fetchHandler: FetchHandler
+  /**
+   * The WebSocket handler used to open XRPC subscriptions, if the agent
+   * supports them.
+   */
+  websocketHandler?: WebSocketHandler
 }
 
 export interface AccountAgent extends Agent {
@@ -70,8 +145,15 @@ export function isAgent(value: unknown): value is Agent {
     typeof value.fetchHandler === 'function' &&
     (!('did' in value) ||
       value.did === undefined ||
-      typeof value.did === 'string')
+      typeof value.did === 'string') &&
+    (!('websocketHandler' in value) ||
+      value.websocketHandler === undefined ||
+      typeof value.websocketHandler === 'function')
   )
+}
+
+export function isAccountAgent(agent: Agent): agent is AccountAgent {
+  return agent.did != null
 }
 
 export type AgentConfig = {
@@ -90,6 +172,9 @@ export type AgentConfig = {
   /**
    * Optional headers to include with every request made by this agent, unless
    * overridden by the request-specific headers provided to the fetch handler.
+   * Credentials (`Authorization`, `Proxy-Authorization` and `Cookie`) are only
+   * sent to the {@link AgentConfig.service} origin, and subscriptions to
+   * another origin are rejected.
    */
   headers?: HeadersInit
 
@@ -101,10 +186,39 @@ export type AgentConfig = {
    */
   fetch?: typeof globalThis.fetch
 
+  /**
+   * Enables XRPC subscriptions: the agent's {@link WebSocketHandler} connects
+   * through this function, to the {@link AgentConfig.service service} (its
+   * `http(s)` protocol mapped to `ws(s)`), with {@link AgentConfig.headers}
+   * merged into the subscription's own.
+   *
+   * @example
+   * ```typescript
+   * import { defaultWebsocket } from '@atproto/lex-rpc/subscription'
+   *
+   * const agent = buildAgent({
+   *   service: 'https://relay.example.com',
+   *   websocket: defaultWebsocket,
+   * })
+   * ```
+   *
+   * @example With custom connection options
+   * ```typescript
+   * import { createWebSocketFactory } from '@atproto/lex-rpc/subscription'
+   *
+   * const agent = buildAgent({
+   *   service: 'https://relay.example.com',
+   *   websocket: createWebSocketFactory({ idleTimeoutMs: 60_000 }),
+   * })
+   * ```
+   */
+  websocket?: WebSocketFactory
+
   // Because this type get unioned with `Agent`, we need to prevent TypeScript
   // from accepting `headers` when `fetchHandler` is provided, since `headers`
   // would not be used (while the user might expect it to be).
   fetchHandler?: never
+  websocketHandler?: never
 }
 
 /**
@@ -186,11 +300,14 @@ export function buildAgent(options: Agent | AgentOptions): Agent {
     service,
     fetch = globalThis.fetch,
     headers: defaultHeaders,
+    websocket,
   } = config
 
   if (typeof fetch !== 'function') {
     throw new TypeError('fetch() is not available in this environment')
   }
+
+  const serviceOrigin = new URL(service).origin
 
   return {
     get did() {
@@ -198,15 +315,81 @@ export function buildAgent(options: Agent | AgentOptions): Agent {
     },
 
     async fetchHandler(path, init) {
-      const headers =
-        defaultHeaders != null && init.headers != null
-          ? mergeHeaders(defaultHeaders, init.headers)
-          : defaultHeaders || init.headers
+      const url = new URL(path, serviceOrigin)
 
-      return fetch(
-        new URL(path, service),
-        headers !== init.headers ? { ...init, headers } : init,
-      )
+      // @NOTE The type of "path" does not prevent it from being an absolute
+      // (or protocol relative) URL. The credentials from the config are meant
+      // for the service only, so they are not sent to another origin.
+      const defaults =
+        defaultHeaders != null && url.origin !== serviceOrigin
+          ? withoutCredentials(defaultHeaders)
+          : defaultHeaders
+
+      const headers =
+        defaults != null && init.headers != null
+          ? mergeHeaders(defaults, init.headers)
+          : defaults || init.headers
+
+      return fetch(url, headers !== init.headers ? { ...init, headers } : init)
     },
+
+    websocketHandler: websocket
+      ? function (path, options) {
+          const headers =
+            defaultHeaders != null && options.headers != null
+              ? mergeHeaders(defaultHeaders, options.headers)
+              : defaultHeaders || options.headers
+
+          return websocket(
+            async () => toWebSocketUrl(await path(), serviceOrigin),
+            {
+              ...options,
+              headers,
+            },
+          )
+        }
+      : undefined,
+  }
+}
+
+/**
+ * The headers that `fetch()` drops when following a redirect to another origin.
+ *
+ * @see {@link https://fetch.spec.whatwg.org/#http-redirect-fetch}
+ */
+const CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization', 'cookie']
+
+function withoutCredentials(init: HeadersInit): Headers {
+  const headers = new Headers(init)
+  for (const name of CREDENTIAL_HEADERS) headers.delete(name)
+  return headers
+}
+
+function toWebSocketUrl(path: `/${string}`, origin: string): URL {
+  const url = new URL(path, origin)
+
+  // @NOTE The type of "path" does not prevent it from being an absolute (or
+  // protocol relative) URL. The headers of the connection (which can contain
+  // credentials) are meant for the service only.
+  if (url.origin !== origin) {
+    throw new TypeError(
+      `The origin of the XRPC subscription URL "${url.origin}" does not match the service origin "${origin}"`,
+    )
+  }
+
+  switch (url.protocol) {
+    case 'https:':
+      url.protocol = 'wss:'
+      return url
+    case 'http:':
+      url.protocol = 'ws:'
+      return url
+    case 'wss:':
+    case 'ws:':
+      return url
+    default:
+      throw new TypeError(
+        `Unsupported protocol "${url.protocol}" for an XRPC subscription`,
+      )
   }
 }

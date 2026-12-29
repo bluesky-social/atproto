@@ -6,15 +6,16 @@ import {
   isPlainObject,
   ui8Concat,
 } from '@atproto/lex-data'
-import { lexParse, lexToJson } from '@atproto/lex-json'
+import { lexParseJsonBytes, lexToJson } from '@atproto/lex-json'
+import { isCausedBySignal } from '@atproto/lex-rpc'
 import {
   type DidString,
-  type InferMethodInput,
   type InferMethodMessage,
   type InferMethodOutput,
   type InferMethodOutputBody,
   type InferMethodOutputEncoding,
   type InferMethodParams,
+  type InferParsedMethodInput,
   type Main,
   type NsidString,
   type Procedure,
@@ -26,9 +27,14 @@ import {
 } from '@atproto/lex-schema'
 import { LexServerError } from './errors.js'
 import { drainWebsocket } from './lib/drain-websocket.js'
+import { yieldToEventLoop } from './lib/yield-to-event-loop.js'
 
 const XRPC_PATH_PREFIX = '/xrpc/'
 const XRPC_HEALTH_CHECK_PATH = '/xrpc/_health'
+
+// Maximum time a subscription may send messages without yielding to the event
+// loop
+const EVENT_LOOP_BUDGET_MS = 10
 
 type Awaitable<T> = T | Promise<T>
 
@@ -157,7 +163,7 @@ export type LexRouterHandlerContext<Method extends LexMethod, Credentials> = {
   /** Authentication credentials returned by the auth handler. */
   credentials: Credentials
   /** Parsed and validated request input (body for procedures, undefined for queries). */
-  input: InferMethodInput<Method, Body>
+  input: InferParsedMethodInput<Method, Body>
   /** Parsed and validated URL query parameters. */
   params: InferMethodParams<Method>
   /** The original HTTP request object. */
@@ -376,7 +382,11 @@ export type LexRouterAuthContext<Method extends LexMethod = LexMethod> = {
  *
  * // Using with serviceAuth for AT Protocol service authentication
  * import { serviceAuth } from '@atproto/lex-server'
- * const auth = serviceAuth({ audience: 'did:web:example.com', unique: checkNonce })
+ * const auth = serviceAuth({
+ *   audience: 'did:web:example.com',
+ *   safeFetch, // e.g. createSafeFetch() from @atproto-labs/fetch-node
+ *   unique: checkNonce,
+ * })
  * ```
  */
 export type LexRouterAuth<
@@ -431,9 +441,25 @@ export type UpgradeWebSocket = (request: Request) => {
   response: Response
 }
 
+export type HealthCheckData = {
+  [x: string]: unknown
+  status: 'ok'
+}
+
 export type HealthCheckHandler = (
   request: Request,
-) => Awaitable<{ [x: string]: unknown; status: 'ok' }>
+  connection?: ConnectionInfo,
+) => Awaitable<HealthCheckData>
+
+export type HealthCheckErrorContext = {
+  request: Request
+  connection?: ConnectionInfo
+  error: LexServerError
+}
+
+export type HealthCheckErrorHook = (
+  ctx: HealthCheckErrorContext,
+) => void | Promise<void>
 
 /**
  * Configuration options for the {@link LexRouter}.
@@ -461,8 +487,9 @@ export type LexRouterOptions = {
   upgradeWebSocket?: UpgradeWebSocket
   /**
    * Callback invoked when an error occurs during request handling. Useful for
-   * logging and error reporting. Not called for client-induced errors (e.g.,
-   * request abortion).
+   * logging and error reporting. Only called for server errors (5xx); not
+   * called for client errors (4xx, e.g. invalid input or a `LexServerError`
+   * with a 4xx status thrown by the handler) or request aborts.
    */
   onHandlerError?: HandlerErrorHook
   /**
@@ -478,6 +505,12 @@ export type LexRouterOptions = {
    * default JSON response of `{ status: 'ok' }`.
    */
   healthCheck?: HealthCheckHandler
+  /**
+   * Callback invoked when the {@link LexRouterOptions.healthCheck} handler
+   * throws. Only called for server errors (5xx); not called for a
+   * `LexServerError` with a 4xx status or for request aborts.
+   */
+  onHealthCheckError?: HealthCheckErrorHook
   /**
    * Optional fallback handler for requests that are not /xrpc/ paths. Can be
    * used to serve static files or other routes. If not provided, non-/xrpc/
@@ -549,6 +582,7 @@ export type LexRouterOptions = {
  *
  * const auth = serviceAuth({
  *   audience: 'did:web:api.example.com',
+ *   safeFetch, // e.g. createSafeFetch() from @atproto-labs/fetch-node
  *   unique: async (nonce) => {
  *     // Check and record nonce uniqueness
  *     return await nonceStore.checkAndAdd(nonce)
@@ -708,7 +742,7 @@ export class LexRouter {
       method.type === 'procedure'
         ? getProcedureInput.bind(method)
         : getQueryInput.bind(method)
-    ) as (request: Request) => Promise<InferMethodInput<Method, Body>>
+    ) as (request: Request) => Promise<InferParsedMethodInput<Method, Body>>
 
     return async (request, connection) => {
       // @NOTE CORS requests should be handled by a middleware before reaching
@@ -837,7 +871,7 @@ export class LexRouter {
             const iterable = methodHandler({
               credentials,
               params,
-              input: undefined as InferMethodInput<Method, Body>,
+              input: undefined as InferParsedMethodInput<Method, Body>,
               request,
               connection,
               signal,
@@ -870,6 +904,8 @@ export class LexRouter {
               )
             }
 
+            let yieldedAt = performance.now()
+
             while (!signal.aborted && socket.readyState === 1) {
               const result = await iterator.next()
               if (result.done) break
@@ -883,6 +919,15 @@ export class LexRouter {
               // Apply backpressure by waiting for the buffered data to drain
               // before generating the next message
               await drainWebsocket(socket, signal, this.options)
+
+              // A handler that yields without awaiting (e.g. replaying a
+              // backlog) would otherwise keep this loop in the microtask
+              // queue for as long as the socket accepts writes, starving I/O
+              // and timers, including the server's own termination.
+              if (performance.now() - yieldedAt > EVENT_LOOP_BUDGET_MS) {
+                await yieldToEventLoop()
+                yieldedAt = performance.now()
+              }
             }
 
             if (socket.readyState === 1) {
@@ -910,7 +955,7 @@ export class LexRouter {
               }
             }
 
-            if (onSocketError && !isAbortReason(signal, error)) {
+            if (onSocketError && !isCausedBySignal(error, signal)) {
               await onSocketError({ request, method, error })
             }
           } finally {
@@ -936,14 +981,17 @@ export class LexRouter {
     cause: unknown,
   ) {
     // Only report unexpected processing errors
-    if (isAbortReason(request.signal, cause)) {
+    if (isCausedBySignal(cause, request.signal)) {
       return Response.json({ error: 'RequestAborted' }, { status: 499 })
     }
 
     const error = LexServerError.from(cause)
 
+    // Client errors (4xx) are part of the method's normal operation
     const { onHandlerError } = this.options
-    if (onHandlerError) await onHandlerError({ error, request, method })
+    if (onHandlerError && error.status >= 500) {
+      await onHandlerError({ error, request, method })
+    }
 
     return error.toResponse()
   }
@@ -982,7 +1030,6 @@ export class LexRouter {
     connection?: ConnectionInfo,
   ): Promise<Response> => {
     const { pathname } = new URL(request.url)
-    const atprotoProxy = request.headers.get('atproto-proxy')
 
     if (!pathname.startsWith(XRPC_PATH_PREFIX)) {
       // Handle non XRPC paths
@@ -991,8 +1038,10 @@ export class LexRouter {
       return new Response('Not Found', { status: 404 })
     }
 
+    const atprotoProxy = request.headers.get('atproto-proxy')
+
     if (pathname === XRPC_HEALTH_CHECK_PATH) {
-      if (request.method !== 'GET') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
         return invalidRequestResponse('Method not allowed', 405)
       }
       if (atprotoProxy != null) {
@@ -1001,10 +1050,29 @@ export class LexRouter {
         )
       }
 
-      const { healthCheck } = this.options
-      const data = healthCheck ? await healthCheck(request) : { status: 'ok' }
+      const { healthCheck, onHealthCheckError } = this.options
 
-      return Response.json(data)
+      try {
+        const data: HealthCheckData = healthCheck
+          ? await healthCheck(request, connection)
+          : { status: 'ok' }
+
+        return Response.json(data, {
+          headers: { 'cache-control': 'max-age=5' },
+        })
+      } catch (cause) {
+        if (isCausedBySignal(cause, request.signal)) {
+          return Response.json({ error: 'RequestAborted' }, { status: 499 })
+        }
+
+        const error = LexServerError.from(cause)
+
+        if (onHealthCheckError && error.status >= 500) {
+          await onHealthCheckError({ error, request, connection })
+        }
+
+        return error.toResponse()
+      }
     }
 
     const subPath = pathname.slice(XRPC_PATH_PREFIX.length)
@@ -1048,7 +1116,7 @@ export class LexRouter {
 async function getProcedureInput<M extends Procedure>(
   this: M,
   request: Request,
-): Promise<InferMethodInput<M, Body>> {
+): Promise<InferParsedMethodInput<M, Body>> {
   const encodingRaw = request.headers
     .get('content-type')
     ?.split(';')[0]
@@ -1072,21 +1140,36 @@ async function getProcedureInput<M extends Procedure>(
 
   if (this.input.encoding === 'application/json') {
     // @TODO limit size?
-    const data = lexParse(await request.text())
+    // @NOTE Body#bytes() is only available from Node 22.3 (undici 6.17)
+    const bytes = new Uint8Array(await request.arrayBuffer())
+    let data: LexValue
+    try {
+      data = lexParseJsonBytes(bytes)
+    } catch (cause) {
+      throw new LexServerError(
+        400,
+        {
+          error: 'InvalidRequest',
+          message: cause instanceof Error ? cause.message : String(cause),
+        },
+        undefined,
+        { cause },
+      )
+    }
     const body = this.input.schema ? this.input.schema.parse(data) : data
-    return { encoding, body } as InferMethodInput<M, Body>
+    return { encoding, body } as InferParsedMethodInput<M, Body>
   } else if (this.input.encoding) {
     const body: Body = request
-    return { encoding, body } as InferMethodInput<M, Body>
+    return { encoding, body } as InferParsedMethodInput<M, Body>
   } else {
-    return undefined as InferMethodInput<M, Body>
+    return undefined as InferParsedMethodInput<M, Body>
   }
 }
 
 async function getQueryInput<M extends Query>(
   this: M,
   request: Request,
-): Promise<InferMethodInput<M, Body>> {
+): Promise<InferParsedMethodInput<M, Body>> {
   if (
     request.body ||
     request.headers.has('content-type') ||
@@ -1098,7 +1181,7 @@ async function getQueryInput<M extends Query>(
     })
   }
 
-  return undefined as InferMethodInput<M, Body>
+  return undefined as InferParsedMethodInput<M, Body>
 }
 
 function onMessage(this: WebSocket, _event: unknown) {
@@ -1144,15 +1227,6 @@ function encodeMessageFrame(
   }
 
   return ui8Concat([UNKNOWN_MESSAGE_FRAME_HEADER, encode(value)])
-}
-
-function isAbortReason(signal: AbortSignal, error: unknown): boolean {
-  return (
-    signal.aborted &&
-    signal.reason != null &&
-    error instanceof Error &&
-    (error === signal.reason || error.cause === signal.reason)
-  )
 }
 
 export type ServiceProxyInfo = {
@@ -1205,7 +1279,7 @@ function hasUpperCase(str: string, start = 0, end = str.length): boolean {
   return false
 }
 
-function invalidRequestResponse(
+export function invalidRequestResponse(
   message: string,
   status = 400,
   headers?: HeadersInit,

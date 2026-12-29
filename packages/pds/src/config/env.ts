@@ -18,6 +18,9 @@ export function readEnv() {
     maxImportSize: envInt('PDS_MAX_REPO_IMPORT_SIZE'),
     blobUploadLimit: envInt('PDS_BLOB_UPLOAD_LIMIT'),
     devMode: envBool('PDS_DEV_MODE'),
+    trustedProxies: envStr('PDS_TRUSTED_PROXIES')
+      ?.split(',')
+      .map((addr) => addr.trim()),
 
     // hCaptcha
     hcaptchaSiteKey: envStr('PDS_HCAPTCHA_SITE_KEY'),
@@ -40,6 +43,7 @@ export function readEnv() {
     // database
     dataDirectory: envStr('PDS_DATA_DIRECTORY'),
     disableWalAutoCheckpoint: envBool('PDS_SQLITE_DISABLE_WAL_AUTO_CHECKPOINT'),
+    synchronousFull: envBool('PDS_SQLITE_SYNCHRONOUS_FULL'),
     accountDbLocation: envStr('PDS_ACCOUNT_DB_LOCATION'),
     sequencerDbLocation: envStr('PDS_SEQUENCER_DB_LOCATION'),
     didCacheDbLocation: envStr('PDS_DID_CACHE_DB_LOCATION'),
@@ -58,6 +62,9 @@ export function readEnv() {
     blobstoreS3SecretAccessKey: envStr('PDS_BLOBSTORE_S3_SECRET_ACCESS_KEY'),
     blobstoreS3UploadTimeoutMs: envInt('PDS_BLOBSTORE_S3_UPLOAD_TIMEOUT_MS'),
     blobstoreS3RequestTimeoutMs: envInt('PDS_BLOBSTORE_S3_REQUEST_TIMEOUT_MS'),
+    blobstoreS3PresignedDownloads: envBool(
+      'PDS_BLOBSTORE_S3_PRESIGNED_DOWNLOADS',
+    ),
     // disk
     blobstoreDiskLocation: envStr('PDS_BLOBSTORE_DISK_LOCATION'),
     blobstoreDiskTmpLocation: envStr('PDS_BLOBSTORE_DISK_TMP_LOCATION'),
@@ -74,11 +81,13 @@ export function readEnv() {
 
     // entryway
     entrywayUrl: envStr('PDS_ENTRYWAY_URL'),
+    entrywayApiUrl: envStr('PDS_ENTRYWAY_API_URL'),
     entrywayDid: envStr('PDS_ENTRYWAY_DID'),
     entrywayJwtVerifyKeyK256PublicKeyHex: envStr(
       'PDS_ENTRYWAY_JWT_VERIFY_KEY_K256_PUBLIC_KEY_HEX',
     ),
     entrywayPlcRotationKey: envStr('PDS_ENTRYWAY_PLC_ROTATION_KEY'),
+    entrywayRequireServiceAuth: envBool('PDS_ENTRYWAY_REQUIRE_SERVICE_AUTH'),
 
     // invites
     inviteRequired: envBool('PDS_INVITE_REQUIRED'),
@@ -102,6 +111,22 @@ export function readEnv() {
     bskyAppViewUrl: envStr('PDS_BSKY_APP_VIEW_URL'),
     bskyAppViewDid: envStr('PDS_BSKY_APP_VIEW_DID'),
     bskyAppViewCdnUrlPattern: envStr('PDS_BSKY_APP_VIEW_CDN_URL_PATTERN'),
+    // @NOTE rate and concurrency limits are off by default (0). When enabled,
+    // requests can queue up to 1500 deep for up to 5000 ms; see BksyAppViewConfig.
+    bskyAppViewMaxRequestsPerSecond: envInt(
+      'PDS_BSKY_APP_VIEW_MAX_REQUESTS_PER_SECOND',
+    ),
+    bskyAppViewMaxConcurrentRequests: envInt(
+      'PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS',
+    ),
+    bskyAppViewMaxQueuedRequests: envInt(
+      'PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS',
+    ),
+    bskyAppViewMaxQueueMs: envInt('PDS_BSKY_APP_VIEW_MAX_QUEUE_MS'),
+
+    // chat
+    bskyChatUrl: envStr('PDS_BSKY_CHAT_URL'),
+    bskyChatDid: envStr('PDS_BSKY_CHAT_DID'),
 
     // mod service
     modServiceUrl: envStr('PDS_MOD_SERVICE_URL'),
@@ -115,6 +140,7 @@ export function readEnv() {
     rateLimitsEnabled: envBool('PDS_RATE_LIMITS_ENABLED'),
     rateLimitBypassKey: envStr('PDS_RATE_LIMIT_BYPASS_KEY'),
     rateLimitBypassIps: envList('PDS_RATE_LIMIT_BYPASS_IPS'),
+    disableIpRateLimits: envBool('PDS_DISABLE_IP_RATE_LIMITS'),
 
     // redis
     redisScratchAddress: envStr('PDS_REDIS_SCRATCH_ADDRESS'),
@@ -138,6 +164,7 @@ export function readEnv() {
 
     // user provided url http requests
     disableSsrfProtection: envBool('PDS_DISABLE_SSRF_PROTECTION'),
+    useSystemDnsLookup: envBool('PDS_USE_SYSTEM_DNS_LOOKUP'),
 
     // fetch
     fetchMaxResponseSize: envInt('PDS_FETCH_MAX_RESPONSE_SIZE'),
@@ -152,6 +179,18 @@ export function readEnv() {
 
     // lexicon resolution
     lexiconDidAuthority: envStr('PDS_LEXICON_AUTHORITY_DID'),
+
+    // spaces migration
+    spacesMigration: envStr('PDS_SPACES_MIGRATION'),
+    spacesMigrationPublishIntervalMs: envInt(
+      'PDS_SPACES_MIGRATION_PUBLISH_INTERVAL_MS',
+    ),
+    spacesMigrationJitterWindowMs: envInt(
+      'PDS_SPACES_MIGRATION_JITTER_WINDOW_MS',
+    ),
+    spacesMigrationSweepIntervalMs: envInt(
+      'PDS_SPACES_MIGRATION_SWEEP_INTERVAL_MS',
+    ),
   }
 }
 

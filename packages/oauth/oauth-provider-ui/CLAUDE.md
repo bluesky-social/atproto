@@ -187,7 +187,7 @@ click on a different element and silently swallows it.
 The `name` attribute on each control is selected on by the pds e2e suite and by
 password managers. These names are owned by this package and must not be
 renamed: `identifier`, `password`, `remember`, `token`, `emailOtp`, `email`,
-`handle`, `domain`, `inviteCode`.
+`handle`, `domain`, `inviteCode`, `acknowledge`.
 
 Controls are named after the API field they feed (`identifier`, `token`,
 `emailOtp`), so values pass through without remapping. Keep it that way when

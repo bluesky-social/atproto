@@ -21,13 +21,7 @@ export default function (server: Server, ctx: AppContext) {
     server.add(com.atproto.server.deleteAccount, {
       rateLimit,
       handler: async ({ input: { body }, req }) => {
-        const account = await ctx.accountManager.getAccount(body.did, {
-          includeDeactivated: true,
-          includeTakenDown: true,
-        })
-        if (!account) {
-          throw new InvalidRequestError('account not found')
-        }
+        await ctx.authVerifier.findAccount(body.did, { checkTakedown: true })
 
         const { headers } = ctx.entrywayPassthruHeaders(req)
         await entrywayClient.xrpc(com.atproto.server.deleteAccount, {
@@ -70,15 +64,7 @@ export default function (server: Server, ctx: AppContext) {
           token,
         )
 
-        // @NOTE Order matters here: first "unlink" the account by removing it
-        // from the account manager database ("source of truth"), then notify the
-        // sequencer, and finally cleanup files from the file system.
-        await ctx.accountManager.deleteAccount(did)
-        try {
-          await ctx.sequencer.sequenceAccountDeletion(did)
-        } finally {
-          await ctx.actorStore.destroy(did)
-        }
+        await ctx.accountDeleter.delete(did, { checkTakedown: true })
       },
     })
   }

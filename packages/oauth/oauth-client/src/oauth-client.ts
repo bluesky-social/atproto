@@ -19,7 +19,11 @@ import {
   type DidResolverCommonOptions,
   assertAtprotoDid,
 } from '@atproto-labs/did-resolver'
-import type { Fetch } from '@atproto-labs/fetch'
+import {
+  type Fetch,
+  type GetSafeFetchOptions,
+  getSafeFetch,
+} from '@atproto-labs/fetch'
 import type { HandleCache, HandleResolver } from '@atproto-labs/handle-resolver'
 import { HANDLE_INVALID } from '@atproto-labs/identity-resolver'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
@@ -30,7 +34,7 @@ import { OAuthCallbackError } from './oauth-callback-error.js'
 import { negotiateClientAuthMethod } from './oauth-client-auth.js'
 import type { DpopNonceCache, OAuthServerAgent } from './oauth-server-agent.js'
 import { OAuthServerFactory } from './oauth-server-factory.js'
-import { OAuthSession } from './oauth-session.js'
+import { OAuthSession, type OAuthSessionOptions } from './oauth-session.js'
 import type { RuntimeImplementation } from './runtime-implementation.js'
 import { Runtime } from './runtime.js'
 import {
@@ -80,7 +84,8 @@ export type OAuthClientOptions = {
    *
    * @note This does not affect the identity resolution mechanism, which will
    * allow HTTP connections to the PLC Directory (if the provided directory url
-   * is "http:" based).
+   * is "http:" based). Nor does it relax the `safeFetch` given, which must
+   * allow such connections itself (e.g. `safeFetch: globalThis.fetch`).
    * @default false
    * @see {@link OAuthProtectedResourceMetadataResolver.allowHttpResource}
    * @see {@link OAuthAuthorizationServerMetadataResolver.allowHttpIssuer}
@@ -95,39 +100,53 @@ export type OAuthClientOptions = {
 
   // Services
   runtimeImplementation: RuntimeImplementation
-  fetch?: Fetch
 } & CreateOAuthResolverOptions &
+  GetSafeFetchOptions &
   SessionGetterOptions
 
-export type OAuthClientFetchMetadataOptions = {
+export type OAuthClientFetchMetadataOptions = GetSafeFetchOptions & {
   clientId: OAuthClientIdDiscoverable
-  fetch?: Fetch
+
+  /**
+   * The fetch implementation used to retrieve the client metadata document
+   * (see {@link GetSafeFetchOptions.safeFetch}).
+   *
+   * @note The body of unusable responses (e.g. non-200 responses) gets
+   * cancelled, and that cancellation is awaited (its failures are thrown).
+   * Since cancelling the body of a cloned response only settles once every
+   * clone was consumed or cancelled, implementations that keep clones of the
+   * responses they return (e.g. for caching) must consume or cancel them, or
+   * {@link OAuthClient.fetchMetadata} will never settle.
+   */
+  safeFetch?: Fetch
+
   signal?: AbortSignal
 }
 
 export class OAuthClient {
   static async fetchMetadata({
     clientId,
-    fetch = globalThis.fetch,
     signal,
+    ...options
   }: OAuthClientFetchMetadataOptions) {
     signal?.throwIfAborted()
 
-    const request = new Request(clientId, {
+    const safeFetch = getSafeFetch(options)
+
+    const response = await safeFetch(clientId, {
       redirect: 'error',
-      signal: signal,
+      signal,
     })
-    const response = await fetch(request)
 
     if (response.status !== 200) {
-      response.body?.cancel?.()
+      await response.body?.cancel?.()
       throw new TypeError(`Failed to fetch client metadata: ${response.status}`)
     }
 
     // https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html#section-4.1
     const mime = response.headers.get('content-type')?.split(';')[0].trim()
     if (mime !== 'application/json') {
-      response.body?.cancel?.()
+      await response.body?.cancel?.()
       throw new TypeError(`Invalid client metadata content type: ${mime}`)
     }
 
@@ -145,7 +164,6 @@ export class OAuthClient {
 
   // Services
   readonly runtime: Runtime
-  readonly fetch: Fetch
   readonly oauthResolver: OAuthResolver
   readonly serverFactory: OAuthServerFactory
 
@@ -153,6 +171,16 @@ export class OAuthClient {
   protected readonly sessionGetter: SessionGetter
   protected readonly stateStore: StateStore
 
+  /** The fetch functions of the sessions this client creates */
+  readonly #createSession: (
+    server: OAuthServerAgent,
+    sub: AtprotoDid,
+  ) => OAuthSession
+
+  /**
+   * @note throws if the environment requires a `safeFetch` implementation for
+   * SSRF protection, and none was provided.
+   */
   constructor(options: OAuthClientOptions) {
     const {
       stateStore,
@@ -175,15 +203,14 @@ export class OAuthClient {
     this.responseMode = responseMode
 
     this.runtime = new Runtime(runtimeImplementation)
-    this.fetch = options.fetch ?? globalThis.fetch
     this.oauthResolver = createOAuthResolver(options)
     this.serverFactory = new OAuthServerFactory(
       this.clientMetadata,
       this.runtime,
       this.oauthResolver,
-      this.fetch,
       this.keyset,
       dpopNonceCache,
+      options,
     )
 
     this.stateStore = stateStore
@@ -193,6 +220,17 @@ export class OAuthClient {
       this.runtime,
       options,
     )
+
+    // Computed here instead of lazily inside the createSession function so that
+    // a missing safeFetch implementation throws during init.
+    const sessionOptions: Required<OAuthSessionOptions> = {
+      fetch: options.fetch ?? globalThis.fetch,
+      safeFetch: getSafeFetch(options),
+    }
+
+    this.#createSession = (server: OAuthServerAgent, sub: AtprotoDid) => {
+      return new OAuthSession(server, sub, this.sessionGetter, sessionOptions)
+    }
   }
 
   // Exposed as public API for convenience
@@ -424,7 +462,7 @@ export class OAuthClient {
           tokenSet,
         })
 
-        const session = this.createSession(server, tokenSet.sub)
+        const session = this.#createSession(server, tokenSet.sub)
 
         return { session, state: stateData.appState ?? null }
       } catch (err) {
@@ -466,7 +504,7 @@ export class OAuthClient {
         },
       )
 
-      return this.createSession(server, sub)
+      return this.#createSession(server, sub)
     } catch (err) {
       if (err instanceof AuthMethodUnsatisfiableError) {
         await this.sessionGetter.delStored(sub, err)
@@ -502,12 +540,5 @@ export class OAuthClient {
     } finally {
       await this.sessionGetter.delStored(sub, new TokenRevokedError(sub))
     }
-  }
-
-  protected createSession(
-    server: OAuthServerAgent,
-    sub: AtprotoDid,
-  ): OAuthSession {
-    return new OAuthSession(server, sub, this.sessionGetter, this.fetch)
   }
 }

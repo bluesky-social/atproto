@@ -9,7 +9,11 @@ import {
   type UrlPolicyReason,
   asRequest,
 } from '@atproto-labs/fetch'
-import { compareVersions, parseVersion } from './util.js'
+import {
+  type TransferGuardOptions,
+  transferGuardInterceptor,
+} from './transfer-guard.js'
+import { asDestroyable, compareVersions, parseVersion } from './util.js'
 
 export type UrlCheck = (url: URL) => UrlPolicyReason | undefined
 
@@ -20,16 +24,64 @@ export type UrlCheck = (url: URL) => UrlPolicyReason | undefined
  */
 type DispatchOptions = {
   origin: string | URL
+  body?: unknown
 }
-type Dispatch = (opts: DispatchOptions, handler: unknown) => boolean
+type Dispatch = (opts: DispatchOptions, handler: object) => boolean
 type DispatchInterceptor = (dispatch: Dispatch) => Dispatch
-type ComposableAgent = {
-  compose?: (interceptor: DispatchInterceptor) => unknown
+interface UnknownAgent {
+  // https://github.com/nodejs/undici/pull/5443
+  compose(dispatchers: (DispatchInterceptor | undefined | null)[]): UnknownAgent
+
+  destroy(): Promise<void>
 }
 
-export type SafeDispatchFetchWrapOptions<C = FetchContext> = {
-  fetch?: Fetch<C>
+export type DispatcherFetchOptions<C = FetchContext> =
+  BuildDispatcherOptions & {
+    fetch?: Fetch<C>
+  }
 
+/**
+ * Wraps a fetch function so that every request it issues — including every
+ * redirect hop — is dispatched through a guarded undici Agent.
+ */
+export function createDispatcherFetch<C = FetchContext>({
+  fetch = globalThis.fetch,
+  ...options
+}: DispatcherFetchOptions<C> = {}) {
+  const dispatcher = buildDispatcher(options)
+
+  const wrappedFetch: Fetch<C> = async function dispatcherFetch(
+    input,
+    init,
+  ): Promise<Response> {
+    if (init != null && 'dispatcher' in init && init.dispatcher != null) {
+      const request = asRequest(input, init)
+      await request.body?.cancel()
+      const cause = new FetchRequestError(
+        request,
+        500,
+        'SSRF protection cannot be used with a custom request dispatcher',
+      )
+      // @NOTE Use Whatwg style errors so that the error is similar whether
+      // caused by this line of an error caused by the lookup function
+      throw new TypeError('fetch failed', { cause })
+    }
+
+    return fetch.call(this, input, {
+      ...init,
+      // @ts-ignore There is a type mismatch because of undici version
+      // differences, but we know this is safe because we are using the correct
+      // Agent class for the undici version.
+      dispatcher,
+    })
+  }
+
+  return asDestroyable<Fetch<C>>(wrappedFetch, async () => {
+    return dispatcher.destroy()
+  })
+}
+
+export type BuildDispatcherOptions = TransferGuardOptions & {
   /**
    * Invoked for **every** request issued through the returned fetch, including
    * every redirect hop, before a connection is attempted.
@@ -54,42 +106,11 @@ export type SafeDispatchFetchWrapOptions<C = FetchContext> = {
   lookup?: LookupFunction
 }
 
-/**
- * Wraps a fetch function so that every request it issues — including every
- * redirect hop — is dispatched through a guarded undici Agent.
- */
-export function safeDispatchFetchWrap<C = FetchContext>({
-  fetch = globalThis.fetch,
+export function buildDispatcher({
   checkUrl,
   lookup,
-}: SafeDispatchFetchWrapOptions<C> = {}): Fetch<C> {
-  const dispatcher = buildDispatcher({ checkUrl, lookup })
-
-  return async function (this: C, input, init): Promise<Response> {
-    if (init != null && 'dispatcher' in init && init.dispatcher != null) {
-      const request = asRequest(input, init)
-      await request.body?.cancel()
-      const cause = new FetchRequestError(
-        request,
-        500,
-        'SSRF protection cannot be used with a custom request dispatcher',
-      )
-      // @NOTE Use Whatwg style errors so that the error is similar whether
-      // caused by this line of an error caused by the lookup function
-      throw new TypeError('fetch failed', { cause })
-    }
-
-    return fetch.call(this, input, {
-      ...init,
-      // @ts-ignore There is a type mismatch because of undici version
-      // differences, but we know this is safe because we are using the correct
-      // Agent class for the undici version.
-      dispatcher,
-    })
-  }
-}
-
-function buildDispatcher({ checkUrl, lookup }: SafeDispatchFetchWrapOptions) {
+  ...options
+}: BuildDispatcherOptions): UnknownAgent {
   // @NOTE we parse here instead of top-level to allow version mocking in tests.
   const nodeUndiciVersion = parseVersion(process.versions.undici)
 
@@ -126,21 +147,29 @@ function buildDispatcher({ checkUrl, lookup }: SafeDispatchFetchWrapOptions) {
     )
   }
 
-  if (!checkUrl) return agent
+  const composable = agent as unknown as UnknownAgent
 
-  const composable = agent as unknown as ComposableAgent
+  const interceptors = [
+    transferGuardInterceptor(options),
+    checkUrl ? urlCheckInterceptor(checkUrl) : undefined,
+  ]
 
   // @NOTE Feature-detected rather than gated on a version number: `compose()`
-  // landed partway through the undici 6.x line, and guessing the exact release
-  // would risk either rejecting a capable runtime or, worse, silently skipping
-  // the redirect hop checks on an incapable one. Fail loudly instead.
+  // landed partway through the undici 6.x line, and guessing the exact
+  // release would risk either rejecting a capable runtime or, worse, silently
+  // skipping the redirect hop checks or transfer guards on an incapable one.
+  // Fail loudly instead.
   if (typeof composable.compose !== 'function') {
-    throw new Error(
-      `The undici version bundled with this NodeJS release (${process.versions.undici}) does not support dispatcher interceptors, which are required to validate redirect hops. Please upgrade NodeJS.`,
-    )
+    if (interceptors.some(Boolean)) {
+      throw new Error(
+        `The undici version bundled with this NodeJS release (${process.versions.undici}) does not support dispatcher interceptors, which are required to validate redirect hops and guard transfers. Please upgrade NodeJS.`,
+      )
+    }
+
+    return composable
   }
 
-  return composable.compose(urlCheckInterceptor(checkUrl))
+  return composable.compose(interceptors)
 }
 
 /**

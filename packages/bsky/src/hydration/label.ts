@@ -19,6 +19,28 @@ import {
 
 export type { Label }
 
+// Values that match built-in object property names are not usable as label
+// values, and are left out of views.
+const RESERVED_LABEL_VALUES: ReadonlySet<string> = new Set([
+  ...Object.getOwnPropertyNames(Object.prototype),
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+  '__proto__',
+  'constructor',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+  'toString',
+  'valueOf',
+])
+
+export function isReservedLabelValue(val: string): boolean {
+  return RESERVED_LABEL_VALUES.has(val)
+}
+
 export type SubjectLabels = {
   isImpersonation: boolean
   isTakendown: boolean
@@ -101,6 +123,7 @@ export class LabelHydrator {
     for (const cur of res.labels) {
       const parsed = parseJsonBytes(com.atproto.label.defs.label, cur)
       if (!parsed || parsed.neg) continue
+      if (isReservedLabelValue(parsed.val)) continue
       const { sig: _, ...label } = parsed
       let entry = map.get(label.uri)
       if (!entry) {

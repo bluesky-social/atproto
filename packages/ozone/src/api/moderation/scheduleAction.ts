@@ -54,6 +54,16 @@ export default function (server: Server, ctx: AppContext) {
           'reportAction must specify ids, types, or all',
         )
       }
+      if (
+        reportAction &&
+        (reportAction.allOwned ||
+          reportAction.subjects !== undefined ||
+          reportAction.subjectTypes !== undefined)
+      ) {
+        throw new InvalidRequestError(
+          'Scheduled report closure supports account reports only',
+        )
+      }
 
       const executionSchedule: ExecutionSchedule = scheduling.executeAt
         ? { executeAt: new Date(scheduling.executeAt) }
@@ -127,6 +137,7 @@ export default function (server: Server, ctx: AppContext) {
                   },
                   subjectDid: subject,
                   subjectUri: null,
+                  subjectType: com.atproto.admin.defs.repoRef.$type,
                   eventId: schedulingEvent.event.id,
                   eventType: schedulingEvent.event.action,
                   createdBy: actualCreatedBy,

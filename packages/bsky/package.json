@@ -1,6 +1,6 @@
 {
   "name": "@atproto/bsky",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "license": "MIT",
   "description": "Reference implementation of app.bsky App View (Bluesky API)",
   "keywords": [
@@ -31,11 +31,12 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.22.3 || ^24.11.1 || >=25.1.0"
   },
   "dependencies": {
     "@atproto-labs/fetch-node": "workspace:^",
     "@atproto-labs/opentelemetry-node": "workspace:^",
+    "@atproto-labs/pipe": "workspace:^",
     "@atproto-labs/xrpc-utils": "workspace:^",
     "@atproto/api": "workspace:^",
     "@atproto/common": "workspace:^",
@@ -45,6 +46,7 @@
     "@atproto/lex-client": "workspace:^",
     "@atproto/lex-data": "workspace:^",
     "@atproto/lex-json": "workspace:^",
+    "@atproto/lex-rpc": "workspace:^",
     "@atproto/lex-schema": "workspace:^",
     "@atproto/repo": "workspace:^",
     "@atproto/sync": "workspace:^",
@@ -68,7 +70,7 @@
     "express": "^4.17.2",
     "http-errors": "^2.0.0",
     "http-terminator": "^3.2.0",
-    "ioredis": "^5.3.2",
+    "ioredis": "^6.0.0",
     "jose": "^5.0.1",
     "kysely": "^0.29.2",
     "leo-profanity": "^1.8.0",
@@ -101,7 +103,7 @@
     "@types/express-serve-static-core": "^4.17.36",
     "@types/pg": "^8.15.5",
     "@types/qs": "^6.15.1",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.1"
   },
   "scripts": {
     "codegen:buf": "buf generate node_modules/@atproto/bsync/proto && buf generate ./proto",
@@ -115,8 +117,8 @@
     "build": "tsc --build tsconfig.build.json",
     "verify:import": "node --input-type=module -e \"import '@atproto/bsky'\"",
     "start": "node --enable-source-maps dist/bin.js",
-    "test": "../dev-infra/with-test-redis-and-db.sh vitest run",
-    "test:updateSnapshot": "../dev-infra/with-test-redis-and-db.sh vitest run --update",
+    "test": "vitest run",
+    "test:updateSnapshot": "vitest run --update=all",
     "migration:create": "node ./bin/migration-create.ts",
     "buf:gen": ">&2 echo 'DEPRECATED: run `pnpm run codegen:buf` instead ' && pnpm run codegen:buf"
   }

@@ -28,6 +28,26 @@ msgstr "{0, plural, one {il y a # minute} other {il y a # minutes}}"
 msgid "{0, plural, one {yesterday} other {# days ago}}"
 msgstr "{0, plural, one {hier} other {il y a # jours}}"
 
+#: src/components/feedback/retry-after-notice.tsx
+msgid "{remaining, plural, one {Please try again in # second.} other {Please try again in # seconds.}}"
+msgstr "{remaining, plural, one {Veuillez réessayer dans # seconde.} other {Veuillez réessayer dans # secondes.}}"
+
+#: src/components/utils/scope-description.tsx
+msgid "+{more} more"
+msgstr "+{more} de plus"
+
+#: src/components/utils/scope-description.tsx
+msgid "<0/> spaces"
+msgstr "Espaces <0/>"
+
+#: src/components/utils/scope-description.tsx
+msgid "<0/> spaces on <1/>"
+msgstr "Espaces <0/> sur <1/>"
+
+#: src/components/utils/scope-description.tsx
+msgid "<0/> spaces you own"
+msgstr "Vos espaces <0/>"
+
 #: src/routes/account/u/$accountId/-about/en.tsx
 msgid "<0>AT Protocol</0> — Technical documentation for developers"
 msgstr "<0>AT Protocol</0> — Documentation technique pour les développeurs"
@@ -36,6 +56,14 @@ msgstr "<0>AT Protocol</0> — Documentation technique pour les développeurs"
 msgid "<0>Bluesky Social</0> — General information about the network"
 msgstr "<0>Bluesky Social</0> — Informations générales sur le réseau"
 
+#: src/components/utils/scope-description.tsx
+msgid "<0>Create</0> spaces."
+msgstr "<0>Créer</0> des espaces."
+
+#: src/components/utils/scope-description.tsx
+msgid "<0>Delete</0> spaces."
+msgstr "<0>Supprimer</0> des espaces."
+
 #: src/routes/account/u/$accountId/-about/en.tsx
 msgid "<0>Learn more</0><1>Want to learn more about the technology and network behind your Atmosphere account?</1>"
 msgstr "<0>En savoir plus</0><1>Vous voulez en savoir plus sur la technologie et le réseau derrière votre compte Atmosphère ?</1>"
@@ -43,6 +71,10 @@ msgstr "<0>En savoir plus</0><1>Vous voulez en savoir plus sur la technologie et
 #: src/routes/account/u/$accountId/-about/en.tsx
 msgid "<0>This website: your account control center</0><1>The website you're on right now is your <2>account management hub</2>. Here you can:</1><3><4>Update your email address and password</4><5>Manage your personal data and security settings</5><6>View and manage active sessions across devices (browsers where you're signed in)</6></3><7>This place is where you control the fundamental aspects of your Atmosphere identity, independently of any app-specific details like the profile you have on the <8>Bluesky social app</8>.</7><9>Your Atmosphere account is currently hosted by <10/>, one of many hosting providers in the Atmosphere network. You can switch to a different one at any time without losing your account, identity, or data.</9>"
 msgstr "<0>Ce site web : le centre de contrôle de votre compte</0><1>Le site web sur lequel vous êtes actuellement est votre <2>centre de gestion de compte</2>. Ici, vous pouvez :</1><3><4>Mettre à jour votre adresse email et votre mot de passe</4><5>Gérer vos données personnelles et les paramètres de sécurité</5><6>Afficher et gérer les sessions actives sur tous les appareils (navigateurs où une session est ouverte)</6></3><7>C'est ici que vous pouvez contrôler les aspects fondamentaux de votre identité Atmosphère, indépendamment des aspects spécifiques liés à une application, comme par exemple le profil que vous avez sur <8>Bluesky</8>.</7><9>Votre compte Atmosphère est actuellement hébergé par <10/>, l'un des nombreux fournisseurs d'hébergement du réseau Atmosphère. Vous pouvez à tout moment changer de fournisseur sans perdre votre compte, votre identité ou vos données.</9>"
+
+#: src/components/utils/scope-description.tsx
+msgid "<0>Update</0> spaces: change their settings and members."
+msgstr "<0>Modifier</0> des espaces : changer leurs paramètres et leurs membres."
 
 #: src/routes/account/u/$accountId/-about/en.tsx
 msgid "<0>Use it across multiple apps</0><1>Your Atmosphere account works with the <2>Bluesky Social App</2> and any other social apps built on the same network.</1><3>Just like you can use the same email address to sign into different websites, your Atmosphere account lets you sign into different social apps while keeping the same identity, connections, and content.</3><4>When you see options to log in with an Atmosphere account or \"internet handle\" on other apps, you can use your existing account <5><6/></5> instead of creating a new one.</4>"
@@ -151,6 +183,26 @@ msgstr "alice{0}"
 #: src/components/forms/fields/identifier-field.tsx
 msgid "alice@example.com"
 msgstr "alice@exemple.fr"
+
+#: src/components/utils/scope-description.tsx
+msgid "All <0/> spaces"
+msgstr "Tous les espaces <0/>"
+
+#: src/components/utils/scope-description.tsx
+msgid "All spaces"
+msgstr "Tous les espaces"
+
+#: src/components/utils/scope-description.tsx
+msgid "All spaces on <0/>"
+msgstr "Tous les espaces sur <0/>"
+
+#: src/components/utils/scope-description.tsx
+msgid "All spaces on the network"
+msgstr "Tous les espaces du réseau"
+
+#: src/components/utils/scope-description.tsx
+msgid "All spaces you own"
+msgstr "Tous vos espaces"
 
 #: src/components/disable-email-auth-factor-dialog.tsx
 #: src/components/reset-password-view.tsx
@@ -392,6 +444,10 @@ msgid "Copy to clipboard"
 msgstr "Copier dans le presse-papiers"
 
 #: src/components/utils/scope-description.tsx
+msgid "Could permanently break or steal your account"
+msgstr "Pourrait casser de façon permanente, ou même usurper, votre compte"
+
+#: src/components/utils/scope-description.tsx
 msgid "Create"
 msgstr "Créer"
 
@@ -454,6 +510,10 @@ msgstr "Appareil"
 #: src/routes/account/u/$accountId/route.tsx
 msgid "Devices"
 msgstr "Appareils"
+
+#: src/components/utils/scope-description.tsx
+msgid "DID: <0>{authority}</0>"
+msgstr "DID : <0>{authority}</0>"
 
 #: src/components/forms/fields/token-field.tsx
 msgid "Didn't receive a code? <0>Click here to resend.</0>"
@@ -576,6 +636,10 @@ msgstr "Saisissez votre mot de passe"
 #: src/components/deactivate-account-dialog.tsx
 msgid "Every app currently connected to your account, as well as any \"app passwords\" you've created, will be revoked. You'll need to sign back in when you reactivate."
 msgstr "Toutes les applications actuellement connectées à votre compte, ainsi que les « mots de passe d'application » que vous avez créés, seront révoqués. Vous devrez vous reconnecter lors de la réactivation."
+
+#: src/components/utils/scope-description.tsx
+msgid "Every space and all of your personal data"
+msgstr "Tous vos espaces et toutes vos données personnelles"
 
 #: src/components/sign-up-credentials-form.tsx
 msgid "example-com-xxxxx-xxxxx"
@@ -742,6 +806,14 @@ msgstr "Hôte"
 msgid "HTTP"
 msgstr "HTTP"
 
+#: src/components/consent-form.tsx
+msgid "I agree to the {links}"
+msgstr "J'accepte les {links}"
+
+#: src/components/consent-form.tsx
+msgid "I trust this app with sensitive access to my account"
+msgstr "Je confie à cette application un accès sensible à mon compte"
+
 #: src/components/utils/scope-description.tsx
 msgid "Identity"
 msgstr "Identité"
@@ -827,6 +899,11 @@ msgstr "Rendez un fichier texte avec le contenu ci-dessous disponible à l'URL s
 msgid "Make visible"
 msgstr "Rendre visible"
 
+#: src/components/utils/scope-description.tsx
+msgctxt "SpaceAccess"
+msgid "Manage"
+msgstr "Gestion"
+
 #: src/routes/account/u/$accountId/route.tsx
 msgid "Manage applications that have access to your account"
 msgstr "Gérer les applications qui ont accès à votre compte"
@@ -896,6 +973,15 @@ msgstr "Nouveau mot de passe"
 #: src/components/reset-password-view.tsx
 msgid "Next"
 msgstr "Suivant"
+
+#: src/components/utils/scope-description.tsx
+msgctxt "SpaceAccess"
+msgid "No access"
+msgstr "Aucun accès"
+
+#: src/components/utils/scope-description.tsx
+msgid "No access."
+msgstr "Aucun accès."
 
 #: src/components/session-list.tsx
 msgid "No matches"
@@ -1024,6 +1110,11 @@ msgid "Reactivating makes your profile and content visible again."
 msgstr "La réactivation rend votre profil et votre contenu à nouveau visibles."
 
 #: src/components/utils/scope-description.tsx
+msgctxt "SpaceAccess"
+msgid "Read"
+msgstr "Lecture"
+
+#: src/components/utils/scope-description.tsx
 msgid "Read and send messages"
 msgstr "Lire et envoyer des messages"
 
@@ -1032,12 +1123,25 @@ msgid "Read and update your account's email address"
 msgstr "Lire et mettre à jour l'adresse email de votre compte"
 
 #: src/components/utils/scope-description.tsx
+msgid "Read only your own data."
+msgstr "Lire uniquement vos propres données."
+
+#: src/components/utils/scope-description.tsx
+msgctxt "SpaceAccess"
+msgid "Read own data"
+msgstr "Lecture de vos données"
+
+#: src/components/utils/scope-description.tsx
 msgid "Read your account's email address"
 msgstr "Lire l'adresse email de votre compte"
 
 #: src/components/utils/scope-description.tsx
 msgid "Read your private preferences"
 msgstr "Lire vos préférences privées"
+
+#: src/components/utils/scope-description.tsx
+msgid "Read-only access."
+msgstr "Accès en lecture seule."
 
 #: src/components/sign-in-form.tsx
 msgid "Remember this account on this device"
@@ -1103,8 +1207,13 @@ msgid "Send email to verify"
 msgstr "Envoyer un email de vérification"
 
 #: src/components/forms/request-code-button.tsx
+#: src/components/update-password-dialog.tsx
 msgid "Send verification code"
 msgstr "Envoyer le code de vérification"
+
+#: src/components/utils/scope-description.tsx
+msgid "Share email"
+msgstr "Partager l'adresse email"
 
 #: src/components/sign-in-view.tsx
 msgctxt "AuthenticationPage"
@@ -1155,6 +1264,22 @@ msgstr "La connexion nécessite des cookies et votre navigateur ne les accepte p
 #: src/components/error-view.tsx
 msgid "Something went wrong"
 msgstr "Une erreur s'est produite"
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces"
+msgstr "Espaces"
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces (such as group chats, forums, or shared albums) hold data that's only visible to their members. The application requests the following access:"
+msgstr "Les espaces (comme les discussions de groupe, les forums ou les albums partagés) contiennent des données visibles uniquement par leurs membres. L'application demande les accès suivants :"
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces can hold personal data"
+msgstr "Les espaces peuvent contenir des données personnelles"
+
+#: src/components/utils/scope-description.tsx
+msgid "Spaces on <0/>"
+msgstr "Espaces sur <0/>"
 
 #: src/components/feedback/error-details.tsx
 msgctxt "Error"
@@ -1320,6 +1445,10 @@ msgstr "Pour désactiver votre authentification à deux facteurs par email, veui
 msgid "To verify your email, you'll need to enter a security code sent to <0>{email}</0>."
 msgstr "Pour vérifier votre adresse email, vous devrez entrer un code de sécurité envoyé à <0>{email}</0>."
 
+#: src/lib/api.ts
+msgid "Too many attempts."
+msgstr "Trop de tentatives."
+
 #: src/components/utils/scope-description.tsx
 msgctxt "RPC aud"
 msgid "Towards"
@@ -1349,6 +1478,10 @@ msgstr "Saisissez votre nom de domaine"
 #: src/components/forms/fields/new-handle-field.tsx
 msgid "Type your username"
 msgstr "Saisissez votre nom d'utilisateur"
+
+#: src/lib/api.ts
+msgid "Unable to verify that you are human. Please try again later."
+msgstr "Impossible de vérifier que vous êtes humain. Veuillez réessayer plus tard."
 
 #: src/contexts/session.tsx
 msgid "Unauthorized"
@@ -1510,6 +1643,11 @@ msgstr "Où votre compte est connecté. Déconnectez tout appareil que vous ne r
 msgid "Why is this time so recent?"
 msgstr "Pourquoi cette heure est-elle si récente ?"
 
+#: src/components/utils/scope-description.tsx
+msgctxt "SpaceAccess"
+msgid "Write"
+msgstr "Écriture"
+
 #: src/lib/api.ts
 msgid "Wrong identifier or password"
 msgstr "Identifiant ou mot de passe incorrect"
@@ -1550,6 +1688,10 @@ msgstr "Vous pouvez maintenant vous connecter avec votre nouvelle adresse email.
 #: src/data/password.ts
 msgid "You can now sign in with your new password."
 msgstr "Vous pouvez maintenant vous connecter avec votre nouveau mot de passe."
+
+#: src/components/feedback/retry-after-notice.tsx
+msgid "You can try again now."
+msgstr "Vous pouvez réessayer maintenant."
 
 #: src/data/email.ts
 msgid "You will no longer be prompted for a code to sign in."

@@ -1,11 +1,37 @@
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, expectTypeOf, it, test, vi } from 'vitest'
 import {
   type Agent,
   type AgentConfig,
   type FetchHandler,
+  type WebSocketFactory,
+  type WebSocketHandler,
   buildAgent,
   isAgent,
 } from './agent.js'
+
+// ============================================================================
+// Handler types
+// ============================================================================
+
+describe('FetchHandler', () => {
+  it('only accepts a path', () => {
+    expectTypeOf<FetchHandler>().parameter(0).toEqualTypeOf<`/${string}`>()
+  })
+
+  it('can be implemented by a handler accepting any URL', () => {
+    expectTypeOf<
+      (url: string, init: RequestInit) => Promise<Response>
+    >().toExtend<FetchHandler>()
+  })
+})
+
+describe('WebSocketHandler', () => {
+  it('only accepts a path', () => {
+    expectTypeOf<WebSocketHandler>()
+      .parameter(0)
+      .toEqualTypeOf<() => Promise<`/${string}`>>()
+  })
+})
 
 // ============================================================================
 // isAgent
@@ -49,6 +75,15 @@ describe(isAgent, () => {
       false,
     )
   })
+
+  it('returns false when websocketHandler is not a function', () => {
+    expect(
+      isAgent({
+        fetchHandler: async () => new Response(),
+        websocketHandler: 'not-a-function',
+      }),
+    ).toBe(false)
+  })
 })
 
 // ============================================================================
@@ -74,9 +109,23 @@ describe(buildAgent, () => {
       expect(agent.did).toBeUndefined()
       expect(typeof agent.fetchHandler).toBe('function')
     })
+
+    it('does not support subscriptions', () => {
+      const agent = buildAgent(async () => new Response())
+      expect(agent.websocketHandler).toBeUndefined()
+    })
   })
 
   describe('from string URL', () => {
+    it('throws TypeError for an invalid URL', () => {
+      expect(() => buildAgent('not a url')).toThrow(TypeError)
+    })
+
+    it('creates an agent that does not support subscriptions', () => {
+      const agent = buildAgent('https://example.com')
+      expect(agent.websocketHandler).toBeUndefined()
+    })
+
     it('creates an agent that prepends the service URL', async () => {
       const fetchFn = vi.fn<typeof globalThis.fetch>(async () =>
         Response.json({ ok: true }),
@@ -211,6 +260,165 @@ describe(buildAgent, () => {
       const headers = new Headers(init?.headers)
       expect(headers.get('Authorization')).toBe('Bearer override')
       expect(headers.get('X-Default')).toBe('yes')
+    })
+
+    test.each([
+      { note: 'a path', path: '/xrpc/test', credentials: true },
+      {
+        note: 'an absolute URL on the service origin',
+        path: 'https://example.com/xrpc/test',
+        credentials: true,
+      },
+      {
+        note: 'an absolute URL on another origin',
+        path: 'https://other.example/xrpc/test',
+        credentials: false,
+      },
+      {
+        note: 'a protocol relative URL',
+        path: '//other.example/xrpc/test',
+        credentials: false,
+      },
+    ])(
+      'sends config credentials only to the service origin ($note)',
+      async ({ path, credentials }) => {
+        const fetchFn = vi.fn<typeof globalThis.fetch>(async () =>
+          Response.json({}),
+        )
+        const agent = buildAgent({
+          service: 'https://example.com',
+          headers: {
+            Authorization: 'Bearer default',
+            'Proxy-Authorization': 'Basic default',
+            Cookie: 'session=default',
+            'X-Default': 'yes',
+          },
+          fetch: fetchFn,
+        })
+
+        // @ts-expect-error a caller can bypass the type
+        await agent.fetchHandler(path, { method: 'GET' })
+
+        const [, init] = fetchFn.mock.calls[0]
+        expect(Object.fromEntries(new Headers(init?.headers))).toEqual(
+          credentials
+            ? {
+                authorization: 'Bearer default',
+                'proxy-authorization': 'Basic default',
+                cookie: 'session=default',
+                'x-default': 'yes',
+              }
+            : { 'x-default': 'yes' },
+        )
+      },
+    )
+
+    it('sends request credentials to another origin', async () => {
+      const fetchFn = vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({}),
+      )
+      const agent = buildAgent({
+        service: 'https://example.com',
+        headers: { Authorization: 'Bearer default' },
+        fetch: fetchFn,
+      })
+
+      await agent.fetchHandler('//other.example/xrpc/test', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer other' },
+      })
+
+      const [url, init] = fetchFn.mock.calls[0]
+      expect(url).toEqual(new URL('https://other.example/xrpc/test'))
+      expect(new Headers(init?.headers).get('Authorization')).toBe(
+        'Bearer other',
+      )
+    })
+  })
+
+  describe('websocket', () => {
+    function setup(config: Omit<AgentConfig, 'websocket'>) {
+      const websocket = vi.fn<WebSocketFactory>(() => ({
+        async *[Symbol.asyncIterator]() {},
+      }))
+      const { websocketHandler } = buildAgent({ ...config, websocket })
+      assert(websocketHandler)
+      return { websocket, websocketHandler }
+    }
+
+    it('creates no websocketHandler without a websocket function', () => {
+      const agent = buildAgent({ service: 'https://example.com' })
+      expect(agent.websocketHandler).toBeUndefined()
+    })
+
+    it.each([
+      ['https://example.com/prefix', 'wss://example.com/xrpc/x?cursor=1'],
+      ['http://localhost:2583', 'ws://localhost:2583/xrpc/x?cursor=1'],
+      ['wss://example.com', 'wss://example.com/xrpc/x?cursor=1'],
+      [new URL('ws://localhost:2583'), 'ws://localhost:2583/xrpc/x?cursor=1'],
+    ])(
+      'resolves the URL of %s on every connection',
+      async (service, expected) => {
+        const { websocket, websocketHandler } = setup({ service })
+        const path = vi.fn(async () => '/xrpc/x?cursor=1' as const)
+        websocketHandler(path, {})
+        const [url] = websocket.mock.calls[0]
+        expect(path).not.toHaveBeenCalled()
+        expect((await url()).href).toBe(expected)
+        await url()
+        expect(path).toHaveBeenCalledTimes(2)
+      },
+    )
+
+    it('rejects a non-http(s), non-ws(s) service', async () => {
+      const { websocket, websocketHandler } = setup({
+        service: 'ftp://example.com',
+      })
+      websocketHandler(async () => '/xrpc/x', {})
+      const [url] = websocket.mock.calls[0]
+      await expect(url()).rejects.toThrow(TypeError)
+    })
+
+    test.each([
+      { note: 'an absolute URL', path: 'wss://other.example/xrpc/x' },
+      { note: 'a protocol relative URL', path: '//other.example/xrpc/x' },
+    ])('rejects $note on another origin', async ({ path }) => {
+      const { websocket, websocketHandler } = setup({
+        service: 'https://example.com',
+        headers: { Authorization: 'Bearer default' },
+      })
+      // @ts-expect-error a caller can bypass the type
+      websocketHandler(async () => path, {})
+      const [url] = websocket.mock.calls[0]
+      await expect(url()).rejects.toThrow(
+        'does not match the service origin "https://example.com"',
+      )
+    })
+
+    it('merges config and subscription headers, with subscription taking priority', () => {
+      const { websocket, websocketHandler } = setup({
+        service: 'https://example.com',
+        headers: { Authorization: 'Bearer default', 'X-Default': 'yes' },
+      })
+      const signal = AbortSignal.abort()
+      websocketHandler(async () => '/xrpc/x', {
+        signal,
+        headers: { Authorization: 'Bearer override' },
+      })
+      const [, options] = websocket.mock.calls[0]
+      expect(options.signal).toBe(signal)
+      const headers = new Headers(options.headers)
+      expect(headers.get('Authorization')).toBe('Bearer override')
+      expect(headers.get('X-Default')).toBe('yes')
+    })
+
+    it('passes no headers when neither config nor subscription has any', () => {
+      const { websocket, websocketHandler } = setup({
+        service: 'https://example.com',
+      })
+      websocketHandler(async () => '/xrpc/x', {})
+      const [, options] = websocket.mock.calls[0]
+      expect(options.headers).toBeUndefined()
     })
   })
 })

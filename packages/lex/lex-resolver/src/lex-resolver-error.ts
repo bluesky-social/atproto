@@ -11,8 +11,10 @@ import { type DidString, NSID, type NsidString } from '@atproto/syntax'
  * @example Catching resolution errors
  * ```typescript
  * import { LexResolver, LexResolverError } from '@atproto/lex-resolver'
+ * import { createSafeFetch } from '@atproto-labs/fetch-node'
  *
- * const resolver = new LexResolver({})
+ * await using safeFetch = createSafeFetch()
+ * const resolver = new LexResolver({ safeFetch })
  *
  * try {
  *   const result = await resolver.get('com.example.myLexicon')

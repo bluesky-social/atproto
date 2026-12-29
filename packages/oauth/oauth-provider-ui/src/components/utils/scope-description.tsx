@@ -9,6 +9,7 @@ import {
   MailIcon,
   MessageCircleMoreIcon,
   UserIcon,
+  UsersIcon,
 } from 'lucide-react'
 import { Fragment, type HTMLAttributes, type ReactNode, useMemo } from 'react'
 import {
@@ -20,9 +21,26 @@ import {
   RepoPermission,
   RpcPermission,
   ScopePermissionsTransition,
+  listSpacePermissions,
 } from '@atproto/oauth-scopes'
-import { Notice } from '#/components/feedback/notice.tsx'
-import type { PermissionSet, PermissionSets } from '#/hydration-data.d.ts'
+import { Badge } from '#/components/ui/badge.tsx'
+import type {
+  PermissionSet,
+  PermissionSets,
+  Space,
+  SpaceHandles,
+  Spaces,
+} from '#/hydration-data.d.ts'
+import {
+  type PermissionLevel,
+  permissionLevels,
+} from '#/lib/permission-level.ts'
+import {
+  SPACE_ACCESS_LEVELS,
+  type SpaceAccessContext,
+  type SpaceAccessRow,
+  buildSpaceAccessRows,
+} from '#/lib/space-access.ts'
 import type { Override } from '#/lib/util'
 import { DescriptionCard } from './description-card.tsx'
 import { ButterflyIcon } from './icons.tsx'
@@ -35,6 +53,10 @@ export type ScopeDescriptionProps = Override<
     clientFirstParty?: boolean
     scope?: string
     permissionSets?: PermissionSets
+    spaces?: Spaces
+    spaceHandles?: SpaceHandles
+    /** The DID of the account the scope is (or would be) granted for. */
+    userDid?: string
 
     allowEmail?: boolean
     onAllowEmail?: (allowed: boolean) => void
@@ -44,6 +66,9 @@ export type ScopeDescriptionProps = Override<
 export function ScopeDescription({
   scope,
   permissionSets,
+  spaces,
+  spaceHandles,
+  userDid,
   clientTrusted = false,
   clientFirstParty = false,
   allowEmail,
@@ -66,6 +91,27 @@ export function ScopeDescription({
   const permissions = useMemo(() => {
     return new ScopePermissionsTransition(scope)
   }, [scope])
+  const spaceContext = useMemo<SpaceAccessContext>(
+    () => ({ spaces, spaceHandles, userDid }),
+    [spaces, spaceHandles, userDid],
+  )
+  // Only the spaces asked for directly. Those a permission set carries are
+  // described by its own card and never warn, even when broad: the set can
+  // only grant its own space types, and its publisher vouches for them.
+  const spaceRows = useMemo(() => {
+    return buildSpaceAccessRows(
+      listSpacePermissions(permissions.scopes),
+      spaceContext,
+    )
+  }, [permissions, spaceContext])
+  // The same levels `hasDangerousPermissions` reads, so a row is never raised
+  // to `danger` without the consent form asking for acknowledgment.
+  const levels = useMemo(() => {
+    return permissionLevels(permissions, spaceRows, {
+      clientTrusted,
+      clientFirstParty,
+    })
+  }, [permissions, spaceRows, clientTrusted, clientFirstParty])
 
   if (permissions.scopes.size === 0) return null
   if (permissions.scopes.size === 1 && permissions.scopes.has('atproto')) {
@@ -73,13 +119,13 @@ export function ScopeDescription({
   }
 
   return (
-    <div className={`flex flex-col gap-2 ${className}`} {...attrs} role="list">
+    <div className={`flex flex-col gap-3 ${className}`} {...attrs} role="list">
       <EmailPermissions
         permissions={permissions}
         allowEmail={allowEmail}
         onAllowEmail={onAllowEmail}
       />
-      <IdentityPermissions permissions={permissions} />
+      <IdentityPermissions permissions={permissions} level={levels.identity} />
       <AccountPermissions permissions={permissions} />
 
       {/* Bluesky business logic specific scopes */}
@@ -89,13 +135,12 @@ export function ScopeDescription({
       <IncludedPermissions
         includeScopes={includeScopes}
         permissionSets={permissionSets}
+        spaceContext={spaceContext}
       />
 
       <FineGrainedPermissions permissions={permissions} />
 
-      {(!clientFirstParty || !clientTrusted) && (
-        <IdentityWarning permissions={permissions} />
-      )}
+      <SpacePermissions rows={spaceRows} level={levels.spaces} />
     </div>
   )
 }
@@ -103,15 +148,18 @@ export function ScopeDescription({
 function IncludedPermissions({
   includeScopes,
   permissionSets,
+  spaceContext,
 }: {
   includeScopes: IncludeScope[]
   permissionSets?: PermissionSets
+  spaceContext: SpaceAccessContext
 }): ReactNode {
   return includeScopes.map((includeScope, i) => (
     <IncludeScopePermissions
       key={i}
       includeScope={includeScope}
       permissionSet={permissionSets?.[includeScope.nsid]}
+      spaceContext={spaceContext}
     />
   ))
 }
@@ -119,9 +167,11 @@ function IncludedPermissions({
 function IncludeScopePermissions({
   includeScope,
   permissionSet,
+  spaceContext,
 }: {
   includeScope: IncludeScope
   permissionSet?: PermissionSet
+  spaceContext: SpaceAccessContext
 }) {
   const { nsid } = includeScope
 
@@ -130,18 +180,26 @@ function IncludeScopePermissions({
     return new ScopePermissionsTransition(includeScope.toScopes(permissionSet))
   }, [includeScope, permissionSet])
 
+  const spaceRows = useMemo(() => {
+    if (!permissions) return []
+    return buildSpaceAccessRows(
+      listSpacePermissions(permissions.scopes),
+      spaceContext,
+    )
+  }, [permissions, spaceContext])
+
   return (
     <DescriptionCard
       role="listitem"
       image={
         isBskyAppNsid(nsid) ? (
-          <ButterflyIcon className="size-6" />
+          <ButterflyIcon />
         ) : isBskyChatNsid(nsid) ? (
-          <MessageCircleMoreIcon className="size-6" />
+          <MessageCircleMoreIcon />
         ) : nsid.startsWith('com.atproto.moderation.') ? (
-          <HandIcon className="size-6" />
+          <HandIcon />
         ) : (
-          <AtomIcon className="size-6" />
+          <AtomIcon />
         )
       }
       title={
@@ -162,6 +220,7 @@ function IncludeScopePermissions({
           <>
             <RpcMethodsTable className="mt-2" permissions={permissions} />
             <RepoTable className="mt-2" permissions={permissions} />
+            <SpaceDetails className="mt-2" rows={spaceRows} />
           </>
         ) : null
       }
@@ -174,30 +233,10 @@ function IncludeScopePermissions({
   )
 }
 
-function IdentityWarning({
-  permissions,
-}: {
-  permissions: ScopePermissionsTransition
-}) {
-  const hasFullIdentityAccess = useMemo(() => {
-    return permissions.allowsIdentity({ attr: '*' })
-  }, [permissions])
-
-  if (hasFullIdentityAccess) {
-    return (
-      <Notice role="status">
-        <Trans>
-          The application is asking for full control over your network identity,
-          meaning that it could <b>permanently break</b>, or even <b>steal</b>,
-          your account. Only grant this permission to applications you really
-          trust.
-        </Trans>
-      </Notice>
-    )
-  }
-
-  return null
-}
+// @NOTE A native checkbox drawn as a switch: the one control for an optional
+// grant, so a checkbox on this screen only ever agrees to something.
+const switchClassName =
+  'bg-input checked:bg-primary relative m-2 h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full transition-colors before:absolute before:top-0.5 before:left-0.5 before:size-4 before:rounded-full before:bg-white before:shadow before:transition-transform checked:before:translate-x-4'
 
 function EmailPermissions({
   permissions,
@@ -221,7 +260,7 @@ function EmailPermissions({
       <label className={onAllowEmail ? 'cursor-pointer' : undefined}>
         <DescriptionCard
           role="listitem"
-          image={<MailIcon className="size-6" />}
+          image={<MailIcon />}
           title={t`Email`}
           description={
             allowedAction === 'manage' ? (
@@ -234,7 +273,9 @@ function EmailPermissions({
             onAllowEmail && (
               <input
                 type="checkbox"
-                className="border-input accent-primary m-2 size-4 shrink-0 rounded-[4px] border"
+                role="switch"
+                aria-label={t`Share email`}
+                className={switchClassName}
                 checked={allowEmail}
                 onChange={(e) => onAllowEmail(e.target.checked)}
               />
@@ -262,7 +303,7 @@ function AccountPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<UserIcon className="size-6" />}
+        image={<UserIcon />}
         title={t`Account`}
         description={t`Temporarily activate or deactivate your account`}
       />
@@ -313,6 +354,9 @@ function hasOnlyBskyAppSpecificPermissions(
  * app.bsky or chat.bsky specific permissions, in which case the
  * <BlueskyAppviewPermissions /> and <BlueskyChatPermissions /> components cover
  * them.
+ *
+ * @NOTE Space permissions are not covered by the Bluesky components, so they
+ * are rendered by <SpacePermissions /> regardless.
  */
 function FineGrainedPermissions({
   permissions,
@@ -375,7 +419,7 @@ function BlueskyAppviewPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<ButterflyIcon className="size-6" />}
+        image={<ButterflyIcon />}
         title={'Bluesky'}
         description={
           hasBroadBskyAppRepo && hasBskyAppRpc ? (
@@ -436,7 +480,7 @@ function BlueskyChatPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<MessageCircleMoreIcon className="size-6" />}
+        image={<MessageCircleMoreIcon />}
         title={t`Chat`}
         description={t`Read and send messages`}
       />
@@ -448,8 +492,10 @@ function BlueskyChatPermissions({
 
 function IdentityPermissions({
   permissions,
+  level,
 }: {
   permissions: ScopePermissionsTransition
+  level: PermissionLevel
 }) {
   const { t } = useLingui()
 
@@ -469,7 +515,7 @@ function IdentityPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<IdCardIcon className="size-6" />}
+        image={<IdCardIcon />}
         title={t`Identity`}
         description={
           attr === '*' ? (
@@ -482,7 +528,18 @@ function IdentityPermissions({
             </Trans>
           )
         }
-      />
+        level={level}
+        warning={<Trans>Could permanently break or steal your account</Trans>}
+      >
+        {attr === '*' ? (
+          <Trans>
+            The application is asking for full control over your network
+            identity, meaning that it could <b>permanently break</b>, or even{' '}
+            <b>steal</b>, your account. Only grant this permission to
+            applications you really trust.
+          </Trans>
+        ) : null}
+      </DescriptionCard>
     )
   }
 
@@ -500,7 +557,7 @@ function RpcMethodsDetails({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BadgeCheckIcon className="size-6" />}
+        image={<BadgeCheckIcon />}
         title={t({ context: 'OAuthScope', message: 'Authenticate' })}
         description={
           <Trans>
@@ -516,7 +573,7 @@ function RpcMethodsDetails({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BadgeCheckIcon className="size-6" />}
+        image={<BadgeCheckIcon />}
         title={t({ context: 'OAuthScope', message: 'Authenticate' })}
         description={t`Perform actions on your behalf`}
         extra={<RpcMethodsTable className="mt-2" permissions={permissions} />}
@@ -624,7 +681,7 @@ function RepoPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BookOpenIcon className="size-6" />}
+        image={<BookOpenIcon />}
         title={t`Repository`}
         description={
           <Trans>
@@ -639,7 +696,7 @@ function RepoPermissions({
     return (
       <DescriptionCard
         role="listitem"
-        image={<BookOpenIcon className="size-6" />}
+        image={<BookOpenIcon />}
         title={t`Repository`}
         description={t`Publish changes`}
         extra={<RepoTable className="mt-2" permissions={permissions} />}
@@ -763,6 +820,446 @@ function RepoTable({ permissions, className, ...attrs }: RepoTableProps) {
         )}
       </tbody>
     </table>
+  )
+}
+
+/**
+ * Spaces of each named authority get a row of their own; every other space
+ * shares one row, raised to `level`. A named authority never raises the level,
+ * so that is the level of the most alarming grant in the shared row.
+ */
+function SpacePermissions({
+  rows,
+  level,
+}: {
+  rows: readonly SpaceAccessRow[]
+  level: PermissionLevel
+}) {
+  const groups = useMemo(() => {
+    const authorities = new Map<string, SpaceAccessRow[]>()
+    const broad: SpaceAccessRow[] = []
+
+    for (const row of rows) {
+      if (row.level === 'authority') {
+        const list = authorities.get(row.authority)
+        if (list) list.push(row)
+        else authorities.set(row.authority, [row])
+      } else {
+        broad.push(row)
+      }
+    }
+
+    // The most alarming first, so a long list never hides it.
+    broad.sort(
+      (a, b) =>
+        SPACE_ACCESS_LEVELS.indexOf(b.level) -
+        SPACE_ACCESS_LEVELS.indexOf(a.level),
+    )
+
+    return { authorities: Array.from(authorities), broad }
+  }, [rows])
+
+  return (
+    <>
+      {groups.authorities.map(([authority, authorityRows]) => (
+        <AuthoritySpaces
+          key={authority}
+          authority={authority}
+          rows={authorityRows}
+        />
+      ))}
+      {groups.broad.length > 0 && (
+        <BroadSpaces rows={groups.broad} level={level} />
+      )}
+    </>
+  )
+}
+
+/**
+ * Spaces of one authority, named by its verified handle.
+ */
+function AuthoritySpaces({
+  authority,
+  rows,
+}: {
+  authority: string
+  rows: readonly SpaceAccessRow[]
+}) {
+  return (
+    <DescriptionCard
+      role="listitem"
+      image={<UsersIcon />}
+      title={
+        <Trans>
+          Spaces on{' '}
+          <SpaceAuthority did={authority} handle={rows[0]?.authorityHandle} />
+        </Trans>
+      }
+      description={<SpaceSummary rows={rows} hideAuthority />}
+      extra={
+        <>
+          <SpaceAuthorityDid className="mt-2" authority={authority} />
+          <SpaceDetails className="mt-2" rows={rows} hideAuthority />
+        </>
+      }
+    >
+      <Trans>
+        Spaces (such as group chats, forums, or shared albums) hold data that's
+        only visible to their members. The application requests the following
+        access:
+      </Trans>
+    </DescriptionCard>
+  )
+}
+
+/**
+ * Spaces not tied to any one authority: a space type anywhere, the spaces the
+ * user owns, or every space on the network.
+ */
+function BroadSpaces({
+  rows,
+  level,
+}: {
+  rows: readonly SpaceAccessRow[]
+  level: PermissionLevel
+}) {
+  const { t } = useLingui()
+
+  return (
+    <DescriptionCard
+      role="listitem"
+      image={<UsersIcon />}
+      title={t`Spaces`}
+      description={<SpaceSummary rows={rows} />}
+      level={level}
+      warning={
+        level === 'danger' ? (
+          <Trans>Every space and all of your personal data</Trans>
+        ) : (
+          <Trans>Spaces can hold personal data</Trans>
+        )
+      }
+      extra={<SpaceDetails className="mt-2" rows={rows} />}
+    >
+      <Trans>
+        Spaces (such as group chats, forums, or shared albums) hold data that's
+        only visible to their members. The application requests the following
+        access:
+      </Trans>
+    </DescriptionCard>
+  )
+}
+
+// Beyond this many lines, the summary defers the rest to the details dialog.
+const SPACE_SUMMARY_MAX_LINES = 3
+
+/**
+ * One line per space, with its access as badges. Phrasing content only, as it
+ * renders inside the card's description paragraph.
+ */
+function SpaceSummary({
+  rows,
+  hideAuthority = false,
+}: {
+  rows: readonly SpaceAccessRow[]
+  hideAuthority?: boolean
+}) {
+  const shown =
+    rows.length > SPACE_SUMMARY_MAX_LINES
+      ? rows.slice(0, SPACE_SUMMARY_MAX_LINES - 1)
+      : rows
+  const more = rows.length - shown.length
+
+  return (
+    <>
+      {shown.map((row) => (
+        <span
+          key={row.key}
+          className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"
+        >
+          <span className="text-foreground">
+            <SpaceLabel row={row} hideAuthority={hideAuthority} />
+          </span>
+          <SpaceAccessBadges row={row} />
+        </span>
+      ))}
+      {more > 0 && (
+        <span className="mt-1 block">
+          <Trans>+{more} more</Trans>
+        </span>
+      )}
+    </>
+  )
+}
+
+function SpaceAccessBadges({ row }: { row: SpaceAccessRow }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {row.read ? (
+        <Badge variant="secondary">
+          <Trans context="SpaceAccess">Read</Trans>
+        </Badge>
+      ) : row.readSelf ? (
+        <Badge variant="secondary">
+          <Trans context="SpaceAccess">Read own data</Trans>
+        </Badge>
+      ) : null}
+      {row.writes.size > 0 && (
+        <Badge variant="secondary">
+          <Trans context="SpaceAccess">Write</Trans>
+        </Badge>
+      )}
+      {row.manage.size > 0 && (
+        <Badge variant="secondary">
+          <Trans context="SpaceAccess">Manage</Trans>
+        </Badge>
+      )}
+      {!row.read && !row.readSelf && !row.writes.size && !row.manage.size && (
+        <Badge variant="outline">
+          <Trans context="SpaceAccess">No access</Trans>
+        </Badge>
+      )}
+    </span>
+  )
+}
+
+type SpaceDetailsProps = Override<
+  HTMLAttributes<HTMLDivElement>,
+  {
+    rows: readonly SpaceAccessRow[]
+    hideAuthority?: boolean
+    children?: never
+  }
+>
+function SpaceDetails({
+  rows,
+  hideAuthority = false,
+  className = '',
+  ...attrs
+}: SpaceDetailsProps) {
+  if (!rows.length) return null
+
+  return (
+    <div className={`flex flex-col gap-3 ${className}`} {...attrs}>
+      {rows.map((row) => (
+        <SpaceRow key={row.key} row={row} hideAuthority={hideAuthority} />
+      ))}
+    </div>
+  )
+}
+
+function SpaceRow({
+  row,
+  hideAuthority,
+}: {
+  row: SpaceAccessRow
+  hideAuthority: boolean
+}) {
+  const { t } = useLingui()
+  const writeEntries = useMemo(
+    () =>
+      Array.from(row.writes.entries()).sort(([a], [b]) => a.localeCompare(b)),
+    [row.writes],
+  )
+  const starWrites = row.writes.get('*')
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-sm">
+        <SpaceLabel row={row} hideAuthority={hideAuthority} />
+      </div>
+
+      {!hideAuthority && row.authority !== '*' && row.authority !== 'self' && (
+        <SpaceAuthorityDid authority={row.authority} />
+      )}
+
+      {row.manage.has('create') && (
+        <div className="text-muted-foreground text-xs">
+          <Trans>
+            <b>Create</b> spaces.
+          </Trans>
+        </div>
+      )}
+      {row.manage.has('update') && (
+        <div className="text-muted-foreground text-xs">
+          <Trans>
+            <b>Update</b> spaces: change their settings and members.
+          </Trans>
+        </div>
+      )}
+      {row.manage.has('delete') && (
+        <div className="text-muted-foreground text-xs">
+          <Trans>
+            <b>Delete</b> spaces.
+          </Trans>
+        </div>
+      )}
+
+      {!row.read && row.readSelf && (
+        <div className="text-muted-foreground text-xs">
+          <Trans>Read only your own data.</Trans>
+        </div>
+      )}
+
+      {writeEntries.length === 0 ? (
+        <div className="text-muted-foreground text-xs">
+          {row.read ? (
+            row.manage.size ? null : (
+              <Trans>Read-only access.</Trans>
+            )
+          ) : row.readSelf || row.manage.size ? null : (
+            <Trans>No access.</Trans>
+          )}
+        </div>
+      ) : (
+        <table className="w-full table-auto text-left">
+          <thead>
+            <tr className="text-xs">
+              <th className="font-normal">{t`Data`}</th>
+              <th className="text-center font-normal">{t`Create`}</th>
+              <th className="text-center font-normal">{t`Update`}</th>
+              <th className="text-center font-normal">{t`Delete`}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {writeEntries.map(([coll, actions]) => (
+              <tr key={coll} className="text-xs">
+                <td>
+                  <Collection coll={coll as CollectionParam} />
+                </td>
+                <td className="text-center">
+                  {starWrites?.create || actions.create ? (
+                    <CheckIcon className="inline-block size-3" />
+                  ) : null}
+                </td>
+                <td className="text-center">
+                  {starWrites?.update || actions.update ? (
+                    <CheckIcon className="inline-block size-3" />
+                  ) : null}
+                </td>
+                <td className="text-center">
+                  {starWrites?.delete || actions.delete ? (
+                    <CheckIcon className="inline-block size-3" />
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/**
+ * @param hideAuthority - The row's authority is already named around it (as
+ * in a card titled after it), so only the space type is described.
+ */
+function SpaceLabel({
+  row,
+  hideAuthority = false,
+}: {
+  row: SpaceAccessRow
+  hideAuthority?: boolean
+}) {
+  const { type, space, authority, authorityHandle } = row
+
+  if (hideAuthority) {
+    return type === '*' ? (
+      <Trans>All spaces</Trans>
+    ) : (
+      <Trans>
+        <SpaceTypeLabel type={type} space={space} /> spaces
+      </Trans>
+    )
+  }
+
+  if (authority === 'self') {
+    return type === '*' ? (
+      <Trans>All spaces you own</Trans>
+    ) : (
+      <Trans>
+        <SpaceTypeLabel type={type} space={space} /> spaces you own
+      </Trans>
+    )
+  }
+
+  if (authority === '*') {
+    return type === '*' ? (
+      <Trans>All spaces on the network</Trans>
+    ) : (
+      <Trans>
+        All <SpaceTypeLabel type={type} space={space} /> spaces
+      </Trans>
+    )
+  }
+
+  return type === '*' ? (
+    <Trans>
+      All spaces on <SpaceAuthority did={authority} handle={authorityHandle} />
+    </Trans>
+  ) : (
+    <Trans>
+      <SpaceTypeLabel type={type} space={space} /> spaces on{' '}
+      <SpaceAuthority did={authority} handle={authorityHandle} />
+    </Trans>
+  )
+}
+
+function SpaceTypeLabel({ type, space }: { type: string; space?: Space }) {
+  if (space) {
+    return (
+      <b>
+        <LangProp object={space} property="title" fallback={type} />
+      </b>
+    )
+  }
+  return <b>{type}</b>
+}
+
+/**
+ * An authority by its verified handle. One that could not be verified renders
+ * as `handle.invalid`, like an unverified account elsewhere in the network,
+ * and the dialogs list its DID (see <SpaceAuthorityDid />). Where handles
+ * weren't looked up (the account page), the DID itself is shown.
+ */
+function SpaceAuthority({
+  did,
+  handle,
+}: {
+  did: string
+  handle?: string | null
+}) {
+  if (handle === undefined) {
+    return <code className="text-muted-foreground">{did}</code>
+  }
+  if (handle === null) {
+    return (
+      <b className="text-destructive" title={did}>
+        handle.invalid
+      </b>
+    )
+  }
+  return (
+    <b className="text-text" title={did}>
+      {handle}
+    </b>
+  )
+}
+
+function SpaceAuthorityDid({
+  authority,
+  className = '',
+}: {
+  authority: string
+  className?: string
+}) {
+  return (
+    <p className={`text-muted-foreground text-xs break-all ${className}`}>
+      <Trans>
+        DID: <code>{authority}</code>
+      </Trans>
+    </p>
   )
 }
 
