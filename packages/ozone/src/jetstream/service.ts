@@ -1,4 +1,8 @@
-import type { DidString } from '@atproto/lex-schema'
+import {
+  type DidString,
+  isDidString,
+  isRecordKeyString,
+} from '@atproto/lex-schema'
 import { CloseCode, CloseError, websocket } from '@atproto/ws-client'
 
 type JetstreamRecord = Record<string, unknown>
@@ -19,10 +23,8 @@ export type JetstreamOptions = {
    */
   wantedDids?: string[]
 
-  /**
-   * The Unix timestamp in microseconds that you want to receive updates from.
-   */
-  cursor?: number
+  /** Unix timestamp in microseconds to resume from, read on every dial. */
+  getCursor?: () => number | undefined
 }
 export type EventBase = {
   did: DidString
@@ -64,8 +66,7 @@ export class Jetstream {
   readonly #abort = new AbortController()
   /** The `start()` run in flight, so `close()` can await its unwind. */
   #running?: Promise<void>
-  /** The current cursor. */
-  public cursor?: number
+  readonly #getCursor?: JetstreamOptions['getCursor']
 
   constructor(opts: JetstreamOptions) {
     this.url = new URL(opts.endpoint)
@@ -75,7 +76,11 @@ export class Jetstream {
     opts.wantedDids?.forEach((did) => {
       this.url.searchParams.append('wantedDids', did)
     })
-    if (opts.cursor) this.cursor = opts.cursor
+    this.#getCursor = opts.getCursor
+  }
+
+  get signal(): AbortSignal {
+    return this.#abort.signal
   }
 
   async start(options: {
@@ -97,9 +102,11 @@ export class Jetstream {
   }) {
     const ws = websocket(
       () => {
-        if (this.cursor)
-          this.url.searchParams.set('cursor', this.cursor.toString())
-        return this.url.toString()
+        const cursor = this.#getCursor?.()
+        if (cursor === undefined) return this.url
+        const url = new URL(this.url)
+        url.searchParams.set('cursor', String(cursor))
+        return url
       },
       { dataMode: 'text', signal: this.#abort.signal },
     )
@@ -108,15 +115,29 @@ export class Jetstream {
       for await (const message of ws) {
         const parsedMessage = JSON.parse(message)
         if (parsedMessage.kind === 'commit') {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `record` is used via `typeof record` below
-          const { collection, operation, record } = parsedMessage.commit || {}
+          const { collection, operation, rkey } = parsedMessage.commit || {}
+          if (
+            !isDidString(parsedMessage.did) ||
+            !isRecordKeyString(rkey) ||
+            typeof collection !== 'string' ||
+            !Number.isSafeInteger(parsedMessage.time_us) ||
+            parsedMessage.time_us <= 0
+          ) {
+            continue
+          }
 
+          // @NOTE The iterator controls both backpressure and redial. Finish
+          // this commit before pulling another message or resolving a new URL.
           if (operation === 'create') {
-            options.onCreate?.[collection]?.(
-              parsedMessage as CommitCreateEvent<typeof record>,
+            await options.onCreate?.[collection]?.(
+              parsedMessage as CommitCreateEvent<
+                typeof parsedMessage.commit.record
+              >,
             )
           } else if (operation === 'delete') {
-            options.onDelete?.[collection]?.(parsedMessage as CommitDeleteEvent)
+            await options.onDelete?.[collection]?.(
+              parsedMessage as CommitDeleteEvent,
+            )
           }
         }
       }

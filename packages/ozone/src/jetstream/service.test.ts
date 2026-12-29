@@ -6,9 +6,8 @@ import { Jetstream } from './service.js'
 
 describe('Jetstream.close()', () => {
   it('resolves only once the connection has actually closed', async () => {
-    // The daemon does `await jetstream.close()` and then tears down its background
-    // queue, so close() must not resolve while the stream is still running, or the
-    // socket outlives what it depends on.
+    // The daemon closes the database after stopping the verification listener.
+    // The socket and its handlers must not outlive that database.
     //
     // Asserted on our own teardown, not the peer's acknowledgement: a client can't
     // wait on the peer without risking a hang, and `ws` fires its close event as
