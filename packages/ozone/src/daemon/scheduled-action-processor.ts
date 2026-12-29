@@ -143,6 +143,7 @@ export class ScheduledActionProcessor {
           moderationEvent.event.id,
           moderationEvent.event.createdAt,
           moderationTxn.cfg.inbox.startAt,
+          moderationTxn.cfg.inbox.pushEnabled ?? false,
         )
 
         return { action, email, modTool, eventId: moderationEvent.event.id }

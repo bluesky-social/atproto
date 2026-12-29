@@ -324,7 +324,8 @@ export class ScheduledActionService {
     action: Selectable<ScheduledAction>,
     executionEventId: number,
     executedAt: DatetimeString,
-    inboxStartAt?: DatetimeString,
+    inboxStartAt: DatetimeString | undefined,
+    inboxPushEnabled: boolean,
   ): Promise<void> {
     this.db.assertTransaction()
     const query = this.scheduledReportQuery(action)
@@ -391,6 +392,7 @@ export class ScheduledActionService {
             txn,
             closures.map((closure) => ({ ...closure, createdAt: executedAt })),
             inboxStartAt,
+            inboxPushEnabled,
           )
         })
       }

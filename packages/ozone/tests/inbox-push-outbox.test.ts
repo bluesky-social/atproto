@@ -335,6 +335,68 @@ describe('inbox push outbox', () => {
     )
   })
 
+  it('enqueues a report push only after the scheduled takedown executes', async ({
+    network,
+    sc,
+  }) => {
+    const { did } = await sc.createAccount('pushscheduled', {
+      handle: 'pushscheduled.test',
+      email: 'pushscheduled@example.com',
+      password: 'password',
+    })
+    const mod = network.ozone.getModClient()
+    const event = await sc.createReport({
+      reasonType: ComAtprotoModerationDefs.REASONSPAM,
+      subject: com.atproto.admin.defs.repoRef.$build({ did }),
+      reportedBy: sc.dids.bob,
+    })
+    const report = await reportForEvent(mod, event.id)
+    const { data } = await mod.agent.tools.ozone.moderation.scheduleAction(
+      {
+        action: tools.ozone.moderation.scheduleAction.takedown.$build({}),
+        subjects: [did],
+        createdBy: network.ozone.moderatorAccnt.did,
+        scheduling: { executeAt: new Date(Date.now() + 3600000).toISOString() },
+        reportAction: { ids: [report.id] },
+      },
+      {
+        headers: await network.ozone.modHeaders(
+          ids.ToolsOzoneModerationScheduleAction,
+        ),
+      },
+    )
+    expect(data.succeeded).toEqual([did])
+    expect((await reportForEvent(mod, event.id)).status).toBe('closed')
+    const db = network.ozone.ctx.db
+    const before = await claimPushNotifications(db, 10)
+    expect(before.notifications.map(({ reason }) => reason)).not.toContain(
+      'reportResolved',
+    )
+    const { data: scheduled } =
+      await mod.agent.tools.ozone.moderation.listScheduledActions(
+        { subjects: [did], statuses: ['pending'] },
+        {
+          headers: await network.ozone.modHeaders(
+            ids.ToolsOzoneModerationListScheduledActions,
+          ),
+        },
+      )
+    const processor = network.ozone.daemon.ctx.scheduledActionProcessor
+    await processor.executeScheduledAction(scheduled.actions[0].id)
+    await processor.executeScheduledAction(scheduled.actions[0].id)
+
+    const { notifications } = await claimPushNotifications(db, 10)
+    expect(
+      notifications.filter(({ reason }) => reason === 'reportResolved'),
+    ).toMatchObject([
+      {
+        recipientDid: sc.dids.bob,
+        category: 'reports',
+        target: { reportId: report.id },
+      },
+    ])
+  })
+
   it('enqueues once for newly inserted notifications and respects preferences', async ({
     network,
     sc,
