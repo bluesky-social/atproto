@@ -198,16 +198,21 @@ export class ScheduledActionService {
     }
   }
 
-  async cancelScheduledActions(subjects: DidString[]): Promise<{
+  async cancelScheduledActions(
+    subjects: DidString[],
+    { createdBy, comment }: { createdBy: DidString; comment?: string },
+  ): Promise<{
     succeeded: DidString[]
     failed: { did: DidString; error: string; errorCode?: string }[]
   }> {
+    this.db.assertTransaction()
     const succeeded: DidString[] = []
     const failed: { did: DidString; error: string; errorCode?: string }[] = []
 
     for (const did of subjects) {
+      let actions: Selectable<ScheduledAction>[]
       try {
-        const result = await this.db.db
+        actions = await this.db.db
           .updateTable('scheduled_action')
           .set({
             status: 'cancelled',
@@ -215,17 +220,8 @@ export class ScheduledActionService {
           })
           .where('did', '=', did)
           .where('status', '=', 'pending')
-          .executeTakeFirst()
-
-        if (result.numUpdatedRows && result.numUpdatedRows > 0) {
-          succeeded.push(did)
-        } else {
-          failed.push({
-            did,
-            error: 'No pending scheduled actions found for subject',
-            errorCode: 'NoPendingActions',
-          })
-        }
+          .returningAll()
+          .execute()
       } catch (err) {
         dbLogger.error({ err, subjects }, 'Error cancelling scheduled action')
         failed.push({
@@ -233,7 +229,27 @@ export class ScheduledActionService {
           error: 'Unknown error',
           errorCode: 'DatabaseError',
         })
+        continue
       }
+
+      if (!actions.length) {
+        failed.push({
+          did,
+          error: 'No pending scheduled actions found for subject',
+          errorCode: 'NoPendingActions',
+        })
+        continue
+      }
+
+      // Let report recovery errors roll back the cancellation as well.
+      for (const action of actions) {
+        await this.reopenScheduledReports(action, {
+          type: 'cancelled',
+          createdBy,
+          comment,
+        })
+      }
+      succeeded.push(did)
     }
 
     return { succeeded, failed }
@@ -383,19 +399,23 @@ export class ScheduledActionService {
   }
 
   /**
-   * Reopen reports whose current closure belongs to the failed action.
+   * Reopen reports whose current closure belongs to a failed or cancelled action.
    */
   async reopenScheduledReports(
     action: Selectable<ScheduledAction>,
-    failureReason: string,
+    outcome:
+      | { type: 'failed'; reason: string }
+      | { type: 'cancelled'; createdBy: DidString; comment?: string },
   ): Promise<void> {
     this.db.assertTransaction()
     const query = this.scheduledReportQuery(action)
     if (!query) return
 
     const eventData = action.eventData as ScheduledTakedownEventData
+    const reason = outcome.type === 'failed' ? outcome.reason : outcome.comment
+    const summary = `Scheduled takedown ${outcome.type}`
     const internalNote = [
-      `Scheduled takedown failed: ${failureReason}`,
+      reason ? `${summary}: ${reason}` : `${summary}.`,
       "This report was reopened for review. Check the account's current status and retry or reschedule if appropriate.",
       `Original scheduling event: ${eventData.reportEventId}.`,
     ].join('\n')
@@ -403,7 +423,7 @@ export class ScheduledActionService {
       ...getEventActivityMetadata(eventData.modTool),
       scheduledActionId: action.id,
       schedulingEventId: eventData.reportEventId,
-      failureReason,
+      ...(outcome.type === 'failed' && { failureReason: outcome.reason }),
     }
     let cursor = 0
     let batchSize: number
@@ -441,7 +461,8 @@ export class ScheduledActionService {
           reportId: report.id,
           activityType: 'reopenActivity',
           previousStatus: 'closed',
-          createdBy: action.createdBy,
+          createdBy:
+            outcome.type === 'cancelled' ? outcome.createdBy : action.createdBy,
           createdAt: now,
           isAutomated: true,
           internalNote,

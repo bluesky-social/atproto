@@ -178,7 +178,10 @@ export class ScheduledActionProcessor {
 
           const scheduledActionTxn = this.scheduledActionService(dbTxn)
           await scheduledActionTxn.markActionAsFailed(actionId, errorMessage)
-          await scheduledActionTxn.reopenScheduledReports(action, errorMessage)
+          await scheduledActionTxn.reopenScheduledReports(action, {
+            type: 'failed',
+            reason: errorMessage,
+          })
           return true
         })
 

@@ -80,6 +80,19 @@ const it = basicTest.extend(
       return data
     }
 
+    async function cancel(did: string, comment?: string) {
+      const { data } =
+        await mod.agent.tools.ozone.moderation.cancelScheduledActions(
+          { subjects: [did], comment },
+          {
+            headers: await network.ozone.modHeaders(
+              ids.ToolsOzoneModerationCancelScheduledActions,
+            ),
+          },
+        )
+      return data
+    }
+
     async function accountAppeal() {
       const f = await fixture()
       const label = await mod.emitEvent({
@@ -218,6 +231,7 @@ const it = basicTest.extend(
       fixture,
       report,
       schedule,
+      cancel,
       accountAppeal,
       actions,
       activities,
@@ -545,12 +559,12 @@ describe('scheduled action reports', () => {
     async (
       outcome,
       {
-        network,
         scheduled: {
           mod,
           fixture,
           report,
           schedule,
+          cancel,
           actions,
           processor,
           inboxReport,
@@ -569,23 +583,12 @@ describe('scheduled action reports', () => {
       if (outcome === 'failed') {
         failure.mockRejectedValue(new Error('Example failure'))
       } else {
-        await mod.agent.tools.ozone.moderation.cancelScheduledActions(
-          { subjects: [f.did] },
-          {
-            headers: await network.ozone.modHeaders(
-              ids.ToolsOzoneModerationCancelScheduledActions,
-            ),
-          },
-        )
+        expect(await cancel(f.did)).toEqual({ succeeded: [f.did], failed: [] })
       }
       await processor().executeScheduledAction(scheduled.id)
       expect((await actions(f.did))[0].status).toBe(outcome)
-      expect((await reportForEvent(mod, first.eventId)).status).toBe(
-        outcome === 'failed' ? 'open' : 'closed',
-      )
-      expect((await reportForEvent(mod, second.eventId)).status).toBe(
-        outcome === 'failed' ? 'open' : 'closed',
-      )
+      expect((await reportForEvent(mod, first.eventId)).status).toBe('open')
+      expect((await reportForEvent(mod, second.eventId)).status).toBe('open')
       expect(
         (await inboxReports({ filter: 'pending' }, reporter.did)).reports
           .map((r) => r.id)
@@ -1227,7 +1230,7 @@ describe('scheduled action reports', () => {
     }
   })
 
-  it.for(['failure', 'success'] as const)(
+  it.for(['failure', 'success', 'cancellation'] as const)(
     'preserves a later independent closure on %s',
     async (
       outcome,
@@ -1237,6 +1240,7 @@ describe('scheduled action reports', () => {
           fixture,
           report,
           schedule,
+          cancel,
           actions,
           activity,
           resolution,
@@ -1259,18 +1263,22 @@ describe('scheduled action reports', () => {
       using failure = vi.spyOn(processor(), 'performTakedown')
       if (outcome === 'failure')
         failure.mockRejectedValue(new Error('Example failure'))
-      await processor().executeScheduledAction(scheduled.id)
+      if (outcome === 'cancellation') {
+        expect((await cancel(f.did)).succeeded).toEqual([f.did])
+      } else {
+        await processor().executeScheduledAction(scheduled.id)
+      }
       expect(resolution(await reportForEvent(mod, first.eventId))).toEqual(
         resolution(before),
       )
       expect((await reportForEvent(mod, second.eventId)).status).toBe(
-        outcome === 'failure' ? 'open' : 'closed',
+        outcome === 'success' ? 'closed' : 'open',
       )
       expect((await inboxReport(first.id)).resolution).toMatchObject({
         outcome: 'noAction',
       })
       expect((await inboxReport(second.id)).report.status).toBe(
-        outcome === 'failure' ? 'pending' : 'resolved',
+        outcome === 'success' ? 'resolved' : 'pending',
       )
     },
   )
@@ -1415,7 +1423,7 @@ describe('scheduled action reports', () => {
     expect((await reportForEvent(mod, second.eventId)).status).toBe('open')
   })
 
-  it.for(['failure', 'success'] as const)(
+  it.for(['failure', 'success', 'cancellation'] as const)(
     'preserves a moderator closure committed while %s waits for the report lock',
     async (
       outcome,
@@ -1426,6 +1434,7 @@ describe('scheduled action reports', () => {
           fixture,
           report,
           schedule,
+          cancel,
           actions,
           activities,
           processor,
@@ -1442,7 +1451,7 @@ describe('scheduled action reports', () => {
       if (outcome === 'failure') {
         failure.mockRejectedValue(new Error('Example failure'))
       }
-      let execution: Promise<void> | undefined
+      let scheduledWork: Promise<unknown> | undefined
       try {
         // @NOTE Hold a real row lock to exercise PostgreSQL snapshot rechecks.
         await network.ozone.ctx.db.transaction(async (txn) => {
@@ -1457,7 +1466,10 @@ describe('scheduled action reports', () => {
             .where('id', '=', first.id)
             .forUpdate()
             .execute()
-          execution = processor().executeScheduledAction(scheduled.id)
+          scheduledWork =
+            outcome === 'cancellation'
+              ? cancel(f.did)
+              : processor().executeScheduledAction(scheduled.id)
           let blocked = false
           for (let attempt = 0; attempt < 200; attempt++) {
             const {
@@ -1486,7 +1498,7 @@ describe('scheduled action reports', () => {
           }
         })
       } finally {
-        await execution
+        await scheduledWork
       }
       const after = await reportForEvent(mod, first.eventId)
       expect(after.status).toBe('closed')
@@ -1497,32 +1509,70 @@ describe('scheduled action reports', () => {
         ),
       ).toHaveLength(1)
       expect((await reportForEvent(mod, second.eventId)).status).toBe(
-        outcome === 'failure' ? 'open' : 'closed',
+        outcome === 'success' ? 'closed' : 'open',
       )
       expect((await actions(f.did))[0].status).toBe(
-        outcome === 'failure' ? 'failed' : 'executed',
+        { failure: 'failed', success: 'executed', cancellation: 'cancelled' }[
+          outcome
+        ],
       )
     },
   )
 
-  it('does not reopen reports when a schedule is cancelled', async ({
-    network,
-    scheduled: { mod, fixture, report, schedule, actions, processor },
+  it('reopens targeted reports once and records the cancellation reason internally', async ({
+    scheduled: {
+      mod,
+      fixture,
+      report,
+      schedule,
+      cancel,
+      actions,
+      activities,
+      resolution,
+      processor,
+      inboxReport,
+    },
   }) => {
     const f = await fixture()
     const first = await report(f.subject)
-    await schedule(f.did, { all: true })
+    const unrelated = await report(f.subject, other)
+    await schedule(f.did, { types: [spam] })
+    const closed = await reportForEvent(mod, first.eventId)
     const [scheduled] = await actions(f.did)
-    await mod.agent.tools.ozone.moderation.cancelScheduledActions(
-      { subjects: [f.did] },
-      {
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneModerationCancelScheduledActions,
-        ),
-      },
-    )
+
+    const comment = 'Example cancellation reason'
+    expect(await cancel(f.did, comment)).toEqual({
+      succeeded: [f.did],
+      failed: [],
+    })
+    expect((await cancel(f.did)).failed).toMatchObject([
+      { did: f.did, errorCode: 'NoPendingActions' },
+    ])
     await processor().executeScheduledAction(scheduled.id)
     expect((await actions(f.did))[0].status).toBe('cancelled')
-    expect((await reportForEvent(mod, first.eventId)).status).toBe('closed')
+    expect(await reportForEvent(mod, first.eventId)).toMatchObject({
+      status: 'open',
+      actionEventIds: closed.actionEventIds,
+    })
+    expect(resolution(await reportForEvent(mod, unrelated.eventId))).toEqual(
+      resolution(unrelated),
+    )
+    const { events } = await mod.queryEvents({
+      subject: f.did,
+      types: [tools.ozone.moderation.defs.cancelScheduledTakedownEvent.$type],
+    })
+    const reopens = (await activities(first.id)).filter(
+      ({ activity }) =>
+        activity.$type === tools.ozone.report.defs.reopenActivity.$type,
+    )
+    expect(reopens).toMatchObject([
+      {
+        createdBy: events[0].createdBy,
+        isAutomated: true,
+        internalNote: expect.stringContaining(comment),
+        meta: { scheduledActionId: scheduled.id },
+      },
+    ])
+    expect(JSON.stringify(await inboxReport(first.id))).not.toContain(comment)
   })
 })

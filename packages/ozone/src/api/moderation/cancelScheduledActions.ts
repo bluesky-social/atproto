@@ -27,7 +27,10 @@ export default function (server: Server, ctx: AppContext) {
         const modService = ctx.modService(tx)
 
         const cancellations =
-          await scheduledActionService.cancelScheduledActions(subjects)
+          await scheduledActionService.cancelScheduledActions(subjects, {
+            createdBy,
+            comment,
+          })
 
         for (const subject of cancellations.succeeded) {
           await modService.logEvent({
