@@ -134,6 +134,9 @@ const client = new OAuthClient({
 
 ```ts
 const url = await client.authorize('foo.bsky.team', {
+  // Arbitrary application state that will be returned by callback(). This is
+  // not the OAuth "state" parameter: the client generates and validates that
+  // value internally (stored via stateStore).
   state: '434321',
   prompt: 'consent',
   scope: 'email',
@@ -147,10 +150,12 @@ Make user visit `url`. Then, once it was redirected to the callback URI, perform
 // Parse the query params from the callback URI
 const params = new URLSearchParams('code=...&state=...')
 
-// Process the callback using the OAuth client
+// Process the callback using the OAuth client. The client validates and
+// consumes the OAuth "state" param internally.
 const result = await client.callback(params)
 
-// Verify the state (e.g. to link to an internal user)
+// Verify the application state passed to authorize() (e.g. to link to an
+// internal user)
 result.state === '434321' // true
 
 const oauthSession = result.session
