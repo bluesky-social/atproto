@@ -70,6 +70,13 @@ const EVENT_TYPE_MAP = new Map<
   }
 >([
   [
+    tools.ozone.moderation.defs.scheduleTakedownEvent.$type,
+    {
+      status: 'closed',
+      activityType: 'closeActivity',
+    },
+  ],
+  [
     tools.ozone.moderation.defs.modEventAcknowledge.$type,
     {
       status: 'closed',
@@ -119,7 +126,7 @@ const EVENT_TYPE_MAP = new Map<
 
 export type ReportUpdateAction =
   | { type: 'activity'; activityType: string }
-  | { type: 'event'; eventType: string }
+  | { type: 'event'; eventType: string; scheduledActionId?: number }
   | { type: 'queue' }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +162,11 @@ export function handleReportUpdate(
     case 'activity':
       return handleActivityAction(currentStatus, action.activityType)
     case 'event':
-      return handleEventAction(currentStatus, action.eventType)
+      return handleEventAction(
+        currentStatus,
+        action.eventType,
+        action.scheduledActionId,
+      )
     case 'queue':
       return handleQueueAction(currentStatus)
   }
@@ -193,10 +204,12 @@ function handleActivityAction(
 function handleEventAction(
   currentStatus: string,
   eventType: string,
+  scheduledActionId?: number,
 ): ReportUpdateResult {
   const mapping = EVENT_TYPE_MAP.get(eventType)
-  if (!mapping) {
-    // Event type doesn't affect report status
+  const requiresSchedule =
+    eventType === tools.ozone.moderation.defs.scheduleTakedownEvent.$type
+  if (!mapping || (requiresSchedule && scheduledActionId === undefined)) {
     return { nextStatus: null, activity: null }
   }
 

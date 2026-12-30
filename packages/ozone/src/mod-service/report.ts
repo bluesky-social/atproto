@@ -14,6 +14,7 @@ import { chat, com, tools } from '../lexicons/index.js'
 import {
   AlreadyInTargetState,
   InvalidStateTransition,
+  type ReportUpdateAction,
   handleReportUpdate,
 } from '../report/handle-report-update.js'
 import { getActivityMetadata } from '../report/metadata.js'
@@ -744,6 +745,7 @@ export type ProcessReportActionParams = {
   messageConvoId?: string
   eventId: number
   eventType: string
+  scheduledActionId?: number
   createdBy: DidString
 }
 
@@ -822,6 +824,7 @@ export async function processReportAction(
     subjectUri,
     eventId,
     eventType,
+    scheduledActionId,
     createdBy,
   } = params
 
@@ -829,9 +832,16 @@ export async function processReportAction(
     return processEmailReportAction(db, reportAction, subjectDid, eventId)
   }
 
+  const isScheduledTakedown =
+    scheduledActionId !== undefined &&
+    eventType === tools.ozone.moderation.defs.scheduleTakedownEvent.$type
+  const update: ReportUpdateAction = {
+    type: 'event',
+    eventType,
+    scheduledActionId,
+  }
   const closesReports =
-    handleReportUpdate('open', { type: 'event', eventType }).nextStatus ===
-    'closed'
+    handleReportUpdate('open', update).nextStatus === 'closed'
   // @NOTE Explicit IDs preserve deliberate review actions; broad closure must
   // not interrupt assigned or escalated reports. Lock targets until commit.
   const matchingReports = await findReportsForSubject(db, {
@@ -846,7 +856,12 @@ export async function processReportAction(
     subjectTypes: reportAction.subjectTypes,
     includeOwnedRecordIds:
       closesReports &&
+      !isScheduledTakedown &&
       params.subjectType === com.atproto.admin.defs.repoRef.$type,
+    // Scheduling enforcement does not resolve appeals.
+    excludedReportTypes: isScheduledTakedown
+      ? [tools.ozone.report.defs.ReasonAppeal]
+      : undefined,
     protectActiveReview: closesReports,
     lockForUpdate: closesReports,
   })
@@ -868,7 +883,7 @@ export async function processReportAction(
 
     if (missingIds.length > 0) {
       throw new Error(
-        `Report IDs ${missingIds.join(', ')} do not exist, are already closed, or do not belong to this subject`,
+        `Report IDs ${missingIds.join(', ')} do not exist, are already closed, do not belong to this subject, or are excluded from this action`,
       )
     }
   }
@@ -884,10 +899,7 @@ export async function processReportAction(
 
   for (const report of matchingReports) {
     try {
-      const result = handleReportUpdate(report.status, {
-        type: 'event',
-        eventType,
-      })
+      const result = handleReportUpdate(report.status, update)
       if (result.nextStatus && result.activity) {
         validUpdates.push({
           id: report.id,
@@ -948,6 +960,7 @@ export async function processReportAction(
                   ...params.metadata,
                   resolution: 'linked',
                   actionEventId: eventId,
+                  ...(isScheduledTakedown && { scheduledActionId }),
                 }
               : (params.metadata ?? null),
           isAutomated: reportAction.isAutomated ?? false,

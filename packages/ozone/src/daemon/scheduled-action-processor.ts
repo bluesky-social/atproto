@@ -17,6 +17,7 @@ import type {
 import { RepoSubject } from '../mod-service/subject.js'
 import type { ModEventType } from '../mod-service/types.js'
 import type { ScheduledActionServiceCreator } from '../scheduled-action/service.js'
+import type { ScheduledTakedownEventData } from '../scheduled-action/types.js'
 import type {
   SettingService,
   SettingServiceCreator,
@@ -96,10 +97,7 @@ export class ScheduledActionProcessor {
         switch (action.action) {
           case 'takedown':
             {
-              const eventData =
-                action.eventData as tools.ozone.moderation.scheduleAction.Takedown & {
-                  modTool?: tools.ozone.moderation.defs.ModTool
-                }
+              const eventData = action.eventData as ScheduledTakedownEventData
               modTool = eventData.modTool
               event = tools.ozone.moderation.defs.modEventTakedown.$build({
                 comment: `[SCHEDULED_ACTION] ${eventData.comment || 'Scheduled takedown executed'}`,
@@ -140,6 +138,14 @@ export class ScheduledActionProcessor {
           moderationEvent.event.id,
         )
 
+        await scheduledActionTxn.linkExecutedReports(
+          action,
+          moderationEvent.event.id,
+          moderationEvent.event.createdAt,
+          moderationTxn.cfg.inbox.startAt,
+          moderationTxn.cfg.inbox.pushEnabled ?? false,
+        )
+
         return { action, email, modTool, eventId: moderationEvent.event.id }
       })
       .catch(async (error: unknown) => {
@@ -159,14 +165,28 @@ export class ScheduledActionProcessor {
           error instanceof Error ? error.message : 'Unknown error'
 
         // Record failure after rolling back the takedown and report changes.
-        await this.db.transaction(async (dbTxn) => {
+        const recordedFailure = await this.db.transaction(async (dbTxn) => {
           await boundScheduledActionLockWait(dbTxn)
-          await this.scheduledActionService(dbTxn).markActionAsFailed(
-            actionId,
-            errorMessage,
-          )
+          const action = await dbTxn.db
+            .selectFrom('scheduled_action')
+            .selectAll()
+            .where('id', '=', actionId)
+            .where('status', '=', 'pending')
+            .forUpdate()
+            .skipLocked()
+            .executeTakeFirst()
+          if (!action) return false
+
+          const scheduledActionTxn = this.scheduledActionService(dbTxn)
+          await scheduledActionTxn.markActionAsFailed(actionId, errorMessage)
+          await scheduledActionTxn.reopenScheduledReports(action, {
+            type: 'failed',
+            reason: errorMessage,
+          })
+          return true
         })
 
+        if (!recordedFailure) return
         dbLogger.error(
           { scheduledActionId: actionId, error: errorMessage },
           'failed to execute scheduled action',
