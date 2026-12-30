@@ -1,39 +1,29 @@
+import { describe, expect, test } from 'vitest'
 import {
   type DidString,
   type HandleString,
   currentDatetimeString,
 } from '@atproto/lex'
-import { type AccountDb, getDb, getMigrator } from '../db/index.js'
+import { accountDbFixture } from '../db/_fixtures.test.js'
 import * as account from './account.js'
 import * as emailAuthFactor from './email-auth-factor.js'
 
-/**
- * Exercises the store-level guards directly. The account manager checks the
- * same conditions before calling in, so these paths cannot be reached through
- * the API — but they are the reason the write is shaped as an `INSERT … SELECT`
- * with a conflict clause, and losing either would surface only as a race.
- *
- * The account store is sqlite, so this needs no dev-env network: an in-memory
- * database plus the migrations is the whole fixture.
- */
-describe('email auth factor helpers', () => {
-  let db: AccountDb
+const confirmed = {
+  did: 'did:plc:confirmedaccount00000000' as DidString,
+  handle: 'confirmed.test' as HandleString,
+  email: 'confirmed@test.com',
+}
+const unconfirmed = {
+  did: 'did:plc:unconfirmedaccount000000' as DidString,
+  handle: 'unconfirmed.test' as HandleString,
+  email: 'unconfirmed@test.com',
+}
 
-  const confirmed = {
-    did: 'did:plc:confirmedaccount00000000' as DidString,
-    handle: 'confirmed.test' as HandleString,
-    email: 'confirmed@test.com',
-  }
-  const unconfirmed = {
-    did: 'did:plc:unconfirmedaccount000000' as DidString,
-    handle: 'unconfirmed.test' as HandleString,
-    email: 'unconfirmed@test.com',
-  }
-
-  beforeAll(async () => {
-    db = getDb(':memory:')
-    await getMigrator(db).migrateToLatestOrThrow()
-
+const it = test
+  .extend('db', { scope: 'file' }, accountDbFixture)
+  // The tests name these accounts through `confirmed` and `unconfirmed`, not
+  // through this fixture, hence `auto`.
+  .extend('accounts', { scope: 'file', auto: true }, async ({ db }) => {
     for (const { did, handle, email } of [confirmed, unconfirmed]) {
       await account.registerActor(db, { did, handle })
       await account.registerAccount(db, {
@@ -50,12 +40,18 @@ describe('email auth factor helpers', () => {
     )
   })
 
-  afterAll(async () => {
-    await db?.close()
-  })
-
+/**
+ * Exercises the store-level guards directly. The account manager checks the
+ * same conditions before calling in, so these paths cannot be reached through
+ * the API — but they are the reason the write is shaped as an `INSERT … SELECT`
+ * with a conflict clause, and losing either would surface only as a race.
+ *
+ * The account store is sqlite, so this needs no dev-env network: an in-memory
+ * database plus the migrations is the whole fixture.
+ */
+describe('email auth factor helpers', () => {
   describe('enable', () => {
-    it("refuses an email that is not the account's", async () => {
+    it("refuses an email that is not the account's", async ({ db }) => {
       const res = await emailAuthFactor.enable(
         db,
         confirmed.did,
@@ -65,7 +61,7 @@ describe('email auth factor helpers', () => {
       expect(res).toBeNull()
     })
 
-    it('refuses an unconfirmed email', async () => {
+    it('refuses an unconfirmed email', async ({ db }) => {
       const res = await emailAuthFactor.enable(
         db,
         unconfirmed.did,
@@ -75,7 +71,7 @@ describe('email auth factor helpers', () => {
       expect(res).toBeNull()
     })
 
-    it('enables, and reports the timestamp it stored', async () => {
+    it('enables, and reports the timestamp it stored', async ({ db }) => {
       const res = await emailAuthFactor.enable(
         db,
         confirmed.did,
@@ -88,7 +84,7 @@ describe('email auth factor helpers', () => {
       expect(found?.emailAuthFactorAt).toBe(res)
     })
 
-    it('is idempotent, without moving the timestamp', async () => {
+    it('is idempotent, without moving the timestamp', async ({ db }) => {
       const first = await emailAuthFactor.enable(
         db,
         confirmed.did,
@@ -107,7 +103,7 @@ describe('email auth factor helpers', () => {
   })
 
   describe('disable', () => {
-    it("refuses an email that is not the account's", async () => {
+    it("refuses an email that is not the account's", async ({ db }) => {
       const res = await emailAuthFactor.disable(
         db,
         confirmed.did,
@@ -120,7 +116,7 @@ describe('email auth factor helpers', () => {
       expect(found?.emailAuthFactorAt).toEqual(expect.any(String))
     })
 
-    it('disables, then is a no-op once already disabled', async () => {
+    it('disables, then is a no-op once already disabled', async ({ db }) => {
       expect(
         await emailAuthFactor.disable(db, confirmed.did, confirmed.email),
       ).toBe(true)

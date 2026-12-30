@@ -1,10 +1,12 @@
 import type { Key, Keyset } from '@atproto/jwk'
+import type { GetCachedOptions, OAuthResolver } from '@atproto/oauth-resolver'
 import type { OAuthAuthorizationServerMetadata } from '@atproto/oauth-types'
-import type { Fetch } from '@atproto-labs/fetch'
-import type { GetCachedOptions } from './oauth-authorization-server-metadata-resolver.js'
 import type { ClientAuthMethod } from './oauth-client-auth.js'
-import type { OAuthResolver } from './oauth-resolver.js'
-import { type DpopNonceCache, OAuthServerAgent } from './oauth-server-agent.js'
+import {
+  type DpopNonceCache,
+  OAuthServerAgent,
+  type OAuthServerAgentOptions,
+} from './oauth-server-agent.js'
 import type { Runtime } from './runtime.js'
 import type { ClientMetadata } from './types.js'
 
@@ -13,9 +15,9 @@ export class OAuthServerFactory {
     readonly clientMetadata: ClientMetadata,
     readonly runtime: Runtime,
     readonly resolver: OAuthResolver,
-    readonly fetch: Fetch,
     readonly keyset: Keyset | undefined,
     readonly dpopNonceCache: DpopNonceCache,
+    readonly options?: OAuthServerAgentOptions,
   ) {}
 
   /**
@@ -58,7 +60,7 @@ export class OAuthServerFactory {
       this.resolver,
       this.runtime,
       this.keyset,
-      this.fetch,
+      this.options,
     )
   }
 }

@@ -5,16 +5,24 @@ import { MINUTE, check } from '@atproto/common'
 import {
   type ExportableKeypair,
   type Keypair,
+  P256Keypair,
   Secp256k1Keypair,
+  parseDidKey,
 } from '@atproto/crypto'
 import { type AtprotoData, ensureAtpDocument } from '@atproto/identity'
-import type { DidString } from '@atproto/syntax'
+import type { DidString, HandleString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
+  type MethodAuthVerifier,
   type Server,
 } from '@atproto/xrpc-server'
 import { NEW_PASSWORD_MAX_LENGTH } from '../../../../account-manager/helpers/scrypt.js'
+import type {
+  EntrywayServiceOutput,
+  UnauthenticatedOutput,
+  UserServiceAuthOutput,
+} from '../../../../auth-output.js'
 import type { AppContext } from '../../../../context.js'
 import { events } from '../../../../events.js'
 import { baseNormalizeAndValidate } from '../../../../handle/index.js'
@@ -22,12 +30,21 @@ import { com } from '../../../../lexicons/index.js'
 import { safeResolveDidDoc } from './util.js'
 
 export default function (server: Server, ctx: AppContext) {
+  // Behind an entryway, only the entryway calls createAccount, and user service
+  // auth cannot verify its token: that reads the issuer's key from its DID
+  // document, and the entryway's did:web does not resolve.
+  const auth: MethodAuthVerifier<
+    EntrywayServiceOutput | UserServiceAuthOutput | UnauthenticatedOutput
+  > = ctx.cfg.entryway
+    ? ctx.authVerifier.entrywayServiceOptional
+    : ctx.authVerifier.userServiceAuthOptional
+
   server.add(com.atproto.server.createAccount, {
     rateLimit: {
       durationMs: 5 * MINUTE,
       points: 100,
     },
-    auth: ctx.authVerifier.userServiceAuthOptional,
+    auth,
     handler: async ({
       input,
       auth,
@@ -36,7 +53,10 @@ export default function (server: Server, ctx: AppContext) {
       // @NOTE Until this code and the OAuthStore's `createAccount` are
       // refactored together, any change made here must be reflected over there.
 
-      const requester = auth.credentials?.did ?? null
+      const requester =
+        auth.credentials?.type === 'user_service_auth'
+          ? auth.credentials.did
+          : null
       const {
         did,
         handle,
@@ -44,13 +64,15 @@ export default function (server: Server, ctx: AppContext) {
         password,
         inviteCode,
         signingKey,
+        kemKey,
         plcOp,
+        kemPublished,
         deactivated,
       } = ctx.entrywayClient
-        ? await validateInputsForEntrywayPds(ctx, input.body)
+        ? await validateInputsForEntrywayPds(ctx, input.body, auth)
         : await validateInputsForLocalPds(ctx, input.body, requester)
 
-      await ctx.actorStore.create(did, signingKey)
+      await ctx.actorStore.create(did, signingKey, kemKey)
 
       try {
         const commit = await ctx.actorStore.transact(did, (actorTxn) => {
@@ -80,6 +102,7 @@ export default function (server: Server, ctx: AppContext) {
             repoRev: commit.rev,
             inviteCode,
             deactivated,
+            kemPublished,
           })
 
           try {
@@ -90,13 +113,21 @@ export default function (server: Server, ctx: AppContext) {
 
             try {
               await ctx.actorStore
-                .clearReservedKeypair(signingKey.did(), did)
+                .clearReservedKeys(did, {
+                  signingKey: signingKey.did(),
+                  kemKey: kemKey.did(),
+                })
                 .catch((err) => {
                   // @NOTE This is a cleanup operation so we won't fail the whole
                   // flow if it fails, but we log it just in case
                   req.log.error(
-                    { did, signingKeyDid: signingKey.did(), err },
-                    'Failed to clear reserved keypair',
+                    {
+                      did,
+                      signingKeyDid: signingKey.did(),
+                      kemKeyDid: kemKey.did(),
+                      err,
+                    },
+                    'Failed to clear reserved keys',
                   )
                 })
 
@@ -137,7 +168,14 @@ export default function (server: Server, ctx: AppContext) {
           throw err
         }
       } catch (err) {
-        await ctx.actorStore.destroy(did)
+        // What this leaves hidden, the account deleter removes later. Its
+        // failure must not replace the error that undid the creation.
+        await ctx.actorStore.destroy(did).catch((cause) => {
+          req.log.error(
+            { did, err: cause },
+            'failed to remove the store of an account whose creation failed',
+          )
+        })
         throw err
       }
     },
@@ -147,14 +185,16 @@ export default function (server: Server, ctx: AppContext) {
 const validateInputsForEntrywayPds = async (
   ctx: AppContext,
   input: com.atproto.server.createAccount.$InputBody,
+  auth: EntrywayServiceOutput | UserServiceAuthOutput | UnauthenticatedOutput,
 ) => {
   const handle = baseNormalizeAndValidate(input.handle)
 
   const { did, plcOp } = input
-  if (!did || !plcOp) {
-    throw new InvalidRequestError(
-      'non-entryway pds requires bringing a DID and plcOp',
-    )
+  if (!did) {
+    throw new InvalidRequestError('entryway pds requires bringing a DID')
+  }
+  if (!plcOp) {
+    return validateInputsForEntrywayMigration(ctx, did, handle, auth)
   }
   if (!check.is(plcOp, plc.def.operation)) {
     throw new InvalidRequestError('invalid plc operation', 'IncompatibleDidDoc')
@@ -167,7 +207,11 @@ const validateInputsForEntrywayPds = async (
     )
   }
   try {
-    await plc.assureValidOp(plcOp)
+    // @NOTE Validate keys used as reservation paths before looking them up.
+    parseDidKey(plcOp.verificationMethods.atproto)
+    if (plcOp.verificationMethods.atproto_kem !== undefined) {
+      parseDidKey(plcOp.verificationMethods.atproto_kem)
+    }
     await plc.assureValidSig([plcRotationKey], plcOp)
   } catch (err) {
     throw new InvalidRequestError('invalid plc operation', 'IncompatibleDidDoc')
@@ -175,13 +219,9 @@ const validateInputsForEntrywayPds = async (
   const doc = plc.formatDidDoc({ did, ...plcOp })
   const data = ensureAtpDocument(doc)
 
-  let signingKey: ExportableKeypair | undefined
-  if (input.did) {
-    signingKey = await ctx.actorStore.getReservedKeypair(input.did)
-  }
-  if (!signingKey) {
-    signingKey = await ctx.actorStore.getReservedKeypair(data.signingKey)
-  }
+  const signingKey =
+    (await ctx.actorStore.getReservedSigningKeypair(did)) ??
+    (await ctx.actorStore.getReservedSigningKeypair(data.signingKey))
   if (!signingKey) {
     throw new InvalidRequestError('reserved signing key does not exist')
   }
@@ -192,6 +232,20 @@ const validateInputsForEntrywayPds = async (
     signingKey: signingKey.did(),
   })
 
+  // A genesis op that names a KEM key must name one reserved here: a DID doc
+  // must never name a KEM key we do not hold.
+  const opKemKey = plcOp.verificationMethods.atproto_kem
+  let kemKey: ExportableKeypair | undefined
+  if (opKemKey !== undefined) {
+    kemKey = await ctx.actorStore.getReservedKemKeypair(did)
+    if (kemKey?.did() !== opKemKey) {
+      kemKey = await ctx.actorStore.getReservedKemKeypair(opKemKey)
+    }
+    if (kemKey?.did() !== opKemKey) {
+      throw new InvalidRequestError('Unknown KEM key', 'IncorrectKemKey')
+    }
+  }
+
   return {
     did,
     handle,
@@ -199,8 +253,63 @@ const validateInputsForEntrywayPds = async (
     password: undefined,
     inviteCode: undefined,
     signingKey,
+    // Without one in the genesis op, the account gets an unpublished key that
+    // the entryway publishes later
+    kemKey: kemKey ?? (await P256Keypair.create({ exportable: true })),
     plcOp,
+    // In the genesis op, which is sent to PLC before the account is recorded
+    kemPublished: opKemKey !== undefined,
     deactivated: false,
+  }
+}
+
+/**
+ * Migrating an existing account (did:plc or did:web) into a PDS that sits
+ * behind an entryway. The entryway owns the user's credentials and is
+ * responsible for verifying that the user controls the DID (e.g. via a service
+ * auth token minted by their current PDS) before calling this route with its
+ * own service JWT.
+ */
+const validateInputsForEntrywayMigration = async (
+  ctx: AppContext,
+  did: DidString,
+  handle: HandleString,
+  auth: EntrywayServiceOutput | UserServiceAuthOutput | UnauthenticatedOutput,
+) => {
+  if (auth.credentials?.type !== 'entryway_service') {
+    throw new AuthRequiredError(
+      'entryway pds requires a plcOp, or entryway service auth to migrate an existing DID',
+    )
+  }
+
+  // the entryway is authoritative for handles, but the handle must still be
+  // available on this pds.
+  const existing = await ctx.accountManager.getAccount(handle, {
+    includeTakenDown: true,
+    includeDeactivated: true,
+  })
+  if (existing) {
+    throw new InvalidRequestError(
+      `Handle already taken: ${handle}`,
+      'HandleNotAvailable',
+    )
+  }
+
+  const signingKey = await Secp256k1Keypair.create({ exportable: true })
+  const kemKey = await P256Keypair.create({ exportable: true })
+
+  return {
+    did,
+    handle,
+    email: undefined,
+    password: undefined,
+    inviteCode: undefined,
+    signingKey,
+    kemKey,
+    plcOp: null,
+    // The brought DID doesn't name the KEM key created from this PDS yet
+    kemPublished: false,
+    deactivated: true,
   }
 }
 
@@ -265,6 +374,7 @@ const validateInputsForLocalPds = async (
   // determine the did & any plc ops we need to send
   // if the provided did document is poorly setup, we throw
   const signingKey = await Secp256k1Keypair.create({ exportable: true })
+  const kemKey = await P256Keypair.create({ exportable: true })
 
   let did: DidString
   let plcOp: plc.Operation | null
@@ -279,7 +389,13 @@ const validateInputsForLocalPds = async (
     plcOp = null
     deactivated = true
   } else {
-    const formatted = await formatDidAndPlcOp(ctx, handle, input, signingKey)
+    const formatted = await formatDidAndPlcOp(
+      ctx,
+      handle,
+      input,
+      signingKey,
+      kemKey,
+    )
     did = formatted.did as DidString
     plcOp = formatted.op
   }
@@ -291,7 +407,10 @@ const validateInputsForLocalPds = async (
     password,
     inviteCode,
     signingKey,
+    kemKey,
     plcOp,
+    // The genesis op names the KEM key. A brought DID publishes it later.
+    kemPublished: plcOp !== null,
     deactivated,
   }
 }
@@ -301,6 +420,7 @@ const formatDidAndPlcOp = async (
   handle: string,
   input: com.atproto.server.createAccount.$InputBody,
   signingKey: Keypair,
+  kemKey: Keypair,
 ) => {
   // if the user is not bringing a DID, then we format a create op for PLC
   const rotationKeys = [ctx.plcRotationKey.did()]
@@ -312,6 +432,7 @@ const formatDidAndPlcOp = async (
   }
   return plc.createOp({
     signingKey: signingKey.did(),
+    kemKey: kemKey.did(),
     rotationKeys,
     handle,
     pds: ctx.cfg.service.publicUrl,

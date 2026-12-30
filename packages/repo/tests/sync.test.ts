@@ -1,3 +1,4 @@
+import { describe, expect, test } from 'vitest'
 import * as crypto from '@atproto/crypto'
 import {
   CidSet,
@@ -5,33 +6,32 @@ import {
   type RepoContents,
   RepoVerificationError,
   getAndParseRecord,
-  readCar,
+  readCarStream,
   readCarWithRoot,
 } from '../src/index.js'
 import { MemoryBlockstore } from '../src/storage/index.js'
 import * as sync from '../src/sync/index.js'
 import * as util from './_util.js'
 
-describe('Repo Sync', () => {
-  let storage: MemoryBlockstore
-  let repo: Repo
-  let keypair: crypto.Keypair
-  let repoData: RepoContents
+const repoDid = 'did:example:test'
 
-  const repoDid = 'did:example:test'
-
-  beforeAll(async () => {
-    storage = new MemoryBlockstore()
-    keypair = await crypto.Secp256k1Keypair.create()
-    repo = await Repo.create(storage, repoDid, keypair)
-    const filled = await util.fillRepo(repo, keypair, 20)
-    repo = filled.repo
-    repoData = filled.data
+const it = test
+  .extend('keypair', { scope: 'file' }, () => crypto.Secp256k1Keypair.create())
+  // The provider's repo: the tests that edit it advance `repo` and `data`.
+  .extend('provider', { scope: 'file' }, async ({ keypair }) => {
+    const storage = new MemoryBlockstore()
+    const created = await Repo.create(storage, repoDid, keypair)
+    const { repo, data } = await util.fillRepo(created, keypair, 20)
+    return { storage, repo, data }
   })
 
-  it('sync a full repo', async () => {
-    const carBytes = await util.toBuffer(sync.getFullRepo(storage, repo.cid))
-    const car = await readCarWithRoot(carBytes)
+describe('Repo Sync', () => {
+  it('sync a full repo', async ({
+    keypair,
+    provider: { storage, repo, data },
+  }) => {
+    const carStream = sync.getFullRepo(storage, repo.cid)
+    const car = await readCarWithRoot(carStream)
     const verified = await sync.verifyRepo(
       car.blocks,
       car.root,
@@ -42,31 +42,34 @@ describe('Repo Sync', () => {
     await syncStorage.applyCommit(verified.commit)
     const loadedRepo = await Repo.load(syncStorage, car.root)
     const contents = await loadedRepo.getContents()
-    expect(contents).toEqual(repoData)
+    expect(contents).toEqual(data)
     const contentsFromOps: RepoContents = {}
     for (const write of verified.creates) {
       contentsFromOps[write.collection] ??= {}
       const parsed = await getAndParseRecord(car.blocks, write.cid)
       contentsFromOps[write.collection][write.rkey] = parsed.record
     }
-    expect(contentsFromOps).toEqual(repoData)
+    expect(contentsFromOps).toEqual(data)
   })
 
-  it('does not sync duplicate blocks', async () => {
-    const carBytes = await util.toBuffer(sync.getFullRepo(storage, repo.cid))
-    const car = await readCar(carBytes)
+  it('does not sync duplicate blocks', async ({
+    provider: { storage, repo },
+  }) => {
+    const carStream = sync.getFullRepo(storage, repo.cid)
+    await using reader = await readCarStream(carStream)
     const cids = new CidSet()
-    car.blocks.forEach((_, cid) => {
+    for await (const { cid } of reader) {
       if (cids.has(cid)) {
         throw new Error(`duplicate block: :${cid.toString()}`)
       }
       cids.add(cid)
-    })
+    }
   })
 
-  it('syncs a repo that is behind', async () => {
+  it('syncs a repo that is behind', async ({ keypair, provider }) => {
+    const { storage, repo, data } = provider
     // add more to providers's repo & have consumer catch up
-    const edit = await util.formatEdit(repo, repoData, keypair, {
+    const edit = await util.formatEdit(repo, data, keypair, {
       adds: 10,
       updates: 10,
       deletes: 10,
@@ -79,15 +82,19 @@ describe('Repo Sync', () => {
       keypair.did(),
     )
     await storage.applyCommit(verified.commit)
-    repo = await Repo.load(storage, verified.commit.cid)
-    const contents = await repo.getContents()
+    provider.repo = await Repo.load(storage, verified.commit.cid)
+    provider.data = edit.data
+    const contents = await provider.repo.getContents()
     expect(contents).toEqual(edit.data)
   })
 
-  it('throws on a bad signature', async () => {
+  it('throws on a bad signature', async ({
+    keypair,
+    provider: { storage, repo },
+  }) => {
     const badRepo = await util.addBadCommit(repo, keypair)
-    const carBytes = await util.toBuffer(sync.getFullRepo(storage, badRepo.cid))
-    const car = await readCarWithRoot(carBytes)
+    const carStream = sync.getFullRepo(storage, badRepo.cid)
+    const car = await readCarWithRoot(carStream)
     await expect(
       sync.verifyRepo(car.blocks, car.root, repoDid, keypair.did()),
     ).rejects.toThrow(RepoVerificationError)

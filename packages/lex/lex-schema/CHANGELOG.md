@@ -1,5 +1,107 @@
 # @atproto/lex-schema
 
+## 0.4.3
+
+### Patch Changes
+
+- [#6216](https://github.com/bluesky-social/atproto/pull/6216) [`994e3a2`](https://github.com/bluesky-social/atproto/commit/994e3a26e833b577a173b72ab6a3ddac0c9a7ba0) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `InferParsedMethodInput`, `InferParsedMethodInputBody`, `InferParsedMethodOutput`, `InferParsedMethodOutputBody`, `InferPayloadInput`, `InferPayloadOutput`, `InferPayloadBodyInput` and `InferPayloadBodyOutput`. The unqualified `InferMethod*` and `InferPayload*` types describe a payload before parsing (fields with Lexicon defaults are optional); the `Parsed`/`Output` variants describe it after parsing (defaults applied). Procedure handlers now receive the parsed input type. Code that constructs a handler `input` itself must now include fields that have Lexicon defaults.
+
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [[`ed37ea1`](https://github.com/bluesky-social/atproto/commit/ed37ea1e060b93e110276ddb9673daca85c0c5f1)]:
+  - @atproto/lex-data@0.1.13
+
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [[`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb), [`f1a620d`](https://github.com/bluesky-social/atproto/commit/f1a620d0fcffad8ec3c16ed2c5e3367abdcf8ecb)]:
+  - @atproto/lex-data@0.1.12
+
+## 0.4.0
+
+### Minor Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `at-uri` strings (`l.string({ format: 'at-uri' })`, `isAtUriString()`, `AtUriString`) also accept [permissioned space](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data) URIs: `at:space/{spaceDid}/{spaceType}/{skey}`, optionally followed by `/{authorDid}/{collection}/{rkey}`. Code that assumes a validated `at-uri` value starts with `at://` must handle them.
+
+### Patch Changes
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Export `recordKey()`, the schema of a key matching a `LexiconRecordKey`, and `recordKeyLiteral()`, the schema of a literal record key (e.g. `recordKeyLiteral('self')`). Both throw a `TypeError` on an invalid key. Also export the `LEXICON_RKEY_ANY`, `LEXICON_RKEY_TID`, `LEXICON_RKEY_NSID` and `LEXICON_RKEY_LITERAL_PREFIX` constants.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add the `space-ref` string format: `l.string({ format: 'space-ref' })` validates a space ref, typed as `SpaceRefString`. `isSpaceRefString` is re-exported from `@atproto/syntax`.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `l.space()` infers the record schemas of its collections from the whole list, so a space type of collections with different keys or types (as `lex build` writes one, a `typedRef` to each) type-checks, and so does a list mixing record schemas and references to them.
+
+- [#6031](https://github.com/bluesky-social/atproto/pull/6031) [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Support `space` definitions.
+  
+  - `l.space(key, spaceType, collections)` declares a space type as a `Space` (with `type: 'space'`), inferring its key type, space type (NSID, as `Space#spaceType` and `Space#$spaceType`) and collections, and throws on an invalid `key`. `collections` lists the `RecordSchema`s of the recommended collections, or `l.typedRef()`s to them (their types are only inferred from a list of either form). `Space#collections` returns the record schemas, resolved on first access.
+  - `Space#keySchema`, `Space#isKey()` and `Space#matchesRef()` validate a space key or ref against the space type, and `Space#spaceRefFor()` builds its `SpaceRef` (the key defaults to the literal of a `literal:` key type).
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/syntax@0.8.0
+
+## 0.3.2
+
+### Patch Changes
+
+- [#6018](https://github.com/bluesky-social/atproto/pull/6018) [`2ed73cc`](https://github.com/bluesky-social/atproto/commit/2ed73cc657769447d2617f1c3642b06f69b69dc5) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `integer()` schemas now accept integers beyond `Number.MAX_SAFE_INTEGER` when validating with `strict: false`. The data model defines integers as 64-bit, so a single such value (e.g. a relay `listHosts` `seq`) no longer makes a whole XRPC response fail validation with `strictResponseProcessing: false`. Strict validation still only accepts safe integers.
+
+## 0.3.1
+
+### Patch Changes
+
+- [#5958](https://github.com/bluesky-social/atproto/pull/5958) [`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec) Thanks [@mozzius](https://github.com/mozzius)! - Speed up parsing of absent optional values. `OptionalSchema` now works out once whether its inner schema replaces `undefined` with a value (eg. a default), and only runs it on absent values when it does, instead of running it (and building then discarding a `LexValidationError`) for every absent optional value.
+- Updated dependencies [[`ee63e5e`](https://github.com/bluesky-social/atproto/commit/ee63e5ede255e40251a9e761befec9d623dfb1ec), [`33d620b`](https://github.com/bluesky-social/atproto/commit/33d620b2ffc4b9a5b4959cbcc1262c5138c8a506)]:
+  - @atproto/syntax@0.7.9
+
+## 0.3.0
+
+### Minor Changes
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - `asLexiconRecordKey` returns the type of the value it is given (`T & LexiconRecordKey`), as `isLexiconRecordKey` narrows to it.
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - String schemas reject strings containing a lone surrogate, which has no UTF-8 encoding.
+
+### Patch Changes
+
+- [#5950](https://github.com/bluesky-social/atproto/pull/5950) [`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Update `vitest` to v5, `vite` to v8.3.8 and `rolldown` to v1.3.3 (dev dependencies)
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Support `RecordSchema` in `typedUnion()`, without the need to wrap them inside `typedRef()`. `typedUnion()` now supports any `Validator` that has a `$type: string` property and validates objects with a `$type` property (exported as a new `TypedUnionValidator` interface)
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `paramsToURLSearchParams()`, which serializes params as `ParamsSchema#toURLSearchParams()` does, without parsing them first.
+
+- [#5948](https://github.com/bluesky-social/atproto/pull/5948) [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd) Thanks [@matthieusieben](https://github.com/matthieusieben)! - When validating (not parsing), string schemas reject values they would coerce to a string (`Date`, `URL`, CID, token, `String` object) with an `invalid_type` issue, instead of checking the string constraints of the coerced value before failing with an `invalid_value` issue.
+- Updated dependencies [[`b9b1ca7`](https://github.com/bluesky-social/atproto/commit/b9b1ca7f176b93d12e39685799c5f2e1f9a63be7), [`ce37237`](https://github.com/bluesky-social/atproto/commit/ce37237663b7ea87e8cc04cb995377d0ee5d2efd)]:
+  - @atproto/lex-data@0.1.11
+  - @atproto/syntax@0.7.8
+
+## 0.2.11
+
+### Patch Changes
+
+- [#5825](https://github.com/bluesky-social/atproto/pull/5825) [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Add `ui8ConcatAsync()` to `@atproto/lex-data`, type `encode()`'s result in `@atproto/lex-cbor` as `Uint8Array<ArrayBuffer>`, and keep `bytes` schemas from coercing arrays and array-like objects now that `asUint8Array` accepts them.
+- Updated dependencies [[`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361), [`8c841f6`](https://github.com/bluesky-social/atproto/commit/8c841f6e73c8365c2dfe816c0613aa9c50490361)]:
+  - @atproto/lex-data@0.1.10
+
+## 0.2.10
+
+### Patch Changes
+
+- [#5786](https://github.com/bluesky-social/atproto/pull/5786) [`07c25d4`](https://github.com/bluesky-social/atproto/commit/07c25d410d4f4ad8f6ec80fc14efa0dd8ec55545) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Recommend depending on this package directly, rather than on `@atproto/lex`, unless the code is bundled
+
+- [#5786](https://github.com/bluesky-social/atproto/pull/5786) [`07c25d4`](https://github.com/bluesky-social/atproto/commit/07c25d410d4f4ad8f6ec80fc14efa0dd8ec55545) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Move `walk` to `@atproto/lex-schema`, which `@atproto/lex` still re-exports it from
+- Updated dependencies [[`07c25d4`](https://github.com/bluesky-social/atproto/commit/07c25d410d4f4ad8f6ec80fc14efa0dd8ec55545)]:
+  - @atproto/lex-data@0.1.9
+
+## 0.2.9
+
+### Patch Changes
+
+- [#5591](https://github.com/bluesky-social/atproto/pull/5591) [`f98b78a`](https://github.com/bluesky-social/atproto/commit/f98b78adbc8963e49823117b007422211f6d3ff2) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Improve performances of rkey schema validation
+- Updated dependencies [[`f98b78a`](https://github.com/bluesky-social/atproto/commit/f98b78adbc8963e49823117b007422211f6d3ff2)]:
+  - @atproto/syntax@0.7.7
+
 ## 0.2.8
 
 ### Patch Changes

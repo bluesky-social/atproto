@@ -1,14 +1,15 @@
 import { Trans } from '@lingui/react/macro'
 import { type ReactElement, useState } from 'react'
-import { ConfirmForm } from '#/components/dialogs/confirm-form.tsx'
 import { DialogShell } from '#/components/dialogs/dialog-shell.tsx'
 import { Button } from '#/components/ui/button.tsx'
 import { ScopeDescription } from '#/components/utils/scope-description.tsx'
+import { FormShell } from './forms/form-shell'
 
 export type OAuthSessionDetailsDialogProps = {
   clientName: string
   clientIdentifier: string
   scope?: string
+  userDid?: string
   onRevoke: () => void | PromiseLike<void>
   children: ReactElement
 }
@@ -17,6 +18,7 @@ export function OAuthSessionDetailsDialog({
   clientName,
   clientIdentifier,
   scope,
+  userDid,
   onRevoke,
   children,
 }: OAuthSessionDetailsDialogProps) {
@@ -33,7 +35,7 @@ export function OAuthSessionDetailsDialog({
       onOpenChange={setOpen}
       dismissable={!submitting}
     >
-      <ConfirmForm
+      <FormShell
         submitVariant="destructive"
         submitLabel={<Trans context="OAuthApp">Revoke access</Trans>}
         actions={
@@ -66,10 +68,10 @@ export function OAuthSessionDetailsDialog({
                 permissions:
               </Trans>
             </p>
-            <ScopeDescription scope={scope} />
+            <ScopeDescription scope={scope} userDid={userDid} />
           </>
         )}
-      </ConfirmForm>
+      </FormShell>
     </DialogShell>
   )
 }

@@ -35,3 +35,24 @@ export function compareVersions(a: Version, b: Version): number {
   }
   return 0
 }
+
+export function asDestroyable<T extends object | ((...args: any[]) => any)>(
+  resource: T,
+  dispose: (this: T) => PromiseLike<unknown>,
+): T & {
+  destroy(): Promise<void>
+  [Symbol.asyncDispose](): Promise<void>
+} {
+  const attributes: PropertyDescriptor & ThisType<T> = {
+    // Resolves `undefined`, whatever `dispose` resolves (undici's
+    // `Agent.destroy()` resolves `null`)
+    value: async function (this: T): Promise<void> {
+      await dispose.call(this)
+    },
+    enumerable: false,
+    configurable: true,
+  }
+  Object.defineProperty(resource, Symbol.asyncDispose, attributes)
+  Object.defineProperty(resource, 'destroy', attributes)
+  return resource as any
+}

@@ -6,7 +6,7 @@ import {
   isDatetimeString,
   isDidString,
   toDatetimeString,
-} from '@atproto/lex'
+} from '@atproto/lex-schema'
 import { AtUri } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import { DEFAULT_INBOX_POLICY_URL } from '../config/config.js'
@@ -23,6 +23,8 @@ import {
   APPEAL_REASON_TYPE,
   PUBLIC_EVENT_ACTIONS,
   REVERSE_TAKEDOWN,
+  appealReportOrder,
+  appealReportTypeFilter,
   reportSubjectFilter,
 } from './appeal.js'
 import { queryActionHistory } from './history.js'
@@ -78,6 +80,9 @@ export async function queryActionedSubjects(
   // @NOTE Aggregate the DID's history once, rather than rescanning it for
   // every status row before LIMIT. Exact history-derived sorting needs all
   // of this DID's public actions, but never another account's events.
+  // Derive recordPath (strip "at://<did>/") so each aggregated subject is a
+  // status unique-index lookup, not a scan of every status row for the DID.
+  const recordPath = sql<string>`CASE WHEN "subjectUri" IS NULL THEN '' ELSE substr("subjectUri", length("subjectDid") + 7) END`
   let query = db.db
     .with(
       (cte) => cte('inbox_actions').materialized(),
@@ -94,7 +99,7 @@ export async function queryActionedSubjects(
             qb.where('createdAt', '>=', startAt!),
           )
           .select([
-            sql<string>`coalesce("subjectUri", "subjectDid")`.as('subject'),
+            recordPath.as('recordPath'),
             sql<number>`count(*) FILTER (WHERE action <> ${REVERSE_TAKEDOWN})::int`.as(
               'actionCount',
             ),
@@ -106,28 +111,24 @@ export async function queryActionedSubjects(
               'latestAppealableAt',
             ),
           ])
-          .groupBy(sql`coalesce("subjectUri", "subjectDid")`),
+          .groupBy(recordPath),
     )
     .with('inbox_appeals', (qb) =>
       qb
         .selectFrom('report')
         .where('did', '=', did)
-        .where('reportType', '=', APPEAL_REASON_TYPE)
+        .where(appealReportTypeFilter)
         .where('subjectMessageId', 'is', null)
         .where('subjectConvoId', 'is', null)
         .distinctOn('recordPath')
         .select(['recordPath', 'status', 'createdAt', 'updatedAt', 'closedAt'])
         .orderBy('recordPath')
+        .orderBy(appealReportOrder)
+        .orderBy(sql`"closedAt" DESC NULLS FIRST`)
         .orderBy('id', 'desc'),
     )
     .selectFrom('moderation_subject_status as s')
-    .innerJoin('inbox_actions as a', (join) =>
-      join.on(
-        'a.subject',
-        '=',
-        sql<string>`CASE WHEN s."recordPath" = '' THEN s.did ELSE 'at://' || s.did || '/' || s."recordPath" END`,
-      ),
-    )
+    .innerJoin('inbox_actions as a', 'a.recordPath', 's.recordPath')
     .leftJoin('inbox_appeals as r', (join) =>
       join
         .onRef('r.recordPath', '=', 's.recordPath')

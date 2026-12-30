@@ -30,15 +30,16 @@ const REFETCH_INTERVAL = 60e3 // 1 minute
 /**
  * These need to match what the client sends
  */
-const ANALYTICS_HEADER_DEVICE_ID = 'x-atproto-device-id'
-const ANALYTICS_HEADER_SESSION_ID = 'x-atproto-session-id'
+export const ANALYTICS_HEADER_DEVICE_ID = 'x-atproto-device-id'
+export const ANALYTICS_HEADER_SESSION_ID = 'x-atproto-session-id'
 
 export { type ScopedFeatureGatesClient } from './types.js'
 
 export class FeatureGatesClient {
   private ready = false
-  private client: GrowthBookClient | undefined = undefined
-  private refreshInterval: NodeJS.Timeout | undefined = undefined
+  private destroyed = false
+  private client?: GrowthBookClient
+  private refreshInterval?: NodeJS.Timeout
   private metrics: MetricsClient
 
   /**
@@ -60,6 +61,7 @@ export class FeatureGatesClient {
   }
 
   async start() {
+    if (this.destroyed) return
     if (!this.config.growthBookApiHost || !this.config.growthBookClientKey) {
       featureGatesLogger.info(
         {},
@@ -117,6 +119,7 @@ export class FeatureGatesClient {
       const { source, error } = await this.client.init({
         timeout: FETCH_TIMEOUT,
       })
+      if (this.destroyed) return
 
       /**
        * This does not necessarily mean that the client completely failed,
@@ -155,13 +158,18 @@ export class FeatureGatesClient {
   }
 
   async destroy() {
-    if (this.ready) {
-      this.ready = false
-      if (this.refreshInterval) {
-        clearInterval(this.refreshInterval)
-      }
+    this.destroyed = true
+    this.ready = false
+    if (this.refreshInterval) {
+      clearInterval(this.refreshInterval)
+      this.refreshInterval = undefined
     }
-    await this.metrics.stop()
+    try {
+      this.client?.destroy()
+    } finally {
+      this.client = undefined
+      await this.metrics.stop()
+    }
   }
 
   async [Symbol.asyncDispose]() {

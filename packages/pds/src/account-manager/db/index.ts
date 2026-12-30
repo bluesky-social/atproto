@@ -13,7 +13,8 @@ export const getDb = (
   const pragmas: Record<string, string> = disableWalAutoCheckpoint
     ? { wal_autocheckpoint: '0' }
     : {}
-  return Database.sqlite(location, { pragmas })
+  // Created on first boot
+  return Database.sqlite(location, { pragmas, create: true })
 }
 
 export const getMigrator = (db: AccountDb) => {

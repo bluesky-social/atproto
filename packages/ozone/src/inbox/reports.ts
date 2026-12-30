@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
-import type { DatetimeString, DidString } from '@atproto/lex'
+import type { DatetimeString, DidString } from '@atproto/lex-schema'
 import type { Database } from '../db/index.js'
-import { tools } from '../lexicons/index.js'
+import { chat, tools } from '../lexicons/index.js'
 import { subjectFromEventRow } from '../mod-service/subject.js'
 import { APPEAL_REASON_TYPE, REVERSE_TAKEDOWN } from './appeal.js'
 import { isRead } from './seen.js'
@@ -9,9 +9,8 @@ import { inboxHasStarted } from './start.js'
 import { parseSubjectCursor } from './subjects.js'
 import {
   type PublicEventRow,
-  publicActionType,
   publicEventSelection,
-  toActionViews,
+  toActionView,
 } from './views.js'
 
 const reportSelection = [
@@ -96,7 +95,13 @@ export async function queryInboxReports(
     )
     .where('r.reporterDid', '=', reporter)
     .where('r.reportType', '!=', APPEAL_REASON_TYPE)
-    .$if(startAt !== undefined, (qb) => qb.where('r.createdAt', '>=', startAt!))
+    // @NOTE updatedAt never precedes createdAt. The redundant bound lets the
+    // updated-time index skip pre-cutoff history instead of filtering it.
+    .$if(startAt !== undefined, (qb) =>
+      qb
+        .where('r.createdAt', '>=', startAt!)
+        .where('r.updatedAt', '>=', startAt!),
+    )
   if (params.filter === 'pending')
     query = query.where('r.status', '!=', 'closed')
   if (params.filter === 'resolved')
@@ -258,8 +263,9 @@ export function toReportDetail(
     const closingEvent = findClosingEvent(row, actions)
     const outcome = action
       ? 'actionTaken'
-      : closingEvent?.action ===
-          tools.ozone.moderation.defs.modEventAcknowledge.$type
+      : !actions.closingEventIds.has(row.internalReportId) ||
+          closingEvent?.action ===
+            tools.ozone.moderation.defs.modEventAcknowledge.$type
         ? 'noAction'
         : 'other'
     body.resolution = {
@@ -278,18 +284,17 @@ function latestReportAction(row: InboxReportRow, actions: ReportActions) {
   const event = findClosingEvent(row, actions)
   if (!event) return null
   if (event.action === REVERSE_TAKEDOWN) {
+    if (event.subjectType === chat.bsky.convo.defs.messageRef.$type) return null
     return {
       type: event.subjectUri ? 'contentRestored' : 'accountRestored',
       scope: undefined,
     }
   }
-  if (!publicActionType(event)) return null
-  return toActionViews([event])[0] ?? null
+  return toActionView(event)
 }
 
 function findClosingEvent(row: InboxReportRow, actions: ReportActions) {
   const id = actions.closingEventIds.get(row.internalReportId)
-  // @NOTE A nearby action is not evidence of what closed a report. Legacy
-  // or manual closures without an explicit link have an unknown outcome.
+  // @NOTE Do not attribute nearby subject actions to an unlinked closure.
   return id === undefined ? null : (actions.events.get(id) ?? null)
 }

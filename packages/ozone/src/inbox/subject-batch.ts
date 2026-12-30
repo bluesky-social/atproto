@@ -3,16 +3,27 @@ import {
   type DatetimeString,
   type DidString,
   currentDatetimeString,
-} from '@atproto/lex'
+} from '@atproto/lex-schema'
 import type { InboxConfig } from '../config/config.js'
 import type { Database } from '../db/index.js'
 import { com } from '../lexicons/index.js'
 import { subjectFromStatusRow } from '../mod-service/subject.js'
 import {
-  APPEAL_REASON_TYPE,
+  appealActivityOutcome,
+  appealReportSelection,
+  appealResolutionAction,
+  appealResolutionFilter,
+  appealedActionFilter,
+  appealedActionType,
+} from './appeal-outcome.js'
+import {
   PUBLIC_EVENT_ACTIONS,
+  appealReportTypeFilter,
+  eligibilityFromCandidates,
+  hasKnownLatestAppealable,
   subjectLabelUri,
 } from './appeal.js'
+import { findLatestAppealableByUri } from './appealable-events.js'
 import { loadPolicyList } from './policies.js'
 import type { ActionedSubjectRow } from './subjects.js'
 import { publicEventSelection, toSubjectView } from './views.js'
@@ -70,26 +81,113 @@ export async function hydrateSubjectViews(
       .where('position', '<=', 50)
       .execute(),
     db.db
-      .selectFrom('report')
-      .where('did', '=', did)
-      .where('recordPath', 'in', paths)
-      .where('subjectMessageId', 'is', null)
-      .where('subjectConvoId', 'is', null)
-      .where('reportType', '=', APPEAL_REASON_TYPE)
-      .distinctOn('recordPath')
+      // @NOTE LIMIT each indexed subject lookup before resolving its outcome;
+      // DISTINCT ON would evaluate outcomes for every historical appeal.
+      .selectFrom(
+        sql<{ recordPath: string }>`(
+          SELECT DISTINCT unnest(${paths}::text[]) AS "recordPath"
+        )`.as('subjects'),
+      )
+      .leftJoinLateral(
+        (eb) =>
+          eb
+            .selectFrom('report')
+            .where('did', '=', did)
+            .whereRef('recordPath', '=', 'subjects.recordPath')
+            .where('subjectMessageId', 'is', null)
+            .where('subjectConvoId', 'is', null)
+            .where(appealReportTypeFilter)
+            .where(sql<boolean>`status <> 'closed'`)
+            .orderBy('id', 'desc')
+            .limit(1)
+            .select('report.id')
+            .as('active'),
+        (join) => join.onTrue(),
+      )
+      .leftJoinLateral(
+        (eb) =>
+          eb
+            .selectFrom('report')
+            .where('did', '=', did)
+            .whereRef('recordPath', '=', 'subjects.recordPath')
+            .where('subjectMessageId', 'is', null)
+            .where('subjectConvoId', 'is', null)
+            .where(appealReportTypeFilter)
+            .where(sql<boolean>`status = 'closed'`)
+            .orderBy(sql`"closedAt" DESC NULLS FIRST`)
+            .orderBy('id', 'desc')
+            .limit(1)
+            .select(['report.id', 'report.closedAt'])
+            .as('closed'),
+        (join) => join.onTrue(),
+      )
+      .innerJoinLateral(
+        (eb) =>
+          eb
+            .selectFrom('report')
+            .where('id', '=', sql<number>`coalesce(active.id, closed.id)`)
+            .select(
+              appealReportSelection.map(
+                (column) => `report.${column}` as const,
+              ),
+            )
+            .limit(1)
+            .as('report'),
+        (join) => join.onTrue(),
+      )
+      .leftJoinLateral(
+        (eb) =>
+          eb
+            .selectFrom('report_activity')
+            .where('report.status', '=', 'closed')
+            .whereRef('reportId', '=', 'report.id')
+            .where('activityType', '=', 'closeActivity')
+            .whereRef('createdAt', '=', 'report.closedAt')
+            .orderBy('id', 'desc')
+            .limit(1)
+            .select(['id', 'activityType', 'meta'])
+            .as('closure'),
+        (join) => join.onTrue(),
+      )
+      .leftJoin('moderation_event as resolution', (join) =>
+        join.on(appealResolutionFilter('report', 'closure')),
+      )
+      .leftJoin('moderation_event as appealed', (join) => {
+        const matched = join.on(appealedActionFilter())
+        return cfg.startAt
+          ? matched.on('appealed.createdAt', '>=', cfg.startAt)
+          : matched
+      })
       .select([
-        'id',
-        'recordPath',
-        'status',
-        'createdAt',
-        'updatedAt',
-        'closedAt',
+        'report.id',
+        'report.recordPath',
+        'report.status',
+        'report.createdAt',
+        'report.updatedAt',
+        'report.closedAt',
+        'active.id as activeId',
+        'closed.id as closedId',
+        'closed.closedAt as lastClosedAt',
       ])
-      .orderBy('recordPath')
-      .orderBy('id', 'desc')
+      .select(appealActivityOutcome('report', 'closure').as('outcome'))
+      .select(appealedActionType().as('appealedAction'))
+      .select(appealResolutionAction().as('resolutionAction'))
+      .orderBy('report.recordPath')
       .execute(),
     loadPolicyList(db, serviceDid),
   ])
+  const fallbackUris = rows.flatMap((row, i) => {
+    const subjectEvents = events.filter(
+      (event) => (event.subjectUri ?? did) === uris[i],
+    )
+    return (cfg.startAt && !row.latestAppealableAt) ||
+      !hasKnownLatestAppealable(row.latestAppealableAt, subjectEvents)
+      ? [uris[i]]
+      : []
+  })
+  const latestByUri = fallbackUris.length
+    ? await findLatestAppealableByUri(db, did, fallbackUris)
+    : new Map()
   return rows.flatMap((row, i) => {
     const subject = subjects[i]
     const appealReport =
@@ -109,8 +207,17 @@ export async function hydrateSubjectViews(
         actionCount: row.actionCount,
         firstActionAt: row.firstActionAt,
         lastActionAt: row.lastActionAt,
-        latestAppealableAt: row.latestAppealableAt,
+        latestAppealableAt: fallbackUris.includes(uris[i])
+          ? (latestByUri.get(uris[i]) ?? null)
+          : row.latestAppealableAt,
         appealReport,
+        eligibility: appealReport
+          ? eligibilityFromCandidates({
+              activeId: appealReport.activeId,
+              closedId: appealReport.closedId,
+              closedAt: appealReport.lastClosedAt,
+            })
+          : undefined,
       },
     })
     return view ? [view] : []

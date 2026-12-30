@@ -1,5 +1,5 @@
 import { mapDefined } from '@atproto/common'
-import type { Client, DidString } from '@atproto/lex'
+import type { DidString } from '@atproto/lex-schema'
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import {
@@ -15,8 +15,9 @@ import {
   type SkeletonFnInput,
   createPipeline,
 } from '../../../../pipeline.js'
+import type { ProhibitedTerms } from '../../../../prohibited-terms.js'
 import type { Views } from '../../../../views/index.js'
-import { resHeaders, resolveSearchV2Override } from '../../../util.js'
+import { resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
   const searchActorsTypeahead = createPipeline(
@@ -26,11 +27,12 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.actor.searchActorsTypeahead, {
-    auth: ctx.authVerifier.standardOptional,
+    auth: ctx.authVerifier.standardReadOrModServiceOptional(),
     handler: async ({ params, auth, req, signal }) => {
       const viewer = auth.credentials.iss
       const labelers = ctx.reqLabelers(req)
       const hydrateCtx = await ctx.hydrator.createContext({
+        xrpcEndpoint: app.bsky.actor.searchActorsTypeahead.$lxm,
         labelers,
         viewer,
         features: ctx.featureGatesClient.scope(
@@ -45,7 +47,6 @@ export default function (server: Server, ctx: AppContext) {
           ...params,
           hydrateCtx,
           signal,
-          isV2Override: resolveSearchV2Override(req, ctx.cfg),
         },
         ctx,
       )
@@ -58,69 +59,47 @@ export default function (server: Server, ctx: AppContext) {
   })
 }
 
-const skeletonV1 = async (
+const skeleton = async (
   inputs: SkeletonFnInput<Context, Params>,
 ): Promise<Skeleton> => {
   const { ctx, params } = inputs
+  const { typeaheadClient, typeaheadProhibitedTerms, searchClient } = ctx
+  const { features } = params.hydrateCtx
   const term = params.q ?? params.term ?? ''
 
   // @TODO
   // add typeahead option
   // add hits total
 
-  if (ctx.searchClient) {
-    const { actors } = await ctx.searchClient.call(
-      app.bsky.unspecced.searchActorsSkeleton,
+  let client = searchClient
+  if (
+    typeaheadClient &&
+    features.checkGate(features.Gate.TypeaheadServiceEnable)
+  ) {
+    // @NOTE The Search service applies prohibited terms itself; the typeahead
+    // service doesn't, so they're checked here before calling it.
+    if (typeaheadProhibitedTerms?.isBlocked(term)) return { dids: [] }
+    // @NOTE No fallback to the Search service when the typeahead service fails:
+    // that would load the Search service exactly when the typeahead service is overloaded.
+    client = typeaheadClient
+  }
+
+  // Surface InvalidArgument errors as a 400 rather than a 500.
+  const res = await client
+    .searchActorsTypeahead(
       {
-        typeahead: true,
-        q: term,
-        limit: params.limit,
-        viewer: params.hydrateCtx.viewer ?? undefined,
+        params: {
+          query: term,
+          viewer: params.hydrateCtx.viewer ?? undefined,
+          limit: params.limit,
+        },
       },
       { signal: params.signal },
     )
-    return {
-      dids: actors.map(({ did }) => did),
-    }
-  }
-
-  const res = await ctx.dataplane.searchActors({
-    term,
-    limit: params.limit,
-  })
-  return {
-    dids: res.dids as DidString[],
-  }
-}
-
-const skeletonV2 = async (
-  inputs: SkeletonFnInput<Context, Params>,
-): Promise<Skeleton> => {
-  const { ctx, params } = inputs
-  const term = params.q ?? params.term ?? ''
-
-  // Surface dataplane InvalidArgument errors as a 400 rather than a 500.
-  const res = await ctx.dataplane
-    .searchActorsTypeahead({
-      params: {
-        query: term,
-        viewer: params.hydrateCtx.viewer ?? undefined,
-        limit: params.limit,
-      },
-    })
     .catch(asInvalidRequest())
   return {
     dids: res.actors.map(({ did }) => did as DidString),
   }
-}
-
-const skeleton = async (input: SkeletonFnInput<Context, Params>) => {
-  const useV2 =
-    input.params.hydrateCtx.features.checkGate(
-      input.params.hydrateCtx.features.Gate.SearchV2Enable,
-    ) || input.params.isV2Override
-  const skeletonFn = useV2 ? skeletonV2 : skeletonV1
-  return skeletonFn(input)
 }
 
 const hydration = async (
@@ -156,16 +135,16 @@ const presentation = (
 }
 
 type Context = {
-  dataplane: DataPlaneClient
+  searchClient: DataPlaneClient
+  typeaheadClient?: DataPlaneClient
+  typeaheadProhibitedTerms?: ProhibitedTerms
   hydrator: Hydrator
   views: Views
-  searchClient?: Client
 }
 
 type Params = app.bsky.actor.searchActorsTypeahead.$Params & {
   hydrateCtx: HydrateCtx
   signal: AbortSignal
-  isV2Override: boolean
 }
 
 type Skeleton = {

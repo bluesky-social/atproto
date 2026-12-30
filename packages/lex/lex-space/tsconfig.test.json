@@ -1,0 +1,14 @@
+{
+  "extends": ["../../../tsconfig/vitest.tsconfig.json"],
+  "include": ["./src/**/*.test.ts"],
+  "references": [
+    { "path": "../../oauth/jwk/tsconfig.build.json" },
+    { "path": "../../oauth/jwk-jose/tsconfig.build.json" },
+    { "path": "../../oauth/oauth-client/tsconfig.build.json" },
+    { "path": "../lex-server/tsconfig.build.json" },
+    { "path": "./tsconfig.build.json" },
+  ],
+  "compilerOptions": {
+    "rootDir": "./",
+  },
+}

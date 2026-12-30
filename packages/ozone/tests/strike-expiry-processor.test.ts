@@ -1,77 +1,65 @@
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
 import { SECOND } from '@atproto/common'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { type TestNetwork, postsSeed } from '@atproto/dev-env'
 import { SeverityLevelSettingKey } from '../src/setting/constants.js'
+import { ozoneTestWithSeed } from './_fixtures.js'
 
 const strikeConfig = {
   'sev-1': {
     strikeCount: 1,
-    expiresInDays: 0, // Set to 0 so we can use future timestamps
+    expiryInDays: 0, // Set to 0 so we can use future timestamps
   },
   'sev-2': {
     strikeCount: 2,
-    expiresInDays: 0,
+    expiryInDays: 0,
   },
 }
 
-describe('strike expiry processor', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
+const configureSeverityLevels = async (network: TestNetwork) => {
+  const agent = network.ozone.getAgent()
+  await agent.tools.ozone.setting.upsertOption(
+    {
+      scope: 'instance',
+      key: SeverityLevelSettingKey,
+      value: strikeConfig,
+      description: 'Severity level configuration for strike system',
+      managerRole: 'tools.ozone.team.defs#roleAdmin',
+    },
+    {
+      encoding: 'application/json',
+      headers: await network.ozone.modHeaders(
+        ids.ToolsOzoneSettingUpsertOption,
+        'admin',
+      ),
+    },
+  )
+}
 
+const it = ozoneTestWithSeed(async (sc) => {
+  await postsSeed(sc)
+  await sc.network.processAll()
+  await configureSeverityLevels(sc.network)
+}).extend('getAccountStatus', { scope: 'file' }, ({ network }) => {
+  const modClient = network.ozone.getModClient()
+  return async (did: string) => {
+    const { subjectStatuses } = await modClient.queryStatuses({ subject: did })
+    return subjectStatuses[0]
+  }
+})
+
+describe('strike expiry processor', () => {
   const repoSubject = (did: string) => ({
     $type: 'com.atproto.admin.defs#repoRef',
     did,
   })
 
-  const configureSeverityLevels = async () => {
-    await agent.tools.ozone.setting.upsertOption(
-      {
-        scope: 'instance',
-        key: SeverityLevelSettingKey,
-        value: strikeConfig,
-        description: 'Severity level configuration for strike system',
-        managerRole: 'tools.ozone.team.defs#roleAdmin',
-      },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneSettingUpsertOption,
-          'admin',
-        ),
-      },
-    )
-  }
-
-  const getAccountStatus = async (did: string) => {
-    const { subjectStatuses } = await modClient.queryStatuses({ subject: did })
-    return subjectStatuses[0]
-  }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_strike_expiry_processor',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-    await configureSeverityLevels()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('processes expired strikes and updates active strike count', async () => {
+  it('processes expired strikes and updates active strike count', async ({
+    network,
+    sc,
+    getAccountStatus,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const bobDid = sc.dids.bob
     const bobPost1 = {
       $type: 'com.atproto.repo.strongRef',
@@ -150,7 +138,12 @@ describe('strike expiry processor', () => {
     expect(status.accountStrike!.totalStrikeCount).toBe(3) // Total unchanged
   })
 
-  it('handles accounts with no expired strikes', async () => {
+  it('handles accounts with no expired strikes', async ({
+    network,
+    sc,
+    getAccountStatus,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const aliceDid = sc.dids.alice
 
     // strike that expires far in the future
@@ -180,7 +173,12 @@ describe('strike expiry processor', () => {
     expect(status.accountStrike!.activeStrikeCount).toBe(initialActiveCount)
   })
 
-  it('handles strikes with no expiry date (permanent strikes)', async () => {
+  it('handles strikes with no expiry date (permanent strikes)', async ({
+    network,
+    sc,
+    getAccountStatus,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const carolDid = sc.dids.carol
 
     // permanent strike (no expiry)
@@ -208,7 +206,11 @@ describe('strike expiry processor', () => {
     expect(status.accountStrike!.totalStrikeCount).toBe(2)
   })
 
-  it('processes multiple accounts with expired strikes in batch', async () => {
+  it('processes multiple accounts with expired strikes in batch', async ({
+    network,
+    getAccountStatus,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const danDid = 'did:plc:dan'
     const eveDid = 'did:plc:eve'
 
@@ -255,7 +257,11 @@ describe('strike expiry processor', () => {
     expect(eveStatus.accountStrike?.activeStrikeCount).toBe(0)
   })
 
-  it('updates cursor to track last processed timestamp', async () => {
+  it('updates cursor to track last processed timestamp', async ({
+    network,
+    getAccountStatus,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const frankDid = 'did:plc:frank'
     const expiresAt = new Date(Date.now() + 1 * SECOND).toISOString()
 

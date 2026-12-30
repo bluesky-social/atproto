@@ -1,6 +1,6 @@
 {
   "name": "@atproto/dev-env",
-  "version": "0.6.17",
+  "version": "0.10.3",
   "license": "MIT",
   "description": "Local development environment helper for atproto development",
   "keywords": [
@@ -14,6 +14,7 @@
   },
   "files": [
     "./src",
+    "./assets",
     "./tsconfig.json",
     "./tsconfig.build.json",
     "./dist",
@@ -26,10 +27,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./fixtures": {
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "dependencies": {
     "@atproto/api": "workspace:^",
@@ -38,7 +43,8 @@
     "@atproto/common-web": "workspace:^",
     "@atproto/crypto": "workspace:^",
     "@atproto/identity": "workspace:^",
-    "@atproto/lex": "workspace:^",
+    "@atproto/lex-client": "workspace:^",
+    "@atproto/lex-schema": "workspace:^",
     "@atproto/lexicon": "workspace:^",
     "@atproto/ozone": "workspace:^",
     "@atproto/pds": "workspace:^",
@@ -48,18 +54,20 @@
     "@did-plc/lib": "^0.0.1",
     "@did-plc/server": "^0.0.1",
     "express": "^4.18.2",
-    "get-port": "^5.1.1",
     "http-terminator": "^3.2.0",
     "multiformats": "^13.0.0",
     "uint8arrays": "^5.0.0",
-    "undici": "^8.5.0"
+    "undici": "^8.12.2"
   },
   "devDependencies": {
-    "@types/express": "^4.17.13"
+    "@types/express": "^4.17.13",
+    "vitest": "^5.1.1"
   },
   "scripts": {
     "build": "tsc --build tsconfig.build.json",
-    "start": "../dev-infra/with-test-redis-and-db.sh node --enable-source-maps dist/bin.js",
-    "dev": "../dev-infra/with-test-redis-and-db.sh node --enable-source-maps --watch dist/bin.js"
+    "test": "vitest run",
+    "start": "node --enable-source-maps dist/bin.js",
+    "dev": "node --enable-source-maps --watch dist/bin.js",
+    "start:multi-pds": "node --enable-source-maps dist/bin-multi-pds.js"
   }
 }

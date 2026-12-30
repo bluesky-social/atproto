@@ -2,28 +2,30 @@ import { sql } from 'kysely'
 import { chunkArray, dedupeStrs } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
 import type { IdResolver } from '@atproto/identity'
+import type { Client } from '@atproto/lex-client'
 import {
-  type AtIdentifierString,
-  type AtUriString,
   type BlobRef,
-  type Client,
-  type DatetimeString,
-  type DidString,
-  type HandleString,
   type LexMap,
-  type NsidString,
-  type Un$Typed,
-  type UriString,
-  currentDatetimeString,
   getBlobCidString,
   getBlobMime,
   getBlobSize,
   isBlobRef,
+} from '@atproto/lex-data'
+import {
+  type AtIdentifierString,
+  type AtUriString,
+  type DatetimeString,
+  type DidString,
+  type HandleString,
+  type NsidString,
+  type Un$Typed,
+  type UriString,
+  currentDatetimeString,
   isDatetimeString,
   isDidString,
   isHandleString,
   toDatetimeString,
-} from '@atproto/lex'
+} from '@atproto/lex-schema'
 import { AtUri, INVALID_HANDLE, normalizeDatetimeAlways } from '@atproto/syntax'
 import type { Database } from '../db/index.js'
 import type { LabelRow } from '../db/schema/label.js'
@@ -36,7 +38,9 @@ import {
 } from './status.js'
 import {
   CHAT_CONVO_COLLECTION,
+  CHAT_MESSAGE_COLLECTION,
   type ModSubject,
+  messageStatusKey,
   subjectFromEventRow,
   subjectFromStatusRow,
 } from './subject.js'
@@ -182,6 +186,7 @@ export class ModerationViews {
       tools.ozone.moderation.defs.modEventMuteReporter.$isTypeOf(event) ||
       tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) ||
       tools.ozone.moderation.defs.modEventLabel.$isTypeOf(event) ||
+      tools.ozone.moderation.defs.modEventTag.$isTypeOf(event) ||
       tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)
     ) {
       event.durationInHours = row.durationInHours ?? undefined
@@ -212,13 +217,7 @@ export class ModerationViews {
 
       event.strikeCount = ifNumber(row.strikeCount)
       event.severityLevel = ifString(row.severityLevel)
-
-      if (
-        tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) ||
-        tools.ozone.moderation.defs.modEventEmail.$isTypeOf(event)
-      ) {
-        event.strikeExpiresAt = ifDatetime(row.strikeExpiresAt)
-      }
+      event.strikeExpiresAt = ifDatetime(row.strikeExpiresAt)
     }
 
     if (tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event)) {
@@ -393,6 +392,12 @@ export class ModerationViews {
     })
     if (res.success) return res.body
     if (res.error !== 'RecordNotFound') return null
+
+    // An edited post no longer has its earlier CIDs, in the AppView or in the
+    // repo, so look a reported version up in the post's version history.
+    const version = await this.fetchPostVersion(params)
+    if (version) return version
+
     // @NOTE we only support dids (lexicon defines AtIdentifierString)
     if (!isDidString(params.repo)) return null
 
@@ -412,6 +417,26 @@ export class ModerationViews {
     } catch (error) {
       return null
     }
+  }
+
+  async fetchPostVersion(
+    params: com.atproto.repo.getRecord.$Params,
+  ): Promise<com.atproto.repo.getRecord.$OutputBody | null> {
+    const { repo, collection, rkey, cid } = params
+    if (!cid || collection !== app.bsky.feed.post.$type) return null
+    const uri = AtUri.make(repo, collection, rkey).toString()
+    const res = await this.appviewClient.xrpcSafe(
+      app.bsky.feed.getPostVersions,
+      {
+        params: { uri },
+        ...(await this.appviewAuth(app.bsky.feed.getPostVersions.$lxm)),
+      },
+    )
+    // Also covers AppViews that don't implement post versions yet.
+    if (!res.success) return null
+    const version = res.body.versions.find((v) => v.cid === cid)
+    if (!version) return null
+    return { uri: version.uri, cid: version.cid, value: version.record }
   }
 
   async fetchRecords(
@@ -552,9 +577,11 @@ export class ModerationViews {
     const results = new Map<string, com.atproto.label.defs.Label[]>()
     if (!labelers?.dids.length && !labelers?.redact.size) return results
     try {
+      const auth = await this.appviewAuth(com.atproto.label.queryLabels.$lxm)
       const { labels } = await this.appviewClient.call(
         com.atproto.label.queryLabels,
         { uriPatterns: subjects, sources: labelers.dids },
+        auth,
       )
       labels.forEach((label) => {
         if (!results.has(label.uri)) {
@@ -746,6 +773,50 @@ export class ModerationViews {
     return request
   }
 
+  async getMessageSubjectStatuses(
+    messages: { did: DidString; messageId: string; convoId: string }[],
+  ): Promise<Map<string, ModerationSubjectStatusRowWithHandle>> {
+    if (!messages.length) return new Map()
+    const unique = Array.from(
+      new Map(
+        messages.map((message) => [
+          messageStatusKey(message.did, message.messageId, message.convoId),
+          message,
+        ]),
+      ).values(),
+    )
+    const [rows, accounts] = await Promise.all([
+      moderationSubjectStatusQueryBuilder(this.db.db)
+        .where((eb) =>
+          eb.or(
+            unique.map((message) =>
+              eb.and([
+                eb('moderation_subject_status.did', '=', message.did),
+                eb(
+                  'moderation_subject_status.recordPath',
+                  '=',
+                  `${CHAT_MESSAGE_COLLECTION}/${message.messageId}`,
+                ),
+                eb('moderation_subject_status.convoId', '=', message.convoId),
+              ]),
+            ),
+          ),
+        )
+        .execute(),
+      this.getAccoutInfosByDid(unique.map((message) => message.did)),
+    ])
+    return new Map(
+      rows.map((row) => [
+        messageStatusKey(
+          row.did,
+          row.recordPath.slice(CHAT_MESSAGE_COLLECTION.length + 1),
+          row.convoId,
+        ),
+        { ...row, handle: accounts.get(row.did)?.handle ?? INVALID_HANDLE },
+      ]),
+    )
+  }
+
   private async fetchSubjectStatus(
     subjects: (UriString | AtUri)[],
   ): Promise<Map<string, ModerationSubjectStatusRowWithHandle>> {
@@ -765,7 +836,9 @@ export class ModerationViews {
                 '=',
                 sub.recordPath ?? '',
               ),
-              eb('moderation_subject_status.convoId', '=', sub.convoId),
+              ...(sub.recordPath.startsWith(`${CHAT_MESSAGE_COLLECTION}/`)
+                ? []
+                : [eb('moderation_subject_status.convoId', '=', sub.convoId)]),
             ]),
           ),
         ),
@@ -776,13 +849,19 @@ export class ModerationViews {
       this.getAccoutInfosByDid(parsedSubjects.map((s) => s.did)),
     ])
 
-    return new Map(
-      statusRes.map((row): [string, ModerationSubjectStatusRowWithHandle] => {
-        const subjectId = formatSubjectId(row.did, row.recordPath, row.convoId)
-        const handle = accountsByDid.get(row.did)?.handle ?? INVALID_HANDLE
-        return [subjectId, { ...row, handle }]
-      }),
-    )
+    const statusMap = new Map<string, ModerationSubjectStatusRowWithHandle>()
+    const ambiguous = new Set<string>()
+    for (const row of statusRes) {
+      const subjectId = formatSubjectId(row.did, row.recordPath, row.convoId)
+      const handle = accountsByDid.get(row.did)?.handle ?? INVALID_HANDLE
+      if (statusMap.has(subjectId)) {
+        statusMap.delete(subjectId)
+        ambiguous.add(subjectId)
+      } else if (!ambiguous.has(subjectId)) {
+        statusMap.set(subjectId, { ...row, handle })
+      }
+    }
+    return statusMap
   }
 
   formatSubjectStatus(
@@ -812,31 +891,6 @@ export class ModerationViews {
       subject: subjectFromStatusRow(
         status,
       ).lex() as tools.ozone.moderation.defs.SubjectStatusView['subject'],
-
-      // Explicitly typing to allow for easy manipulation (e.g. to strip from tests snapshots)
-      accountStats: tools.ozone.moderation.defs.accountStats.$build({
-        // account_events_stats
-        reportCount: status.reportCount ?? undefined,
-        appealCount: status.appealCount ?? undefined,
-        suspendCount: status.suspendCount ?? undefined,
-        takedownCount: status.takedownCount ?? undefined,
-        escalateCount: status.escalateCount ?? undefined,
-      }),
-
-      // Explicitly typing to allow for easy manipulation (e.g. to strip from tests snapshots)
-      recordsStats: tools.ozone.moderation.defs.recordsStats.$build({
-        // account_record_events_stats
-        totalReports: status.totalReports ?? undefined,
-        reportedCount: status.reportedCount ?? undefined,
-        escalatedCount: status.escalatedCount ?? undefined,
-        appealedCount: status.appealedCount ?? undefined,
-
-        // account_record_status_stats
-        subjectCount: status.subjectCount ?? undefined,
-        pendingCount: status.pendingCount ?? undefined,
-        processedCount: status.processedCount ?? undefined,
-        takendownCount: status.takendownCount ?? undefined,
-      }),
 
       accountStrike:
         status.strikeCount !== null || status.totalStrikeCount !== null

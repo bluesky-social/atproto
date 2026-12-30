@@ -1,5 +1,6 @@
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
+import { events } from '../../../../events.js'
 import { com } from '../../../../lexicons/index.js'
 import { httpLogger } from '../../../../logger.js'
 import { Outbox } from '../../../../sequencer/outbox.js'
@@ -11,6 +12,7 @@ export default function (server: Server, ctx: AppContext) {
       params,
       signal,
     }): AsyncGenerator<com.atproto.sync.subscribeRepos.$Message> {
+      using _subscriber = events.subscribeReposSubscriber()
       const { cursor } = params
       const outbox = new Outbox(ctx.sequencer, {
         maxBufferSize: ctx.cfg.subscription.maxBuffer,
@@ -30,6 +32,7 @@ export default function (server: Server, ctx: AppContext) {
           throw new InvalidRequestError('Cursor in the future.', 'FutureCursor')
         } else if (next && next.sequencedAt < backfillTime) {
           // if cursor is before backfill time, find earliest cursor from backfill window
+          events.subscribeReposEmitted('info')
           yield com.atproto.sync.subscribeRepos.info.$build({
             name: 'OutdatedCursor',
             message: 'Requested cursor exceeded limit. Possibly missing events',
@@ -43,24 +46,28 @@ export default function (server: Server, ctx: AppContext) {
 
       for await (const evt of outbox.events(outboxCursor, signal)) {
         if (evt.type === 'commit') {
+          events.subscribeReposEmitted('commit', evt.evt.ops.length)
           yield com.atproto.sync.subscribeRepos.commit.$build({
             seq: evt.seq,
             time: evt.time,
             ...evt.evt,
           })
         } else if (evt.type === 'sync') {
+          events.subscribeReposEmitted('sync')
           yield com.atproto.sync.subscribeRepos.sync.$build({
             seq: evt.seq,
             time: evt.time,
             ...evt.evt,
           })
         } else if (evt.type === 'identity') {
+          events.subscribeReposEmitted('identity')
           yield com.atproto.sync.subscribeRepos.identity.$build({
             seq: evt.seq,
             time: evt.time,
             ...evt.evt,
           })
         } else if (evt.type === 'account') {
+          events.subscribeReposEmitted('account')
           yield com.atproto.sync.subscribeRepos.account.$build({
             seq: evt.seq,
             time: evt.time,

@@ -1,0 +1,50 @@
+{
+  "lexicon": 1,
+  "id": "internal.bsky.actor.getProfiles",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Get detailed profile views of multiple actors for internal services, hydrating social proof only for the requested subset.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["dids"],
+          "properties": {
+            "dids": {
+              "type": "array",
+              "items": { "type": "string", "format": "did" },
+              "maxLength": 200
+            },
+            "socialProof": {
+              "type": "array",
+              "description": "DIDs to hydrate social proof for. DIDs not also present in dids are ignored.",
+              "items": { "type": "string", "format": "did" },
+              "maxLength": 200
+            },
+            "moderationOptions": {
+              "type": "ref",
+              "ref": "internal.bsky.moderation.defs#moderationOptions"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["profiles"],
+          "properties": {
+            "profiles": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "app.bsky.actor.defs#profileViewDetailed"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

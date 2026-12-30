@@ -1,11 +1,19 @@
 import { Trans, useLingui } from '@lingui/react/macro'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
+import type { AuthorizationTerms } from '@atproto/oauth-provider-api'
 import { AccountPermission } from '@atproto/oauth-scopes'
 import type { OAuthClientMetadata } from '@atproto/oauth-types'
 import { ClientAvatar } from '#/components/identity/client-avatar.tsx'
 import { ClientName } from '#/components/identity/client-name.tsx'
+import { LinkAnchor } from '#/components/utils/link-anchor.tsx'
 import { useAsyncAction } from '#/hooks/use-async-action.ts'
-import type { PermissionSets } from '#/hydration-data.d.ts'
+import type {
+  PermissionSets,
+  SpaceHandles,
+  Spaces,
+} from '#/hydration-data.d.ts'
+import { hasDangerousPermissions } from '#/lib/permission-level.ts'
+import { CheckboxField } from './forms/fields/checkbox-field.tsx'
 import { ActionButton, FormShell } from './forms/form-shell.tsx'
 import { DescriptionCard } from './utils/description-card.tsx'
 import { ScopeDescription } from './utils/scope-description.tsx'
@@ -16,10 +24,19 @@ export type ConsentFormProps = {
   clientTrusted: boolean
   clientFirstParty: boolean
   permissionSets: PermissionSets
+  spaces: Spaces
+  spaceHandles: SpaceHandles
+  userDid: string
 
   scope?: string
 
-  onConsent: (data: { scope?: string }) => void | PromiseLike<void>
+  /**
+   * The terms the user must agree to before authorizing, each with its own
+   * checkbox. `undefined` while they are being loaded.
+   */
+  terms?: readonly AuthorizationTerms[]
+
+  onConsent: (data: ConsentData) => void | PromiseLike<void>
   consentLabel?: ReactNode
 
   onReject: () => void
@@ -28,6 +45,15 @@ export type ConsentFormProps = {
   onBack?: () => void
   backLabel?: ReactNode
 }
+
+export type ConsentData = {
+  scope?: string
+  /** The ids of the terms the user agreed to */
+  acceptedTerms?: string[]
+}
+
+const termsFieldName = (index: number) => `terms-${index}`
+const acknowledgeFieldName = 'acknowledge'
 
 function isTransitionScope(scope: string): scope is `transition:${string}` {
   return scope.startsWith('transition:')
@@ -52,15 +78,20 @@ export function ConsentForm({
   clientTrusted,
   clientFirstParty,
   permissionSets,
+  spaces,
+  spaceHandles,
+  userDid,
 
   scope,
+
+  terms,
 
   onConsent,
   onReject,
   onBack,
 }: ConsentFormProps) {
   const { t } = useLingui()
-  const reject = useAsyncAction(onReject)
+  const action = useAsyncAction(onReject)
 
   // Require the granular scope system to be able to unset the `account:email`
   // scope.
@@ -68,29 +99,57 @@ export function ConsentForm({
 
   const [allowEmail, setAllowEmail] = useState(true)
 
+  // Any access <ScopeDescription /> marks as dangerous, whatever makes it so,
+  // is acknowledged once, with a box that gates authorizing like the terms.
+  // Both rate the same inputs through `permissionLevels`.
+  const needsAcknowledgment = useMemo(() => {
+    if (!scope) return false
+    return hasDangerousPermissions(
+      scope,
+      { clientTrusted, clientFirstParty },
+      { spaces, spaceHandles, userDid },
+    )
+  }, [scope, clientTrusted, clientFirstParty, spaces, spaceHandles, userDid])
+  const [acknowledged, setAcknowledged] = useState(false)
+
+  // Authorizing stays disabled until the terms are loaded and every one of
+  // them is ticked.
+  const [termsTicked, setTermsTicked] = useState(false)
+  const termsAccepted = terms != null && (terms.length === 0 || termsTicked)
+
   return (
-    <FormShell<{ allowEmail: string }>
+    <FormShell
       onBack={onBack}
-      // Clear a previous rejection error as soon as the user changes anything.
-      onValues={() => reject.reset()}
-      disabled={reject.loading}
+      onValues={(values) => {
+        // Clear a previous rejection error as soon as the user changes anything.
+        action.reset()
+        setTermsTicked(
+          terms?.every((_, i) => values[termsFieldName(i)] != null) ?? false,
+        )
+        setAcknowledged(values[acknowledgeFieldName] != null)
+      }}
+      loading={action.loading}
+      submittable={termsAccepted && (!needsAcknowledgment || acknowledged)}
       submitLabel={<Trans context="OAuthConsent">Authorize</Trans>}
-      onSubmit={() =>
-        onConsent({
+      handler={(values) => {
+        return onConsent({
           scope:
             canUnsetEmail && !allowEmail
               ? stripAccountEmailScope(scope)
               : scope,
+          acceptedTerms: terms
+            ?.filter((_, i) => values[termsFieldName(i)] != null)
+            .map((t) => t.id),
         })
-      }
+      }}
       actions={
         <ActionButton
           type="button"
           variant="secondary"
-          disabled={reject.loading}
+          disabled={action.loading}
           onClick={(event) => {
             event.preventDefault()
-            void reject.run()
+            void action.run()
           }}
         >
           <Trans context="OAuthConsent">Deny access</Trans>
@@ -145,6 +204,9 @@ export function ConsentForm({
       <ScopeDescription
         scope={scope}
         permissionSets={permissionSets}
+        spaces={spaces}
+        spaceHandles={spaceHandles}
+        userDid={userDid}
         clientTrusted={clientTrusted}
         clientFirstParty={clientFirstParty}
         allowEmail={canUnsetEmail ? allowEmail : true}
@@ -152,6 +214,25 @@ export function ConsentForm({
           canUnsetEmail ? (next: boolean) => setAllowEmail(next) : undefined
         }
       />
+
+      {needsAcknowledgment && (
+        <CheckboxField
+          name={acknowledgeFieldName}
+          label={
+            <Trans>I trust this app with sensitive access to my account</Trans>
+          }
+        />
+      )}
+
+      {/* @NOTE A click on a link opens the document without toggling the
+        box. */}
+      {terms?.map((t, i) => (
+        <CheckboxField
+          key={t.id}
+          name={termsFieldName(i)}
+          label={<TermsLabel terms={t} />}
+        />
+      ))}
 
       {/* @NOTE Kept to one short line: the heading and the button already say
         what authorizing does, so this exists to carry the two links. Each
@@ -189,4 +270,31 @@ export function ConsentForm({
       </p>
     </FormShell>
   )
+}
+
+/** "I agree to the A, B and C", each document linked. */
+function TermsLabel({ terms }: { terms: AuthorizationTerms }) {
+  const { i18n } = useLingui()
+
+  const links = useMemo(() => {
+    const list = new Intl.ListFormat(i18n.locale, { type: 'conjunction' })
+    const parts = list.formatToParts(terms.links.map((_, i) => String(i)))
+    return (
+      <>
+        {parts.map((part, i) =>
+          part.type === 'element' ? (
+            <LinkAnchor
+              key={i}
+              link={terms.links[Number(part.value)]!}
+              className="text-foreground underline"
+            />
+          ) : (
+            part.value
+          ),
+        )}
+      </>
+    )
+  }, [i18n.locale, terms.links])
+
+  return <Trans>I agree to the {links}</Trans>
 }

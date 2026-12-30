@@ -1,4 +1,5 @@
 import { createPrivateKey } from 'node:crypto'
+import { once } from 'node:events'
 import type * as http from 'node:http'
 import * as plcLib from '@did-plc/lib'
 import { secp256k1 } from '@noble/curves/secp256k1'
@@ -8,11 +9,14 @@ import * as ui8 from 'uint8arrays'
 import { AtpAgent } from '@atproto/api'
 import { getVerificationMaterial } from '@atproto/common'
 import { type Secp256k1Keypair, randomStr } from '@atproto/crypto'
+import type { ReservedPort } from '@atproto/dev-env'
 import { IdResolver, getDidKeyFromMultibase } from '@atproto/identity'
+import { Client } from '@atproto/lex'
 import type { DidString, HandleString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   createServer,
+  createServiceJwt,
   parseReqNsid,
   verifyJwt as verifyServiceJwt,
 } from '@atproto/xrpc-server'
@@ -20,7 +24,7 @@ import {
   bearerTokenFromReq,
   createPublicKeyObject,
 } from '../src/auth-verifier.js'
-import { com } from '../src/lexicons/index.js'
+import { com, internal } from '../src/lexicons/index.js'
 
 interface Account {
   did: DidString
@@ -29,7 +33,8 @@ interface Account {
 }
 
 interface MockEntrywayOpts {
-  port: number
+  /** Held from before the PDS, which names the entryway's URL, is configured */
+  socket: ReservedPort
   serviceDid: string
   plcUrl: string
   pdsUrl: string
@@ -47,23 +52,38 @@ export class MockEntryway {
   public serviceDid: string
   public plcRotationKey: Secp256k1Keypair
   public idResolver: IdResolver
+  /** Whether new accounts' genesis ops name a KEM key reserved on the PDS. */
+
+  get includeKemKey(): boolean {
+    return this.settings.includeKemKey
+  }
+  set includeKemKey(include: boolean) {
+    this.settings.includeKemKey = include
+  }
 
   protected server: http.Server
   protected terminator: HttpTerminator
   protected accounts = new Map<string, Account>()
+  protected plcClient: plcLib.Client
+  protected pdsClient: Client
+  protected adminPassword: string
 
   private constructor(
     server: http.Server,
     terminator: HttpTerminator,
     idResolver: IdResolver,
     opts: MockEntrywayOpts,
+    protected settings: { includeKemKey: boolean },
   ) {
     this.server = server
     this.terminator = terminator
-    this.url = `http://localhost:${opts.port}`
+    this.url = opts.socket.url
     this.serviceDid = opts.serviceDid
     this.plcRotationKey = opts.plcRotationKey
     this.idResolver = idResolver
+    this.plcClient = new plcLib.Client(opts.plcUrl)
+    this.pdsClient = new Client({ service: opts.pdsUrl })
+    this.adminPassword = opts.adminPassword
   }
 
   static async create(opts: MockEntrywayOpts): Promise<MockEntryway> {
@@ -85,9 +105,10 @@ export class MockEntryway {
 
     const plcClient = new plcLib.Client(opts.plcUrl)
     const pdsAgent = new AtpAgent({ service: opts.pdsUrl })
+    const pdsClient = new Client({ service: opts.pdsUrl })
     const idResolver = new IdResolver({
       plcUrl: opts.plcUrl,
-      fetch: globalThis.fetch,
+      safeFetch: globalThis.fetch,
     })
 
     const accounts = new Map<string, Account>()
@@ -176,6 +197,18 @@ export class MockEntryway {
       }
     }
 
+    // Auth: service auth when a bearer token is present, unauthenticated otherwise
+    const serviceAuthOptional = async ({
+      req,
+    }: {
+      req: http.IncomingMessage
+    }): Promise<ServiceAuthResult | { credentials: null }> => {
+      if (!bearerTokenFromReq(req)) {
+        return { credentials: null }
+      }
+      return serviceAuth({ req })
+    }
+
     // Auth: accept either access token or service auth
     const accessOrServiceAuth = async ({
       req,
@@ -190,39 +223,83 @@ export class MockEntryway {
       return serviceAuth({ req })
     }
 
+    const settings = { includeKemKey: true }
     const server = createServer()
 
     server.add(com.atproto.server.createAccount, {
-      handler: async ({ input }) => {
+      auth: serviceAuthOptional,
+      handler: async ({ input, auth }) => {
         const { email, handle } = input.body
 
-        // Reserve a signing key on the PDS
-        const {
-          data: { signingKey },
-        } = await pdsAgent.com.atproto.server.reserveSigningKey({})
+        let did: DidString
+        if (input.body.did) {
+          // Migrating an existing account in: the user proves control of the
+          // DID with a service auth token minted by their current PDS. The
+          // entryway then asks the PDS to create the (deactivated) account,
+          // authenticating with its own service JWT.
+          //
+          // -> entryway(server.createAccount) [verify user service auth]
+          // -> pds(server.createAccount)      [entryway service auth, create deactivated]
+          if (
+            auth.credentials?.type !== 'service' ||
+            auth.credentials.did !== input.body.did
+          ) {
+            throw new AuthRequiredError(
+              `Missing auth to create account with did: ${input.body.did}`,
+            )
+          }
+          did = input.body.did
+          const serviceJwt = await createServiceJwt({
+            iss: opts.serviceDid,
+            aud: opts.pdsDid,
+            lxm: com.atproto.server.createAccount.$lxm,
+            keypair: opts.jwtSigningKey,
+          })
+          await pdsAgent.com.atproto.server.createAccount(
+            { did, handle },
+            {
+              encoding: 'application/json',
+              headers: { authorization: `Bearer ${serviceJwt}` },
+            },
+          )
+        } else {
+          // Reserve a signing key on the PDS
+          const {
+            data: { signingKey },
+          } = await pdsAgent.com.atproto.server.reserveSigningKey({})
 
-        // Create PLC operation
-        const plcCreate = await plcLib.createOp({
-          signingKey,
-          rotationKeys: [opts.plcRotationKey.did()],
-          handle,
-          pds: opts.pdsUrl,
-          signer: opts.plcRotationKey,
-        })
+          // Create PLC operation, publishing a KEM key reserved on the PDS
+          const plcCreate = settings.includeKemKey
+            ? await plcLib.createOp({
+                signingKey,
+                kemKey: (
+                  await pdsClient.call(com.atproto.server.reserveKemKey, {})
+                ).kemKey,
+                rotationKeys: [opts.plcRotationKey.did()],
+                handle,
+                pds: opts.pdsUrl,
+                signer: opts.plcRotationKey,
+              })
+            : await plcLib.createOp({
+                signingKey,
+                rotationKeys: [opts.plcRotationKey.did()],
+                handle,
+                pds: opts.pdsUrl,
+                signer: opts.plcRotationKey,
+              })
 
-        // Create account on PDS (no auth needed — userServiceAuthOptional)
-        await pdsAgent.com.atproto.server.createAccount({
-          did: plcCreate.did,
-          handle,
-          plcOp: plcCreate.op,
-        })
+          // Create account on PDS. No auth needed: the PDS checks that the
+          // genesis op is signed by the entryway's rotation key.
+          await pdsAgent.com.atproto.server.createAccount({
+            did: plcCreate.did,
+            handle,
+            plcOp: plcCreate.op,
+          })
+          did = plcCreate.did as DidString
+        }
 
         // Store account in memory
-        accounts.set(plcCreate.did, {
-          did: plcCreate.did as DidString,
-          handle,
-          email,
-        })
+        accounts.set(did, { did, handle, email })
 
         // Sign access + refresh JWTs
         const now = Math.floor(Date.now() / 1000)
@@ -230,7 +307,7 @@ export class MockEntryway {
           scope: 'com.atproto.access',
         })
           .setProtectedHeader({ alg: 'ES256K', typ: 'at+jwt' })
-          .setSubject(plcCreate.did)
+          .setSubject(did)
           .setAudience(opts.pdsDid)
           .setIssuedAt(now)
           .setExpirationTime(now + 60 * 60)
@@ -241,7 +318,7 @@ export class MockEntryway {
           scope: 'com.atproto.refresh',
         })
           .setProtectedHeader({ alg: 'ES256K', typ: 'at+jwt' })
-          .setSubject(plcCreate.did)
+          .setSubject(did)
           .setAudience(opts.pdsDid)
           .setIssuedAt(now)
           .setExpirationTime(now + 90 * 24 * 60 * 60)
@@ -251,12 +328,33 @@ export class MockEntryway {
         return {
           encoding: 'application/json' as const,
           body: {
-            did: plcCreate.did as DidString,
+            did,
             handle,
             accessJwt,
             refreshJwt,
           },
         }
+      },
+    })
+
+    server.add(com.atproto.server.activateAccount, {
+      auth: accessAuth,
+      handler: async ({ auth }) => {
+        // -> pds(server.activateAccount)      [proxied here]
+        // -> entryway(server.activateAccount)
+        // -> pds(admin.updateSubjectStatus)   [validate did doc, activate]
+        await pdsAgent.com.atproto.admin.updateSubjectStatus(
+          {
+            subject: com.atproto.admin.defs.repoRef.$build({
+              did: auth.credentials.did as DidString,
+            }),
+            deactivated: { applied: false },
+          },
+          {
+            encoding: 'application/json',
+            headers: adminHeaders(opts.adminPassword),
+          },
+        )
       },
     })
 
@@ -299,13 +397,10 @@ export class MockEntryway {
         }
 
         // Notify PDS via admin endpoint
-        const adminAuth = Buffer.from(`admin:${opts.adminPassword}`).toString(
-          'base64',
-        )
         await pdsAgent.com.atproto.admin.updateAccountHandle(
           { did: targetDid, handle: newHandle },
           {
-            headers: { authorization: `Basic ${adminAuth}` },
+            headers: adminHeaders(opts.adminPassword),
             encoding: 'application/json',
           },
         )
@@ -324,13 +419,51 @@ export class MockEntryway {
       res.type('text/plain').send(account.did)
     })
 
-    const httpServer = server.listen(opts.port)
+    const httpServer = server.router.listen(opts.socket.server)
+    await once(httpServer, 'listening')
     const terminator = createHttpTerminator({ server: httpServer })
 
-    const instance = new MockEntryway(httpServer, terminator, idResolver, opts)
+    const instance = new MockEntryway(
+      httpServer,
+      terminator,
+      idResolver,
+      opts,
+      settings,
+    )
     instance.accounts = accounts
 
     return instance
+  }
+
+  adminHeaders() {
+    return adminHeaders(this.adminPassword)
+  }
+
+  async prepareSpacesMigration(did: DidString) {
+    return this.pdsClient.call(
+      internal.pds.prepareSpacesMigration,
+      { did },
+      { headers: this.adminHeaders() },
+    )
+  }
+
+  async completeSpacesMigration(did: DidString): Promise<void> {
+    await this.pdsClient.call(
+      internal.pds.completeSpacesMigration,
+      { did },
+      { headers: this.adminHeaders() },
+    )
+  }
+
+  /** Publishes the account's KEM key in PLC, as the entryway does. */
+  async publishKemKey(did: DidString): Promise<string> {
+    const { kemKey } = await this.prepareSpacesMigration(did)
+    await this.plcClient.updateData(did, this.plcRotationKey, (op) => ({
+      ...op,
+      verificationMethods: { ...op.verificationMethods, atproto_kem: kemKey },
+    }))
+    await this.completeSpacesMigration(did)
+    return kemKey
   }
 
   getAccount(did: string): Account | undefined {
@@ -345,4 +478,13 @@ export class MockEntryway {
   async destroy(): Promise<void> {
     await this.terminator.terminate()
   }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.destroy()
+  }
+}
+
+const adminHeaders = (adminPassword: string) => {
+  const adminAuth = Buffer.from(`admin:${adminPassword}`).toString('base64')
+  return { authorization: `Basic ${adminAuth}` }
 }

@@ -1,5 +1,5 @@
+import { describe, expect } from 'vitest'
 import {
-  type AtpAgent,
   type ComAtprotoLabelDefs,
   ComAtprotoLabelSubscribeLabels,
   ids,
@@ -7,25 +7,22 @@ import {
 } from '@atproto/api'
 import { cborEncode } from '@atproto/common'
 import { Secp256k1Keypair, verifySignature } from '@atproto/crypto'
-import { EXAMPLE_LABELER, TestNetwork } from '@atproto/dev-env'
+import { EXAMPLE_LABELER } from '@atproto/dev-env'
 import { currentDatetimeString } from '@atproto/lex'
 import type { AtUriString, DidString } from '@atproto/lex'
 import { Subscription } from '@atproto/xrpc-server'
 import { ModerationService } from '../src/mod-service/index.js'
 import { getSigningKeyId } from '../src/util.js'
+import { ozoneTest } from './_fixtures.js'
 
-describe('ozone query labels', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-
-  let labels: ComAtprotoLabelDefs.Label[]
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_query_labels',
-    })
-
-    agent = network.ozone.getAgent()
+// @NOTE auto: enables wildcards before the first hook, which disables them
+// around the tests of "wildcard queries disabled".
+const it = ozoneTest.extend(
+  'labels',
+  { scope: 'file', auto: true },
+  async ({ network }): Promise<ComAtprotoLabelDefs.Label[]> => {
+    expect(network.ozone.ctx.cfg.service.labelQueryWildcardsEnabled).toBe(false)
+    network.ozone.ctx.cfg.service.labelQueryWildcardsEnabled = true
 
     const toCreate = [
       {
@@ -67,35 +64,99 @@ describe('ozone query labels', () => {
     ]
 
     const modService = network.ozone.ctx.modService(network.ozone.ctx.db)
-    labels = await modService.createLabels(toCreate)
+    return modService.createLabels(toCreate)
+  },
+)
+
+describe('ozone query labels', () => {
+  describe('wildcard queries disabled', () => {
+    it.beforeEach(({ network }) => {
+      network.ozone.ctx.cfg.service.labelQueryWildcardsEnabled = false
+    })
+
+    it.afterEach(({ network }) => {
+      network.ozone.ctx.cfg.service.labelQueryWildcardsEnabled = true
+    })
+
+    it.for([
+      { uriPatterns: ['*'] },
+      { uriPatterns: ['at://did:example:blah*'] },
+      { uriPatterns: ['did:example:blah', 'at://did:example:blah*'] },
+      { uriPatterns: ['did:example:blah', '*'] },
+    ])(
+      'rejects wildcard patterns: $uriPatterns',
+      async ({ uriPatterns }, { network }) => {
+        const agent = network.ozone.getAgent()
+        await expect(
+          agent.api.com.atproto.label.queryLabels({ uriPatterns }),
+        ).rejects.toMatchObject({
+          status: 400,
+          error: 'InvalidRequest',
+          message: 'Support for wildcard label queries is temporarily disabled',
+        })
+      },
+    )
+
+    it('keeps exact matching, source and cursor filters available', async ({
+      network,
+      labels,
+    }) => {
+      const agent = network.ozone.getAgent()
+      const params = {
+        uriPatterns: ['at://did:example:blah/app.bsky.feed.post/1234abcde'],
+        sources: [EXAMPLE_LABELER],
+        limit: 1,
+      }
+      const first = await agent.api.com.atproto.label.queryLabels(params)
+      const second = await agent.api.com.atproto.label.queryLabels({
+        ...params,
+        cursor: first.data.cursor,
+      })
+      expect(first.data.labels).toEqual([labels[2]])
+      expect(second.data.labels).toEqual([])
+      const otherSource = await agent.api.com.atproto.label.queryLabels({
+        ...params,
+        sources: ['did:example:other-labeler'],
+      })
+      expect(otherSource.data.labels).toEqual([])
+    })
   })
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('returns all labels', async () => {
+  it('returns all labels', async ({ network, labels }) => {
+    const agent = network.ozone.getAgent()
     const res = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: ['*'],
     })
     expect(res.data.labels).toEqual(labels)
   })
 
-  it('returns all labels even when an additional pattern is supplied', async () => {
+  it('returns all labels even when an additional pattern is supplied', async ({
+    network,
+    labels,
+  }) => {
+    const agent = network.ozone.getAgent()
     const res = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: ['*', 'did:example:blah'],
     })
     expect(res.data.labels).toEqual(labels)
   })
 
-  it('returns all labels that match an exact uri pattern', async () => {
+  it('returns all labels that match an exact uri pattern', async ({
+    network,
+    labels,
+  }) => {
+    const agent = network.ozone.getAgent()
     const res = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: ['did:example:blah'],
     })
     expect(res.data.labels).toEqual(labels.slice(0, 2))
   })
 
-  it('returns all labels that match one of multiple exact uris', async () => {
+  it('returns all labels that match one of multiple exact uris', async ({
+    network,
+    labels,
+  }) => {
+    const agent = network.ozone.getAgent()
     const res = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: [
         'at://did:example:blah/app.bsky.feed.post/1234abcfg',
@@ -105,14 +166,19 @@ describe('ozone query labels', () => {
     expect(res.data.labels).toEqual(labels.slice(3, 5))
   })
 
-  it('returns all labels that match one of multiple uris, exact & glob', async () => {
+  it('returns all labels that match one of multiple uris, exact & glob', async ({
+    network,
+    labels,
+  }) => {
+    const agent = network.ozone.getAgent()
     const res = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: ['at://did:example:blah/app.bsky*', 'did:example:blah'],
     })
     expect(res.data.labels).toEqual(labels.slice(0, 5))
   })
 
-  it('paginates', async () => {
+  it('paginates', async ({ network, labels }) => {
+    const agent = network.ozone.getAgent()
     const res1 = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: ['at://did:example:blah/app.bsky*', 'did:example:blah'],
       limit: 3,
@@ -128,7 +194,8 @@ describe('ozone query labels', () => {
     )
   })
 
-  it('returns validly signed labels', async () => {
+  it('returns validly signed labels', async ({ network }) => {
+    const agent = network.ozone.getAgent()
     const res = await agent.api.com.atproto.label.queryLabels({
       uriPatterns: ['*'],
     })
@@ -144,7 +211,8 @@ describe('ozone query labels', () => {
     }
   })
 
-  it('resigns labels if the signingKey changes', async () => {
+  it('resigns labels if the signingKey changes', async ({ network }) => {
+    const agent = network.ozone.getAgent()
     // mock changing the signing key for the service
     const ctx = network.ozone.ctx
     const origModServiceFn = ctx.modService
@@ -199,7 +267,11 @@ describe('ozone query labels', () => {
   })
 
   describe('subscribeLabels', () => {
-    it('streams all labels from initial cursor.', async () => {
+    it('streams all labels from initial cursor.', async ({
+      network,
+      labels,
+    }) => {
+      const agent = network.ozone.getAgent()
       const ac = new AbortController()
       // A sentinel rather than DisconnectError: aborting a subscription now
       // rejects the iterator with whatever reason it was given, so the test needs

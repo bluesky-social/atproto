@@ -3,6 +3,11 @@ import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
+  async getTagsForSubjects() {
+    // @NOTE The local dataplane does not ingest moderation tags.
+    return { tags: [] }
+  },
+
   async getActorTakedown(req) {
     const { did } = req
     const res = await db.db
@@ -54,13 +59,13 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
 
   async takedownBlob(req) {
     const { did, cid, ref } = req
+    const takedownRef = ref || 'TAKEDOWN'
     await db.db
       .insertInto('blob_takedown')
-      .values({
-        did,
-        cid,
-        takedownRef: ref || 'TAKEDOWN',
-      })
+      .values({ did, cid, takedownRef })
+      .onConflict((oc) =>
+        oc.columns(['did', 'cid']).doUpdateSet({ takedownRef }),
+      )
       .execute()
   },
 

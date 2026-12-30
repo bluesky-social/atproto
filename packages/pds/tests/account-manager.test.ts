@@ -1,18 +1,11 @@
-import { jest } from '@jest/globals'
-import { type Browser, launch } from 'puppeteer'
-import { TestNetworkNoAppView } from '@atproto/dev-env'
+import { launch } from 'puppeteer'
+import { describe, expect, vi } from 'vitest'
+import { noAppViewTest } from './_fixtures.js'
 import { PageHelper } from './_puppeteer.js'
 
-describe('account manager', () => {
-  let browser: Browser
-  let network: TestNetworkNoAppView
-
-  // @NOTE We are using another language than "en" as default language to
-  // test the language negotiation.
-  const languages = ['fr-BE', 'fr', 'en-US', 'en']
-
-  beforeAll(async () => {
-    browser = await launch({
+const it = noAppViewTest
+  .extend('browser', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const browser = await launch({
       browser: 'chrome', // "firefox"
 
       // For debugging:
@@ -20,11 +13,12 @@ describe('account manager', () => {
       // devtools: true,
       // slowMo: 25,
     })
-
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account-manager',
-    })
-
+    onCleanup(() => browser.close())
+    return browser
+  })
+  // The tests use alice's account through the browser, rather than through
+  // `sc`, hence `auto`.
+  .extend('accounts', { scope: 'file', auto: true }, async ({ network }) => {
     const sc = network.getSeedClient()
 
     await sc.createAccount('alice', {
@@ -34,16 +28,14 @@ describe('account manager', () => {
     })
   })
 
-  afterEach(async () => {
-    await network.processAll()
-  })
+describe('account manager', () => {
+  // @NOTE We are using another language than "en" as default language to
+  // test the language negotiation.
+  const languages = ['fr-BE', 'fr', 'en-US', 'en']
 
-  afterAll(async () => {
-    await network?.close()
-    await browser?.close()
-  })
+  it.afterEach(({ network }) => network.processAll())
 
-  it('allows creating an account', async () => {
+  it('allows creating an account', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -70,7 +62,7 @@ describe('account manager', () => {
     await page.assertTitle('Mon compte Atmosphère')
   })
 
-  it('allows switching accounts', async () => {
+  it('allows switching accounts', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -81,7 +73,7 @@ describe('account manager', () => {
     await page.clickOnText('Sélectionner un autre compte')
     await page.clickOnText('Un autre compte', '*')
 
-    await page.typeInInput('username', 'alice.test')
+    await page.typeInInput('identifier', 'alice.test')
     const input = await page.typeInInput('password', 'alice-pass')
 
     input.press('Enter')
@@ -95,7 +87,10 @@ describe('account manager', () => {
     await page.ensureTextVisibility('bob.test', 'span')
   })
 
-  it('forgot about the ephemeral session when loading the page again', async () => {
+  it('forgot about the ephemeral session when loading the page again', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -109,7 +104,7 @@ describe('account manager', () => {
     }).rejects.toThrow('Waiting for selector')
   })
 
-  it('allows changing the password', async () => {
+  it('allows changing the password', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -120,7 +115,7 @@ describe('account manager', () => {
 
     await page.clickOnText('Mot de passe')
 
-    using sendResetPasswordMock = jest
+    using sendResetPasswordMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendResetPassword')
       .mockImplementation(async () => {
         // noop
@@ -139,7 +134,7 @@ describe('account manager', () => {
       token: expect.any(String),
     })
 
-    await page.typeInInput('code', params.token)
+    await page.typeInInput('token', params.token)
     await page.typeInInput('password', 'bob-new-pass')
 
     await page.clickOnText('Valider')
@@ -147,7 +142,10 @@ describe('account manager', () => {
     await page.ensureNotification('Réinitialisation du mot de passe réussie')
   })
 
-  it('shows email 2FA as disabled until the email is verified', async () => {
+  it('shows email 2FA as disabled until the email is verified', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -165,7 +163,7 @@ describe('account manager', () => {
     )
   })
 
-  it('allows verifying the email address', async () => {
+  it('allows verifying the email address', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -178,7 +176,7 @@ describe('account manager', () => {
 
     await page.clickOnText('Vérifier')
 
-    using sendConfirmEmailMock = jest
+    using sendConfirmEmailMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendConfirmEmail')
       .mockImplementation(async () => {
         // noop
@@ -196,17 +194,20 @@ describe('account manager', () => {
       token: expect.any(String),
     })
 
-    await page.typeInInput('code', params.token)
+    await page.typeInInput('token', params.token)
     await page.clickOnText('Valider')
 
     await page.ensureNotification('Adresse email vérifiée')
   })
 
-  it('allows enabling and disabling email based 2FA', async () => {
+  it('allows enabling and disabling email based 2FA', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
     await page.goto(new URL('/account', network.pds.url))
 
-    using sendUpdateEmailMock = jest
+    using sendUpdateEmailMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendUpdateEmail')
       .mockImplementation(async () => {
         // noop
@@ -253,7 +254,7 @@ describe('account manager', () => {
     })
 
     await page.ensureTextVisibility('Code de vérification', 'label')
-    await page.typeInInput('code', params.token)
+    await page.typeInInput('token', params.token)
 
     // We need to explicitly click on the disable button in the dialog,
     // otherwise we end up clicking on the "disable" behind the dialog.
@@ -264,7 +265,7 @@ describe('account manager', () => {
     await page.ensureTextVisibility('Désactivée', 'span')
   })
 
-  it('allows changing the username', async () => {
+  it('allows changing the username', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -286,7 +287,7 @@ describe('account manager', () => {
     await page.ensureTextVisibility('bob-renamed.test', 'span')
   })
 
-  it('allows changing the email address', async () => {
+  it('allows changing the email address', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -308,7 +309,7 @@ describe('account manager', () => {
       'p',
     )
 
-    using sendUpdateEmailMock = jest
+    using sendUpdateEmailMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendUpdateEmail')
       .mockImplementation(async () => {
         // noop
@@ -330,7 +331,7 @@ describe('account manager', () => {
       token: expect.any(String),
     })
 
-    const codeInput = await page.typeInInput('code', updateParams.token)
+    const codeInput = await page.typeInInput('token', updateParams.token)
     codeInput.press('Enter')
 
     await page.ensureNotification("Modification de l'adresse email réussie")
@@ -339,7 +340,7 @@ describe('account manager', () => {
     await page.ensureTextVisibility('E-mail non vérifié', 'span')
   })
 
-  it('allows signing out & signing back in', async () => {
+  it('allows signing out & signing back in', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -353,7 +354,7 @@ describe('account manager', () => {
     await page.clickOnText('Se connecter')
 
     await page.clickOnText('Se souvenir de ce compte sur cet appareil', 'label')
-    await page.typeInInput('username', 'bob-new-email@example.com')
+    await page.typeInInput('identifier', 'bob-new-email@example.com')
     const input = await page.typeInInput('password', 'bob-new-pass')
 
     input.press('Enter')
@@ -361,7 +362,10 @@ describe('account manager', () => {
     await page.ensureTextVisibility('bob-renamed.test', 'span')
   })
 
-  it('does not ask for a token when changing a non-verified email', async () => {
+  it('does not ask for a token when changing a non-verified email', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -372,7 +376,7 @@ describe('account manager', () => {
 
     await page.clickOnText('Adresse email')
 
-    using sendUpdateEmailMock = jest
+    using sendUpdateEmailMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendUpdateEmail')
       .mockImplementation(async () => {
         // noop
@@ -396,7 +400,10 @@ describe('account manager', () => {
     await page.ensureTextVisibility('E-mail non vérifié', 'span')
   })
 
-  it('rejects racial slurs when changing username', async () => {
+  it('rejects racial slurs when changing username', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -426,7 +433,10 @@ describe('account manager', () => {
     await page.ensureTextVisibility('bob-renamed.test', 'span')
   })
 
-  it('rejects custom domain when not configured', async () => {
+  it('rejects custom domain when not configured', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -474,7 +484,10 @@ describe('account manager', () => {
     await page.ensureTextVisibility('bob-renamed.test', 'span')
   })
 
-  it('allows deactivating & reactivating the account', async () => {
+  it('allows deactivating & reactivating the account', async ({
+    browser,
+    network,
+  }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -516,7 +529,7 @@ describe('account manager', () => {
     await page.ensureTextVisibility('Désactiver le compte', 'span')
   })
 
-  it('allows deleting the account', async () => {
+  it('allows deleting the account', async ({ browser, network }) => {
     await using page = await PageHelper.from(browser, { languages })
 
     await page.goto(new URL('/account', network.pds.url))
@@ -527,7 +540,7 @@ describe('account manager', () => {
 
     await page.clickOnText('Supprimer le compte')
 
-    using sendAccountDeleteMock = jest
+    using sendAccountDeleteMock = vi
       .spyOn(network.pds.ctx.mailer, 'sendAccountDelete')
       .mockImplementation(async () => {
         // noop
@@ -545,7 +558,7 @@ describe('account manager', () => {
       token: expect.any(String),
     })
 
-    await page.typeInInput('code', params.token)
+    await page.typeInInput('token', params.token)
     await page.typeInInput('password', 'bob-new-pass')
 
     await page.clickOnText('Supprimer mon compte')

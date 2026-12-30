@@ -19,8 +19,7 @@ import {
   oauthScopeSchema,
 } from '@atproto/oauth-types'
 import type { ISODatetimeString } from '@atproto/syntax'
-import { signInDataSchema } from '../account/sign-in-data.js'
-import { signUpInputSchema } from '../account/sign-up-input.js'
+import type { Client } from '../client/client.js'
 import { type DeviceId, deviceIdSchema } from '../device/device-id.js'
 import { AuthorizationError } from '../errors/authorization-error.js'
 import {
@@ -30,6 +29,7 @@ import {
 } from '../errors/error-parser.js'
 import { InvalidRequestError } from '../errors/invalid-request-error.js'
 import { WWWAuthenticateError } from '../errors/www-authenticate-error.js'
+import { hcaptchaTokenSchema } from '../lib/hcaptcha.js'
 import {
   type JsonResponse,
   type Middleware,
@@ -47,16 +47,20 @@ import {
   validateReferrer,
 } from '../lib/http/index.js'
 import { type RouteCtx, createRoute } from '../lib/http/route.js'
-import { asArray } from '../lib/util/cast.js'
 import { localeSchema } from '../lib/util/locale.js'
 import type { Awaitable } from '../lib/util/type.js'
+import { OAuthError } from '../oauth-errors.js'
 import type { OAuthProvider } from '../oauth-provider.js'
+import type { Account, AuthorizedClients } from '../oauth-store.js'
 import { type RequestUri, requestUriSchema } from '../request/request-uri.js'
 import type { AuthorizationRedirectParameters } from '../result/authorization-redirect-parameters.js'
 import { tokenIdSchema } from '../token/token-id.js'
+import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { emailOtpSchema } from '../types/email-otp.js'
-import { emailSchema } from '../types/email.js'
+import { emailSchema, newEmailSchema } from '../types/email.js'
 import { handleSchema } from '../types/handle.js'
+import { identifierSchema } from '../types/indentifier.js'
+import { inviteCodeSchema } from '../types/invite-code.js'
 import { newPasswordSchema, oldPasswordSchema } from '../types/password.js'
 import { validateCsrfToken } from './assets/csrf.js'
 import {
@@ -69,6 +73,10 @@ import {
   buildRedirectUri,
 } from './assets/send-redirect.js'
 import type { MiddlewareOptions } from './middleware-options.js'
+
+// @TODO Add rate limits to the remaining routes: /oauth/token, /oauth/revoke,
+// and the account API routes not covered by RateLimitManager policies (e.g.
+// verify-handle-availability, authenticated account management).
 
 export function createApiMiddleware<
   Ctx extends object | void = void,
@@ -98,32 +106,41 @@ export function createApiMiddleware<
     apiRoute({
       method: 'POST',
       endpoint: '/sign-up',
-      schema: signUpInputSchema,
+      schema: z
+        .object({
+          locale: localeSchema,
+          handle: handleSchema,
+          email: newEmailSchema,
+          password: newPasswordSchema,
+          remember: z.boolean().optional(),
+          inviteCode: inviteCodeSchema.optional(),
+          hcaptchaToken: hcaptchaTokenSchema.optional(),
+        })
+        .strict(),
       rotateDeviceCookies: true,
       async handler() {
         const { deviceId, deviceMetadata, input, requestUri } = this
+
+        await server.rateLimitManager.consume('sign-up', {
+          kind: 'device',
+          deviceId,
+          deviceMetadata,
+          data: { action: 'sign-up', input },
+        })
 
         const clientId = requestUri
           ? await server.requestManager.peekClientId(requestUri)
           : undefined
 
-        const account = await server.accountManager.createAccount(
-          deviceId,
-          deviceMetadata,
-          input,
-          clientId,
-        )
+        const { account, remembered } =
+          await server.accountManager.createAccount(
+            deviceId,
+            deviceMetadata,
+            input,
+            clientId,
+          )
 
-        // Remember when not in the context of a request by default
-        const remember = requestUri == null
-
-        // Only "remember" the newly created account if it was not created during an
-        // OAuth flow.
-        if (remember) {
-          await server.accountManager.upsertDeviceAccount(deviceId, account.did)
-        }
-
-        const ephemeralToken = remember
+        const ephemeralToken = remembered
           ? undefined
           : await server.signer.createEphemeralToken({
               sub: account.did,
@@ -141,13 +158,26 @@ export function createApiMiddleware<
     apiRoute({
       method: 'POST',
       endpoint: '/sign-in',
-      schema: signInDataSchema.extend({ remember: z.boolean().optional() }),
+      schema: z
+        .object({
+          locale: localeSchema,
+          identifier: identifierSchema,
+          password: z.union([oldPasswordSchema, newPasswordSchema]),
+          emailOtp: emailOtpSchema.optional(),
+          remember: z.boolean().optional(),
+          hcaptchaToken: hcaptchaTokenSchema.optional(),
+        })
+        .strict(),
       rotateDeviceCookies: true,
       async handler() {
-        const { deviceId, deviceMetadata, requestUri } = this
+        const { deviceId, deviceMetadata, requestUri, input } = this
 
-        // Remember when not in the context of a request by default
-        const { remember = requestUri == null, ...input } = this.input
+        await server.rateLimitManager.consume('sign-in', {
+          kind: 'device',
+          deviceId,
+          deviceMetadata,
+          data: { action: 'sign-in', input },
+        })
 
         // Look up the client identifier associated with the pending OAuth
         // request, if any, so it can be surfaced to the sign-in hooks.
@@ -155,22 +185,18 @@ export function createApiMiddleware<
           ? await server.requestManager.peekClientId(requestUri)
           : undefined
 
-        const account = await server.accountManager.authenticateAccount(
-          deviceId,
-          deviceMetadata,
-          input,
-          clientId,
-        )
+        const { account, remembered } =
+          await server.accountManager.authenticateAccount(
+            deviceId,
+            deviceMetadata,
+            input,
+            clientId,
+          )
 
-        if (remember) {
-          await server.accountManager.upsertDeviceAccount(deviceId, account.did)
-        } else {
-          // In case the user was already signed in, and signed in again, this
-          // time without "remember me", let's sign them off of the device.
-          await server.accountManager.removeDeviceAccount(deviceId, account.did)
-        }
-
-        const ephemeralToken = remember
+        // If the user was not "remembered", it's device-account association was
+        // removed and any future interaction will require an ephemeral token
+        // to authenticate the user.
+        const ephemeralToken = remembered
           ? undefined
           : await server.signer.createEphemeralToken({
               sub: account.did,
@@ -178,8 +204,7 @@ export function createApiMiddleware<
               requestUri,
             })
 
-        const json = { account, ephemeralToken }
-        return { json }
+        return { json: { account, ephemeralToken } }
       },
     }),
   )
@@ -188,20 +213,12 @@ export function createApiMiddleware<
     apiRoute({
       method: 'POST',
       endpoint: '/sign-out',
-      schema: z
-        .object({
-          did: z.union([didSchema, z.array(didSchema)]),
-        })
-        .strict(),
+      schema: z.object({ did: didSchema }).strict(),
       rotateDeviceCookies: true,
       async handler() {
-        const uniqueSubs = new Set(asArray(this.input.did))
+        await server.accountManager.signOut(this.deviceId, this.input.did)
 
-        for (const sub of uniqueSubs) {
-          await server.accountManager.removeDeviceAccount(this.deviceId, sub)
-        }
-
-        return { json: { success: true as const } }
+        return { json: { success: true } }
       },
     }),
   )
@@ -212,15 +229,25 @@ export function createApiMiddleware<
       endpoint: '/reset-password-request',
       schema: z
         .object({
+          identifier: identifierSchema,
           locale: localeSchema,
-          email: emailSchema,
+          hcaptchaToken: hcaptchaTokenSchema.optional(),
         })
         .strict(),
       async handler() {
+        const { deviceId, deviceMetadata, input } = this
+
+        await server.rateLimitManager.consume('reset-password-request', {
+          kind: 'device',
+          deviceId,
+          deviceMetadata,
+          data: { action: 'reset-password-request', input },
+        })
+
         await server.accountManager.resetPasswordRequest(
-          this.deviceId,
-          this.deviceMetadata,
-          this.input,
+          deviceId,
+          deviceMetadata,
+          input,
         )
         return { json: { success: true } }
       },
@@ -235,13 +262,23 @@ export function createApiMiddleware<
         .object({
           token: emailOtpSchema,
           password: newPasswordSchema,
+          hcaptchaToken: hcaptchaTokenSchema.optional(),
         })
         .strict(),
       async handler() {
+        const { deviceId, deviceMetadata, input } = this
+
+        await server.rateLimitManager.consume('reset-password-confirm', {
+          kind: 'device',
+          deviceId,
+          deviceMetadata,
+          data: { action: 'reset-password-confirm', input },
+        })
+
         await server.accountManager.resetPasswordConfirm(
-          this.deviceId,
-          this.deviceMetadata,
-          this.input,
+          deviceId,
+          deviceMetadata,
+          input,
         )
         return { json: { success: true } }
       },
@@ -281,7 +318,7 @@ export function createApiMiddleware<
       schema: z
         .object({
           did: didSchema,
-          email: emailSchema,
+          email: newEmailSchema,
           token: emailOtpSchema.optional(),
           locale: localeSchema.optional(),
         })
@@ -652,10 +689,7 @@ export function createApiMiddleware<
         // another user's session cookie, we allow them to revoke the device
         // session.
 
-        await server.accountManager.removeDeviceAccount(
-          this.input.deviceId,
-          this.input.did,
-        )
+        await server.accountManager.signOut(this.input.deviceId, this.input.did)
 
         return { json: { success: true } }
       },
@@ -689,9 +723,45 @@ export function createApiMiddleware<
   router.use(
     apiRoute({
       method: 'POST',
+      endpoint: '/consent-terms',
+      schema: z.object({ did: didSchema }).strict(),
+      async handler(req, res) {
+        if (!this.requestUri) {
+          throw new InvalidRequestError(
+            'This endpoint can only be used in the context of an OAuth request',
+          )
+        }
+
+        const { clientId, parameters } = await server.requestManager.get(
+          this.requestUri,
+          this.deviceId,
+        )
+        const { account } = await authenticate.call(this, req, res)
+        const client = await server.clientManager.getClient(clientId)
+
+        const terms = await getAuthorizationTerms(
+          req,
+          res,
+          client,
+          account,
+          parameters,
+        )
+
+        return { json: { terms } }
+      },
+    }),
+  )
+
+  router.use(
+    apiRoute({
+      method: 'POST',
       endpoint: '/consent',
       schema: z
-        .object({ did: didSchema, scope: oauthScopeSchema.optional() })
+        .object({
+          did: didSchema,
+          scope: oauthScopeSchema.optional(),
+          acceptedTerms: z.array(z.string()).optional(),
+        })
         .strict(),
       async handler(req, res) {
         if (!this.requestUri) {
@@ -719,32 +789,57 @@ export function createApiMiddleware<
 
             const client = await server.clientManager.getClient(clientId)
 
-            const code = await server.requestManager.setAuthorized(
-              this.requestUri,
+            // Only report the terms the user was asked for and ticked. A
+            // consent missing some (e.g. the terms changed while the consent
+            // screen was open) still goes through, and they will be asked for
+            // again next time.
+            const terms = await getAuthorizationTerms(
+              req,
+              res,
               client,
               account,
-              this.deviceId,
-              this.deviceMetadata,
-              this.input.scope,
+              parameters,
+            )
+            const acceptedTerms = terms.filter((t) =>
+              this.input.acceptedTerms?.includes(t.id),
             )
 
+            const { code, parameters: authorizedParameters } =
+              await server.requestManager.setAuthorized(
+                this.requestUri,
+                client,
+                account,
+                this.deviceId,
+                this.deviceMetadata,
+                this.input.scope,
+                acceptedTerms,
+              )
+
+            // If the user approved new scopes, update the authorized client
+            // accordingly
             const clientData = authorizedClients.get(clientId)
-            if (server.checkConsentRequired(parameters, clientData)) {
-              const scopes = new Set(clientData?.authorizedScopes)
-
-              // Add the newly accepted scopes to the authorized scopes
-
-              // @NOTE `oauthScopeSchema` ensures that `scope` contains no
-              // leading/trailing/duplicate spaces.
-              for (const s of parameters.scope?.split(' ') ?? []) scopes.add(s)
-
-              await server.accountManager.setAuthorizedClient(account, client, {
-                ...clientData,
-                authorizedScopes: [...scopes],
-              })
+            const oldAuthorizedScopes = new Set(clientData?.authorizedScopes)
+            const newAuthorizedScopes = oldAuthorizedScopes.union(
+              new Set(authorizedParameters.scope?.split(' ') ?? []),
+            )
+            if (
+              clientData == null ||
+              newAuthorizedScopes.size !== oldAuthorizedScopes.size
+            ) {
+              await server.accountManager
+                .setAuthorizedClient(account, client, {
+                  ...clientData,
+                  authorizedScopes: [...newAuthorizedScopes],
+                })
+                .catch((err) => {
+                  // Errors are non-critical
+                  onError?.(req, res, err, 'Failed to set authorized client')
+                })
             }
 
-            const url = buildRedirectUrl(server.issuer, parameters, { code })
+            const url = buildRedirectUrl(server.issuer, authorizedParameters, {
+              code,
+            })
 
             return { json: { url } }
           } catch (err) {
@@ -780,7 +875,7 @@ export function createApiMiddleware<
           // @NOTE Not re-throwing the error here, as the error was already
           // handled by the `onError` callback, and apiRoute (`apiMiddleware`)
           // would call `onError` again.
-          return buildErrorJsonResponse(err)
+          return buildErrorJsonResponse(res, err)
         }
       },
     }),
@@ -841,7 +936,7 @@ export function createApiMiddleware<
             }
           }
 
-          return buildErrorJsonResponse(err)
+          return buildErrorJsonResponse(res, err)
         } finally {
           await server.requestManager.delete(requestUri).catch((err) => {
             onError?.(req, res, err, 'Failed to delete request')
@@ -853,11 +948,33 @@ export function createApiMiddleware<
 
   return router.buildMiddleware()
 
+  /**
+   * Fails open: if the `getAuthorizationTerms` hook fails, the error is
+   * logged and no terms are asked for.
+   */
+  async function getAuthorizationTerms(
+    req: Req,
+    res: Res,
+    client: Client,
+    account: Account,
+    parameters: Readonly<OAuthAuthorizationRequestParameters>,
+  ): Promise<AuthorizationTerms[]> {
+    try {
+      return await server.getAuthorizationTerms(client, account, parameters)
+    } catch (err) {
+      onError?.(req, res, err, 'Failed to get authorization terms')
+      return []
+    }
+  }
+
   async function authenticate(
     this: ApiContext<void, { did: Did }>,
     req: Req,
     _res: Res,
-  ) {
+  ): Promise<{
+    account: Account
+    authorizedClients: AuthorizedClients
+  }> {
     if (req.headers.authorization?.startsWith('Bearer ')) {
       try {
         // If there is an authorization header, verify that the ephemeral token it
@@ -872,9 +989,18 @@ export function createApiMiddleware<
           payload.deviceId === this.deviceId &&
           payload.requestUri === this.requestUri
         ) {
-          return await server.accountManager.getAccount(payload.sub)
+          const accountData = await server.accountManager.getAccount(
+            payload.sub,
+          )
+          if (accountData) return accountData
+          throw new WWWAuthenticateError(
+            'unauthorized',
+            `User ${payload.sub} does not exist`,
+            { Bearer: {} },
+          )
         }
       } catch (err) {
+        if (err instanceof WWWAuthenticateError) throw err
         throw new WWWAuthenticateError(
           'unauthorized',
           `Invalid or expired bearer token`,
@@ -1056,13 +1182,20 @@ export function createApiMiddleware<
         onError?.(req, res, err, `Failed to handle API request`)
 
         // Make sore to always return a JSON response
-        return buildErrorJsonResponse(err)
+        return buildErrorJsonResponse(res, err)
       }
     })
   }
 }
 
-function buildErrorJsonResponse(err: unknown) {
+function buildErrorJsonResponse(res: ServerResponse, err: unknown) {
+  if (!res.headersSent && err instanceof OAuthError) {
+    for (const [name, value] of err.getResponseHeaders()) {
+      res.setHeader(name, value)
+      res.appendHeader('Access-Control-Expose-Headers', name)
+    }
+  }
+
   // @TODO Rework the API error responses (relying on codes)
   const json = buildErrorPayload(err)
   const status = buildErrorStatus(err)

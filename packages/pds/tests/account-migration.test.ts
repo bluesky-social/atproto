@@ -1,94 +1,100 @@
-import { jest } from '@jest/globals'
-import { AtUri, type AtpAgent } from '@atproto/api'
+import { assert, describe, expect, vi } from 'vitest'
+import { AtUri } from '@atproto/api'
 import {
-  type Account,
   type SeedClient,
-  TestNetworkNoAppView,
+  type TestNetworkNoAppView,
   TestPds,
+  assetPath,
   mockNetworkUtilities,
 } from '@atproto/dev-env'
 import { readCar } from '@atproto/repo'
-import type { AppContext } from '../src/index.js'
+import { noAppViewTestWithSeed } from './_fixtures.js'
 
-describe('account migration', () => {
-  let network: TestNetworkNoAppView
-  let newPds: TestPds
+const it = noAppViewTestWithSeed(async (sc) => {
+  await sc.createAccount('alice', {
+    email: 'alice@test.com',
+    handle: 'alice.test',
+    password: 'alice-pass',
+  })
+  const alice = sc.accounts[sc.dids.alice]
 
-  let sc: SeedClient
-  let oldAgent: AtpAgent
-  let newAgent: AtpAgent
+  for (let i = 0; i < 100; i++) {
+    await sc.post(alice.did, 'test post')
+  }
+  const img1 = await sc.uploadFile(alice.did, assetPath('at.png'), 'image/png')
+  const img2 = await sc.uploadFile(
+    alice.did,
+    assetPath('key-alt.jpg'),
+    'image/jpeg',
+  )
+  const img3 = await sc.uploadFile(
+    alice.did,
+    assetPath('key-landscape-small.jpg'),
+    'image/jpeg',
+  )
 
-  let alice: Account
-  let sendMailMock: jest.SpiedFunction<
-    AppContext['mailer']['transporter']['sendMail']
-  >
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'account_migration',
-    })
-    newPds = await TestPds.create({
+  await sc.post(alice.did, 'test', undefined, [img1])
+  await sc.post(alice.did, 'test', undefined, [img1, img2])
+  await sc.post(alice.did, 'test', undefined, [img3])
+})
+  .extend('newPds', { scope: 'file' }, async ({ network }, { onCleanup }) => {
+    const newPds = await TestPds.create({
       didPlcUrl: network.plc.url,
     })
+    onCleanup(() => newPds.close())
     mockNetworkUtilities(newPds)
-
-    sc = network.getSeedClient()
-    oldAgent = network.pds.getAgent()
-    newAgent = newPds.getAgent()
-
-    await sc.createAccount('alice', {
-      email: 'alice@test.com',
-      handle: 'alice.test',
-      password: 'alice-pass',
-    })
-    alice = sc.accounts[sc.dids.alice]
-
-    for (let i = 0; i < 100; i++) {
-      await sc.post(alice.did, 'test post')
-    }
-    const img1 = await sc.uploadFile(
-      alice.did,
-      '../dev-env/assets/at.png',
-      'image/png',
-    )
-    const img2 = await sc.uploadFile(
-      alice.did,
-      '../dev-env/assets/key-alt.jpg',
-      'image/jpeg',
-    )
-    const img3 = await sc.uploadFile(
-      alice.did,
-      '../dev-env/assets/key-landscape-small.jpg',
-      'image/jpeg',
-    )
-
-    await sc.post(alice.did, 'test', undefined, [img1])
-    await sc.post(alice.did, 'test', undefined, [img1, img2])
-    await sc.post(alice.did, 'test', undefined, [img3])
-
-    await network.processAll()
-
+    return newPds
+  })
+  .extend(
+    'completePds',
+    { scope: 'file' },
+    async ({ network }, { onCleanup }) => {
+      const completePds = await TestPds.create({
+        didPlcUrl: network.plc.url,
+        spacesMigration: 'complete',
+      })
+      onCleanup(() => completePds.close())
+      mockNetworkUtilities(completePds)
+      return completePds
+    },
+  )
+  // Alice's agent on the old PDS.
+  .extend('oldAgent', { scope: 'file' }, async ({ network, sc }) => {
+    const alice = sc.accounts[sc.dids.alice]
+    const oldAgent = network.pds.getAgent()
     await oldAgent.login({
       identifier: alice.handle,
       password: alice.password,
     })
-
-    sendMailMock = jest
-      .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
-      .mockImplementation(async () => {})
+    return oldAgent
   })
+  .extend(
+    'sendMailMock',
+    { scope: 'file', auto: true },
+    ({ network }, { onCleanup }) => {
+      const sendMailMock = vi
+        .spyOn(network.pds.ctx.mailer.transporter, 'sendMail')
+        .mockImplementation(async () => {})
+      onCleanup(() => sendMailMock.mockRestore())
+      return sendMailMock
+    },
+  )
 
-  beforeEach(() => {
+describe('account migration', () => {
+  it.beforeEach(({ sendMailMock }) => {
     // Catch-all: never actually send, but keep recording calls for assertions.
     sendMailMock.mockClear()
   })
 
-  afterAll(async () => {
-    await newPds?.close()
-    await network?.close()
-  })
-
-  it('migrates an account', async () => {
+  it('migrates an account', async ({
+    network,
+    sc,
+    newPds,
+    oldAgent,
+    sendMailMock,
+  }) => {
+    const newAgent = newPds.getAgent()
+    const alice = sc.accounts[sc.dids.alice]
     const describeRes = await newAgent.api.com.atproto.server.describeServer()
     const newServerDid = describeRes.data.did
 
@@ -113,6 +119,17 @@ describe('account migration', () => {
     await newAgent.login({
       identifier: 'new-alice.test',
       password: 'alice-pass',
+    })
+
+    // The brought DID doesn't name the new kem key yet: left for the publisher
+    const progress = await newPds.ctx.accountManager.db.db
+      .selectFrom('spaces_migration')
+      .selectAll()
+      .where('did', '=', alice.did)
+      .executeTakeFirst()
+    expect(progress).toMatchObject({
+      kemPublishedAt: null,
+      storeMigratedAt: expect.any(String),
     })
 
     const statusRes1 = await newAgent.com.atproto.server.checkAccountStatus()
@@ -175,7 +192,7 @@ describe('account migration', () => {
     const getDidCredentials =
       await newAgent.com.atproto.identity.getRecommendedDidCredentials()
 
-    using sendPlcOperationMock = jest.spyOn(
+    using sendPlcOperationMock = vi.spyOn(
       network.pds.ctx.mailer,
       'sendPlcOperation',
     )
@@ -190,7 +207,9 @@ describe('account migration', () => {
 
     const [mail] = sendMailMock.mock.lastCall!
     expect(mail.to).toBe(alice.email)
-    expect(mail.subject).toEqual('PLC Update Operation Requested')
+    expect(mail.subject).toEqual(
+      `Your Development PDS PLC update code is ${params.token}`,
+    )
     expect(mail.html).toContain('We received a request to update your PLC')
 
     const plcOp = await oldAgent.com.atproto.identity.signPlcOperation({
@@ -239,4 +258,118 @@ describe('account migration', () => {
     const statusRes5 = await newAgent.com.atproto.server.checkAccountStatus()
     expect(statusRes5.data.indexedRecords).toBe(104)
   })
+
+  it('activates an account without its KEM key until the spaces migration is complete', async ({
+    network,
+    sc,
+    newPds,
+  }) => {
+    const { agent } = await migrateWithoutKemKey(network, sc, 'carol', newPds)
+
+    // The publisher publishes it once the account is active
+    await agent.com.atproto.server.activateAccount()
+    const statusRes = await agent.com.atproto.server.checkAccountStatus()
+    expect(statusRes.data).toMatchObject({ activated: true, validDid: true })
+  })
+
+  it('does not activate an account until its DID document has its KEM key', async ({
+    network,
+    sc,
+    completePds,
+  }) => {
+    const { did, kemKey, agent } = await migrateWithoutKemKey(
+      network,
+      sc,
+      'bob',
+      completePds,
+    )
+
+    await expect(agent.com.atproto.server.activateAccount()).rejects.toThrow(
+      'does not match expected KEM key',
+    )
+    const statusRes1 = await agent.com.atproto.server.checkAccountStatus()
+    expect(statusRes1.data).toMatchObject({ activated: false, validDid: false })
+
+    await completePds.ctx.plcClient.updateData(
+      did,
+      completePds.ctx.plcRotationKey,
+      (op) => ({
+        ...op,
+        verificationMethods: {
+          ...op.verificationMethods,
+          atproto_kem: kemKey.did(),
+        },
+      }),
+    )
+
+    await agent.com.atproto.server.activateAccount()
+    const statusRes2 = await agent.com.atproto.server.checkAccountStatus()
+    expect(statusRes2.data).toMatchObject({ activated: true, validDid: true })
+  })
 })
+
+// Creates the account on the target and points its DID document there
+// without its KEM key, as a client submitting the op straight to PLC could
+const migrateWithoutKemKey = async (
+  network: TestNetworkNoAppView,
+  sc: SeedClient,
+  name: string,
+  target: TestPds,
+) => {
+  await sc.createAccount(name, {
+    email: `${name}@test.com`,
+    handle: `${name}.test`,
+    password: `${name}-pass`,
+  })
+  const account = sc.accounts[sc.dids[name]]
+  const oldAccountAgent = network.pds.getAgent()
+  await oldAccountAgent.login({
+    identifier: account.handle,
+    password: account.password,
+  })
+
+  const targetAgent = target.getAgent()
+  const describeRes = await targetAgent.com.atproto.server.describeServer()
+  const serviceJwtRes = await oldAccountAgent.com.atproto.server.getServiceAuth(
+    {
+      aud: describeRes.data.did,
+      lxm: 'com.atproto.server.createAccount',
+    },
+  )
+  await targetAgent.com.atproto.server.createAccount(
+    {
+      handle: `new-${name}.test`,
+      email: account.email,
+      password: account.password,
+      did: account.did,
+    },
+    {
+      headers: { authorization: `Bearer ${serviceJwtRes.data.token}` },
+      encoding: 'application/json',
+    },
+  )
+  await targetAgent.login({
+    identifier: `new-${name}.test`,
+    password: account.password,
+  })
+
+  const signingKey = await target.ctx.actorStore.keypair(account.did)
+  const kemKey = await target.ctx.actorStore.kemKeypair(account.did)
+  assert(kemKey)
+  await network.pds.ctx.plcClient.updateData(
+    account.did,
+    network.pds.ctx.plcRotationKey,
+    (op) => ({
+      ...op,
+      rotationKeys: [target.ctx.plcRotationKey.did()],
+      services: {
+        atproto_pds: {
+          type: 'AtprotoPersonalDataServer',
+          endpoint: target.ctx.cfg.service.publicUrl,
+        },
+      },
+      verificationMethods: { atproto: signingKey.did() },
+    }),
+  )
+  return { did: account.did, kemKey, agent: targetAgent }
+}

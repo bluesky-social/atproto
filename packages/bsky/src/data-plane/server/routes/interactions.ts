@@ -1,4 +1,5 @@
 import type { ServiceImpl } from '@connectrpc/connect'
+import { sql } from 'kysely'
 import { DAY, keyBy } from '@atproto/common'
 import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
@@ -28,30 +29,39 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     if (req.dids.length === 0) {
       return {}
     }
-    const { ref } = db.db.dynamic
+    // From the requested dids rather than from profile_agg, which has no row
+    // for an actor without posts or follows, whose lists, feeds, starter packs
+    // and drafts still count.
     const res = await db.db
-      .selectFrom('profile_agg')
-      .where('did', 'in', req.dids)
-      .selectAll('profile_agg')
-      .select([
-        db.db
+      .selectFrom(
+        sql<{
+          did: string
+        }>`(select unnest(${req.dids}::varchar[]) as did)`.as('actor'),
+      )
+      .leftJoin('profile_agg', 'profile_agg.did', 'actor.did')
+      .select((eb) => [
+        'actor.did',
+        'profile_agg.followersCount',
+        'profile_agg.followsCount',
+        'profile_agg.postsCount',
+        eb
           .selectFrom('feed_generator')
-          .whereRef('creator', '=', ref('profile_agg.did'))
+          .whereRef('creator', '=', 'actor.did')
           .select(countAll.as('val'))
           .as('feedGensCount'),
-        db.db
+        eb
           .selectFrom('list')
-          .whereRef('creator', '=', ref('profile_agg.did'))
+          .whereRef('creator', '=', 'actor.did')
           .select(countAll.as('val'))
           .as('listsCount'),
-        db.db
+        eb
           .selectFrom('starter_pack')
-          .whereRef('creator', '=', ref('profile_agg.did'))
+          .whereRef('creator', '=', 'actor.did')
           .select(countAll.as('val'))
           .as('starterPacksCount'),
-        db.db
+        eb
           .selectFrom('draft')
-          .whereRef('creator', '=', ref('profile_agg.did'))
+          .whereRef('creator', '=', 'actor.did')
           .select(countAll.as('val'))
           .as('draftsCount'),
       ])

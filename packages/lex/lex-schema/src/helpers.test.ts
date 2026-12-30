@@ -121,6 +121,88 @@ describe('InferMethodInput', () => {
   })
 })
 
+describe('InferParsedMethodInput', () => {
+  const procedure = <I extends l.Payload>(input: I) =>
+    l.procedure('com.example.create', l.params(), input, l.payload())
+
+  it('requires fields with defaults only after parsing', () => {
+    const _method = procedure(
+      l.jsonPayload({
+        limit: l.optional(l.withDefault(l.integer(), 50)),
+        cursor: l.optional(l.string()),
+      }),
+    )
+
+    expectTypeOf<l.InferMethodInput<typeof _method>>().toEqualTypeOf<{
+      encoding: 'application/json'
+      body: { limit?: number; cursor?: string }
+    }>()
+    expectTypeOf<l.InferParsedMethodInput<typeof _method>>().toEqualTypeOf<{
+      encoding: 'application/json'
+      body: { limit: number; cursor?: string }
+    }>()
+    expectTypeOf<l.InferParsedMethodInputBody<typeof _method>>().toEqualTypeOf<{
+      limit: number
+      cursor?: string
+    }>()
+  })
+
+  it('preserves body types when there is no schema', () => {
+    const _binary = procedure(l.payload('*/*'))
+    const _text = procedure(l.payload('text/plain'))
+    const _json = procedure(l.payload('application/json'))
+
+    expectTypeOf<
+      l.InferParsedMethodInput<typeof _binary, BinaryValue>
+    >().toEqualTypeOf<{ encoding: `${string}/${string}`; body: BinaryValue }>()
+    expectTypeOf<
+      l.InferParsedMethodInput<typeof _text, BinaryValue>
+    >().toEqualTypeOf<{ encoding: 'text/plain'; body: BinaryValue }>()
+    expectTypeOf<
+      l.InferParsedMethodInput<typeof _json, BinaryValue>
+    >().toEqualTypeOf<{ encoding: 'application/json'; body: l.LexValue }>()
+  })
+
+  it('infers undefined for methods without a body', () => {
+    const _procedure = procedure(l.payload())
+    const _query = l.query('com.example.query', l.params(), l.payload())
+    const _subscription = l.subscription(
+      'com.example.subscribe',
+      l.params(),
+      l.lexMap(),
+    )
+
+    expectTypeOf<l.InferParsedMethodInput<typeof _procedure>>().toBeUndefined()
+    expectTypeOf<l.InferParsedMethodInput<typeof _query>>().toBeUndefined()
+    expectTypeOf<
+      l.InferParsedMethodInput<typeof _subscription>
+    >().toBeUndefined()
+  })
+})
+
+describe('InferParsedMethodOutput', () => {
+  it('requires fields with defaults only after parsing', () => {
+    const _query = l.query(
+      'com.example.query',
+      l.params(),
+      l.jsonPayload({
+        isFallback: l.optional(l.withDefault(l.boolean(), false)),
+      }),
+    )
+
+    expectTypeOf<l.InferMethodOutputBody<typeof _query>>().toEqualTypeOf<{
+      isFallback?: boolean
+    }>()
+    expectTypeOf<l.InferParsedMethodOutputBody<typeof _query>>().toEqualTypeOf<{
+      isFallback: boolean
+    }>()
+    expectTypeOf<l.InferParsedMethodOutput<typeof _query>>().toEqualTypeOf<{
+      encoding: 'application/json'
+      body: { isFallback: boolean }
+    }>()
+  })
+})
+
 describe('InferMethodInputBody', () => {
   describe('procedure', () => {
     test('with payload schema', () => {

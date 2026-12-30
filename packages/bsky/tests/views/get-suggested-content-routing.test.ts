@@ -3,28 +3,19 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import express, { type Application } from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { type AtpAgent, ids } from '@atproto/api'
-import { TestNetwork } from '@atproto/dev-env'
 import { Gate } from '../../src/feature-gates/gates.js'
+import { networkTestWithSeed } from '../_fixtures.js'
 
 const IRIS_API_KEY = 'test-iris-api-key'
 
 type Route = {
   name: string
-  gate: Gate
-  // The legacy backend when the gate is off: Topics for feeds/starter packs,
-  // seeemore (suggestionsUrl) for user suggestions. The dedicated user
-  // skeletons fall back to the base getSuggestedUsersSkeleton on seeemore.
-  legacy: 'topics' | 'suggestions'
+  // Routes without a gate always go to Iris. Gated routes fall back to
+  // seeemore (suggestionsUrl) when the gate is off; the dedicated user
+  // skeletons fall back to the base getSuggestedUsersSkeleton there.
+  gate?: Gate
   legacyMethod?: string
   // NSID of the app-facing endpoint, for service-auth headers.
   lxm?: string
@@ -42,8 +33,6 @@ type Route = {
 const routes: Route[] = [
   {
     name: 'suggested feeds',
-    gate: Gate.SuggestedFeedsV2Enable,
-    legacy: 'topics',
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestedFeedsSkeleton,
     recIdStr: 'suggested-feeds-rec-id',
     onIrisUnavailable: 'throws',
@@ -52,8 +41,6 @@ const routes: Route[] = [
   },
   {
     name: 'suggested starter packs',
-    gate: Gate.SuggestedStarterPacksV2Enable,
-    legacy: 'topics',
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestedStarterPacksSkeleton,
     recIdStr: 'suggested-starter-packs-rec-id',
     onIrisUnavailable: 'throws',
@@ -62,8 +49,6 @@ const routes: Route[] = [
   },
   {
     name: 'onboarding suggested starter packs',
-    gate: Gate.SuggestedStarterPacksOnboardingV2Enable,
-    legacy: 'topics',
     skeletonMethod:
       ids.AppBskyUnspeccedGetOnboardingSuggestedStarterPacksSkeleton,
     recIdStr: 'onboarding-suggested-starter-packs-rec-id',
@@ -75,7 +60,6 @@ const routes: Route[] = [
   {
     name: 'suggested users',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'topics',
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestedUsersSkeleton,
     recIdStr: 'suggested-users-rec-id',
     onIrisUnavailable: 'throws',
@@ -85,7 +69,6 @@ const routes: Route[] = [
   {
     name: 'suggested users for discover',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'suggestions',
     legacyMethod: ids.AppBskyUnspeccedGetSuggestedUsersSkeleton,
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestedUsersForDiscoverSkeleton,
     recIdStr: 'suggested-users-discover-rec-id',
@@ -97,7 +80,6 @@ const routes: Route[] = [
   {
     name: 'suggested users for explore',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'suggestions',
     legacyMethod: ids.AppBskyUnspeccedGetSuggestedUsersSkeleton,
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestedUsersForExploreSkeleton,
     recIdStr: 'suggested-users-explore-rec-id',
@@ -109,7 +91,6 @@ const routes: Route[] = [
   {
     name: 'suggested users for see more',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'suggestions',
     legacyMethod: ids.AppBskyUnspeccedGetSuggestedUsersSkeleton,
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestedUsersForSeeMoreSkeleton,
     recIdStr: 'suggested-users-seemore-rec-id',
@@ -121,7 +102,6 @@ const routes: Route[] = [
   {
     name: 'onboarding suggested users',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'suggestions',
     skeletonMethod: ids.AppBskyUnspeccedGetOnboardingSuggestedUsersSkeleton,
     recIdStr: 'onboarding-users-rec-id',
     onIrisUnavailable: 'throws',
@@ -132,7 +112,6 @@ const routes: Route[] = [
   {
     name: 'actor suggestions',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'suggestions',
     lxm: ids.AppBskyActorGetSuggestions,
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestionsSkeleton,
     recIdStr: 'suggestions-rec-id',
@@ -144,7 +123,6 @@ const routes: Route[] = [
   {
     name: 'suggested follows by actor',
     gate: Gate.SuggestedUsersIrisEnable,
-    legacy: 'suggestions',
     skeletonMethod: ids.AppBskyUnspeccedGetSuggestionsSkeleton,
     recIdStr: 'suggestions-rec-id',
     onIrisUnavailable: 'empty',
@@ -157,77 +135,88 @@ const routes: Route[] = [
   },
 ]
 
-describe('suggested content routing', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let topicsServer: MockSuggestedContentServer
-  let suggestionsServer: MockSuggestedContentServer
-  let irisServer: MockSuggestedContentServer
-  let aliceDid: string
-
-  beforeAll(async () => {
-    topicsServer = new MockSuggestedContentServer()
-    suggestionsServer = new MockSuggestedContentServer()
-    irisServer = new MockSuggestedContentServer()
-    await Promise.all([
-      topicsServer.listen(),
-      suggestionsServer.listen(),
-      irisServer.listen(),
-    ])
-
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_suggested_content_routing',
+const it = networkTestWithSeed(async (sc) => {
+  // getSuggestions only calls the skeleton service for an authed viewer, and
+  // getSuggestedFollowsByActor needs a resolvable actor.
+  await sc.createAccount('alice', {
+    handle: 'alice.test',
+    email: 'alice@test.com',
+    password: 'alice-pass',
+  })
+})
+  .extend('suggestionsServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const suggestionsServer = stack.use(new MockSuggestedContentServer())
+    await suggestionsServer.listen()
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return suggestionsServer
+  })
+  .extend('irisServer', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const irisServer = stack.use(new MockSuggestedContentServer())
+    await irisServer.listen()
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return irisServer
+  })
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    ({ suggestionsServer, irisServer }) => ({
       bsky: {
-        topicsUrl: topicsServer.url,
         suggestionsUrl: suggestionsServer.url,
         irisUrl: irisServer.url,
         irisApiKey: IRIS_API_KEY,
       },
-    })
-    agent = network.bsky.getAgent()
+    }),
+  )
+  .extend('routing', { scope: 'file' }, ({ network, sc }) => {
+    const aliceDid = sc.dids.alice
 
-    // getSuggestions only calls the skeleton service for an authed viewer, and
-    // getSuggestedFollowsByActor needs a resolvable actor.
-    const sc = network.getSeedClient()
-    await sc.createAccount('alice', {
-      handle: 'alice.test',
-      email: 'alice@test.com',
-      password: 'alice-pass',
-    })
-    await network.processAll()
-    aliceDid = sc.dids.alice
+    const headers = async (route: Route) =>
+      route.lxm ? await network.serviceHeaders(aliceDid, route.lxm) : undefined
+
+    function mockGate(enabled?: Gate) {
+      return vi
+        .spyOn(network.bsky.ctx.featureGatesClient, 'scope')
+        .mockImplementation(() => ({
+          Gate,
+          checkGate: (gate) => gate === enabled,
+          checkGates: (gates) =>
+            new Map(gates.map((gate) => [gate, gate === enabled])),
+        }))
+    }
+
+    return { headers, mockGate }
   })
 
-  beforeEach(() => {
-    topicsServer.reset()
+describe('suggested content routing', () => {
+  it.beforeEach(({ suggestionsServer, irisServer }) => {
     suggestionsServer.reset()
     irisServer.reset()
   })
 
-  afterAll(async () => {
-    await network?.close()
-    await Promise.all([
-      topicsServer?.stop(),
-      suggestionsServer?.stop(),
-      irisServer?.stop(),
-    ])
-  })
+  const gatedRoutes = routes.filter((route) => route.gate)
 
-  const legacyServer = (route: Route) =>
-    route.legacy === 'topics' ? topicsServer : suggestionsServer
-
-  const headers = async (route: Route) =>
-    route.lxm ? await network.serviceHeaders(aliceDid, route.lxm) : undefined
-
-  it.each(routes)(
+  it.for(gatedRoutes)(
     '$name calls the legacy backend when its gate is disabled',
-    async (route) => {
+    async (
+      route,
+      {
+        network,
+        suggestionsServer,
+        irisServer,
+        routing: { headers, mockGate },
+      },
+    ) => {
+      const agent = network.bsky.getAgent()
       using _scope = mockGate()
 
       await route.call(agent, await headers(route))
 
       expect(
-        legacyServer(route).requestCount(
+        suggestionsServer.requestCount(
           route.legacyMethod ?? route.skeletonMethod,
         ),
       ).toBe(1)
@@ -235,15 +224,24 @@ describe('suggested content routing', () => {
     },
   )
 
-  it.each(routes)(
-    '$name calls Iris when its gate is enabled',
-    async (route) => {
+  it.for(routes)(
+    '$name calls Iris when its gate is enabled (or it has no gate)',
+    async (
+      route,
+      {
+        network,
+        suggestionsServer,
+        irisServer,
+        routing: { headers, mockGate },
+      },
+    ) => {
+      const agent = network.bsky.getAgent()
       using _scope = mockGate(route.gate)
 
       const recIdStr = await route.call(agent, await headers(route))
 
       expect(
-        legacyServer(route).requestCount(
+        suggestionsServer.requestCount(
           route.legacyMethod ?? route.skeletonMethod,
         ),
       ).toBe(0)
@@ -255,9 +253,18 @@ describe('suggested content routing', () => {
     },
   )
 
-  it.each(routes)(
+  it.for(routes)(
     '$name handles Iris being selected but unavailable',
-    async (route) => {
+    async (
+      route,
+      {
+        network,
+        suggestionsServer,
+        irisServer,
+        routing: { headers, mockGate },
+      },
+    ) => {
+      const agent = network.bsky.getAgent()
       using _scope = mockGate(route.gate)
       using _irisClient = vi
         .spyOn(network.bsky.ctx, 'irisClient', 'get')
@@ -272,21 +279,10 @@ describe('suggested content routing', () => {
         // returns an empty list.
         await route.call(agent, await headers(route))
       }
-      expect(legacyServer(route).requestCount(route.skeletonMethod)).toBe(0)
+      expect(suggestionsServer.requestCount(route.skeletonMethod)).toBe(0)
       expect(irisServer.requestCount(route.skeletonMethod)).toBe(0)
     },
   )
-
-  function mockGate(enabled?: Gate) {
-    return vi
-      .spyOn(network.bsky.ctx.featureGatesClient, 'scope')
-      .mockImplementation(() => ({
-        Gate,
-        checkGate: (gate) => gate === enabled,
-        checkGates: (gates) =>
-          new Map(gates.map((gate) => [gate, gate === enabled])),
-      }))
-  }
 })
 
 class MockSuggestedContentServer {

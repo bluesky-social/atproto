@@ -1,5 +1,9 @@
-import type { CheckCidOptions, Cid, InferCheckedCid } from '@atproto/lex-data'
-import { parseCid } from '@atproto/lex-data'
+import {
+  type CheckCidOptions,
+  type Cid,
+  type InferCheckedCid,
+  parseCid,
+} from '@atproto/lex-data'
 import type { JsonValue } from './json.js'
 
 /**
@@ -60,11 +64,6 @@ export function parseLexLink(
   }
 
   if ($link.length === 0) {
-    return undefined
-  }
-
-  // Arbitrary limit to prevent DoS via extremely long CIDs
-  if ($link.length > 2048) {
     return undefined
   }
 

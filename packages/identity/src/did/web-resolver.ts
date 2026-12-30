@@ -1,24 +1,56 @@
-import type { Fetch } from '@atproto-labs/fetch-node'
+import { type Fetch, cancelBody } from '@atproto-labs/fetch-node'
 import {
   PoorlyFormattedDidError,
   UnsupportedDidWebPathError,
 } from '../errors.js'
 import { createDefaultFetch } from '../fetch.js'
-import type { DidCache } from '../types.js'
 import { BaseResolver } from './base-resolver.js'
+import type { DidCache } from './did-cache.js'
 
 export const DOC_PATH = '/.well-known/did.json'
 
-export class DidWebResolver extends BaseResolver {
-  private fetch: Fetch
+export type { DidCache, Fetch }
+
+export class DidWebResolver extends BaseResolver implements AsyncDisposable {
+  // @TODO replace with AsyncDisposable (AsyncDisposableStack)
+  readonly #destroyers: Array<() => Promise<void>> = []
+  readonly safeFetch: Fetch
 
   constructor(
     public timeout: number,
     public cache?: DidCache,
-    fetch?: Fetch,
+    /**
+     * @note the fetch function returned by createDefaultFetch needs to be
+     * disposed (e.g. to close keep-alive connections when the server shuts
+     * down). Using a default here is *not* recommended. Instead, provide your
+     * own fetch function with an explicit resource cleanup strategy.
+     */
+    safeFetch?: Fetch<any>,
   ) {
     super(cache)
-    this.fetch = fetch ?? createDefaultFetch()
+
+    if (safeFetch) {
+      this.safeFetch = safeFetch
+    } else {
+      const safeFetchLocal = createDefaultFetch()
+      this.safeFetch = safeFetchLocal
+      this.#destroyers.push(safeFetchLocal.destroy.bind(safeFetchLocal))
+    }
+  }
+
+  async [Symbol.asyncDispose]() {
+    const errors: unknown[] = []
+    while (this.#destroyers.length > 0) {
+      const destroyer = this.#destroyers.pop()!
+      try {
+        await destroyer()
+      } catch (err) {
+        errors.push(err)
+      }
+    }
+    if (errors.length > 0) {
+      throw new AggregateError(errors, 'Errors occurred during async dispose')
+    }
   }
 
   async resolveNoCheck(did: string): Promise<unknown> {
@@ -43,7 +75,7 @@ export class DidWebResolver extends BaseResolver {
       url.protocol = 'http'
     }
 
-    const res = await this.fetch.call(null, url, {
+    const res = await this.safeFetch.call(null, url, {
       redirect: 'error',
       headers: { accept: 'application/did+ld+json,application/json' },
       signal: AbortSignal.timeout(this.timeout),
@@ -51,7 +83,7 @@ export class DidWebResolver extends BaseResolver {
 
     // Positively not found, versus due to e.g. network error
     if (!res.ok) {
-      await res.body?.cancel()
+      await cancelBody(res)
       return null
     }
 

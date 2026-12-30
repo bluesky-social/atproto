@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
-import { mapDefined } from '@atproto/common'
+import { performance } from 'node:perf_hooks'
+import { dedupeStrs, mapDefined } from '@atproto/common'
 import {
   type AtUriString,
   type DatetimeString,
   type DidString,
   asDatetimeString,
-} from '@atproto/lex'
+} from '@atproto/lex-schema'
 import { AtUri } from '@atproto/syntax'
 import type { Server } from '@atproto/xrpc-server'
 import type { ServerConfig } from '../../../../config.js'
@@ -24,6 +25,7 @@ import {
   createPipeline,
 } from '../../../../pipeline.js'
 import { NotificationFeed } from '../../../../proto/bsky_pb.js'
+import { events } from '../../../../telemetry/events.js'
 import { uriToDid } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
 import { resHeaders } from '../../../util.js'
@@ -31,8 +33,8 @@ import { NOTIFICATION_REASON } from './constants.js'
 import {
   type NotificationGroup,
   type NotificationItem,
-  type RawNotification,
-  buildGroups,
+  buildNotificationItem,
+  getGroupingAlgorithm,
   parseRawNotification,
 } from './grouping/grouping.js'
 import {
@@ -47,24 +49,21 @@ import {
   shouldFilterReplyByThreadgate,
 } from './util.js'
 
-const MIN_RAW_LIMIT = 300
-const MAX_RAW_ITEMS = 3000
-const MAX_READS = 3
-const MAX_GROUP_ITEMS_WITH_RELATED_VIEWS = 10
-
 export const getNextRawLimit = (
   itemsFetched: number,
   groupsBuilt: number,
   groupsNeeded: number,
+  minRawLimit: number,
+  maxRawItems: number,
 ): number => {
   // How many raw items we still can fetch until hit the max.
-  const remainingItems = MAX_RAW_ITEMS - itemsFetched
+  const remainingItems = maxRawItems - itemsFetched
   if (remainingItems <= 0) return 0
 
   // Defensive fallback to avoid a division by 0 later.
   // This is for the scenario where fetched items but couldn't build any groups with them
   // (let's say all notifications are missing data and are filtered out, shouldn't happen in practice).
-  if (groupsBuilt === 0) return Math.min(MIN_RAW_LIMIT, remainingItems)
+  if (groupsBuilt === 0) return Math.min(minRawLimit, remainingItems)
 
   // How many groups still to be built - note that we might still fit items into existing groups.
   const groupsMissing = Math.max(0, groupsNeeded - groupsBuilt)
@@ -75,7 +74,7 @@ export const getNextRawLimit = (
   const estimatedRawItems = Math.ceil(averagePerGroup * groupsMissing)
 
   // Keep the estimate above the minimum batch and within the total raw-item budget.
-  return Math.min(remainingItems, Math.max(MIN_RAW_LIMIT, estimatedRawItems))
+  return Math.min(remainingItems, Math.max(minRawLimit, estimatedRawItems))
 }
 
 export default function (server: Server, ctx: AppContext) {
@@ -86,7 +85,7 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.notification.getGroupedNotifications, {
-    auth: ctx.authVerifier.standard,
+    auth: ctx.authVerifier.standardRead(),
     handler: async ({ params, auth, req }) => {
       const viewer = auth.credentials.iss
       const features = ctx.featureGatesClient.scope(
@@ -94,6 +93,7 @@ export default function (server: Server, ctx: AppContext) {
       )
       const labelers = ctx.reqLabelers(req)
       const hydrateCtx = await ctx.hydrator.createContext({
+        xrpcEndpoint: app.bsky.notification.getGroupedNotifications.$lxm,
         labelers,
         viewer,
         features,
@@ -134,17 +134,27 @@ const skeleton = async (
   let groups: NotificationGroup[] = []
   let nextCursor: string | undefined
   let itemsFetched = 0
-  let rawLimit = MIN_RAW_LIMIT
+  let dataplaneFetches = 0
+  let rawLimit = ctx.cfg.notificationsV2MinRawLimit
+  const algorithm = ctx.cfg.notificationsV2Algorithm
+  const { createGroupBuilder, splitBursts } = getGroupingAlgorithm(algorithm)
+  const buildGroups = createGroupBuilder(params.limit, now, seenAt, feed)
 
-  for (let read = 0; read < MAX_READS; read++) {
+  for (
+    let fetches = 0;
+    fetches < ctx.cfg.notificationsV2MaxFetches;
+    fetches++
+  ) {
     const response = await ctx.hydrator.dataplane.getNotificationsV2({
       actorDid: params.hydrateCtx.viewer,
       feed,
       cursor,
       limit: rawLimit,
     })
+    dataplaneFetches++
     itemsFetched += response.notifications.length
 
+    const firstNewItem = items.length
     for (const notification of response.notifications) {
       const notif = parseRawNotification(notification)
       if (!notif) continue
@@ -161,25 +171,18 @@ const skeleton = async (
         groupingKey = NOTIFICATION_REASON.FOLLOW
       }
       if (notif.reason === NOTIFICATION_REASON.SUBSCRIBED_POST) {
-        groupingKey = actorDid
+        groupingKey = NOTIFICATION_REASON.SUBSCRIBED_POST
       }
 
-      items.push({
-        raw: notif,
-        id,
-        groupingKey,
-        actorDid,
-      })
+      items.push(buildNotificationItem(notif, id, groupingKey, actorDid))
     }
 
-    const groupingResult = buildGroups(
-      items,
-      params.limit,
-      now,
-      seenAt,
-      ctx.cfg.notificationsV2Algorithm,
-      feed,
-    )
+    const groupingStart = performance.now()
+    const groupingResult = buildGroups(items.slice(firstNewItem))
+    events.notificationGrouping({
+      algorithm,
+      durationMs: performance.now() - groupingStart,
+    })
     groups = groupingResult.groups
 
     // After fetching a page from the dataplane and attempting to group, 2 situations can happen:
@@ -197,21 +200,62 @@ const skeleton = async (
     if (!shouldContinueBuildingPage) break
 
     cursor = response.cursor
-    rawLimit = getNextRawLimit(itemsFetched, groups.length, params.limit)
+    rawLimit = getNextRawLimit(
+      itemsFetched,
+      groups.length,
+      params.limit,
+      ctx.cfg.notificationsV2MinRawLimit,
+      ctx.cfg.notificationsV2MaxRawItems,
+    )
     if (rawLimit === 0) break
   }
 
-  return buildSpotlight(items, groups, nextCursor, params.limit, seenAt)
+  return {
+    ...buildSpotlight(
+      items,
+      groups,
+      nextCursor,
+      params.limit,
+      now,
+      seenAt,
+      splitBursts,
+    ),
+    itemsFetched,
+    dataplaneFetches,
+    hydrationDurationMs: 0,
+  }
 }
 
 const hydration = async (
   input: HydrationFnInput<Context, Params, SkeletonState>,
 ) => {
+  const hydrationStart = performance.now()
   const { ctx, params, skeleton } = input
   const notifs = skeleton.groups.flatMap((group) =>
     group.items.map((item) => item.raw),
   )
-  return ctx.hydrator.hydrateGroupedNotifications(notifs, params.hydrateCtx)
+
+  // Optimization: instead of fetching known followers for all users in all notifications,
+  // only fetch for the notifications type that want it (follow type), and only for the ones
+  // that appear before truncation.
+  const knownFollowersDids = dedupeStrs(
+    skeleton.groups.flatMap((group) =>
+      group.kind === NOTIFICATION_REASON.FOLLOW
+        ? truncateRelatedViewsItems(
+            group.items,
+            ctx.cfg.notificationsV2MaxGroupItemsWithRelatedViews,
+          ).map((item) => item.actorDid)
+        : [],
+    ),
+  )
+
+  const hydrated = await ctx.hydrator.hydrateGroupedNotifications(
+    notifs,
+    params.hydrateCtx,
+    { knownFollowersDids },
+  )
+  skeleton.hydrationDurationMs = performance.now() - hydrationStart
+  return hydrated
 }
 
 const rules = (
@@ -268,7 +312,7 @@ const rules = (
 
         // After hydration, notificationAvailable checks whether each notification’s required records exist.
         // If its actor, post, repost, follow, or starter pack is missing or blocked, rules removes that notification from the returned group.
-        return notificationAvailable(notif, hydration, ctx.views)
+        return notificationAvailable(item, hydration, ctx.views)
       })
 
       const newest = items[0]
@@ -298,18 +342,26 @@ const rules = (
 
 // Checks that the notification’s actor and required records exist and referenced posts aren’t viewer-blocked.
 const notificationAvailable = (
-  notif: RawNotification,
+  item: NotificationItem,
   state: HydrationState,
   views: Views,
 ): boolean => {
+  const { raw: notif, actorDid } = item
   const uri = notif.uri
-  const actor = state.actors?.get(uriToDid(uri))
+  const actor = state.actors?.get(actorDid)
   if (!actor) return false
 
-  const postAvailable = (postUri: AtUriString) =>
-    !!state.posts?.get(postUri) &&
-    !!state.actors?.get(uriToDid(postUri)) &&
-    !views.viewerBlockExists(uriToDid(postUri), state)
+  const postAvailable = (postUri: AtUriString) => {
+    if (!state.posts?.get(postUri)) return false
+    // Notifications can refer to a post itself (mentions) or to a like/repost of that post,
+    // whose author is not necessarily the post author; matching URIs mean actorDid is the post author,
+    // otherwise extract it from postUri.
+    const postAuthorDid = postUri === uri ? actorDid : uriToDid(postUri)
+    return (
+      !!state.actors?.get(postAuthorDid) &&
+      !views.viewerBlockExists(postAuthorDid, state)
+    )
+  }
 
   const starterPackAvailable = (starterPackUri: AtUriString) =>
     !!state.starterPacks?.get(starterPackUri) &&
@@ -375,6 +427,10 @@ const presentation = (
   const groups = mapDefined(skeleton.groups, (group) =>
     ctx.views.notificationGroup(group, hydration),
   )
+
+  const maxGroupItems = ctx.cfg.notificationsV2MaxGroupItemsWithRelatedViews
+
+  // Build related profiles, records.
   const profileDids = new Set<DidString>()
   const recordUris = new Set<AtUriString>()
   for (const { kind } of groups) {
@@ -385,28 +441,34 @@ const presentation = (
       defs.repostViaRepostGroup.$isTypeOf(kind)
     ) {
       recordUris.add(kind.post)
-      for (const item of truncateRelatedViewsItems(kind.items)) {
+      for (const item of truncateRelatedViewsItems(kind.items, maxGroupItems)) {
         profileDids.add(item.actor)
       }
-    } else if (defs.multiPostLikeGroup.$isTypeOf(kind)) {
+    } else if (
+      defs.multiPostLikeGroup.$isTypeOf(kind) ||
+      defs.multiPostRepostGroup.$isTypeOf(kind) ||
+      defs.multiPostLikeViaRepostGroup.$isTypeOf(kind) ||
+      defs.multiPostRepostViaRepostGroup.$isTypeOf(kind)
+    ) {
       profileDids.add(kind.actor)
-      for (const item of truncateRelatedViewsItems(kind.items)) {
+      for (const item of truncateRelatedViewsItems(kind.items, maxGroupItems)) {
         recordUris.add(item.post)
       }
     } else if (defs.generatorLikeGroup.$isTypeOf(kind)) {
       recordUris.add(kind.generator)
-      for (const item of truncateRelatedViewsItems(kind.items)) {
+      for (const item of truncateRelatedViewsItems(kind.items, maxGroupItems)) {
         profileDids.add(item.actor)
       }
     } else if (defs.followGroup.$isTypeOf(kind)) {
-      for (const item of truncateRelatedViewsItems(kind.items)) {
+      for (const item of truncateRelatedViewsItems(kind.items, maxGroupItems)) {
         profileDids.add(item.actor)
         if (item.starterPack) recordUris.add(item.starterPack)
       }
     } else if (defs.subscribedPostGroup.$isTypeOf(kind)) {
-      for (const item of truncateRelatedViewsItems(kind.items)) {
+      for (const item of truncateRelatedViewsItems(kind.items, maxGroupItems)) {
         profileDids.add(item.actor)
         recordUris.add(item.post)
+        if (item.parent) recordUris.add(item.parent)
       }
     } else if (
       defs.replyNotification.$isTypeOf(kind) ||
@@ -429,13 +491,14 @@ const presentation = (
       profileDids.add(kind.actor)
     }
   }
-  return {
+
+  const body = {
     groups,
     relatedViews: [
       ...mapDefined([...profileDids], (did) => {
-        const view = ctx.views.profileDetailed(did, hydration)
+        const view = ctx.views.profileBasic(did, hydration)
         if (!view) return
-        return app.bsky.actor.defs.profileViewDetailed.$build(view)
+        return app.bsky.actor.defs.profileViewBasic.$build(view)
       }),
       ...mapDefined([...recordUris], (uri) => {
         const collection = new AtUri(uri).collection
@@ -444,9 +507,9 @@ const presentation = (
           if (!view) return
           return view
         } else if (collection === app.bsky.graph.starterpack.$type) {
-          const view = ctx.views.starterPack(uri, hydration)
+          const view = ctx.views.starterPackBasic(uri, hydration)
           if (!view) return
-          return app.bsky.graph.defs.starterPackView.$build(view)
+          return app.bsky.graph.defs.starterPackViewBasic.$build(view)
         } else if (collection === app.bsky.feed.generator.$type) {
           const view = ctx.views.feedGenerator(uri, hydration)
           if (!view) return
@@ -457,11 +520,21 @@ const presentation = (
     cursor: skeleton.cursor,
     seenAt: params.seenAt,
   }
+
+  events.groupedNotifications({
+    itemsFetched: skeleton.itemsFetched,
+    itemsReturned: groups.reduce((count, group) => count + group.count, 0),
+    dataplaneFetches: skeleton.dataplaneFetches,
+    hydrationDurationMs: skeleton.hydrationDurationMs,
+  })
+
+  return body
 }
 
 const truncateRelatedViewsItems = <T extends unknown[]>(
   items: T,
-): T[number][] => items.slice(0, MAX_GROUP_ITEMS_WITH_RELATED_VIEWS)
+  maxItems: number,
+): T[number][] => items.slice(0, maxItems)
 
 const normalizeFeed = (feed: string): NotificationFeed => {
   switch (feed) {
@@ -492,4 +565,7 @@ type Params = app.bsky.notification.getGroupedNotifications.$Params & {
 type SkeletonState = {
   groups: NotificationGroup[]
   cursor?: string
+  itemsFetched: number
+  dataplaneFetches: number
+  hydrationDurationMs: number
 }

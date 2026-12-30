@@ -6,7 +6,7 @@ import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.admin.updateSubjectStatus, {
-    auth: ctx.authVerifier.moderator,
+    auth: ctx.authVerifier.moderatorOrEntrywayService,
     handler: async ({ input }) => {
       const { subject, takedown, deactivated } = input.body
 
@@ -21,6 +21,9 @@ export default function (server: Server, ctx: AppContext) {
           await ctx.accountManager.takedownAccount(subject.did, takedown)
         } else if (com.atproto.repo.strongRef.$isTypeOf(subject)) {
           const uri = new AtUri(subject.uri)
+          if (uri.isSpace) {
+            throw new InvalidRequestError('Space records cannot be taken down')
+          }
           await ctx.actorStore.transact(uri.did, async (store) => {
             await store.record.updateRecordTakedownStatus(uri, takedown)
           })

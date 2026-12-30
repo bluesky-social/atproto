@@ -1,33 +1,48 @@
+import type { AddressInfo } from 'node:net'
 import * as bsync from '@atproto/bsync'
-import getPort from './get-port.js'
+import { SetupStack, disposableStack } from './setup-stack.js'
 import type { BsyncConfig } from './types.js'
 
-export class TestBsync {
+export class TestBsync implements AsyncDisposable {
+  readonly #disposable: AsyncDisposable
+
   constructor(
     public url: string,
     public port: number,
     public service: bsync.BsyncService,
-  ) {}
+    disposable?: AsyncDisposable,
+  ) {
+    this.#disposable =
+      disposable ??
+      disposableStack((stack) => {
+        stack.defer(() => service.destroy())
+      })
+  }
 
   static async create(cfg: BsyncConfig): Promise<TestBsync> {
-    const port = cfg.port || (await getPort())
-    const url = `http://localhost:${port}`
+    await using stack = new SetupStack()
 
-    const config = bsync.envToCfg({
-      port,
+    const service = await bsync.BsyncService.fromEnv({
       apiKeys: cfg.apiKeys ?? ['api-key'],
       dbSchema: 'bsync',
       // Keep the pool small: a bsync runs alongside every test network, so a
       // default-sized pool per network quickly exhausts postgres connections.
       dbPoolSize: cfg.dbPoolSize ?? 5,
       ...cfg,
+      // A port the OS picks, unless one is given
+      port: cfg.port ?? 0,
     })
-
-    const service = await bsync.BsyncService.create(config)
+    stack.defer(() => service.destroy())
     await service.ctx.db.migrateToLatestOrThrow()
-    await service.start()
+    const server = await service.start()
+    const { port } = server.address() as AddressInfo
 
-    return new TestBsync(url, port, service)
+    return new TestBsync(
+      `http://localhost:${port}`,
+      port,
+      service,
+      stack.move(),
+    )
   }
 
   get ctx(): bsync.AppContext {
@@ -61,6 +76,10 @@ export class TestBsync {
   }
 
   async close() {
-    await this.service.destroy()
+    await this.#disposable[Symbol.asyncDispose]()
+  }
+
+  async [Symbol.asyncDispose]() {
+    await this.close()
   }
 }

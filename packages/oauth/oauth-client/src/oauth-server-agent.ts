@@ -1,5 +1,6 @@
 import type { AtprotoDid } from '@atproto/did'
 import type { Key, Keyset } from '@atproto/jwk'
+import type { OAuthResolver } from '@atproto/oauth-resolver'
 import {
   type AtprotoOAuthScope,
   type AtprotoOAuthTokenResponse,
@@ -14,8 +15,8 @@ import {
 } from '@atproto/oauth-types'
 import {
   type Fetch,
+  type GetSafeFetchOptions,
   type Json,
-  bindFetch,
   fetchJsonProcessor,
 } from '@atproto-labs/fetch'
 import type { SimpleStore } from '@atproto-labs/simple-store'
@@ -26,7 +27,6 @@ import {
   type ClientCredentialsFactory,
   createClientCredentialsFactory,
 } from './oauth-client-auth.js'
-import type { OAuthResolver } from './oauth-resolver.js'
 import { OAuthResponseError } from './oauth-response-error.js'
 import type { Runtime } from './runtime.js'
 import type { ClientMetadata } from './types.js'
@@ -49,8 +49,10 @@ export type TokenSet = {
 
 export type DpopNonceCache = SimpleStore<string, string>
 
+export type OAuthServerAgentOptions = GetSafeFetchOptions
+
 export class OAuthServerAgent {
-  protected dpopFetch: Fetch<unknown>
+  protected dpopFetch: Fetch
   protected clientCredentialsFactory: ClientCredentialsFactory
 
   /**
@@ -65,7 +67,7 @@ export class OAuthServerAgent {
     readonly oauthResolver: OAuthResolver,
     readonly runtime: Runtime,
     readonly keyset?: Keyset,
-    fetch?: Fetch,
+    options?: OAuthServerAgentOptions,
   ) {
     this.clientCredentialsFactory = createClientCredentialsFactory(
       authMethod,
@@ -75,8 +77,8 @@ export class OAuthServerAgent {
       keyset,
     )
 
-    this.dpopFetch = dpopFetchWrapper<void>({
-      fetch: bindFetch(fetch),
+    this.dpopFetch = dpopFetchWrapper({
+      ...options,
       key: dpopKey,
       supportedAlgs: serverMetadata.dpop_signing_alg_values_supported,
       sha256: async (v) => runtime.sha256(v),
@@ -235,14 +237,16 @@ export class OAuthServerAgent {
     // https://datatracker.ietf.org/doc/html/rfc7009#section-2.1
     // https://datatracker.ietf.org/doc/html/rfc7662#section-2.1
     // https://datatracker.ietf.org/doc/html/rfc9126#section-2
-    const { response, json } = await this.dpopFetch(url, {
-      method: 'POST',
-      headers: {
-        ...auth.headers,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: wwwFormUrlEncode({ ...payload, ...auth.payload }),
-    }).then(fetchJsonProcessor())
+    const { response, json } = await this.dpopFetch
+      .call(null, url, {
+        method: 'POST',
+        headers: {
+          ...auth.headers,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: wwwFormUrlEncode({ ...payload, ...auth.payload }),
+      })
+      .then(fetchJsonProcessor())
 
     if (response.ok) {
       switch (endpoint) {

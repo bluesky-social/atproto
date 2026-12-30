@@ -1,6 +1,10 @@
 import { rmIfExists } from '@atproto/common'
-import { Secp256k1Keypair } from '@atproto/crypto'
-import { type DidString, isNsidString, isRecordKeyString } from '@atproto/lex'
+import { P256Keypair, Secp256k1Keypair } from '@atproto/crypto'
+import {
+  type DidString,
+  isNsidString,
+  isRecordKeyString,
+} from '@atproto/lex-schema'
 import {
   BlockMap,
   CidSet,
@@ -158,8 +162,11 @@ const processRepoCreation = async (
   blocks: BlockMap,
 ) => {
   const did = evt.repo
+  // Recovery re-creates stores with fresh keys, which `rotate-keys-recovery`
+  // publishes afterwards.
   const keypair = await Secp256k1Keypair.create({ exportable: true })
-  await ctx.actorStore.create(did, keypair)
+  const kemKeypair = await P256Keypair.create({ exportable: true })
+  await ctx.actorStore.create(did, keypair, kemKeypair)
   const commit: CommitData = {
     cid: evt.commit,
     rev: evt.rev,

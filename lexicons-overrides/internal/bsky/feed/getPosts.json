@@ -1,0 +1,41 @@
+{
+  "lexicon": 1,
+  "id": "internal.bsky.feed.getPosts",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "[NOTE: internal definition, should not be relied on by non-Bluesky services] Get post views for a list of posts by AT-URI for internal services.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["uris"],
+          "properties": {
+            "uris": {
+              "type": "array",
+              "items": { "type": "string", "format": "at-uri" },
+              "maxLength": 200
+            },
+            "moderationOptions": {
+              "type": "ref",
+              "ref": "internal.bsky.moderation.defs#moderationOptions"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["posts"],
+          "properties": {
+            "posts": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "app.bsky.feed.defs#postView" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

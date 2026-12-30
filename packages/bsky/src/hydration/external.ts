@@ -1,25 +1,42 @@
+import { performance } from 'node:perf_hooks'
+import { chunkArray, dedupeStrs } from '@atproto/common'
+import { type TypedLexMap, isTypedLexMap } from '@atproto/lex-data'
+import { lexParseJsonBytes } from '@atproto/lex-json'
 import {
   type AtUriString,
   type DidString,
   type InferInput,
   type NsidString,
   type RecordSchema,
-  type TypedLexMap,
-  isTypedLexMap,
-  lexParseJsonBytes,
-} from '@atproto/lex'
+  isDidString,
+} from '@atproto/lex-schema'
 import { parseAtUriString } from '@atproto/syntax'
 import type { DataPlaneClient } from '../data-plane/client/index.js'
-import { site } from '../lexicons/index.js'
+import { site, social } from '../lexicons/index.js'
 import { hydrationLogger } from '../logger.js'
 import {
   type RecordLookupResult,
   RecordLookupStatus,
+  type WebpageAssociations as WebpageAssociationsResult,
 } from '../proto/bsky_pb.js'
-import type {
-  SiteStandardDocumentRecord,
-  SiteStandardPublicationRecord,
+import {
+  type ExternalHydrationOutcome,
+  type ExternalHydrationRoot,
+  type ExternalHydrationWork,
+  type HydrationXrpcEndpoint,
+  events,
+} from '../telemetry/events.js'
+import { recordUriOf, uriToDid } from '../util/uris.js'
+import {
+  type SiteStandardDocumentRecord,
+  type SiteStandardPublicationRecord,
+  isExternalEmbedType,
+  isRecordWithMediaType,
 } from '../views/types.js'
+import type { Actors } from './actor.js'
+import type { Post, Posts } from './feed.js'
+import type { HydrateCtx } from './hydrator.js'
+import type { Labels } from './label.js'
 import {
   HydrationMap,
   type ItemRef,
@@ -31,9 +48,37 @@ import {
 /** Generic record bodies are decoded, but not validated against a Lexicon. */
 export type ExternalRecord = RecordInfo<TypedLexMap>
 export type ExternalRecords = HydrationMap<AtUriString, ExternalRecord>
-/** Keyed by `genericRecordKey(uri, cid)` to retain multiple versions of a URI. */
-export type ExternalRecordsByRef = HydrationMap<string, ExternalRecord>
+/** Keyed by `genericRecordKey({ uri, cid })` to retain versions of a URI. */
+export type ExternalRecordsByRef = HydrationMap<ExactRecordKey, ExternalRecord>
 export type ExternalRecordBacklinks = HydrationMap<AtUriString, AtUriString[]>
+/** Distinct followed accounts, excluding the viewer; actors are newest first. */
+export type ExternalKnownInteractors = HydrationMap<
+  AtUriString,
+  { count: number; actors: DidString[] }
+>
+/**
+ * The viewer's recommend/favorite record per target, false when absent,
+ * and null when unknown.
+ */
+export type ExternalRecordLikes = HydrationMap<AtUriString, AtUriString | false>
+/**
+ * The viewer's subscription record per publication, false when not subscribed,
+ * and null when unknown.
+ */
+export type ExternalPublicationSubscriptions = HydrationMap<
+  AtUriString,
+  AtUriString | false
+>
+
+/**
+ * Atlantis's last successful observation of a webpage. Not found means no
+ * saved observation; found with no URIs is a successful empty declaration.
+ */
+export type WebpageAssociation =
+  | { found: false }
+  | { found: true; finalUrl: string; uris: string[]; observedAt?: Date }
+/** Keyed by the exact requested embed URL. */
+export type WebpageAssociations = HydrationMap<string, WebpageAssociation>
 
 export type AtmosphereActivityItem = {
   uri: AtUriString
@@ -60,93 +105,138 @@ export type AtmosphereBacklinksByActor = {
   truncated: boolean
 }
 
-/**
- * Composes a stable map key from an `(uri, cid)` pair. A single hydration
- * batch can pull more than one version of the same record URI (different
- * posts pinning different cids), so the composite is needed for O(1)
- * version-exact lookups.
- */
-export function genericRecordKey(uri: AtUriString, cid: string): string {
-  return `${uri}@${cid}`
-}
+declare const exactRecordKeySymbol: unique symbol
 
-/** Recover the URI and CID from a composite hydration key. */
-export function parseGenericRecordKey(key: string): {
-  uri: AtUriString
-  cid: string
-} {
-  const at = key.lastIndexOf('@')
-  return {
-    uri: key.slice(0, at) as AtUriString,
-    cid: key.slice(at + 1),
-  }
-}
+/**
+ * A version-exact `${uri}@${cid}` key, only produced by `genericRecordKey` for
+ * a ref with a CID, so it can be parsed back by `parseGenericRecordKey`.
+ */
+export type ExactRecordKey = string & { [exactRecordKeySymbol]: true }
 
 export type SiteStandardDocument = RecordInfo<SiteStandardDocumentRecord>
 export type SiteStandardPublication = RecordInfo<SiteStandardPublicationRecord>
 
+export type ExternalHydrationLevel = 'basic' | 'detailed'
+
 /**
- * Keyed by `${uri}@${cid}` — see `genericRecordKey`. A single hydration
- * batch can pull more than one version of the same URI (different posts
- * pinning different cids), so the composite key is needed for O(1)
- * version-exact lookups.
+ * Options for external hydration traversals. `hydration` picks one level for
+ * the whole traversal (default `'detailed'`): `'basic'` hydrates renderable
+ * content, moderation and aggregate backlink counts; `'detailed'` also samples
+ * social-preview backlinks and hydrates their records and participants.
+ * Known interactors are a separate authenticated opt-in at either depth;
+ * `knownInteractorsCache` shares their outcomes across traversals. Viewer likes
+ * and publication subscriptions are hydrated for authenticated requests;
+ * `recordLikes` and `publicationSubscriptions` share their caches across
+ * traversals. The remaining fields are shared traversal state.
  */
-export type SiteStandardDocuments = HydrationMap<string, SiteStandardDocument>
-/**
- * Keyed by `${uri}@${cid}`. See `SiteStandardDocuments` for the rationale.
- */
-export type SiteStandardPublications = HydrationMap<
-  string,
-  SiteStandardPublication
->
-export type SiteStandardRecords = {
-  documents: SiteStandardDocuments
-  publications: SiteStandardPublications
+export type ExternalHydrationOptions = {
+  hydration?: ExternalHydrationLevel
+  /** Opt into personalized social proof independently of hydration depth. */
+  knownInteractors?: boolean
+  /** Request-scoped outcomes, including null for unknown/failed lookups. */
+  knownInteractorsCache?: ExternalKnownInteractors
+  seenRecordKeys?: Set<string>
+  hydrationPass?: number
+  hydrationMetrics?: ExternalHydrationTracker
+  publicationSubscriptions?: ExternalPublicationSubscriptions
+  recordLikes?: ExternalRecordLikes
 }
 
-export type AssociatedSiteStandardRecord<T> = {
-  ref: { uri: AtUriString; cid: string }
-  info: T
-}
+/**
+ * Per-collection sample limits. Basic hydration skips social previews,
+ * but keeps gallery items. Direct publication/photo references are singular.
+ */
+export const EXTERNAL_HYDRATION_LIMITS = {
+  [site.standard.publication.$type]: { subscriberPreviews: 3 },
+  [social.grain.gallery.$type]: { items: 10 },
+} as const
+
+/** Maximum in-flight backlink sample RPCs, not a dependency-count limit. */
+export const MAX_CONCURRENT_BACKLINK_REQUESTS = 8
+/** Maximum logical batches per traversal, counting the root as pass 1. */
+export const MAX_EXTERNAL_HYDRATION_PASSES = 8
 
 export class ExternalHydrator {
+  /**
+   * Entries per generic record RPC. The dataplane rejects larger URI lookups;
+   * exact-ref lookups use the same bound defensively.
+   */
+  static readonly MAX_RECORDS_PER_REQUEST = 100
+  /**
+   * Target URIs per backlink-count RPC. The dataplane requires between 1 and
+   * 100; this is a separate limit from `MAX_RECORDS_PER_REQUEST`.
+   */
+  static readonly MAX_BACKLINK_COUNT_TARGETS_PER_REQUEST = 100
+  /** Target URIs per actor-backlink RPC, bounded by the dataplane. */
+  static readonly MAX_BACKLINK_ACTOR_TARGETS_PER_REQUEST = 100
+  /** URLs per webpage-association RPC, bounded by the dataplane. */
+  static readonly MAX_WEBPAGE_ASSOCIATION_URLS_PER_REQUEST = 100
+
   constructor(public dataplane: DataPlaneClient) {}
 
-  /** Fetch exact record versions; unavailable records are represented by null. */
+  /**
+   * Fetch exact record versions; unavailable records are represented by null.
+   * Large inputs are fetched in sequential bounded requests; any failed request
+   * rejects the whole call.
+   */
   async getRecordsByRef(
     refs: Required<ItemRef>[],
     includeTakedowns = false,
   ): Promise<ExternalRecordsByRef> {
     const map: ExternalRecordsByRef = new HydrationMap()
-    if (!refs.length) return map
-
-    const res = await this.dataplane.getRecordsByRef({ refs })
-    for (let i = 0; i < refs.length; i++) {
-      const { uri, cid } = refs[i]
-      map.set(
-        genericRecordKey(uri, cid),
-        parseGenericRecord(res.results[i], includeTakedowns) ?? null,
-      )
+    for (const chunk of chunkArray(
+      refs,
+      ExternalHydrator.MAX_RECORDS_PER_REQUEST,
+    )) {
+      const res = await this.dataplane.getRecordsByRef({ refs: chunk })
+      // Results are positional within each request.
+      for (let i = 0; i < chunk.length; i++) {
+        map.set(
+          genericRecordKey(chunk[i]),
+          parseGenericRecord(res.results[i], includeTakedowns) ?? null,
+        )
+      }
     }
     return map
   }
 
-  /** Fetch the latest indexed versions without collection-specific validation. */
+  /**
+   * Fetch the latest indexed versions without collection-specific validation.
+   * Large inputs are fetched in sequential bounded requests; any failed request
+   * rejects the whole call.
+   */
   async getRecordsByURI(
     uris: AtUriString[],
     includeTakedowns = false,
   ): Promise<ExternalRecords> {
     const map: ExternalRecords = new HydrationMap()
-    if (!uris.length) return map
-
-    const res = await this.dataplane.getRecordsByURI({ uris })
-    for (let i = 0; i < uris.length; i++) {
-      map.set(
-        uris[i],
-        parseGenericRecord(res.results[i], includeTakedowns) ?? null,
-      )
+    for (const chunk of chunkArray(
+      uris,
+      ExternalHydrator.MAX_RECORDS_PER_REQUEST,
+    )) {
+      const res = await this.dataplane.getRecordsByURI({ uris: chunk })
+      // Results are positional within each request.
+      for (let i = 0; i < chunk.length; i++) {
+        map.set(
+          chunk[i],
+          parseGenericRecord(res.results[i], includeTakedowns) ?? null,
+        )
+      }
     }
     return map
+  }
+
+  /**
+   * Fetch total distinct followed-account counts and up to three newest actors
+   * per target. Undefined means unavailable, not a successful empty result.
+   */
+  async getKnownInteractors(
+    _targetUris: AtUriString[],
+    _viewer: DidString,
+    _collection: NsidString,
+  ): Promise<ExternalKnownInteractors | undefined> {
+    // @TODO Wire the follow-aware lookup once the dataplane contract is ready.
+    return undefined
   }
 
   /** Fetch a page of activity refs for subsequent generic record hydration. */
@@ -167,28 +257,78 @@ export class ExternalHydrator {
     }
   }
 
-  /** Fetch source-record counts, optionally restricted to one collection. */
+  /**
+   * Fetch saved webpage observations for exact embed URLs. Returns undefined
+   * without URLs, and fails open: the kill switch, an error, or a timeout also
+   * returns undefined, so callers treat the evidence as unknown.
+   */
+  async getWebpageAssociations(
+    urls: string[],
+    ctx: Pick<HydrateCtx, 'features'>,
+  ): Promise<WebpageAssociations | undefined> {
+    if (
+      !urls.length ||
+      ctx.features.checkGate(ctx.features.Gate.WebpageAssociationsDisable)
+    ) {
+      return
+    }
+    const map: WebpageAssociations = new HydrationMap()
+    // @NOTE Share one budget across chunks and dataplane host retries.
+    const signal = AbortSignal.timeout(100)
+    try {
+      for (const chunk of chunkArray(
+        dedupeStrs(urls),
+        ExternalHydrator.MAX_WEBPAGE_ASSOCIATION_URLS_PER_REQUEST,
+      )) {
+        const res = await this.dataplane.getWebpageAssociations(
+          { urls: chunk },
+          { signal },
+        )
+        if (res.associations.length !== chunk.length) {
+          throw new Error('Webpage association results do not match request')
+        }
+        // @NOTE Results are positional; returned URLs are normalized and need
+        // not match the requested URL.
+        for (let i = 0; i < chunk.length; i++) {
+          map.set(chunk[i], parseWebpageAssociation(res.associations[i]))
+        }
+      }
+      return map
+    } catch (err) {
+      hydrationLogger.warn({ err }, 'Failed to hydrate webpage associations')
+      return undefined
+    }
+  }
+
+  /**
+   * Fetch source-record counts, optionally restricted to one collection. Large
+   * inputs are fetched in sequential bounded requests; any failed request
+   * rejects the whole call.
+   */
   async getAtmosphereBacklinkCounts(
     targetUris: AtUriString[],
     collection?: NsidString,
   ): Promise<ExternalRecordBacklinkCounts> {
     const map: ExternalRecordBacklinkCounts = new HydrationMap()
-    if (!targetUris.length) return map
-
-    const res = await this.dataplane.getAtmosphereBacklinkCounts({
+    for (const chunk of chunkArray(
       targetUris,
-      collection,
-    })
-    for (const result of res.results) {
-      map.set(
-        result.targetUri as AtUriString,
-        Object.fromEntries(
-          Object.entries(result.counts).map(([nsid, count]) => [
-            nsid,
-            Number(count),
-          ]),
-        ),
-      )
+      ExternalHydrator.MAX_BACKLINK_COUNT_TARGETS_PER_REQUEST,
+    )) {
+      const res = await this.dataplane.getAtmosphereBacklinkCounts({
+        targetUris: chunk,
+        collection,
+      })
+      for (const result of res.results) {
+        map.set(
+          result.targetUri as AtUriString,
+          Object.fromEntries(
+            Object.entries(result.counts).map(([nsid, count]) => [
+              nsid,
+              Number(count),
+            ]),
+          ),
+        )
+      }
     }
     return map
   }
@@ -236,72 +376,142 @@ export class ExternalHydrator {
     }
     return { backlinks, truncated: res.truncated }
   }
+}
 
-  /**
-   * Fetch exact `site.standard.{document,publication}` versions. Does NOT
-   * resolve a document's publication; callers must pin it explicitly.
-   */
-  async getSiteStandardRecordsByRef(
-    refs: ItemRef[],
-    includeTakedowns = false,
-  ): Promise<SiteStandardRecords> {
-    const ssRefs = refs.filter(
-      (ref): ref is Required<ItemRef> =>
-        !!ref.cid && siteStandardKind(ref.uri) !== undefined,
-    )
-    const out = emptySiteStandardRecords()
-    if (!ssRefs.length) return out
+/**
+ * Composes the lookup key for a ref: the bare URI for a latest-version lookup,
+ * or `${uri}@${cid}` for an exact version. A single hydration batch can pull
+ * several versions of one URI (different posts pinning different cids), so
+ * exact maps need the composite for O(1) version-exact lookups. The two forms
+ * never collide, so latest and exact lookups can share one traversal set.
+ *
+ * Throws on an empty CID rather than treating it as a latest lookup.
+ */
+export function genericRecordKey(ref: Required<ItemRef>): ExactRecordKey
+export function genericRecordKey(ref: ItemRef): string
+export function genericRecordKey({ uri, cid }: ItemRef): string {
+  if (cid === undefined) return uri
+  if (!cid) throw new Error(`Empty CID in record key for ${uri}`)
+  return `${uri}@${cid}`
+}
 
-    const records = await this.getRecordsByRef(ssRefs, includeTakedowns)
-    for (const [key, info] of records) {
-      setSiteStandardRecord(out, parseGenericRecordKey(key).uri, key, info)
-    }
-    return out
+/**
+ * Recover the URI and CID from an exact record key, splitting at the last `@`.
+ * Throws if either part is missing. Components are trusted, not revalidated.
+ */
+export function parseGenericRecordKey(key: ExactRecordKey): Required<ItemRef> {
+  const at = key.lastIndexOf('@')
+  if (at <= 0 || at === key.length - 1) {
+    throw new Error(`Malformed exact record key: ${key}`)
   }
-
-  /**
-   * Fetch the latest `site.standard.{document,publication}` versions. The
-   * generic record lookup does not follow references, so publications named
-   * by the `site` field of the hydrated documents are fetched in a second
-   * call.
-   */
-  async getSiteStandardRecordsByURI(
-    uris: AtUriString[],
-    includeTakedowns = false,
-  ): Promise<SiteStandardRecords> {
-    const requested = [...new Set(uris.filter((u) => siteStandardKind(u)))]
-    const out = emptySiteStandardRecords()
-    if (!requested.length) return out
-
-    await this.addSiteStandardRecordsByURI(out, requested, includeTakedowns)
-
-    // Publications referenced by documents but not already requested.
-    const requestedSet = new Set<string>(requested)
-    const pubUris = new Set<AtUriString>()
-    for (const doc of out.documents.values()) {
-      const pubUri = doc && publicationUriFromSite(doc.record.site)
-      if (pubUri && !requestedSet.has(pubUri)) pubUris.add(pubUri)
-    }
-    if (pubUris.size) {
-      await this.addSiteStandardRecordsByURI(
-        out,
-        [...pubUris],
-        includeTakedowns,
-      )
-    }
-    return out
+  return {
+    uri: key.slice(0, at) as AtUriString,
+    cid: key.slice(at + 1),
   }
+}
 
-  private async addSiteStandardRecordsByURI(
-    out: SiteStandardRecords,
-    uris: AtUriString[],
-    includeTakedowns: boolean,
-  ) {
-    const records = await this.getRecordsByURI(uris, includeTakedowns)
-    for (const [uri, info] of records) {
-      // Unavailable records have no CID to key on, so they are left out.
-      if (!info) continue
-      setSiteStandardRecord(out, uri, genericRecordKey(uri, info.cid), info)
+/**
+ * Null generic external records (in both the URI-keyed and exact-ref maps,
+ * keeping their keys) that are taken down by an actionable label, unless
+ * takedowns are included, or whose owner is explicitly unavailable. Applies to
+ * each record independently; counts and other records are unaffected.
+ */
+export function actionExternalRecordTakedowns(
+  {
+    externalRecords,
+    externalRecordsByRef,
+    actors,
+    labels,
+  }: {
+    externalRecords?: ExternalRecords
+    externalRecordsByRef?: ExternalRecordsByRef
+    actors?: Actors
+    labels?: Labels
+  },
+  includeTakedowns?: boolean,
+): void {
+  // An absent actor entry was not hydrated; only `null` means unavailable.
+  const isHidden = (uri: AtUriString) =>
+    actors?.get(uriToDid(uri)) === null ||
+    (!includeTakedowns && labels?.get(uri)?.isTakendown)
+  for (const [uri, info] of externalRecords ?? []) {
+    if (!info || !isHidden(uri)) continue
+    externalRecords?.set(uri, null)
+    externalRecordsByRef?.set(genericRecordKey({ uri, cid: info.cid }), null)
+  }
+  // Every exact version is checked on its own; versions are never collapsed.
+  for (const [key, info] of externalRecordsByRef ?? []) {
+    if (info && isHidden(parseGenericRecordKey(key).uri)) {
+      externalRecordsByRef?.set(key, null)
+    }
+  }
+}
+
+/**
+ * Generic lookup work of one external hydration traversal, shared by reference
+ * through its nested passes. `capped` records hitting the pass limit; `partial`
+ * records a recovered best-effort dependency failure.
+ */
+export type ExternalHydrationTracker = ExternalHydrationWork & {
+  capped: boolean
+  partial: boolean
+  /**
+   * Internal: set by the traversal's first dependency discovery, whose refs
+   * are its roots.
+   */
+  rootsCounted: boolean
+}
+
+/**
+ * Run `fn` with the caller's tracker, or as the owner of a new traversal when
+ * there is none. Only the owner reports, once, including on failure, with the
+ * context's XRPC endpoint (`'unknown'` if unset) and the traversal's wall time. A
+ * returned traversal is `capped` if it hit the pass limit, else `partial` if
+ * it recovered from a dependency failure. Owners that completed report when
+ * they scheduled a batch or inspected roots (even prehydrated or unavailable
+ * ones); only genuinely empty successful calls are not reported. Other
+ * outcomes always are.
+ */
+export async function trackExternalHydration<T>(
+  root: ExternalHydrationRoot,
+  xrpcEndpoint: HydrationXrpcEndpoint | undefined,
+  hydrationMetrics: ExternalHydrationTracker | undefined,
+  fn: (hydrationMetrics: ExternalHydrationTracker) => Promise<T>,
+): Promise<T> {
+  if (hydrationMetrics) return fn(hydrationMetrics)
+  const owned: ExternalHydrationTracker = {
+    recordLookups: 0,
+    batches: 0,
+    maxPass: 0,
+    roots: 0,
+    rootsResolved: 0,
+    dependencies: 0,
+    dependenciesResolved: 0,
+    capped: false,
+    partial: false,
+    rootsCounted: false,
+  }
+  let outcome: ExternalHydrationOutcome = 'failed'
+  const start = performance.now()
+  try {
+    const state = await fn(owned)
+    outcome = owned.capped ? 'capped' : owned.partial ? 'partial' : 'completed'
+    return state
+  } finally {
+    if (owned.batches > 0 || owned.roots > 0 || outcome !== 'completed') {
+      events.externalHydrationTraversal({
+        xrpcEndpoint: xrpcEndpoint ?? 'unknown',
+        root,
+        outcome,
+        durationMs: performance.now() - start,
+        recordLookups: owned.recordLookups,
+        batches: owned.batches,
+        maxPass: owned.maxPass,
+        roots: owned.roots,
+        rootsResolved: owned.rootsResolved,
+        dependencies: owned.dependencies,
+        dependenciesResolved: owned.dependenciesResolved,
+      })
     }
   }
 }
@@ -337,14 +547,9 @@ function parseGenericRecord(
   }
 }
 
-const emptySiteStandardRecords = (): SiteStandardRecords => ({
-  documents: new HydrationMap(),
-  publications: new HydrationMap(),
-})
-
 const siteStandardKind = (
   uri: string,
-): keyof SiteStandardRecords | undefined => {
+): 'documents' | 'publications' | undefined => {
   const parsed = parseAtUriString(uri)
   if (!parsed.success) return undefined
   switch (parsed.value.collection) {
@@ -355,15 +560,6 @@ const siteStandardKind = (
     default:
       return undefined
   }
-}
-
-/** The AT-URI of the publication a document's `site` field points at. */
-const publicationUriFromSite = (value: string): AtUriString | undefined => {
-  const parsed = parseAtUriString(value)
-  return parsed.success &&
-    parsed.value.collection === site.standard.publication.$type
-    ? (value as AtUriString)
-    : undefined
 }
 
 /**
@@ -379,189 +575,150 @@ const matchRecordInfo = <TSchema extends RecordSchema>(
     ? { ...info, record: info.record }
     : null
 
-/**
- * Store a generic record in the map matching its collection. Records failing
- * Lexicon validation are stored as null.
- */
-const setSiteStandardRecord = (
-  out: SiteStandardRecords,
-  uri: string,
-  key: string,
-  info: ExternalRecord | null | undefined,
-) => {
-  switch (siteStandardKind(uri)) {
-    case 'documents':
-      out.documents.set(key, matchRecordInfo(site.standard.document.main, info))
-      break
-    case 'publications':
-      out.publications.set(
-        key,
-        matchRecordInfo(site.standard.publication.main, info),
-      )
-      break
-  }
+export type AssociatedSiteStandardRecord<T> = {
+  ref: { uri: AtUriString; cid: string }
+  info: T
 }
 
 /**
- * Read-path resolution: caller pinned a set of `(uri, cid)` strongRefs in
- * the post at write time, and we honor those exact versions. Any pair
- * that doesn't structurally agree is rejected, so downstream callers can
- * trust the returned shape.
- *
- * Same observable contract as
- * `getSiteStandardRecordsFromHydrationMapsByDocumentUri` (the compose-path
- * sister) — both functions guarantee that a returned `(doc, pub)` pair
- * has matching site/uri, and reject orphan docs that claim a
- * non-hydrated publication. They differ only in how upstream availability
- * is asserted: this one trusts caller-supplied refs; the sister derives
- * everything from the dataplane response.
- *
- * Pairing rules:
- * - Both slots referenced: `doc.site` must equal `publication.ref.uri`,
- *   else both come back `undefined`.
- * - Doc with at-uri `site` referenced but no matching publication ref:
- *   reject the whole pairing (doc claims a publication that should have
- *   been pinned, but wasn't).
- * - Loose doc (web-URL `site`) referenced: publication stays `undefined`.
- * - Only a publication referenced: document stays `undefined`.
- *
- * Each returned slot carries the matching `ref` so callers can recover
- * the owner DID for blob-cdn URL building, etc.
+ * Select one pinned embed root. Legacy publication-first pairs may put their
+ * document second; no other authored refs participate in hydration.
  */
-export const getSiteStandardRecordsFromHydrationMapsByRefs = (
-  associatedRefs: readonly { uri: AtUriString; cid: string }[] | undefined,
-  documents: SiteStandardDocuments | undefined,
-  publications: SiteStandardPublications | undefined,
+export function getExternalRootRef(
+  refs: readonly Required<ItemRef>[] | undefined,
+): Required<ItemRef> | undefined {
+  let root = refs?.[0]
+  if (!root) return undefined
+  if (siteStandardKind(root.uri) === 'publications') {
+    const second = refs?.[1]
+    if (second && siteStandardKind(second.uri) === 'documents') root = second
+  }
+  return isHydratableAssociatedRef(root) ? root : undefined
+}
+
+/** Select a pinned Standard.site root and its derived publication, if needed. */
+export function getSiteStandardRecordsFromRefs(
+  associatedRefs: readonly Required<ItemRef>[] | undefined,
+  records: ExternalRecordsByRef | undefined,
+  dependencies?: ExternalRecords,
 ): {
   document: AssociatedSiteStandardRecord<SiteStandardDocument> | undefined
   publication: AssociatedSiteStandardRecord<SiteStandardPublication> | undefined
-} => {
-  if (!associatedRefs?.length) {
-    return { document: undefined, publication: undefined }
+} {
+  const empty = { document: undefined, publication: undefined }
+  const ref = getExternalRootRef(associatedRefs)
+  if (!ref) return empty
+  const info = records?.get(genericRecordKey(ref))
+  if (siteStandardKind(ref.uri) === 'publications') {
+    const publication = matchRecordInfo(site.standard.publication.main, info)
+    return publication
+      ? { document: undefined, publication: { ref, info: publication } }
+      : empty
   }
-
-  // Resolve each ref against the hydration maps, taking the first hit on
-  // each side.
-  let document: AssociatedSiteStandardRecord<SiteStandardDocument> | undefined
-  let publication:
-    AssociatedSiteStandardRecord<SiteStandardPublication> | undefined
-  for (const ref of associatedRefs) {
-    const key = genericRecordKey(ref.uri, ref.cid)
-    if (!document) {
-      const hit = documents?.get(key)
-      if (hit) document = { ref, info: hit }
-    }
-    if (!publication) {
-      const hit = publications?.get(key)
-      if (hit) publication = { ref, info: hit }
-    }
-    if (document && publication) break
+  if (siteStandardKind(ref.uri) !== 'documents') return empty
+  const document = matchRecordInfo(site.standard.document.main, info)
+  if (!document) return empty
+  const documentSelection = { ref, info: document }
+  const docSite = document.record.site
+  if (!docSite.startsWith('at://')) {
+    return { document: documentSelection, publication: undefined }
   }
-
-  // Both refs resolved: enforce that the doc's `site` actually points at
-  // the supplied publication. Mismatch means the post was misconstructed
-  // (or tampered with), so reject the whole pairing.
-  if (document && publication) {
-    if (document.info.record.site !== publication.ref.uri) {
-      hydrationLogger.warn(
-        {
-          documentUri: document.ref.uri,
-          documentSite: document.info.record.site,
-          publicationUri: publication.ref.uri,
-        },
-        'site.standard byRefs lookup failed: doc.site does not match hydrated publication.uri',
-      )
-      return { document: undefined, publication: undefined }
-    }
+  const uri = recordUriOf(docSite, site.standard.publication.$type)
+  if (!uri) return empty
+  const publication = matchRecordInfo(
+    site.standard.publication.main,
+    dependencies?.get(uri),
+  )
+  if (!publication) return empty
+  return {
+    document: documentSelection,
+    publication: { ref: { uri, cid: publication.cid }, info: publication },
   }
+}
 
-  // Doc with at-uri `site` but no publication: the post should have
-  // pinned the publication too. Treat as misconstructed — same contract
-  // as the compose-path lookup.
-  if (document && !publication) {
-    const site = document.info.record.site
-    if (site && site.startsWith('at://')) {
-      hydrationLogger.warn(
-        { documentUri: document.ref.uri, documentSite: site },
-        'site.standard byRefs lookup failed: document.site is AT URI but no matching publication was hydrated',
-      )
-      return { document: undefined, publication: undefined }
-    }
+const parseWebpageAssociation = (
+  result: WebpageAssociationsResult,
+): WebpageAssociation =>
+  result.found
+    ? {
+        found: true,
+        finalUrl: result.finalUrl,
+        uris: result.uris,
+        observedAt: parseDate(result.observedAt),
+      }
+    : { found: false }
+
+const externalEmbedOf = (post: Post['record'] | undefined) => {
+  const embed = post?.embed
+  if (!embed) return
+  if (isExternalEmbedType(embed)) return embed.external
+  if (isRecordWithMediaType(embed) && isExternalEmbedType(embed.media)) {
+    return embed.media.external
   }
+}
 
-  return { document, publication }
+const externalAssociatedRefs = (
+  post: Post['record'],
+): { uri: AtUriString; cid: string }[] =>
+  externalEmbedOf(post)?.associatedRefs ?? []
+
+/**
+ * An exact ref needs a nonempty CID and a complete record URI in a DID repo,
+ * so malformed refs are skipped instead of becoming latest lookups.
+ */
+const isHydratableAssociatedRef = (ref: {
+  uri: string
+  cid: string
+}): boolean => {
+  if (!ref.cid) return false
+  const parsed = parseAtUriString(ref.uri)
+  if (!parsed.success) return false
+  const { authority, collection, rkey, query, hash } = parsed.value
+  return (
+    isDidString(authority) &&
+    !!collection &&
+    !!rkey &&
+    query === undefined &&
+    hash === undefined
+  )
 }
 
 /**
- * Compose-path resolution: no caller-supplied refs — the dataplane
- * returned the latest version of each record (including any
- * publications it auto-resolved from a document's `site` field). Take
- * the first hydrated document and pair it with the publication its
- * `site` field points at.
- *
- * Same observable contract as
- * `getSiteStandardRecordsFromHydrationMapsByRefs` (the read-path
- * sister) — both functions guarantee that a returned `(doc, pub)` pair
- * has matching site/uri, and reject orphan docs that claim a
- * non-hydrated publication. They differ only in how upstream
- * availability is asserted: this one walks whatever was returned by the
- * dataplane; the sister checks against caller-supplied refs.
- *
- * Pairing rules:
- * - Doc with at-uri `site`: must find a hydrated publication at that
- *   URI. If none was hydrated, the doc/publication chain is incomplete
- *   and the function returns `undefined` for both slots; the doc alone
- *   isn't useful without its source (can't verify the pub)
- * - Doc with web-URL `site` (loose): no publication.
- * - No doc hydrated: fall through to the first hydrated publication for
- *   the publication-only resolution flow.
+ * Collect embed URLs across all layers whose selected root satisfies
+ * `requiresWebpageAssociations`, deduped. Roots are selected as in rendering.
  */
-export const getSiteStandardRecordsFromHydrationMapsByDocumentUri = (
-  documents: SiteStandardDocuments | undefined,
-  publications: SiteStandardPublications | undefined,
-): {
-  document: AssociatedSiteStandardRecord<SiteStandardDocument> | undefined
-  publication: AssociatedSiteStandardRecord<SiteStandardPublication> | undefined
-} => {
-  // First hydrated doc.
-  let document: AssociatedSiteStandardRecord<SiteStandardDocument> | undefined
-  for (const [key, info] of documents ?? []) {
-    if (!info) continue
-    document = { ref: parseGenericRecordKey(key), info }
-    break
-  }
-
-  let publication:
-    AssociatedSiteStandardRecord<SiteStandardPublication> | undefined
-  if (document) {
-    const site = document.info.record.site
-    if (site && site.startsWith('at://')) {
-      // Doc declared an at-uri publication; we need it.
-      for (const [key, info] of publications ?? []) {
-        if (!info) continue
-        const ref = parseGenericRecordKey(key)
-        if (ref.uri === site) {
-          publication = { ref, info }
-          break
-        }
-      }
-      if (!publication) {
-        hydrationLogger.warn(
-          { documentUri: document.ref.uri, documentSite: site },
-          'site.standard byDocumentUri lookup failed: document.site is AT URI but no matching publication was hydrated',
-        )
-        return { document: undefined, publication: undefined }
-      }
-    }
-    // else: loose doc (web-URL site), no publication needed.
-  } else {
-    // Publication-only flow: no doc, take the first hydrated publication.
-    for (const [key, info] of publications ?? []) {
-      if (!info) continue
-      publication = { ref: parseGenericRecordKey(key), info }
-      break
+export const webpageAssociationUrlsFromPosts = (
+  requiresWebpageAssociations: (root: Required<ItemRef>) => boolean,
+  ...postLayers: Posts[]
+): string[] => {
+  const urls = new Set<string>()
+  for (const layer of postLayers) {
+    for (const item of layer.values()) {
+      const external = externalEmbedOf(item?.record)
+      const root = getExternalRootRef(external?.associatedRefs)
+      if (external && root && requiresWebpageAssociations(root))
+        urls.add(external.uri)
     }
   }
+  return [...urls]
+}
 
-  return { document, publication }
+/** Collect one root per post across all layers, deduped by exact ref. */
+export const externalAssociatedRefsFromPosts = (
+  ...postLayers: Posts[]
+): Required<ItemRef>[] => {
+  const seen = new Set<string>()
+  const out: Required<ItemRef>[] = []
+  for (const layer of postLayers) {
+    for (const item of layer.values()) {
+      if (!item) continue
+      const ref = getExternalRootRef(externalAssociatedRefs(item.record))
+      if (!ref) continue
+      const key = genericRecordKey(ref)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ uri: ref.uri, cid: ref.cid })
+    }
+  }
+  return out
 }

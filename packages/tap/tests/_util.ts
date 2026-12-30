@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { WebSocketServer } from 'ws'
 import type { HandlerOpts } from '../src/channel.js'
 import type { IdentityEvent, RecordEvent } from '../src/types.js'
@@ -40,17 +41,17 @@ export const createIdentityEvent = (): IdentityEvent => ({
   status: 'active',
 })
 
-export async function createWebSocketServer() {
-  return new Promise<WebSocketServer & AsyncDisposable>((resolve, reject) => {
-    const server = new WebSocketServer({ port: 0 }, () => {
-      server.off('error', reject)
-      resolve(
-        Object.defineProperty(server, Symbol.asyncDispose, {
-          value: disposeWebSocketServer,
-        }) as WebSocketServer & AsyncDisposable,
-      )
-    }).once('error', reject)
-  })
+export async function createWebSocketServer(): Promise<
+  WebSocketServer & AsyncDisposable
+> {
+  await using stack = new AsyncDisposableStack()
+  const server = new WebSocketServer({ port: 0 })
+  stack.defer(() => disposeWebSocketServer.call(server))
+  await once(server, 'listening')
+  const resources = stack.move()
+  return Object.defineProperty(server, Symbol.asyncDispose, {
+    value: () => resources.disposeAsync(),
+  }) as WebSocketServer & AsyncDisposable
 }
 
 async function disposeWebSocketServer(this: WebSocketServer) {

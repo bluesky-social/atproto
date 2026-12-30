@@ -1,21 +1,19 @@
-import assert from 'node:assert'
+import { assert, describe, expect } from 'vitest'
 import type { AtUri } from '@atproto/api'
-import { type SeedClient, TestNetworkNoAppView } from '@atproto/dev-env'
 import * as repo from '@atproto/repo'
 import { isValidDid } from '@atproto/syntax'
 import { Subscription } from '@atproto/xrpc-server'
 import { com } from '../../src/lexicons.js'
+import { noAppViewTest } from '../_fixtures.js'
 import basicSeed from '../seeds/basic.js'
 
-describe('invertible ops', () => {
-  let network: TestNetworkNoAppView
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetworkNoAppView.create({
-      dbPostgresSchema: 'repo_invertible_ops',
-    })
-    sc = network.getSeedClient()
+// The test inverts the commits these writes put on the firehose, without
+// reading the seed client: they are written before the first test.
+const it = noAppViewTest.extend(
+  'commits',
+  { scope: 'file', auto: true },
+  async ({ network }) => {
+    const sc = network.getSeedClient()
     await basicSeed(sc)
 
     let posts: AtUri[] = []
@@ -40,13 +38,11 @@ describe('invertible ops', () => {
     }
 
     await network.processAll()
-  })
+  },
+)
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('works', async () => {
+describe('invertible ops', () => {
+  it('works', async ({ network }) => {
     const currSeq = (await network.pds.ctx.sequencer.curr()) ?? 0
 
     const sub = new Subscription({

@@ -1,47 +1,45 @@
 import assert from 'node:assert'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { AppBskyFeedDefs, type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { AppBskyFeedDefs, ids } from '@atproto/api'
+import { usersSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
-describe('views with thread gating', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_thread_gating',
-    })
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await sc.createAccount('eve', {
-      handle: 'eve.test',
-      email: 'eve@eve.com',
-      password: 'hunter2',
-    })
+const it = networkTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  await sc.follow(sc.dids.carol, sc.dids.alice)
+  await sc.follow(sc.dids.alice, sc.dids.carol)
+  await sc.follow(sc.dids.bob, sc.dids.carol)
+  await sc.createAccount('eve', {
+    handle: 'eve.test',
+    email: 'eve@eve.com',
+    password: 'hunter2',
+  })
+})
+  // check that replyDisabled state is applied correctly in a simple method like getPosts
+  .extend('checkReplyDisabled', { scope: 'file' }, async ({ network }) => {
+    const agent = network.bsky.getAgent()
+    return async (uri: string, user: string, blocked: boolean | undefined) => {
+      const res = await agent.api.app.bsky.feed.getPosts(
+        { uris: [uri] },
+        {
+          headers: await network.serviceHeaders(user, ids.AppBskyFeedGetPosts),
+        },
+      )
+      expect(res.data.posts[0].viewer?.replyDisabled).toBe(blocked)
+    }
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+describe('views with thread gating', () => {
+  it.beforeEach(({ network }) => network.processAll())
 
-  // check that replyDisabled state is applied correctly in a simple method like getPosts
-  const checkReplyDisabled = async (
-    uri: string,
-    user: string,
-    blocked: boolean | undefined,
-  ) => {
-    const res = await agent.api.app.bsky.feed.getPosts(
-      { uris: [uri] },
-      { headers: await network.serviceHeaders(user, ids.AppBskyFeedGetPosts) },
-    )
-    expect(res.data.posts[0].viewer?.replyDisabled).toBe(blocked)
-  }
-
-  it('applies gate for empty rules.', async () => {
+  it('applies gate for empty rules.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'empty rules')
     const { uri: threadgateUri } =
       await pdsAgent.api.app.bsky.feed.threadgate.create(
@@ -71,7 +69,12 @@ describe('views with thread gating', () => {
     await checkReplyDisabled(post.ref.uriStr, sc.dids.alice, true)
   })
 
-  it('does not generate notifications when post violates threadgate.', async () => {
+  it('does not generate notifications when post violates threadgate.', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'notifications')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -103,7 +106,13 @@ describe('views with thread gating', () => {
     expect(notificationFromReply).toBeUndefined()
   })
 
-  it('applies gate for mention rule.', async () => {
+  it('applies gate for mention rule.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(
       sc.dids.carol,
       'mention rules @carol.test @dan.test',
@@ -180,7 +189,13 @@ describe('views with thread gating', () => {
     expect(reply.post.uri).toEqual(danReply.ref.uriStr)
   })
 
-  it('applies gate for following rule.', async () => {
+  it('applies gate for following rule.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'following rule')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -241,7 +256,13 @@ describe('views with thread gating', () => {
     expect(reply.post.uri).toEqual(aliceReply.ref.uriStr)
   })
 
-  it('applies gate for follower rule.', async () => {
+  it('applies gate for follower rule.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'follower rule')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -305,7 +326,13 @@ describe('views with thread gating', () => {
     expect(reply.post.uri).toEqual(aliceReply.ref.uriStr)
   })
 
-  it('applies gate for list rule.', async () => {
+  it('applies gate for list rule.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'list rule')
     // setup lists to allow alice and dan
     const listA = await pdsAgent.api.app.bsky.graph.list.create(
@@ -424,7 +451,13 @@ describe('views with thread gating', () => {
     )
   })
 
-  it('applies gate for unknown list rule.', async () => {
+  it('applies gate for unknown list rule.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'unknown list rules')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -466,7 +499,13 @@ describe('views with thread gating', () => {
     await checkReplyDisabled(post.ref.uriStr, sc.dids.alice, true)
   })
 
-  it('applies gate for multiple rules.', async () => {
+  it('applies gate for multiple rules.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'multi rules @dan.test', [
       {
         index: { byteStart: 12, byteEnd: 21 },
@@ -586,7 +625,13 @@ describe('views with thread gating', () => {
     )
   })
 
-  it('applies gate for missing rules, takes no action.', async () => {
+  it('applies gate for missing rules, takes no action.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'missing rules')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -622,7 +667,13 @@ describe('views with thread gating', () => {
     expect(reply.post.uri).toEqual(aliceReply.ref.uriStr)
   })
 
-  it('applies gate after root post is deleted.', async () => {
+  it('applies gate after root post is deleted.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     // @NOTE also covers rule application more than one level deep
     const post = await sc.post(sc.dids.carol, 'following rule w/ post deletion')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
@@ -699,7 +750,13 @@ describe('views with thread gating', () => {
     expect(reply.post.uri).toEqual(aliceReply.ref.uriStr)
   })
 
-  it('does not apply gate to original poster.', async () => {
+  it('does not apply gate to original poster.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'empty rules')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -735,7 +792,13 @@ describe('views with thread gating', () => {
     expect(reply.post.uri).toEqual(selfReply.ref.uriStr)
   })
 
-  it('displays gated posts in feed and thread anchor without reply context.', async () => {
+  it('displays gated posts in feed and thread anchor without reply context.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post = await sc.post(sc.dids.carol, 'following rule')
     await pdsAgent.api.app.bsky.feed.threadgate.create(
       { repo: sc.dids.carol, rkey: post.ref.uri.rkey },
@@ -793,7 +856,13 @@ describe('views with thread gating', () => {
     expect(feedItem.reply).toBeUndefined()
   })
 
-  it('does not apply gate unless it matches post rkey.', async () => {
+  it('does not apply gate unless it matches post rkey.', async ({
+    network,
+    sc,
+    checkReplyDisabled,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const postA = await sc.post(sc.dids.carol, 'ungated a')
     const postB = await sc.post(sc.dids.carol, 'ungated b')
     await pdsAgent.api.app.bsky.feed.threadgate.create(

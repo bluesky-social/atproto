@@ -19,7 +19,8 @@ import type {
   ComAtprotoModerationCreateReport,
   ComAtprotoRepoStrongRef,
 } from '@atproto/api'
-import type { CidString, Client } from '@atproto/lex'
+import type { Client } from '@atproto/lex-client'
+import type { CidString } from '@atproto/lex-schema'
 import type { BlobRef } from '@atproto/lexicon'
 import {
   AtUri,
@@ -410,7 +411,7 @@ export class SeedClient<
       headers: this.getHeaders(by),
       encoding,
     } as any)
-    return { image: res.data.blob, alt: filePath }
+    return { image: res.data.blob, alt: path.basename(filePath) }
   }
 
   async like(

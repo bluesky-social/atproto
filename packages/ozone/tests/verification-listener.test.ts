@@ -1,89 +1,90 @@
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import type { IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
+import { assert, describe, expect } from 'vitest'
 import { type WebSocket, WebSocketServer } from 'ws'
-import type { AppBskyGraphVerification, AtpAgent } from '@atproto/api'
+import type { AppBskyGraphVerification } from '@atproto/api'
 import { wait } from '@atproto/common'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { usersSeed } from '@atproto/dev-env'
+import { type NetworkOptions, ozoneTestWithSeed } from './_fixtures.js'
 import { forSnapshot } from './_util.js'
 
-describe('verification-listener', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let adminAgent: AtpAgent
-  let jetstream: WebSocketServer
-  let relay: WebSocket
-  let terminator: HttpTerminator
+async function nextConnection(server: WebSocketServer) {
+  const [socket, request] = (await once(server, 'connection', {
+    signal: AbortSignal.timeout(30_000),
+  })) as [WebSocket, IncomingMessage]
+  assert(request.url)
+  const params = new URL(request.url, 'ws://localhost').searchParams
+  return { socket, params }
+}
 
-  beforeAll(async () => {
-    const server = createServer()
-    terminator = createHttpTerminator({ server })
-
-    await once(server.listen(0), 'listening')
-    const jetstreamPort = (server.address() as AddressInfo).port
-
-    jetstream = new WebSocketServer({ server })
-    const relayPromise = new Promise<WebSocket>((resolve, reject) => {
-      const cleanup = () => {
-        jetstream.off('connection', onConnection)
-        jetstream.off('error', onError)
-      }
-
-      const onConnection = (ws: WebSocket) => {
-        cleanup()
-        resolve(ws)
-      }
-
-      const onError = (err: Error) => {
-        cleanup()
-        reject(err)
-      }
-
-      jetstream.on('connection', onConnection)
-      jetstream.on('error', onError)
+const it = ozoneTestWithSeed(async (sc) => {
+  await usersSeed(sc)
+  await sc.network.ozone.addAdminDid(sc.dids.alice)
+})
+  // A jetstream for the verification listener of the network to connect to.
+  .extend('jetstream', { scope: 'file' }, async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    stack.defer(() => {
+      for (const socket of server.clients) socket.terminate()
+      const { promise, resolve, reject } = Promise.withResolvers<void>()
+      server.close((err) => (err ? reject(err) : resolve()))
+      return promise
     })
-    relayPromise.catch(() => {})
-
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_verification_listener_test',
+    await once(server, 'listening')
+    const { port } = server.address() as AddressInfo
+    const initial = nextConnection(server)
+    initial.catch(() => {})
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+    return { port, server, initial }
+  })
+  .extend(
+    'networkOptions',
+    { scope: 'file' },
+    ({ jetstream }): NetworkOptions => ({
       ozone: {
         verifierUrl: 'http://localhost:2583',
         verifierDid: 'did:example:verifier',
         verifierPassword: 'test',
-        jetstreamUrl: `ws://localhost:${jetstreamPort}`,
+        jetstreamUrl: `ws://127.0.0.1:${jetstream.port}`,
       },
-    })
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-
-    adminAgent = network.pds.getAgent()
+    }),
+  )
+  .extend('adminAgent', { scope: 'file' }, async ({ network, sc }) => {
+    const adminAgent = network.pds.getAgent()
     await adminAgent.login({
       identifier: sc.accounts[sc.dids.alice].handle,
       password: sc.accounts[sc.dids.alice].password,
     })
-    await network.ozone.addAdminDid(sc.dids.alice)
-
-    relay = await relayPromise
+    return adminAgent
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-  afterAll(async () => relay.close())
-  afterAll(async () => terminator?.terminate())
+describe('verification-listener', () => {
+  it.beforeEach(async ({ network }) => network.processAll())
 
-  it('indexes new and revoked verifications', async () => {
+  it('indexes new and revoked verifications', async ({
+    network,
+    sc,
+    adminAgent,
+    jetstream,
+  }) => {
+    const { socket: relay, params } = await jetstream.initial
     const { verificationListener } = network.ozone.daemon.ctx
+    const start = await verificationListener?.getCursor()
+    assert(start != null)
+    expect(params.get('cursor')).toBe(String(start - 5_000_000))
     const createEvent = {
       kind: 'commit',
       did: sc.dids.bob,
-      time_us: 123456789,
+      time_us: Date.now() * 1000 + 1,
       commit: {
         rev: 'xyz',
         operation: 'create',
         collection: 'app.bsky.graph.verification',
         rkey: 'abcdefg',
-        cid: 'xyz',
+        cid: 'bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a',
         record: {
           $type: 'app.bsky.graph.verification',
           subject: sc.dids.alice,
@@ -96,7 +97,7 @@ describe('verification-listener', () => {
     const deleteEvent = {
       kind: 'commit',
       did: sc.dids.bob,
-      time_us: 123456799,
+      time_us: createEvent.time_us + 10,
       commit: {
         rev: 'yza',
         operation: 'delete',
@@ -125,7 +126,7 @@ describe('verification-listener', () => {
         (item) => item.issuer === sc.dids.bob && item.subject === sc.dids.alice,
       )
       if (
-        cursor === 123456799 &&
+        cursor === deleteEvent.time_us &&
         verification?.revokedAt &&
         verification.revokedBy === sc.dids.bob
       ) {
@@ -134,7 +135,8 @@ describe('verification-listener', () => {
       if (attempt < 19) await wait(50)
     }
 
-    expect(cursor).toEqual(123456799)
+    expect(cursor).toBe(deleteEvent.time_us)
+    assert(verification)
     expect(verification).toEqual(
       expect.objectContaining({
         revokedAt: expect.any(String),
@@ -142,9 +144,65 @@ describe('verification-listener', () => {
       }),
     )
 
-    const listenerCursor = await verificationListener?.getCursor()
-
-    expect(listenerCursor).toEqual(123456799)
     expect(forSnapshot([verification])).toMatchSnapshot()
+
+    const reconnect = nextConnection(jetstream.server)
+    relay.close(1001, 'restarting')
+    const resumed = await reconnect
+    expect(resumed.params.get('cursor')).toBe(
+      String(deleteEvent.time_us - 5_000_000),
+    )
+    expect(resumed.params.getAll('wantedCollections')).toEqual([
+      deleteEvent.commit.collection,
+    ])
+
+    expect(start).toBeGreaterThan(0)
+    expect(start).toBeLessThan(createEvent.time_us)
+
+    // A second daemon racing to initialize must not skip the backlog.
+    expect(
+      await verificationService.initializeFirehoseCursor(deleteEvent.time_us),
+    ).toBe(false)
+    expect(
+      await verificationService.initializeFirehoseCursor(
+        deleteEvent.time_us + 1000,
+      ),
+    ).toBe(false)
+
+    // A stale checkpoint write must return the durable high-water mark.
+    expect(
+      await verificationService.updateFirehoseCursor(createEvent.time_us),
+    ).toBe(deleteEvent.time_us)
+
+    // Replay the inclusive boundary, then a distinct event at the same time.
+    const nextCreate = {
+      ...createEvent,
+      time_us: deleteEvent.time_us,
+      commit: { ...createEvent.commit, rkey: 'second' },
+    }
+    const nextDelete = {
+      ...deleteEvent,
+      time_us: deleteEvent.time_us + 1,
+      commit: { ...deleteEvent.commit, rkey: nextCreate.commit.rkey },
+    }
+    resumed.socket.send(JSON.stringify(deleteEvent))
+    resumed.socket.send(JSON.stringify(nextCreate))
+    resumed.socket.send(JSON.stringify(nextDelete))
+    await expect
+      .poll(() => verificationListener?.getCursor())
+      .toBe(nextDelete.time_us)
+    const results = await adminAgent.tools.ozone.verification.listVerifications(
+      {},
+    )
+    const byIssuer = results.data.verifications.filter(
+      (v) => v.issuer === sc.dids.bob,
+    )
+    expect(byIssuer).toHaveLength(2)
+    expect(byIssuer.find((v) => v.uri === verification.uri)?.revokedAt).toBe(
+      verification.revokedAt,
+    )
+    expect(byIssuer.find((v) => v.uri.endsWith('/second'))?.revokedBy).toBe(
+      sc.dids.bob,
+    )
   })
 })

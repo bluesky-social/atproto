@@ -6,36 +6,49 @@ import {
 } from '@atproto/did'
 import {
   type Fetch,
-  bindFetch,
+  type GetSafeFetchOptions,
+  createTimedFetch,
   fetchJsonProcessor,
   fetchJsonZodProcessor,
+  fetchMaxSizeProcessor,
   fetchOkProcessor,
+  getSafeFetch,
 } from '@atproto-labs/fetch'
 import { pipe } from '@atproto-labs/pipe'
 import type { DidMethod, ResolveDidOptions } from '../did-method.js'
 
+/**
+ * Bounds on fetching a DID document, whatever the `safeFetch` used: it may be
+ * unbounded (e.g. the SSRF-only default of `NodeOAuthClient`, meant for the
+ * requests sent to a PDS). A DID document lists a few keys and services, and
+ * is served as a static document: 256 KiB and 10 seconds leave room to spare,
+ * while bounding what a hostile host can make us wait for and buffer.
+ */
+export const DID_WEB_DOCUMENT_TIMEOUT = 10e3
+export const DID_WEB_DOCUMENT_MAX_SIZE = 256 * 1024
+
 const fetchSuccessHandler = pipe(
   fetchOkProcessor(),
+  fetchMaxSizeProcessor(DID_WEB_DOCUMENT_MAX_SIZE),
   fetchJsonProcessor(/^application\/(did\+ld\+)?json$/),
   fetchJsonZodProcessor(didDocumentValidator),
 )
 
-export type DidWebMethodOptions = {
-  fetch?: Fetch
+export type DidWebMethodOptions = GetSafeFetchOptions & {
   /** @default true */
   allowHttp?: boolean
 }
 
 export class DidWebMethod implements DidMethod<'web'> {
-  protected readonly fetch: Fetch<unknown>
+  protected readonly safeFetch: Fetch
   protected readonly allowHttp: boolean
 
-  constructor({
-    fetch = globalThis.fetch,
-    allowHttp = true,
-  }: DidWebMethodOptions = {}) {
-    this.fetch = bindFetch(fetch)
-    this.allowHttp = allowHttp
+  constructor(options?: DidWebMethodOptions) {
+    this.safeFetch = createTimedFetch(
+      DID_WEB_DOCUMENT_TIMEOUT,
+      getSafeFetch(options),
+    )
+    this.allowHttp = options?.allowHttp ?? true
   }
 
   async resolve(did: Did<'web'>, options?: ResolveDidOptions) {
@@ -54,11 +67,13 @@ export class DidWebMethod implements DidMethod<'web'> {
     // "localhost", or resolves to a private IP address, the fetch function is
     // responsible for handling it.
 
-    return this.fetch(didDocumentUrl, {
-      redirect: 'error',
-      headers: { accept: 'application/did+ld+json,application/json' },
-      signal: options?.signal,
-    }).then(fetchSuccessHandler)
+    return this.safeFetch
+      .call(null, didDocumentUrl, {
+        redirect: 'error',
+        headers: { accept: 'application/did+ld+json,application/json' },
+        signal: options?.signal,
+      })
+      .then(fetchSuccessHandler)
   }
 }
 

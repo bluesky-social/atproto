@@ -1,359 +1,387 @@
-import { chunkArray, mapDefined } from '@atproto/common'
-import { type AtUriString, type NsidString, l } from '@atproto/lex'
-import { AtUri } from '@atproto/syntax'
+import type { IncomingHttpHeaders } from 'node:http'
+import { mapDefined, noUndefinedVals } from '@atproto/common'
+import { type AtUriString, type DidString, l } from '@atproto/lex-schema'
 import {
+  ForbiddenError,
   MethodNotImplementedError,
   type Server,
   UpstreamFailureError,
   UpstreamTimeoutError,
 } from '@atproto/xrpc-server'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  createTimedFetch,
+  fetchMaxSizeProcessor,
+} from '@atproto-labs/fetch-node'
+import { pipe } from '@atproto-labs/pipe'
 import type { AppContext } from '../../../../context.js'
-import type {
-  ExternalRecordBacklinks,
-  ExternalRecords,
-} from '../../../../hydration/external.js'
 import {
   type HydrateCtx,
-  type HydrationState,
   type Hydrator,
-  mergeManyStates,
+  mergeStates,
 } from '../../../../hydration/hydrator.js'
-import { HydrationMap } from '../../../../hydration/util.js'
-import { app, site, social } from '../../../../lexicons/index.js'
-import { uriToDid } from '../../../../util/uris.js'
+import { app, site } from '../../../../lexicons/index.js'
+import {
+  type HydrationFnInput,
+  type PresentationFnInput,
+  type SkeletonFnInput,
+  createPipeline,
+  noRules,
+} from '../../../../pipeline.js'
+import { recordUriOf } from '../../../../util/uris.js'
+import type { Views } from '../../../../views/index.js'
+import { resHeaders } from '../../../util.js'
+import { isAtmosphereContentVisible } from './atmosphere-visibility.js'
 
-const MAX_CONFIG_BYTES = 512 * 1024
-const MAX_ATMOSPHERE_RECORDS = 500
-const MAX_GALLERY_ITEMS = 10
-const MAX_PREVIEW_ACTORS = 3
-
+const MAX_LIST_ITEMS = 10
+const MAX_INPUT_ENTRIES = 100
+// Bounds on fetching the configuration of the Atmosphere Explore service, on
+// top of those of `ctx.federatedFetch` (5 MiB, and a longer backstop timeout):
+// the configuration is small, and the service answers quickly.
+const CONFIG_TIMEOUT = 5e3
+const CONFIG_MAX_SIZE = 512 * 1024
 const groupSchema = l.object({
-  featured: l.boolean(),
-  uris: l.array(l.unknown(), { maxLength: 100 }),
+  canonicalUri: l.optional(l.unknown()),
+  tags: l.optional(l.array(l.string({ maxLength: 128 }), { maxLength: 100 })),
+  locations: l.optional(
+    l.array(l.string({ maxLength: 16 }), { maxLength: 100 }),
+  ),
 })
+// @NOTE `did` hydrates the app's profile; null and absent mean no profile.
+const appDidSchema = l.optional(l.nullable(l.string({ format: 'did' })))
+// @NOTE Validate entries independently so one malformed item cannot fail siblings.
 const configSchema = l.object({
-  announcementBanner: l.optional(
-    app.bsky.unspecced.getAtmosphereExploreTab.announcementBanner,
-  ),
-  articles: l.optional(l.array(groupSchema, { maxLength: 100 })),
-  publications: l.optional(l.array(groupSchema, { maxLength: 100 })),
-  photos: l.optional(l.array(groupSchema, { maxLength: 100 })),
-  livestreams: l.optional(l.array(groupSchema, { maxLength: 100 })),
-  apps: l.optional(
-    l.array(app.bsky.unspecced.getAtmosphereExploreTab.appCard, {
-      maxLength: 100,
-    }),
-  ),
+  publications: l.optional(l.unknown()),
+  apps: l.optional(l.unknown()),
 })
-type RecordGroup = { featured: boolean; uris: AtUriString[] }
 
 export default function (server: Server, ctx: AppContext) {
-  // @NOTE The wrapper caps decoded response bytes, including compressed bodies.
-  const fetchConfig = safeFetchWrap({
-    timeout: 5000,
-    responseMaxSize: MAX_CONFIG_BYTES,
-  })
+  const getExplore = createPipeline(skeleton, hydration, noRules, presentation)
+  const fetchExploreTabSkeleton = createFetchExploreTabSkeleton(ctx)
+
   server.add(app.bsky.unspecced.getAtmosphereExploreTab, {
-    auth: ctx.authVerifier.standardOptional,
-    handler: async ({ auth, params, req, signal }) => {
+    auth: ctx.authVerifier.standardReadOptional(),
+    handler: async ({ auth, req, signal }) => {
+      const viewer = auth.credentials.iss
+      const features = ctx.featureGatesClient.scope(
+        ctx.featureGatesClient.parseUserContextFromHandler({ viewer, req }),
+      )
+      if (!features.checkGate(features.Gate.AtmosphereScreenEndpointsEnable)) {
+        throw new ForbiddenError('Atmosphere Explore is not enabled')
+      }
       const service = ctx.cfg.atmosphereExploreTabService
       if (!service)
         throw new MethodNotImplementedError(
           'Atmosphere Explore service not configured',
         )
-      let body: unknown
+      let workerUrl: URL
       try {
-        const url = new URL(service)
-        if (params.countryCode !== undefined) {
-          url.searchParams.set('countryCode', params.countryCode)
-        }
-        if (params.regionCode !== undefined) {
-          url.searchParams.set('regionCode', params.regionCode)
-        }
-        const response = await fetchConfig(url, {
-          headers: { accept: 'application/json' },
-          redirect: 'error',
-          signal,
-        })
-        if (!response.ok) {
-          await response.body?.cancel()
-          throw new UpstreamFailureError(
-            `Atmosphere Explore service returned HTTP ${response.status}`,
-          )
-        }
-        body = await response.json()
-      } catch (err) {
-        if (err instanceof UpstreamFailureError) throw err
-        if (
-          err instanceof Error &&
-          (err.name === 'TimeoutError' || err.name === 'AbortError')
-        ) {
-          throw new UpstreamTimeoutError('Atmosphere Explore request timed out')
-        }
+        // @NOTE Location filtering happens locally; fetch the full config as-is.
+        workerUrl = new URL(service)
+      } catch {
         throw new UpstreamFailureError(
           'Unable to fetch Atmosphere Explore configuration',
         )
       }
-      const parsed = configSchema.safeParse(body)
-      if (!parsed.success)
-        throw new UpstreamFailureError(
-          'Invalid Atmosphere Explore configuration',
-        )
-      const config = parsed.value
-      const groups = [
-        ...(config.articles ?? []),
-        ...(config.publications ?? []),
-        ...(config.photos ?? []),
-        ...(config.livestreams ?? []),
-      ]
-      if (
-        groups.reduce((count, group) => count + group.uris.length, 0) >
-        MAX_ATMOSPHERE_RECORDS
-      ) {
-        throw new UpstreamFailureError(
-          'Atmosphere Explore configuration exceeds its record limit',
-        )
-      }
-      const articles = completeGroups(config.articles)
-      const publications = completeGroups(config.publications)
-      const photos = completeGroups(
-        config.photos?.map((group) => ({
-          ...group,
-          // @NOTE Gallery membership comes from backlinks, not loose CMS photo URIs.
-          uris: mapDefined(group.uris, (input) => {
-            const uri = recordUri(input)
-            return uri &&
-              new AtUri(uri).collection === social.grain.gallery.$type
-              ? uri
-              : undefined
-          }),
-        })),
-      )
-      const livestreams = completeGroups(config.livestreams)
-      const uris = [
-        ...new Set(
-          [...articles, ...publications, ...photos, ...livestreams].flatMap(
-            ({ uris }) => uris,
-          ),
-        ),
-      ]
       const hydrateCtx = await ctx.hydrator.createContext({
-        viewer: auth.credentials.iss,
+        viewer,
         labelers: ctx.reqLabelers(req),
+        features,
+        xrpcEndpoint: app.bsky.unspecced.getAtmosphereExploreTab.$lxm,
       })
-      const state = await hydrateAtmosphere(uris, hydrateCtx, ctx.hydrator)
-      const now = Date.now()
-      const result: app.bsky.unspecced.getAtmosphereExploreTab.$OutputBody = {
-        announcementBanner: config.announcementBanner,
-        articles: mapDefined(articles, ({ featured, uris }) => {
-          const uri = articleUri(uris, state)
-          const view = uri
-            ? ctx.views.externalRecordView(uri, state, now)
-            : undefined
-          return view && app.bsky.embed.external.viewArticle.$isTypeOf(view)
-            ? { featured, view }
-            : undefined
-        }),
-        publications: mapDefined(publications, ({ featured, uris }) => {
-          const view =
-            uris.length === 1
-              ? ctx.views.externalRecordView(uris[0], state, now)
-              : undefined
-          return view &&
-            app.bsky.embed.external.viewArticlePublication.$isTypeOf(view)
-            ? { featured, view }
-            : undefined
-        }),
-        photos: mapDefined(photos, ({ featured, uris }) => {
-          const view =
-            uris.length === 1
-              ? ctx.views.externalRecordView(uris[0], state, now)
-              : undefined
-          return view &&
-            app.bsky.embed.external.viewGallery.$isTypeOf(view) &&
-            view.items.length
-            ? { featured, view }
-            : undefined
-        }),
-        livestreams: mapDefined(livestreams, ({ featured, uris }) => {
-          const view =
-            uris.length === 1
-              ? ctx.views.externalRecordView(uris[0], state, now)
-              : undefined
-          return view && app.bsky.embed.external.viewLivestream.$isTypeOf(view)
-            ? { featured, view }
-            : undefined
-        }),
-        apps: config.apps ?? [],
+      const result = await getExplore(
+        {
+          hydrateCtx,
+          workerUrl,
+          requestHeaders: req.headers,
+          location: {
+            countryCode: req.get('x-atproto-bsky-geo-country')?.trim(),
+            regionCode: req.get('x-atproto-bsky-geo-region')?.trim(),
+          },
+          signal,
+        },
+        {
+          hydrator: ctx.hydrator,
+          views: ctx.views,
+          fetchExploreTabSkeleton,
+        },
+      )
+      return {
+        encoding: 'application/json',
+        body: result,
+        headers: resHeaders({ labelers: hydrateCtx.labelers }),
       }
-      return { encoding: 'application/json', body: result }
     },
   })
 }
 
-function completeGroups(
-  groups: l.Infer<typeof groupSchema>[] = [],
-): RecordGroup[] {
-  return mapDefined(groups, ({ featured, uris }) => {
-    const valid = mapDefined(uris, recordUri)
-    if (!valid.length || valid.length !== uris.length) return
-    return { featured, uris: valid }
-  })
+async function skeleton({
+  ctx,
+  params,
+}: SkeletonFnInput<Context, Params>): Promise<SkeletonState> {
+  const config = await ctx.fetchExploreTabSkeleton(
+    params.workerUrl,
+    params.signal,
+  )
+  const select = createSelector(params.location, params.requestHeaders)
+  return {
+    // @NOTE Randomize candidates within priority buckets before selection's cap.
+    publications: shuffle(
+      mapDefined(select(shuffle(config.publications)), ({ canonicalUri }) => {
+        const uri = l.isAtUriString(canonicalUri)
+          ? recordUriOf(canonicalUri, site.standard.publication.$type)
+          : undefined
+        return uri ? { uri } : undefined
+      }),
+    ),
+    apps: config.apps.slice(0, MAX_LIST_ITEMS),
+  }
 }
 
-async function hydrateAtmosphere(
-  uris: AtUriString[],
-  ctx: HydrateCtx,
-  hydrator: Hydrator,
-): Promise<HydrationState> {
-  const records = await hydrateRecords(uris, hydrator)
-  const available = uris.filter((uri) => records.get(uri))
-  const counts = await hydrator.external.getAtmosphereBacklinkCounts(available)
-  const backlinks: ExternalRecordBacklinks = new HydrationMap()
+async function hydration({
+  ctx,
+  params,
+  skeleton,
+}: HydrationFnInput<Context, Params, SkeletonState>) {
+  const uris = [...new Set(skeleton.publications.map(({ uri }) => uri))]
+  const dids = [...new Set(mapDefined(skeleton.apps, ({ did }) => did))]
+  const [externalState, appProfileState] = await Promise.all([
+    ctx.hydrator.hydrateEmbedExternalViewFromUris(uris, params.hydrateCtx, {
+      knownInteractors: true,
+    }),
+    dids.length
+      ? ctx.hydrator.hydrateProfilesDetailed(dids, params.hydrateCtx, {
+          knownFollowersDids: dids,
+        })
+      : {},
+  ])
+  // @NOTE Detailed profile state wins any overlapping actor state.
+  return mergeStates(externalState, appProfileState)
+}
 
-  // @NOTE Bound fan-out as well as each backlink page; never scan a whole collection.
-  for (const batch of chunkArray(available, 8)) {
-    await Promise.all(
-      batch.map(async (uri) => {
-        const collection = new AtUri(uri).collection
-        const sources: { collection: NsidString; limit: number }[] = []
-        if (collection === site.standard.document.$type) {
-          sources.push({
-            collection: site.standard.graph.recommend.$type,
-            limit: MAX_PREVIEW_ACTORS,
-          })
-        } else if (collection === site.standard.publication.$type) {
-          sources.push({
-            collection: site.standard.graph.subscription.$type,
-            limit: MAX_PREVIEW_ACTORS,
-          })
-        } else if (collection === social.grain.gallery.$type) {
-          sources.push(
-            {
-              collection: social.grain.favorite.$type,
-              limit: MAX_PREVIEW_ACTORS,
-            },
-            {
-              collection: social.grain.gallery.item.$type,
-              limit: MAX_GALLERY_ITEMS,
-            },
-          )
-        }
-        const links: AtUriString[] = []
-        for (const { collection, limit } of sources) {
-          const page = await hydrator.external.getAtmosphereBacklinks(
-            uri,
-            collection,
-            { limit },
-          )
-          links.push(
-            ...mapDefined(page.backlinks.slice(0, limit), ({ uri: input }) => {
-              const uri = recordUri(input)
-              return uri && new AtUri(uri).collection === collection
-                ? uri
-                : undefined
-            }),
-          )
-        }
-        backlinks.set(uri, [...new Set(links)])
+function presentation({
+  ctx,
+  skeleton,
+  hydration: state,
+}: PresentationFnInput<
+  Context,
+  Params,
+  SkeletonState
+>): app.bsky.unspecced.getAtmosphereExploreTab.$OutputBody {
+  return {
+    // @NOTE These sections remain required by the response lexicon.
+    articles: { items: [] },
+    photos: { items: [] },
+    livestreams: { items: [] },
+    publications: {
+      items: mapDefined(skeleton.publications, ({ uri }) => {
+        if (!isAtmosphereContentVisible(ctx.views, uri, state)) return
+        const view = ctx.views.externalRecordView(uri, state)
+        return view &&
+          app.bsky.embed.external.viewArticlePublication.$isTypeOf(view)
+          ? { featured: false, view }
+          : undefined
       }),
-    )
+    },
+    apps: skeleton.apps.map(({ card, did }) => {
+      const profile = did ? ctx.views.profileDetailed(did, state) : undefined
+      return {
+        id: card.id,
+        title: card.title,
+        description: card.description,
+        logo: profile?.avatar ?? card.logo,
+        backgroundImage: profile?.banner ?? card.backgroundImage,
+        overlayColor: card.overlayColor,
+        textColor: card.textColor,
+        url: card.url,
+        category: card.category,
+        profile,
+      }
+    }),
   }
-  records.merge(
-    await hydrateRecords(
-      [...backlinks.values()].flatMap((uris) => uris ?? []),
-      hydrator,
-    ),
+}
+
+function createFetchExploreTabSkeleton({ federatedFetch }: AppContext) {
+  const configFetch = pipe(
+    createTimedFetch(CONFIG_TIMEOUT, federatedFetch),
+    fetchMaxSizeProcessor(CONFIG_MAX_SIZE),
   )
 
-  const photoUris: AtUriString[] = []
-  for (const [galleryUri, links] of backlinks) {
-    if (new AtUri(galleryUri).collection !== social.grain.gallery.$type)
-      continue
-    for (const uri of links ?? []) {
-      const item = social.grain.gallery.item.$ifMatches(
-        records.get(uri)?.record,
-      )
+  return async function fetchExploreTabSkeleton(
+    url: URL,
+    signal: AbortSignal,
+  ): Promise<ExploreConfig> {
+    try {
+      const response = await configFetch(url, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal,
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new UpstreamFailureError(
+          `Atmosphere Explore service returned HTTP ${response.status}`,
+        )
+      }
+      return normalizeConfig(await response.json())
+    } catch (err) {
+      if (err instanceof UpstreamFailureError) throw err
       if (
-        !item ||
-        item.gallery !== galleryUri ||
-        uriToDid(uri) !== uriToDid(galleryUri)
+        err instanceof Error &&
+        (err.name === 'TimeoutError' || err.name === 'AbortError')
+      ) {
+        throw new UpstreamTimeoutError('Atmosphere Explore request timed out')
+      }
+      throw new UpstreamFailureError(
+        'Unable to fetch Atmosphere Explore configuration',
       )
-        continue
-      const photoUri = recordUri(item.item)
-      if (
-        photoUri &&
-        new AtUri(photoUri).collection === social.grain.photo.$type
-      )
-        photoUris.push(photoUri)
     }
   }
-  records.merge(await hydrateRecords(photoUris, hydrator))
+}
 
-  const allUris = [...records.keys()]
-  const dids = [...new Set(allUris.map(uriToDid))]
-  const states: HydrationState[] = []
-  for (const batch of chunkArray(dids, 200)) {
-    states.push(await hydrator.hydrateProfilesBasic(batch, ctx))
-  }
-  for (const batch of chunkArray(allUris, MAX_ATMOSPHERE_RECORDS)) {
-    states.push({
-      labels: await hydrator.label.getLabelsForSubjects(batch, ctx.labelers),
-    })
-  }
+type Group = l.Infer<typeof groupSchema>
+type AppCard = app.bsky.unspecced.getAtmosphereExploreTab.AppCard
+type AppEntry = { card: AppCard; did?: DidString }
+type ExploreConfig = {
+  publications: Group[]
+  apps: AppEntry[]
+}
+
+/** Skip malformed worker entries, examining at most 100 per section. */
+function normalizeConfig(body: unknown): ExploreConfig {
+  const raw = configSchema.safeParse(body)
+  const config = raw.success ? raw.value : {}
+  const entries = (value: unknown): unknown[] =>
+    Array.isArray(value) ? value.slice(0, MAX_INPUT_ENTRIES) : []
   return {
-    ...mergeManyStates(...states),
-    ctx,
-    externalRecords: records,
-    externalRecordBacklinks: backlinks,
-    externalRecordBacklinkCounts: counts,
+    publications: entries(config.publications).flatMap((entry) => {
+      const result = groupSchema.safeParse(entry)
+      return result.success ? [result.value] : []
+    }),
+    apps: entries(config.apps).flatMap((entry) => {
+      const parsed = parseApp(entry)
+      return parsed ? [parsed] : []
+    }),
   }
 }
 
-async function hydrateRecords(
-  uris: AtUriString[],
-  hydrator: Hydrator,
-): Promise<ExternalRecords> {
-  const records: ExternalRecords = new HydrationMap()
-  for (const batch of chunkArray([...new Set(uris)], MAX_ATMOSPHERE_RECORDS)) {
-    records.merge(await hydrator.external.getRecordsByURI(batch))
-  }
-  return records
-}
+const APP_CARD_FIELDS = [
+  'id',
+  'title',
+  'description',
+  'logo',
+  'backgroundImage',
+  'overlayColor',
+  'textColor',
+  'url',
+  'category',
+] as const
 
-// @NOTE A publication hydrated for another CMS group must not complete this article.
-function articleUri(
-  uris: AtUriString[],
-  state: HydrationState,
-): AtUriString | undefined {
-  const documents = uris.filter(
-    (uri) => new AtUri(uri).collection === site.standard.document.$type,
-  )
-  const publications = uris.filter(
-    (uri) => new AtUri(uri).collection === site.standard.publication.$type,
-  )
-  if (
-    documents.length !== 1 ||
-    publications.length > 1 ||
-    documents.length + publications.length !== uris.length
-  )
+/** Keep featured cards' public fields and their optional internal profile DID. */
+function parseApp(entry: unknown): AppEntry | undefined {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry))
     return
-  const uri = documents[0]
-  const document = site.standard.document.$ifMatches(
-    state.externalRecords?.get(uri)?.record,
+  const raw = entry as Record<string, unknown>
+  if (raw.featured !== true) return
+  const did = appDidSchema.safeParse(raw.did)
+  if (!did.success) return
+  const card = app.bsky.unspecced.getAtmosphereExploreTab.appCard.safeParse(
+    noUndefinedVals(
+      Object.fromEntries(APP_CARD_FIELDS.map((key) => [key, raw[key]])),
+    ),
   )
-  if (!document) return
-  if (document.site.startsWith('at://')) {
-    if (document.site !== publications[0]) return
-  } else if (publications.length) return
-  return uri
+  if (!card.success) return
+  return { card: card.value, did: did.value ?? undefined }
 }
 
-function recordUri(value: unknown): AtUriString | undefined {
-  if (!l.isAtUriString(value)) return
-  const uri = new AtUri(value)
-  return uri.collection && uri.rkey && l.isDidString(uri.hostname)
-    ? value
-    : undefined
+type Context = {
+  hydrator: Hydrator
+  views: Views
+  fetchExploreTabSkeleton: ReturnType<typeof createFetchExploreTabSkeleton>
+}
+
+type Params = {
+  hydrateCtx: HydrateCtx
+  workerUrl: URL
+  requestHeaders: IncomingHttpHeaders
+  location: { countryCode?: string; regionCode?: string }
+  signal: AbortSignal
+}
+
+type SkeletonState = {
+  publications: { uri: AtUriString }[]
+  apps: AppEntry[]
+}
+
+function shuffle<T>(items: T[]): T[] {
+  const shuffled = [...items]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+  }
+  return shuffled
+}
+
+/** Select by location, topic, general, then untagged, before the hydration cap. */
+function createSelector(
+  location: Params['location'],
+  headers: IncomingHttpHeaders,
+) {
+  const topics = parseTopics(headers['x-atproto-bsky-topics'])
+  return (groups: Group[]): Group[] => {
+    const buckets: Group[][] = [[], [], [], []]
+    for (const group of groups) {
+      const bucket = selectionBucket(group, location, topics)
+      if (bucket !== undefined) buckets[bucket].push(group)
+    }
+    return buckets.flat().slice(0, MAX_LIST_ITEMS)
+  }
+}
+
+function selectionBucket(
+  { tags, locations }: Group,
+  location: Params['location'],
+  topics: Set<string>,
+): 0 | 1 | 2 | 3 | undefined {
+  if (locations?.length) {
+    if (!matchesLocation(locations, location)) return
+    return 0
+  }
+  if (tags?.some((tag) => topics.has(tag))) return 1
+  if (tags?.includes('general')) return 2
+  if (!tags?.length) return 3
+}
+
+function parseTopics(header: string | string[] | undefined): Set<string> {
+  const topics = new Set<string>()
+  for (const value of Array.isArray(header) ? header : [header ?? '']) {
+    // @NOTE Clients may append `;<updatedAt>` metadata to the tag list.
+    for (const token of value.split(';', 1)[0].split(',')) {
+      const topic = token.trim()
+      if (topic) topics.add(topic)
+    }
+  }
+  return topics
+}
+
+/** Match a country or country-region; a region alone never matches. */
+function matchesLocation(
+  locations: string[] | undefined,
+  { countryCode, regionCode }: Params['location'],
+): boolean {
+  const country = countryCode?.toUpperCase()
+  if (!locations?.length || !country) return false
+  let region = regionCode?.toUpperCase() || undefined
+  if (region?.includes('-')) {
+    const [regionCountry, subdivision] = region.split('-')
+    region = regionCountry === country ? subdivision : undefined
+  }
+  return locations.some((location) => {
+    const [locationCountry, locationRegion, ...rest] = location
+      .toUpperCase()
+      .split('-')
+    if (rest.length || locationCountry !== country) return false
+    return (
+      locationRegion === undefined || (!!region && locationRegion === region)
+    )
+  })
 }

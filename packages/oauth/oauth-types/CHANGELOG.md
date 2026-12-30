@@ -1,5 +1,40 @@
 # @atproto/oauth-types
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [[`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7), [`f31db2d`](https://github.com/bluesky-social/atproto/commit/f31db2d0d2abb54afbb802897aa2fe6a79c30ac7)]:
+  - @atproto/jwk@0.9.0
+
+## 0.9.0
+
+### Minor Changes
+
+- [#6120](https://github.com/bluesky-social/atproto/pull/6120) [`aff3451`](https://github.com/bluesky-social/atproto/commit/aff3451f3199cf985ede07c56159dd8c0d9dc65d) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Allow the `in` operator to discriminate the variants of `OAuthAuthorizationRequestQuery`
+  
+  The variants of `oauthAuthorizationRequestQuerySchema` remain mutually exclusive on input: a query carrying a `request_uri` is parsed as a reference to a pushed authorization request (ignoring any other authorization request parameter), one carrying a `request` as a request object, and queries carrying both are rejected. The parsed variants however no longer declare each other's parameters (as `undefined`), and no longer carry them when the input explicitly set them to `undefined`.
+  
+  **Breaking change**: `request_uri` and `request` can no longer be read from an `OAuthAuthorizationRequestQuery` before narrowing it. Use `'request_uri' in query` (or `'request' in query`) instead of `query.request_uri != null`.
+
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [[`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838), [`209184e`](https://github.com/bluesky-social/atproto/commit/209184efa72fe60e6374bed5a8e9ad07bf9e0838)]:
+  - @atproto/jwk@0.8.0
+  - @atproto/did@0.5.7
+
+## 0.8.0
+
+### Minor Changes
+
+- [#5798](https://github.com/bluesky-social/atproto/pull/5798) [`bb765e9`](https://github.com/bluesky-social/atproto/commit/bb765e9bd2330900088755f29a6fb530138e39c4) Thanks [@matthieusieben](https://github.com/matthieusieben)! - Make the variants of `oauthAuthorizationRequestQuerySchema` mutually exclusive
+  
+  A query carrying a `request_uri` is now always parsed as a reference to a pushed authorization request, ignoring any other authorization request parameter. It used to be parsed as a plain authorization request, silently dropping the `request_uri`, whenever it also carried a `response_type`. Queries carrying both a `request_uri` and a `request` are now rejected.
+  
+  **Breaking change**: each variant of `OAuthAuthorizationRequestQuery` declares the other variants' parameters as `undefined` (`request?: undefined`, `request_uri?: undefined`), so an `in` check no longer narrows the type: check the value instead (e.g. `query.request_uri != null`).
+
 ## 0.7.7
 
 ### Patch Changes

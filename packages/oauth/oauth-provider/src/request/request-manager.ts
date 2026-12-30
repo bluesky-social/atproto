@@ -27,7 +27,7 @@ import {
   TOKEN_MAX_AGE,
 } from '../oauth-constants.js'
 import type { OAuthHooks } from '../oauth-hooks.js'
-import type { Signer } from '../signer/signer.js'
+import type { AuthorizationTerms } from '../types/authorization-terms.js'
 import { type Code, generateCode } from './code.js'
 import {
   type RequestDataAuthorized,
@@ -45,7 +45,6 @@ export class RequestManager {
   constructor(
     protected readonly store: RequestStore,
     protected readonly lexiconManager: LexiconManager,
-    protected readonly signer: Signer,
     protected readonly metadata: OAuthAuthorizationServerMetadata,
     protected readonly hooks: OAuthHooks,
     protected readonly tokenMaxAge = TOKEN_MAX_AGE,
@@ -91,6 +90,20 @@ export class RequestManager {
     clientAuth: null | ClientAuth,
     parameters: Readonly<OAuthAuthorizationRequestParameters>,
   ): Promise<Readonly<OAuthAuthorizationRequestParameters>> {
+    // -----------------------
+    // Validate against client
+    // -----------------------
+
+    // @NOTE Must come first, as it validates the redirect_uri, which the
+    // AuthorizationErrors thrown below would redirect the user to.
+    parameters = client.validateRequest(parameters)
+
+    if (!parameters.redirect_uri) {
+      // Should already be ensured by client.validateRequest(). Adding here for
+      // clarity & extra safety.
+      throw new InvalidRequestError('Missing "redirect_uri"')
+    }
+
     // -------------------------------
     // Validate unsupported parameters
     // -------------------------------
@@ -148,21 +161,9 @@ export class RequestManager {
       }
     }
 
-    // -----------------------
-    // Validate against client
-    // -----------------------
-
-    parameters = client.validateRequest(parameters)
-
     // -------------------
     // Validate parameters
     // -------------------
-
-    if (!parameters.redirect_uri) {
-      // Should already be ensured by client.validateRequest(). Adding here for
-      // clarity & extra safety.
-      throw new AuthorizationError(parameters, 'Missing "redirect_uri"')
-    }
 
     // https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-10#section-1.4.1
     // > The authorization server MAY fully or partially ignore the scope
@@ -393,7 +394,12 @@ export class RequestManager {
     deviceId: DeviceId,
     deviceMetadata: RequestMetadata,
     scopeOverride?: string,
-  ): Promise<Code> {
+    /** @see {@link OAuthHooks.onAuthorized} */
+    acceptedTerms: readonly AuthorizationTerms[] = [],
+  ): Promise<{
+    code: Code
+    parameters: Readonly<OAuthAuthorizationRequestParameters>
+  }> {
     const requestId = decodeRequestUri(requestUri)
 
     const data = await this.store.readRequest(requestId)
@@ -435,23 +441,7 @@ export class RequestManager {
       // that every existing scope in the parameters is also present in the
       // override value. This allows the user to remove scopes from the request,
       // but not to add new ones.
-      if (scopeOverride != null) {
-        const allowedScopes = new Set(scopeOverride.split(' '))
-        const existingScopes = parameters.scope?.split(' ')
-
-        // Compute the intersection of the existing scopes and the overrides.
-        const newScopes = existingScopes?.filter((s) => allowedScopes.has(s))
-
-        // Validate: make sure the new scopes are valid
-        if (!newScopes?.includes('atproto')) {
-          throw new AccessDeniedError(
-            parameters,
-            'The "atproto" scope is required',
-          )
-        }
-
-        parameters = { ...parameters, scope: newScopes.join(' ') }
-      }
+      parameters = narrowAuthorizedScope(parameters, scopeOverride)
 
       // Only response_type=code is supported
       const code = await generateCode()
@@ -472,9 +462,10 @@ export class RequestManager {
         deviceId,
         deviceMetadata,
         requestId,
+        acceptedTerms,
       })
 
-      return code
+      return { code, parameters }
     } catch (err) {
       await this.store.deleteRequest(requestId)
       throw err
@@ -516,4 +507,24 @@ export class RequestManager {
     const requestId = decodeRequestUri(requestUri)
     await this.store.deleteRequest(requestId)
   }
+}
+
+/**
+ * Intersects the requested parameters with the scopes approved on the consent
+ * screen, so a client can never end up with more than it asked for.
+ */
+export function narrowAuthorizedScope<
+  P extends OAuthAuthorizationRequestParameters,
+>(parameters: P, scopeOverride: string | undefined): P {
+  if (scopeOverride == null || parameters.scope == null) return parameters
+
+  const requestedScopes = new Set(parameters.scope.split(' '))
+  const allowedScopes = new Set(scopeOverride.split(' '))
+
+  const newScopes = requestedScopes.intersection(allowedScopes)
+  if (!newScopes.has('atproto')) {
+    throw new AccessDeniedError(parameters, 'The "atproto" scope is required')
+  }
+
+  return { ...parameters, scope: Array.from(newScopes).join(' ') }
 }

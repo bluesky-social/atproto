@@ -1,3 +1,4 @@
+import { describe, expect, test } from 'vitest'
 import { TID } from '@atproto/common-web'
 import * as crypto from '@atproto/crypto'
 import { cidForLex } from '@atproto/lex-cbor'
@@ -12,49 +13,55 @@ import { MemoryBlockstore } from '../src/storage/index.js'
 import * as sync from '../src/sync/index.js'
 import * as util from './_util.js'
 
-describe('Repo Proofs', () => {
-  let storage: MemoryBlockstore
-  let repo: Repo
-  let keypair: crypto.Keypair
-  let repoData: RepoContents
+const repoDid = 'did:example:test'
 
-  const repoDid = 'did:example:test'
-
-  beforeAll(async () => {
-    storage = new MemoryBlockstore()
-    keypair = await crypto.Secp256k1Keypair.create()
-    repo = await Repo.create(storage, repoDid, keypair)
-    const filled = await util.fillRepo(repo, keypair, 5)
-    repo = filled.repo
-    repoData = filled.data
-  })
-
-  const getProofs = async (claims: RecordPath[]) => {
-    return util.toBuffer(sync.getRecords(storage, repo.cid, claims))
-  }
-
-  const doVerify = (proofs: Uint8Array, claims: RecordCidClaim[]) => {
-    return sync.verifyProofs(proofs, claims, repoDid, keypair.did())
-  }
-
-  const contentsToClaims = async (
-    contents: RepoContents,
-  ): Promise<RecordCidClaim[]> => {
-    const claims: RecordCidClaim[] = []
-    for (const coll of Object.keys(contents) as NsidString[]) {
-      for (const rkey of Object.keys(contents[coll])) {
-        claims.push({
-          collection: coll,
-          rkey: rkey,
-          cid: await cidForLex(contents[coll][rkey]),
-        })
-      }
+const contentsToClaims = async (
+  contents: RepoContents,
+): Promise<RecordCidClaim[]> => {
+  const claims: RecordCidClaim[] = []
+  for (const coll of Object.keys(contents) as NsidString[]) {
+    for (const rkey of Object.keys(contents[coll])) {
+      claims.push({
+        collection: coll,
+        rkey: rkey,
+        cid: await cidForLex(contents[coll][rkey]),
+      })
     }
-    return claims
   }
+  return claims
+}
 
-  it('verifies valid records', async () => {
-    const claims = await contentsToClaims(repoData)
+const it = test
+  .extend('keypair', { scope: 'file' }, () => crypto.Secp256k1Keypair.create())
+  // The repo the proofs are read from
+  .extend('provider', { scope: 'file' }, async ({ keypair }) => {
+    const storage = new MemoryBlockstore()
+    const created = await Repo.create(storage, repoDid, keypair)
+    const { repo, data } = await util.fillRepo(created, keypair, 5)
+    return { storage, repo, data }
+  })
+  .extend(
+    'getProofs',
+    { scope: 'file' },
+    ({ provider: { storage, repo } }) =>
+      (claims: RecordPath[]) =>
+        util.toBuffer(sync.getRecords(storage, repo.cid, claims)),
+  )
+  .extend(
+    'doVerify',
+    { scope: 'file' },
+    ({ keypair }) =>
+      (proofs: Uint8Array, claims: RecordCidClaim[]) =>
+        sync.verifyProofs(proofs, claims, repoDid, keypair.did()),
+  )
+
+describe('Repo Proofs', () => {
+  it('verifies valid records', async ({
+    provider: { data },
+    getProofs,
+    doVerify,
+  }) => {
+    const claims = await contentsToClaims(data)
     const proofs = await getProofs(claims)
     const results = await doVerify(proofs, claims)
     expect(results.verified.length).toBeGreaterThan(0)
@@ -62,7 +69,7 @@ describe('Repo Proofs', () => {
     expect(results.unverified.length).toBe(0)
   })
 
-  it('verifies record nonexistence', async () => {
+  it('verifies record nonexistence', async ({ getProofs, doVerify }) => {
     const claims: RecordCidClaim[] = [
       {
         collection: util.testCollections[0],
@@ -77,8 +84,12 @@ describe('Repo Proofs', () => {
     expect(results.unverified.length).toBe(0)
   })
 
-  it('does not verify a record that doesnt exist', async () => {
-    const realClaims = await contentsToClaims(repoData)
+  it('does not verify a record that doesnt exist', async ({
+    provider: { data },
+    getProofs,
+    doVerify,
+  }) => {
+    const realClaims = await contentsToClaims(data)
     const claims: RecordCidClaim[] = [
       {
         ...realClaims[0],
@@ -92,8 +103,12 @@ describe('Repo Proofs', () => {
     expect(results.unverified).toEqual(claims)
   })
 
-  it('does not verify an invalid record at a real path', async () => {
-    const realClaims = await contentsToClaims(repoData)
+  it('does not verify an invalid record at a real path', async ({
+    provider: { data },
+    getProofs,
+    doVerify,
+  }) => {
+    const realClaims = await contentsToClaims(data)
     const claims: RecordCidClaim[] = [
       {
         ...realClaims[0],
@@ -107,8 +122,12 @@ describe('Repo Proofs', () => {
     expect(results.unverified).toEqual(claims)
   })
 
-  it('does not verify a delete where the record does exist', async () => {
-    const realClaims = await contentsToClaims(repoData)
+  it('does not verify a delete where the record does exist', async ({
+    provider: { data },
+    getProofs,
+    doVerify,
+  }) => {
+    const realClaims = await contentsToClaims(data)
     const claims: RecordCidClaim[] = [
       {
         collection: realClaims[0].collection,
@@ -123,8 +142,12 @@ describe('Repo Proofs', () => {
     expect(results.unverified).toEqual(claims)
   })
 
-  it('can determine record proofs from car file', async () => {
-    const possible = await contentsToClaims(repoData)
+  it('can determine record proofs from car file', async ({
+    keypair,
+    provider: { data },
+    getProofs,
+  }) => {
+    const possible = await contentsToClaims(data)
     const claims = [
       //random sampling of records
       possible[0],
@@ -143,14 +166,17 @@ describe('Repo Proofs', () => {
         throw new Error('Could not find record for claim')
       }
       expect(foundClaim.cid).toEqual(
-        await cidForLex(repoData[record.collection][record.rkey]),
+        await cidForLex(data[record.collection][record.rkey]),
       )
     }
   })
 
-  it('verifyProofs throws on a bad signature', async () => {
+  it('verifyProofs throws on a bad signature', async ({
+    keypair,
+    provider: { storage, repo, data },
+  }) => {
     const badRepo = await util.addBadCommit(repo, keypair)
-    const claims = await contentsToClaims(repoData)
+    const claims = await contentsToClaims(data)
     const proofs = await util.toBuffer(
       sync.getRecords(storage, badRepo.cid, claims),
     )

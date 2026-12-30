@@ -1,61 +1,51 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import {
   AppBskyEmbedGallery,
   type AppBskyEmbedRecord,
   type AppBskyEmbedRecordWithMedia,
   type AppBskyEmbedVideo,
   type AppBskyFeedPost,
-  type AtpAgent,
   type Un$Typed,
   ids,
 } from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { assetPath, basicSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot, stripViewerFromPost } from '../_util.js'
 
-describe('pds posts views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
+const it = networkTestWithSeed(async (sc) => {
+  const { network } = sc
+  await basicSeed(sc)
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_posts',
-    })
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
+  await sc.createAccount('eve', {
+    handle: 'eve.test',
+    email: 'eve@eve.com',
+    password: 'hunter2',
+  })
+  await sc.post(sc.dids.eve, 'post will go down')
 
-    await sc.createAccount('eve', {
-      handle: 'eve.test',
-      email: 'eve@eve.com',
-      password: 'hunter2',
-    })
-    await sc.post(sc.dids.eve, 'post will go down')
+  await sc.createAccount('frankie', {
+    handle: 'frankie.test',
+    email: 'frankie@frankie.com',
+    password: 'hunter2',
+  })
+  await sc.post(sc.dids.frankie, 'account will go down')
 
-    await sc.createAccount('frankie', {
-      handle: 'frankie.test',
-      email: 'frankie@frankie.com',
-      password: 'hunter2',
-    })
-    await sc.post(sc.dids.frankie, 'account will go down')
+  await network.processAll()
 
-    await network.processAll()
-
-    await network.bsky.ctx.dataplane.takedownRecord({
-      recordUri: sc.posts[sc.dids.eve][0].ref.uriStr,
-    })
-
-    await network.bsky.ctx.dataplane.takedownActor({
-      did: sc.dids.frankie,
-    })
+  await network.bsky.ctx.dataplane.takedownRecord({
+    recordUri: sc.posts[sc.dids.eve][0].ref.uriStr,
   })
 
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
+  await network.bsky.ctx.dataplane.takedownActor({
+    did: sc.dids.frankie,
+  })
+})
 
-  it('fetches posts', async () => {
+describe('pds posts views', () => {
+  it.beforeEach(({ network }) => network.processAll())
+
+  it('fetches posts', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const uris = [
       sc.posts[sc.dids.alice][0].ref.uriStr,
       sc.posts[sc.dids.alice][1].ref.uriStr,
@@ -78,7 +68,8 @@ describe('pds posts views', () => {
     expect(forSnapshot(posts.data.posts)).toMatchSnapshot()
   })
 
-  it(`omits not-found posts`, async () => {
+  it(`omits not-found posts`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     // This is a valid post AT-URI (from a prod post), but it shouldn't exist in the test env.
     const badPostUri =
       'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3m5yqexldn22q'
@@ -103,7 +94,8 @@ describe('pds posts views', () => {
     expect(posts.data.posts.map((p) => p.uri).includes(badPostUri)).toBe(false)
   })
 
-  it(`omits taken-down posts`, async () => {
+  it(`omits taken-down posts`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     // Taken-down post.
     const badPostUri = sc.posts[sc.dids.eve][0].ref.uriStr
 
@@ -127,7 +119,8 @@ describe('pds posts views', () => {
     expect(posts.data.posts.map((p) => p.uri).includes(badPostUri)).toBe(false)
   })
 
-  it(`omits posts by taken-down accounts`, async () => {
+  it(`omits posts by taken-down accounts`, async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     // Taken-down account.
     const badPostUri = sc.posts[sc.dids.frankie][0].ref.uriStr
 
@@ -151,7 +144,8 @@ describe('pds posts views', () => {
     expect(posts.data.posts.map((p) => p.uri).includes(badPostUri)).toBe(false)
   })
 
-  it('fetches posts unauthed', async () => {
+  it('fetches posts unauthed', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const uris = [
       sc.posts[sc.dids.alice][0].ref.uriStr,
       sc.posts[sc.dids.alice][1].ref.uriStr,
@@ -177,7 +171,8 @@ describe('pds posts views', () => {
     expect(unauthed.data.posts).toEqual(stripped)
   })
 
-  it('handles repeat uris', async () => {
+  it('handles repeat uris', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const uris = [
       sc.posts[sc.dids.alice][0].ref.uriStr,
       sc.posts[sc.dids.alice][0].ref.uriStr,
@@ -197,7 +192,9 @@ describe('pds posts views', () => {
     expect(receivedUris).toEqual(expected)
   })
 
-  it('allows for creating posts with tags', async () => {
+  it('allows for creating posts with tags', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const post: Un$Typed<AppBskyFeedPost.Record> = {
       text: 'hello world',
       tags: ['javascript', 'hehe'],
@@ -219,7 +216,9 @@ describe('pds posts views', () => {
     expect(data.posts[0].record.tags).toEqual(['javascript', 'hehe'])
   })
 
-  it('embeds video.', async () => {
+  it('embeds video.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const { data: video } = await pdsAgent.api.com.atproto.repo.uploadBlob(
       Buffer.from('notarealvideo'),
       {
@@ -247,7 +246,9 @@ describe('pds posts views', () => {
     expect(forSnapshot(data.posts[0])).toMatchSnapshot()
   })
 
-  it('embeds video with record.', async () => {
+  it('embeds video with record.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const { data: video } = await pdsAgent.api.com.atproto.repo.uploadBlob(
       Buffer.from('notarealvideo'),
       {
@@ -292,15 +293,17 @@ describe('pds posts views', () => {
     expect(forSnapshot(data.posts[0])).toMatchSnapshot()
   })
 
-  it('embeds gallery.', async () => {
+  it('embeds gallery.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const img1 = await sc.uploadFile(
       sc.dids.alice,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     const img2 = await sc.uploadFile(
       sc.dids.alice,
-      '../dev-env/assets/key-portrait-small.jpg',
+      assetPath('key-portrait-small.jpg'),
       'image/jpeg',
     )
     const { uri } = await pdsAgent.api.app.bsky.feed.post.create(
@@ -334,10 +337,12 @@ describe('pds posts views', () => {
     expect(forSnapshot(data.posts[0])).toMatchSnapshot()
   })
 
-  it('embeds gallery with record.', async () => {
+  it('embeds gallery with record.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const img = await sc.uploadFile(
       sc.dids.alice,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     const embedRecord = await pdsAgent.api.app.bsky.feed.post.create(
@@ -382,10 +387,15 @@ describe('pds posts views', () => {
     expect(forSnapshot(data.posts[0])).toMatchSnapshot()
   })
 
-  it('truncates gallery view to soft limit of 10 items.', async () => {
+  it('truncates gallery view to soft limit of 10 items.', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const pdsAgent = network.pds.getAgent()
     const img = await sc.uploadFile(
       sc.dids.alice,
-      '../dev-env/assets/key-landscape-small.jpg',
+      assetPath('key-landscape-small.jpg'),
       'image/jpeg',
     )
     const items: AppBskyEmbedGallery.Main['items'] = Array.from(

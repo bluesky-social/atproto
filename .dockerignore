@@ -10,8 +10,24 @@
 
 .git
 
-# services dev
-services/*/tsconfig.json
+# Repository files the service builds do not read. Each service image builds
+# from the repository root, so any of these changing would rebuild all of them.
+.agents
+.changeset
+.claude
+.github
+.vscode
+.zed
+coverage
+docker-bake.hcl
+interop-test-files
+*.md
+eslint.config.js
+Makefile
+prettier.config.js
+scripts
+vitest.config.ts
+vitest.durations.json
 
 # buf
 packages/bsky/src/proto

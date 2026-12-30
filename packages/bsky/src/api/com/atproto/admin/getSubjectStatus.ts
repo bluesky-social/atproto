@@ -4,7 +4,7 @@ import { com } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.admin.getSubjectStatus, {
-    auth: ctx.authVerifier.roleOrModService,
+    auth: ctx.authVerifier.modService,
     handler: async ({ params }) => {
       const { did, uri, blob } = params
 

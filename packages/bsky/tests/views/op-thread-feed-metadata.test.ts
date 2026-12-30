@@ -1,49 +1,40 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import { type RecordRef, type SeedClient, TestNetwork } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { networkTestWithSeed } from '../_fixtures.js'
+
+const it = networkTestWithSeed(async (sc) => {
+  await sc.createAccount('threadop', {
+    handle: 'threadop.test',
+    email: 'threadop@test.com',
+    password: 'threadop-pass',
+  })
+  await sc.createAccount('viewer', {
+    handle: 'viewer.test',
+    email: 'viewer@test.com',
+    password: 'viewer-pass',
+  })
+}).extend('thread', { scope: 'file' }, async ({ network, sc }) => {
+  const op = sc.dids.threadop
+  const viewer = sc.dids.viewer
+  await sc.follow(viewer, op)
+  const list = await sc.createList(viewer, 'OPs', 'curate')
+  await sc.addToList(viewer, op, list)
+  const root = await sc.post(op, 'root')
+  const first = await sc.reply(op, root.ref, root.ref, 'first')
+  const second = await sc.reply(op, root.ref, first.ref, 'second')
+  const posts = [root.ref, first.ref, second.ref]
+  for (const post of posts) {
+    await sc.like(viewer, post)
+  }
+  await network.processAll()
+  return { op, viewer, posts, list }
+})
 
 describe('OP thread feed metadata', () => {
-  let network: TestNetwork
-  let sc: SeedClient<TestNetwork>
-  let op: DidString
-  let viewer: DidString
-  let posts: RecordRef[]
-  let list: RecordRef
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_op_thread_feed_metadata',
-    })
-    sc = network.getSeedClient()
-    await sc.createAccount('threadop', {
-      handle: 'threadop.test',
-      email: 'threadop@test.com',
-      password: 'threadop-pass',
-    })
-    await sc.createAccount('viewer', {
-      handle: 'viewer.test',
-      email: 'viewer@test.com',
-      password: 'viewer-pass',
-    })
-    op = sc.dids.threadop
-    viewer = sc.dids.viewer
-    await sc.follow(viewer, op)
-    list = await sc.createList(viewer, 'OPs', 'curate')
-    await sc.addToList(viewer, op, list)
-    const root = await sc.post(op, 'root')
-    const first = await sc.reply(op, root.ref, root.ref, 'first')
-    const second = await sc.reply(op, root.ref, first.ref, 'second')
-    posts = [root.ref, first.ref, second.ref]
-    for (const post of posts) {
-      await sc.like(viewer, post)
-    }
-    await network.processAll()
-  })
-
-  afterAll(async () => network?.close())
-
-  it('exposes canonical numbering on DID-targeted feed requests', async () => {
+  it('exposes canonical numbering on DID-targeted feed requests', async ({
+    network,
+    thread: { op, viewer, posts, list },
+  }) => {
     const agent = network.bsky.getAgent()
     const [authorFeed, timeline, listFeed, actorLikes] = await Promise.all([
       agent.api.app.bsky.feed.getAuthorFeed(

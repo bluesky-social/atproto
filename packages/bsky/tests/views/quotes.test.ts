@@ -1,37 +1,17 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { type AtpAgent, ids } from '@atproto/api'
-import { type SeedClient, TestNetwork, quotesSeed } from '@atproto/dev-env'
-import type { DidString } from '@atproto/syntax'
+import { describe, expect } from 'vitest'
+import { ids } from '@atproto/api'
+import { quotesSeed } from '@atproto/dev-env'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
+const it = networkTestWithSeed(quotesSeed)
+
 describe('pds quote views', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+  it.beforeEach(({ network }) => network.processAll())
 
-  // account dids, for convenience
-  let alice: DidString
-  let bob: DidString
-  let carol: DidString
-  let eve: DidString
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_views_quotes',
-    })
-    agent = network.bsky.getAgent()
-    sc = network.getSeedClient()
-    await quotesSeed(sc)
-    alice = sc.dids.alice
-    bob = sc.dids.bob
-    carol = sc.dids.carol
-    eve = sc.dids.eve
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-
-  it('fetches post quotes', async () => {
+  it('fetches post quotes', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, eve } = sc.dids
     const alicePostQuotes = await agent.api.app.bsky.feed.getQuotes(
       { uri: sc.posts[alice][0].ref.uriStr, limit: 30 },
       { headers: await network.serviceHeaders(eve, ids.AppBskyFeedGetQuotes) },
@@ -41,7 +21,9 @@ describe('pds quote views', () => {
     expect(forSnapshot(alicePostQuotes.data)).toMatchSnapshot()
   })
 
-  it('forwards sort to the dataplane', async () => {
+  it('forwards sort to the dataplane', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, eve } = sc.dids
     const client = network.bsky.ctx.hydrator.dataplane
     const original = client.getQuotesBySubjectSorted
     // Connect client methods are typed readonly; reassign through a mutable view.
@@ -69,7 +51,12 @@ describe('pds quote views', () => {
     }
   })
 
-  it('accepts sort=top against the local dataplane', async () => {
+  it('accepts sort=top against the local dataplane', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, eve } = sc.dids
     const headers = await network.serviceHeaders(eve, ids.AppBskyFeedGetQuotes)
     const uri = sc.posts[alice][1].ref.uriStr
     const unsorted = await agent.api.app.bsky.feed.getQuotes(
@@ -87,7 +74,12 @@ describe('pds quote views', () => {
     )
   })
 
-  it('does not return post in list when the quote author has a block', async () => {
+  it('does not return post in list when the quote author has a block', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, carol, eve } = sc.dids
     await sc.block(eve, carol)
     await network.processAll()
 
@@ -102,7 +94,9 @@ describe('pds quote views', () => {
     await sc.unblock(eve, carol)
   })
 
-  it('utilizes limit parameter and cursor', async () => {
+  it('utilizes limit parameter and cursor', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, eve } = sc.dids
     const alicePostQuotes1 = await agent.api.app.bsky.feed.getQuotes(
       { uri: sc.posts[alice][1].ref.uriStr, limit: 3 },
       { headers: await network.serviceHeaders(eve, ids.AppBskyFeedGetQuotes) },
@@ -138,7 +132,12 @@ describe('pds quote views', () => {
     expect(nonterminal.cursor).not.toBe('')
   })
 
-  it('fills a limited quotes page after an entirely filtered page', async () => {
+  it('fills a limited quotes page after an entirely filtered page', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, bob, carol, eve } = sc.dids
     const subject = await sc.post(alice, 'quote page fill subject')
     const older = await sc.post(
       bob,
@@ -188,7 +187,9 @@ describe('pds quote views', () => {
     await sc.unblock(eve, alice)
   })
 
-  it('does not return post when quote is deleted', async () => {
+  it('does not return post when quote is deleted', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const { alice, eve } = sc.dids
     await sc.deletePost(eve, sc.posts[eve][0].ref.uri)
     await network.processAll()
 
@@ -203,7 +204,12 @@ describe('pds quote views', () => {
     expect(forSnapshot(alicePostQuotes.data)).toMatchSnapshot()
   })
 
-  it('does not return any quotes when the quoted post is deleted', async () => {
+  it('does not return any quotes when the quoted post is deleted', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { alice } = sc.dids
     await sc.deletePost(alice, sc.posts[alice][0].ref.uri)
     await network.processAll()
 
@@ -217,7 +223,12 @@ describe('pds quote views', () => {
     expect(alicePostQuotesAfter.data.posts.length).toBe(0)
   })
 
-  it('decrements quote count when a quote is deleted', async () => {
+  it('decrements quote count when a quote is deleted', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { bob, eve } = sc.dids
     await sc.deletePost(eve, sc.posts[eve][2].ref.uri)
     await network.processAll()
 
@@ -230,7 +241,12 @@ describe('pds quote views', () => {
     expect(forSnapshot(bobPost.data)).toMatchSnapshot()
   })
 
-  it('does not return post in list when the embed is blocked', async () => {
+  it('does not return post in list when the embed is blocked', async ({
+    network,
+    sc,
+  }) => {
+    const agent = network.bsky.getAgent()
+    const { bob, carol, eve } = sc.dids
     await sc.block(carol, eve)
     await network.processAll()
 

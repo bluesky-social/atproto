@@ -1,35 +1,20 @@
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { app } from '../src/lexicons/index.js'
+import { usersTest } from './_fixtures.js'
+
+const it = usersTest
 
 describe('get profiles through ozone', () => {
-  let network: TestNetwork
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
   const repoSubject = (did: string) => ({
     $type: 'com.atproto.admin.defs#repoRef',
     did,
   })
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_get_profiles',
-    })
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('allows getting profiles by dids for takendown accounts.', async () => {
+  it('allows getting profiles by dids for takendown accounts.', async ({
+    network,
+    sc,
+  }) => {
+    const modClient = network.ozone.getModClient()
     const getProfiles = async (actors: string[]) => {
       const { data } = await modClient.agent.app.bsky.actor.getProfiles(
         { actors },
@@ -60,9 +45,15 @@ describe('get profiles through ozone', () => {
     const appviewAgent = network.bsky.getAgent()
     const {
       data: { profiles: profilesFromAppview },
-    } = await appviewAgent.app.bsky.actor.getProfiles({
-      actors: [sc.dids.bob, sc.dids.carol],
-    })
+    } = await appviewAgent.app.bsky.actor.getProfiles(
+      { actors: [sc.dids.bob, sc.dids.carol] },
+      {
+        headers: await network.serviceHeaders(
+          sc.dids.alice,
+          app.bsky.actor.getProfiles.$lxm,
+        ),
+      },
+    )
 
     expect(profilesBefore.length).toEqual(profilesAfterFromOzone.length)
     expect(

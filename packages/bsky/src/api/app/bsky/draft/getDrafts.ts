@@ -1,11 +1,12 @@
-import { type DatetimeString, lexParse } from '@atproto/lex'
+import { lexParseJsonBytes } from '@atproto/lex-json'
+import type { DatetimeString } from '@atproto/lex-schema'
 import type { Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { app } from '../../../../lexicons/index.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.draft.getDrafts, {
-    auth: ctx.authVerifier.standard,
+    auth: ctx.authVerifier.standardRead(),
     handler: async ({ params, auth }) => {
       const viewer = auth.credentials.iss
 
@@ -16,8 +17,9 @@ export default function (server: Server, ctx: AppContext) {
       })
 
       const draftViews = drafts.map((d): app.bsky.draft.defs.DraftView => {
-        const jsonStr = Buffer.from(d.payload).toString('utf8')
-        const draftWithId = lexParse<app.bsky.draft.defs.DraftWithId>(jsonStr)
+        const draftWithId = lexParseJsonBytes<app.bsky.draft.defs.DraftWithId>(
+          d.payload,
+        )
         return {
           id: draftWithId.id,
           draft: draftWithId.draft,

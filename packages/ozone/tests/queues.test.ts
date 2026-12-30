@@ -1,129 +1,205 @@
+import { describe, expect } from 'vitest'
 import { ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import {
-  type ModeratorClient,
-  type SeedClient,
-  TestNetwork,
-  basicSeed,
-} from '@atproto/dev-env'
+import type { ModeratorClient } from '@atproto/dev-env'
+import { currentDatetimeString } from '@atproto/lex'
+import { jsonb } from '../src/db/types.js'
+import { usersTest } from './_fixtures.js'
 
-describe('ozone-queues', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
-  let modClient: ModeratorClient
-
-  const modHeaders = async (nsid: string) =>
-    network.ozone.modHeaders(nsid, 'admin')
-
-  const triageHeaders = async (nsid: string) =>
-    network.ozone.modHeaders(nsid, 'triage')
-
-  const createQueue = async (
-    input: {
-      name: string
-      subjectTypes: string[]
-      reportTypes: string[]
-      collection?: string
-      description?: string
-      recommendedPolicies?: string[]
-      recommendedLabels?: string[]
+const reportAccount = async (
+  modClient: ModeratorClient,
+  did: string,
+  reportType: string,
+) => {
+  await modClient.emitEvent({
+    event: {
+      $type: 'tools.ozone.moderation.defs#modEventReport',
+      reportType,
+      comment: 'test report',
     },
-    role: 'admin' | 'triage' = 'admin',
-  ) => {
-    const headers =
-      role === 'triage'
-        ? await triageHeaders(ids.ToolsOzoneQueueCreateQueue)
-        : await modHeaders(ids.ToolsOzoneQueueCreateQueue)
-    return agent.tools.ozone.queue.createQueue(input, {
-      encoding: 'application/json',
-      headers,
-    })
-  }
+    subject: { $type: 'com.atproto.admin.defs#repoRef', did },
+  })
+}
 
-  const deleteQueue = async (
-    queueId: number,
-    options: { migrateToQueueId?: number; role?: 'admin' | 'triage' } = {},
-  ) => {
-    const { migrateToQueueId, role = 'admin' } = options
-    const headers =
-      role === 'triage'
-        ? await triageHeaders(ids.ToolsOzoneQueueDeleteQueue)
-        : await modHeaders(ids.ToolsOzoneQueueDeleteQueue)
-    return agent.tools.ozone.queue.deleteQueue(
-      {
-        queueId,
-        ...(migrateToQueueId !== undefined ? { migrateToQueueId } : {}),
+const queryLatestReportForSubject = async (
+  modClient: ModeratorClient,
+  subjectOrUri: string,
+  status: 'open' | 'closed' | 'escalated' | 'queued' | 'assigned' = 'queued',
+) => {
+  const { reports } = await modClient.queryReports({
+    status,
+    subject: subjectOrUri,
+  })
+  return reports[0]
+}
+
+const it = usersTest
+  .extend('ozoneQueues', { scope: 'file' }, async ({ network }) => {
+    const agent = network.ozone.getAgent()
+
+    const modHeaders = async (nsid: string) =>
+      network.ozone.modHeaders(nsid, 'admin')
+
+    const triageHeaders = async (nsid: string) =>
+      network.ozone.modHeaders(nsid, 'triage')
+
+    const createQueue = async (
+      input: {
+        name: string
+        subjectTypes?: string[]
+        reportTypes?: string[]
+        reporterTags?: string[]
+        accountTags?: string[]
+        collection?: string
+        description?: string
+        recommendedPolicies?: string[]
+        recommendedLabels?: string[]
       },
-      {
+      role: 'admin' | 'triage' = 'admin',
+    ) => {
+      const headers =
+        role === 'triage'
+          ? await triageHeaders(ids.ToolsOzoneQueueCreateQueue)
+          : await modHeaders(ids.ToolsOzoneQueueCreateQueue)
+      return agent.tools.ozone.queue.createQueue(input, {
         encoding: 'application/json',
         headers,
-      },
-    )
-  }
+      })
+    }
 
-  const listQueues = async (params?: {
-    enabled?: boolean
-    subjectType?: string
-    collection?: string
-    reportTypes?: string[]
-    limit?: number
-    cursor?: string
-  }) => {
-    const { data } = await agent.tools.ozone.queue.listQueues(params, {
-      headers: await modHeaders(ids.ToolsOzoneQueueListQueues),
-    })
-    return data
-  }
+    const deleteQueue = async (
+      queueId: number,
+      options: { migrateToQueueId?: number; role?: 'admin' | 'triage' } = {},
+    ) => {
+      const { migrateToQueueId, role = 'admin' } = options
+      const headers =
+        role === 'triage'
+          ? await triageHeaders(ids.ToolsOzoneQueueDeleteQueue)
+          : await modHeaders(ids.ToolsOzoneQueueDeleteQueue)
+      return agent.tools.ozone.queue.deleteQueue(
+        {
+          queueId,
+          ...(migrateToQueueId !== undefined ? { migrateToQueueId } : {}),
+        },
+        {
+          encoding: 'application/json',
+          headers,
+        },
+      )
+    }
 
-  const updateQueue = async (
-    input: {
-      queueId: number
-      name?: string
+    const listQueues = async (params?: {
       enabled?: boolean
-      description?: string
-      recommendedPolicies?: string[]
-      recommendedLabels?: string[]
+      subjectType?: string
+      collection?: string
+      reportTypes?: string[]
+      limit?: number
+      cursor?: string
+    }) => {
+      const { data } = await agent.tools.ozone.queue.listQueues(params, {
+        headers: await modHeaders(ids.ToolsOzoneQueueListQueues),
+      })
+      return data
+    }
+
+    const updateQueue = async (
+      input: {
+        queueId: number
+        name?: string
+        enabled?: boolean
+        description?: string
+        recommendedPolicies?: string[]
+        recommendedLabels?: string[]
+      },
+      role: 'admin' | 'triage' = 'admin',
+    ) => {
+      const headers =
+        role === 'triage'
+          ? await triageHeaders(ids.ToolsOzoneQueueUpdateQueue)
+          : await modHeaders(ids.ToolsOzoneQueueUpdateQueue)
+      return agent.tools.ozone.queue.updateQueue(input, {
+        encoding: 'application/json',
+        headers,
+      })
+    }
+
+    const cleanupQueues = async (ids: number[]) => {
+      await Promise.all(ids.map((id) => deleteQueue(id).catch(() => {})))
+    }
+
+    return {
+      modHeaders,
+      createQueue,
+      deleteQueue,
+      listQueues,
+      updateQueue,
+      cleanupQueues,
+    }
+  })
+  // The queues a test created, deleted once it ends.
+  .extend(
+    'createdIds',
+    async ({ ozoneQueues: { cleanupQueues } }, { onCleanup }) => {
+      const createdIds: number[] = []
+      onCleanup(async () => {
+        await cleanupQueues(createdIds.splice(0))
+      })
+      return createdIds
     },
-    role: 'admin' | 'triage' = 'admin',
-  ) => {
-    const headers =
-      role === 'triage'
-        ? await triageHeaders(ids.ToolsOzoneQueueUpdateQueue)
-        : await modHeaders(ids.ToolsOzoneQueueUpdateQueue)
-    return agent.tools.ozone.queue.updateQueue(input, {
-      encoding: 'application/json',
-      headers,
-    })
-  }
-
-  const cleanupQueues = async (ids: number[]) => {
-    await Promise.all(ids.map((id) => deleteQueue(id).catch(() => {})))
-  }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_queues',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    modClient = network.ozone.getModClient()
-    await basicSeed(sc)
-    await network.processAll()
+  )
+  .extend('create', async ({ ozoneQueues: { createQueue }, createdIds }) => {
+    return async (input: Parameters<typeof createQueue>[0]) => {
+      const { data } = await createQueue(input)
+      createdIds.push(data.queue.id)
+      return data.queue
+    }
   })
+  // The queues of the listQueues describe, which deletes them once it ends.
+  .extend(
+    'queueIds',
+    { scope: 'file' },
+    async ({ ozoneQueues: { createQueue } }) => {
+      const q1 = await createQueue({
+        name: 'LQ: Spam',
+        subjectTypes: ['account'],
+        reportTypes: ['com.atproto.moderation.defs#reasonSpam'],
+      })
+      const q2 = await createQueue({
+        name: 'LQ: Threat',
+        subjectTypes: ['account'],
+        reportTypes: ['tools.ozone.report.defs#reasonViolenceThreats'],
+      })
+      const q3 = await createQueue({
+        name: 'LQ: Sexual Posts',
+        subjectTypes: ['record'],
+        reportTypes: ['com.atproto.moderation.defs#reasonSexual'],
+        collection: 'app.bsky.feed.post',
+      })
+      return [q1.data.queue.id, q2.data.queue.id, q3.data.queue.id]
+    },
+  )
+  // The queue of an updateQueue test, deleted once it ends.
+  .extend(
+    'testQueueId',
+    async ({ ozoneQueues: { createQueue, deleteQueue } }, { onCleanup }) => {
+      const { data } = await createQueue({
+        name: 'UQ: Test Queue',
+        subjectTypes: ['account'],
+        reportTypes: ['com.atproto.moderation.defs#reasonOther'],
+      })
+      const testQueueId = data.queue.id
+      onCleanup(async () => {
+        await deleteQueue(testQueueId).catch(() => {})
+      })
+      return testQueueId
+    },
+  )
 
-  afterAll(async () => {
-    await network?.close()
-  })
-
+describe('ozone-queues', () => {
   describe('createQueue', () => {
-    const createdIds: number[] = []
-
-    afterEach(async () => {
-      await cleanupQueues(createdIds.splice(0))
-    })
-
-    it('creates a queue successfully', async () => {
+    it('creates a queue successfully', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data } = await createQueue({
         name: 'CQ: Spam Accounts',
         subjectTypes: ['account'],
@@ -144,9 +220,32 @@ describe('ozone-queues', () => {
       expect(data.queue.stats).toBeDefined()
       expect(data.queue.recommendedPolicies).toEqual([])
       expect(data.queue.recommendedLabels).toEqual([])
+      expect(data.queue.reporterTags).toEqual([])
+      expect(data.queue.accountTags).toEqual([])
     })
 
-    it('stores recommended labels and rejects labels mapped to another queue', async () => {
+    it('rejects null report types', async ({
+      network,
+      ozoneQueues: { modHeaders },
+    }) => {
+      const agent = network.ozone.getAgent()
+      await expect(
+        agent.call(
+          ids.ToolsOzoneQueueCreateQueue,
+          undefined,
+          { name: 'CQ: Invalid Null Reasons', reportTypes: null },
+          {
+            encoding: 'application/json',
+            headers: await modHeaders(ids.ToolsOzoneQueueCreateQueue),
+          },
+        ),
+      ).rejects.toMatchObject({ error: 'InvalidRequest' })
+    })
+
+    it('stores recommended labels and rejects labels mapped to another queue', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data } = await createQueue({
         name: 'CQ: Label Mapping',
         subjectTypes: [],
@@ -166,7 +265,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'ConflictingQueue' })
     })
 
-    it('stores valid recommended policies and rejects unknown policies', async () => {
+    it('stores valid recommended policies and rejects unknown policies', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data } = await createQueue({
         name: 'CQ: Recommended Policies',
         subjectTypes: ['account'],
@@ -186,7 +288,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'InvalidRecommendedPolicies' })
     })
 
-    it('creates a queue with description', async () => {
+    it('creates a queue with description', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data } = await createQueue({
         name: 'CQ: Described Queue',
         subjectTypes: ['account'],
@@ -198,7 +303,10 @@ describe('ozone-queues', () => {
       expect(data.queue.description).toBe('Handles spam account reports')
     })
 
-    it('creates a queue with conversation subject type', async () => {
+    it('creates a queue with conversation subject type', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data } = await createQueue({
         name: 'CQ: Spam Convos',
         subjectTypes: ['conversation'],
@@ -209,7 +317,10 @@ describe('ozone-queues', () => {
       expect(data.queue.subjectTypes).toEqual(['conversation'])
     })
 
-    it('rejects conflicting queue - overlapping conversation queues', async () => {
+    it('rejects conflicting queue - overlapping conversation queues', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Threat Convos',
         subjectTypes: ['conversation'],
@@ -226,7 +337,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'ConflictingQueue' })
     })
 
-    it('allows conversation queue alongside account queue with same report type', async () => {
+    it('allows conversation queue alongside account queue with same report type', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Misleading Accounts',
         subjectTypes: ['account'],
@@ -244,7 +358,9 @@ describe('ozone-queues', () => {
       expect(q2.queue.subjectTypes).toEqual(['conversation'])
     })
 
-    it('rejects invalid subject types', async () => {
+    it('rejects invalid subject types', async ({
+      ozoneQueues: { createQueue },
+    }) => {
       await expect(
         createQueue({
           name: 'CQ: Invalid Subject Type',
@@ -254,7 +370,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'InvalidSubjectType' })
     })
 
-    it('creates a queue with collection filter', async () => {
+    it('creates a queue with collection filter', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data } = await createQueue({
         name: 'CQ: Post Spam',
         subjectTypes: ['record'],
@@ -266,7 +385,9 @@ describe('ozone-queues', () => {
       expect(data.queue.collection).toBe('app.bsky.feed.post')
     })
 
-    it('rejects creation by non-moderator', async () => {
+    it('rejects creation by non-moderator', async ({
+      ozoneQueues: { createQueue },
+    }) => {
       await expect(
         createQueue(
           {
@@ -279,7 +400,10 @@ describe('ozone-queues', () => {
       ).rejects.toThrow()
     })
 
-    it('rejects conflicting queue - same subject type and report type', async () => {
+    it('rejects conflicting queue - same subject type and report type', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Threat Accounts',
         subjectTypes: ['account'],
@@ -296,7 +420,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'ConflictingQueue' })
     })
 
-    it('rejects creating a queue with a duplicate name', async () => {
+    it('rejects creating a queue with a duplicate name', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Duplicate Name',
         subjectTypes: ['account'],
@@ -318,7 +445,10 @@ describe('ozone-queues', () => {
       })
     })
 
-    it('rejects conflicting queue - partial overlap in subject types', async () => {
+    it('rejects conflicting queue - partial overlap in subject types', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Spam Account Only',
         subjectTypes: ['account'],
@@ -336,7 +466,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'ConflictingQueue' })
     })
 
-    it('rejects conflicting queue - partial overlap in report types', async () => {
+    it('rejects conflicting queue - partial overlap in report types', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Mixed Reports',
         subjectTypes: ['account'],
@@ -357,7 +490,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'ConflictingQueue' })
     })
 
-    it('allows non-conflicting queues with same report type but different collection', async () => {
+    it('allows non-conflicting queues with same report type but different collection', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Spam Posts',
         subjectTypes: ['record'],
@@ -378,7 +514,10 @@ describe('ozone-queues', () => {
       expect(q2.queue.name).toBe('CQ: Spam Feeds')
     })
 
-    it('allows non-conflicting queues with same report type but different subject type', async () => {
+    it('allows non-conflicting queues with same report type but different subject type', async ({
+      ozoneQueues: { createQueue },
+      createdIds,
+    }) => {
       const { data: q1 } = await createQueue({
         name: 'CQ: Record Sexual',
         subjectTypes: ['record'],
@@ -399,34 +538,413 @@ describe('ozone-queues', () => {
     })
   })
 
-  describe('listQueues', () => {
-    let queueIds: number[] = []
+  describe('routing criteria configuration', () => {
+    const reason = 'com.atproto.moderation.defs#reasonSpam'
 
-    beforeAll(async () => {
-      const q1 = await createQueue({
-        name: 'LQ: Spam',
-        subjectTypes: ['account'],
-        reportTypes: ['com.atproto.moderation.defs#reasonSpam'],
+    it('stores criteria and preserves them through legacy updates and views', async ({
+      ozoneQueues: { listQueues, updateQueue },
+      create,
+    }) => {
+      const criteria = {
+        subjectTypes: ['account', 'record'],
+        reportTypes: [reason],
+        reporterTags: ['priority-reporter', 'trusted-reporter'],
+        accountTags: ['priority-account'],
+      }
+      const queue = await create({ name: 'RC: Tagged', ...criteria })
+      expect(queue).toMatchObject(criteria)
+      expect(queue.collection).toBeUndefined()
+
+      // @NOTE Unknown update fields must not make creation-time criteria mutable.
+      const attemptedCriteria = {
+        reportTypes: [],
+        reporterTags: [],
+        accountTags: [],
+      }
+      const { data } = await updateQueue({
+        queueId: queue.id,
+        name: 'RC: Renamed',
+        enabled: false,
+        description: 'Updated description',
+        recommendedPolicies: ['policy-one'],
+        recommendedLabels: ['routing-label'],
+        ...attemptedCriteria,
       })
-      const q2 = await createQueue({
-        name: 'LQ: Threat',
-        subjectTypes: ['account'],
-        reportTypes: ['tools.ozone.report.defs#reasonViolenceThreats'],
-      })
-      const q3 = await createQueue({
-        name: 'LQ: Sexual Posts',
-        subjectTypes: ['record'],
-        reportTypes: ['com.atproto.moderation.defs#reasonSexual'],
-        collection: 'app.bsky.feed.post',
-      })
-      queueIds = [q1.data.queue.id, q2.data.queue.id, q3.data.queue.id]
+      expect(data.queue).toMatchObject({ ...criteria, enabled: false })
+      const { queues } = await listQueues()
+      expect(queues.find((q) => q.id === queue.id)).toMatchObject(criteria)
     })
 
-    afterAll(async () => {
+    it('defaults omitted fields for manual queues', async ({ create }) => {
+      const queue = await create({ name: 'RC: Manual Defaults' })
+      expect(queue).toMatchObject({
+        subjectTypes: [],
+        reporterTags: [],
+        accountTags: [],
+      })
+      expect(queue.reportTypes).toEqual([])
+    })
+
+    it.for([undefined, []])(
+      'preserves empty report types through updates, listings, and assignments: %j',
+      async (
+        reportTypes,
+        {
+          network,
+          ozoneQueues: { modHeaders, listQueues, updateQueue },
+          create,
+        },
+      ) => {
+        const agent = network.ozone.getAgent()
+        const queue = await create({
+          name: 'RC: No Automatic Reasons',
+          subjectTypes: ['account'],
+          reportTypes,
+        })
+        expect(queue.reportTypes).toEqual([])
+        const { data: updated } = await updateQueue({
+          queueId: queue.id,
+          name: 'RC: No Automatic Reasons Renamed',
+        })
+        expect(updated.queue.reportTypes).toEqual([])
+        const { queues } = await listQueues({ reportTypes: [reason] })
+        expect(queues.map((q) => q.id)).not.toContain(queue.id)
+        const { data: assigned } =
+          await agent.tools.ozone.queue.assignModerator(
+            { queueId: queue.id, did: network.ozone.moderatorAccnt.did },
+            { headers: await modHeaders(ids.ToolsOzoneQueueAssignModerator) },
+          )
+        expect(assigned.queue.reportTypes).toEqual([])
+        const { data: listed } = await agent.tools.ozone.queue.getAssignments(
+          { queueIds: [queue.id] },
+          { headers: await modHeaders(ids.ToolsOzoneQueueGetAssignments) },
+        )
+        expect(listed.assignments[0].queue.reportTypes).toEqual([])
+      },
+    )
+
+    it('accepts explicitly selected reasons beyond 25 entries', async ({
+      ozoneQueues: { listQueues },
+      create,
+    }) => {
+      const reportTypes = Array.from(
+        { length: 60 },
+        (_, index) => `reason-${index}`,
+      )
+      const queue = await create({
+        name: 'RC: Selected Reasons',
+        subjectTypes: ['account'],
+        reportTypes,
+      })
+      expect(queue.reportTypes).toEqual(reportTypes)
+      const { queues } = await listQueues({ reportTypes: [reportTypes[59]] })
+      expect(queues.map((q) => q.id)).toContain(queue.id)
+    })
+
+    it('retains criteria in moderator assignment views', async ({
+      network,
+      ozoneQueues: { modHeaders },
+      create,
+    }) => {
+      const agent = network.ozone.getAgent()
+      const criteria = {
+        reporterTags: ['priority-reporter'],
+        accountTags: ['priority-account'],
+        reportTypes: [reason],
+      }
+      const queue = await create({ name: 'RC: Assigned', ...criteria })
+      const { data: assigned } = await agent.tools.ozone.queue.assignModerator(
+        { queueId: queue.id, did: network.ozone.moderatorAccnt.did },
+        { headers: await modHeaders(ids.ToolsOzoneQueueAssignModerator) },
+      )
+      expect(assigned.queue).toMatchObject(criteria)
+      const { data: listed } = await agent.tools.ozone.queue.getAssignments(
+        { queueIds: [queue.id] },
+        { headers: await modHeaders(ids.ToolsOzoneQueueGetAssignments) },
+      )
+      expect(listed.assignments[0].queue).toMatchObject(criteria)
+    })
+
+    it('normalizes nullable criteria from legacy queue writers in views and updates', async ({
+      network,
+      ozoneQueues: { modHeaders, listQueues, updateQueue },
+      createdIds,
+    }) => {
+      const agent = network.ozone.getAgent()
+      const now = currentDatetimeString()
+      const legacy = await network.ozone.ctx.db.db
+        .insertInto('report_queue')
+        .values({
+          name: 'RC: Legacy Writer',
+          subjectTypes: jsonb([]),
+          collection: null,
+          reportTypes: jsonb([]),
+          description: null,
+          recommendedPolicies: jsonb([]),
+          recommendedLabels: jsonb([]),
+          createdBy: network.ozone.adminAccnt.did,
+          createdAt: now,
+          updatedAt: now,
+          enabled: true,
+          deletedAt: null,
+        })
+        .returning(['id', 'reporterTags', 'accountTags'])
+        .executeTakeFirstOrThrow()
+      createdIds.push(legacy.id)
+      expect(legacy.reporterTags).toBeNull()
+      expect(legacy.accountTags).toBeNull()
+      const { data: updated } = await updateQueue({
+        queueId: legacy.id,
+        name: 'RC: Legacy Writer Renamed',
+      })
+      expect(updated.queue).toMatchObject({ reporterTags: [], accountTags: [] })
+      const { data: assigned } = await agent.tools.ozone.queue.assignModerator(
+        { queueId: legacy.id, did: network.ozone.moderatorAccnt.did },
+        { headers: await modHeaders(ids.ToolsOzoneQueueAssignModerator) },
+      )
+      expect(assigned.queue).toMatchObject({
+        reporterTags: [],
+        accountTags: [],
+      })
+      const { data: assignments } =
+        await agent.tools.ozone.queue.getAssignments(
+          { queueIds: [legacy.id] },
+          { headers: await modHeaders(ids.ToolsOzoneQueueGetAssignments) },
+        )
+      expect(assignments.assignments[0].queue).toMatchObject({
+        reporterTags: [],
+        accountTags: [],
+      })
+      const { queues } = await listQueues()
+      expect(queues.find((q) => q.id === legacy.id)).toMatchObject({
+        reporterTags: [],
+        accountTags: [],
+      })
+    })
+
+    it.for([
+      { reporterTags: [''] },
+      { accountTags: [''] },
+      { reporterTags: Array(26).fill('tag') },
+      { accountTags: Array(26).fill('tag') },
+    ])(
+      'rejects invalid criteria %j',
+      async (criteria, { ozoneQueues: { createQueue } }) => {
+        await expect(
+          createQueue({ name: 'RC: Invalid', ...criteria }),
+        ).rejects.toMatchObject({ error: 'InvalidRequest' })
+      },
+    )
+
+    it.for([['*'], ['*', reason]])(
+      'matches report reason filters literally: %j',
+      async (reportTypes, { ozoneQueues: { listQueues }, create }) => {
+        const all = await create({
+          name: 'RC: Literal Reasons',
+          accountTags: ['tagged-account'],
+          subjectTypes: ['account'],
+          reportTypes,
+        })
+        const specific = await create({
+          name: 'RC: Specific Reason',
+          subjectTypes: ['account'],
+          reportTypes: [reason],
+        })
+        const manual = await create({ name: 'RC: No Reasons', reportTypes: [] })
+
+        for (const reportType of [reason, 'custom-report-reason']) {
+          const { queues } = await listQueues({ reportTypes: [reportType] })
+          const ids = queues.map((q) => q.id)
+          expect(ids.includes(all.id)).toBe(reportTypes.includes(reportType))
+          expect(ids).not.toContain(manual.id)
+          expect(ids.includes(specific.id)).toBe(reportType === reason)
+        }
+      },
+    )
+
+    it('allows overlaps across tag roles and preserves criteria during edits', async ({
+      ozoneQueues: { updateQueue },
+      create,
+    }) => {
+      const ordinary = await create({
+        name: 'RC: Ordinary',
+        subjectTypes: ['account'],
+        reportTypes: [reason],
+      })
+      const reporting = await create({
+        name: 'RC: Reporter',
+        subjectTypes: ['account', 'record'],
+        reporterTags: ['priority-reporter'],
+        reportTypes: [reason],
+      })
+      const reported = await create({
+        name: 'RC: Account',
+        subjectTypes: ['account', 'record'],
+        accountTags: ['priority-account'],
+        reportTypes: [reason],
+      })
+      for (const queue of [ordinary, reporting, reported]) {
+        const { data } = await updateQueue({
+          queueId: queue.id,
+          name: `${queue.name} Renamed`,
+        })
+        expect(data.queue).toMatchObject({
+          reporterTags: queue.reporterTags,
+          accountTags: queue.accountTags,
+          reportTypes: queue.reportTypes,
+        })
+      }
+    })
+
+    it('keeps name and recommended-label uniqueness across tag roles', async ({
+      ozoneQueues: { createQueue },
+      create,
+    }) => {
+      await create({
+        name: 'RC: Unique',
+        subjectTypes: ['account'],
+        reportTypes: [reason],
+        recommendedLabels: ['unique-routing-label'],
+      })
+      await expect(createQueue({ name: 'RC: Unique' })).rejects.toMatchObject({
+        error: 'ConflictingQueue',
+      })
+      await expect(
+        createQueue({
+          name: 'RC: Duplicate Label',
+          recommendedLabels: ['unique-routing-label'],
+        }),
+      ).rejects.toMatchObject({ error: 'ConflictingQueue' })
+    })
+
+    it.for([false, true])(
+      'rejects overlapping tag criteria regardless of creation order (unrestricted collection first: %s)',
+      async (unrestrictedFirst, { ozoneQueues: { createQueue }, create }) => {
+        const all = {
+          name: 'RC: Unrestricted Collection',
+          subjectTypes: ['record'],
+          accountTags: ['account-tag'],
+          reportTypes: [reason],
+        }
+        const specific = {
+          name: 'RC: Specific With Same Tag Role',
+          subjectTypes: ['record'],
+          collection: 'app.bsky.feed.post',
+          reportTypes: [reason],
+          accountTags: ['different-tag'],
+        }
+        await create(unrestrictedFirst ? all : specific)
+        await expect(
+          createQueue(unrestrictedFirst ? specific : all),
+        ).rejects.toMatchObject({ error: 'ConflictingQueue' })
+      },
+    )
+
+    it.for([false, true])(
+      'allows disjoint reasons with literal wildcard-looking values (literal first: %s)',
+      async (literalFirst, { create }) => {
+        const literal = {
+          name: 'RC: Literal Reason',
+          subjectTypes: ['record'],
+          reportTypes: ['*'],
+        }
+        const specific = {
+          name: 'RC: Ordinary Specific',
+          subjectTypes: ['record'],
+          reportTypes: [reason],
+        }
+        await create(literalFirst ? literal : specific)
+        await create(literalFirst ? specific : literal)
+      },
+    )
+
+    it.for(['reporterTags', 'accountTags'] as const)(
+      'allows %s queues with empty or disjoint report reasons',
+      async (field, { create }) => {
+        await create({
+          name: 'RC: Tagged Reason',
+          subjectTypes: ['account'],
+          reportTypes: [reason],
+          [field]: ['first-tag'],
+        })
+        for (const reportTypes of [[], ['custom-report-reason']]) {
+          await create({
+            name: `RC: Tagged Disjoint ${reportTypes.length}`,
+            subjectTypes: ['account'],
+            reportTypes,
+            [field]: ['second-tag'],
+          })
+        }
+      },
+    )
+
+    it('allows disjoint collections but detects shared non-record subjects', async ({
+      ozoneQueues: { createQueue, cleanupQueues },
+      createdIds,
+      create,
+    }) => {
+      const criteria = {
+        subjectTypes: ['record'],
+        reportTypes: [reason],
+        accountTags: ['account-tag'],
+      }
+      await create({
+        name: 'RC: Posts',
+        collection: 'app.bsky.feed.post',
+        ...criteria,
+      })
+      await create({
+        name: 'RC: Profiles',
+        collection: 'app.bsky.actor.profile',
+        ...criteria,
+      })
+      await cleanupQueues(createdIds.splice(0))
+      await create({
+        name: 'RC: Accounts And Posts',
+        collection: 'app.bsky.feed.post',
+        ...criteria,
+        subjectTypes: ['account', 'record'],
+      })
+      await expect(
+        createQueue({
+          name: 'RC: Accounts And Profiles',
+          collection: 'app.bsky.actor.profile',
+          ...criteria,
+          subjectTypes: ['account', 'record'],
+        }),
+      ).rejects.toMatchObject({ error: 'ConflictingQueue' })
+    })
+
+    it('allows manual-only and empty-reason queues alongside automatic queues', async ({
+      create,
+    }) => {
+      await create({
+        name: 'RC: Automatic',
+        subjectTypes: ['account'],
+        reportTypes: [reason],
+      })
+      await create({
+        name: 'RC: Manual With Reasons',
+        reportTypes: [reason],
+      })
+      await create({
+        name: 'RC: Empty Reasons',
+        subjectTypes: ['account'],
+        reportTypes: [],
+      })
+    })
+  })
+
+  describe('listQueues', () => {
+    // The queues of later describes overlap these.
+    it.afterAll(async ({ ozoneQueues: { cleanupQueues }, queueIds }) => {
       await cleanupQueues(queueIds)
     })
 
-    it('returns all queues', async () => {
+    it('returns all queues', async ({
+      ozoneQueues: { listQueues },
+      queueIds,
+    }) => {
       const result = await listQueues()
       expect(result.queues.length).toBeGreaterThanOrEqual(3)
       // Verify our 3 queues are present
@@ -435,13 +953,15 @@ describe('ozone-queues', () => {
       expect(found.length).toBe(3)
     })
 
-    it('limits the number of returned queues', async () => {
+    it('limits the number of returned queues', async ({
+      ozoneQueues: { listQueues },
+    }) => {
       const result = await listQueues({ limit: 2 })
       expect(result.queues.length).toBe(2)
       expect(result.cursor).toBeDefined()
     })
 
-    it('paginates correctly', async () => {
+    it('paginates correctly', async ({ ozoneQueues: { listQueues } }) => {
       const firstPage = await listQueues({ limit: 2 })
       expect(firstPage.queues.length).toBe(2)
       expect(firstPage.cursor).toBeDefined()
@@ -458,7 +978,10 @@ describe('ozone-queues', () => {
       expect(firstPageIds.some((id) => secondPageIds.includes(id))).toBe(false)
     })
 
-    it('filters by enabled status', async () => {
+    it('filters by enabled status', async ({
+      ozoneQueues: { listQueues, updateQueue },
+      queueIds,
+    }) => {
       await updateQueue({ queueId: queueIds[0], enabled: false })
 
       const enabledQueues = await listQueues({ enabled: true })
@@ -472,7 +995,10 @@ describe('ozone-queues', () => {
       await updateQueue({ queueId: queueIds[0], enabled: true })
     })
 
-    it('filters by subjectType, collection, and reportTypes', async () => {
+    it('filters by subjectType, collection, and reportTypes', async ({
+      ozoneQueues: { listQueues },
+      queueIds,
+    }) => {
       // q3 is the only record+post+sexual queue
       const bySubjectType = await listQueues({ subjectType: 'record' })
       expect(
@@ -511,7 +1037,11 @@ describe('ozone-queues', () => {
       expect(combined.queues[0].id).toBe(queueIds[2])
     })
 
-    it('returns queue stats', async () => {
+    it('returns queue stats', async ({
+      network,
+      ozoneQueues: { listQueues },
+    }) => {
+      const modClient = network.ozone.getModClient()
       await modClient.computeStats()
       const result = await listQueues()
       for (const queue of result.queues) {
@@ -519,27 +1049,105 @@ describe('ozone-queues', () => {
         expect(typeof queue.stats.pendingCount).toBe('number')
         expect(typeof queue.stats.actionedCount).toBe('number')
         expect(typeof queue.stats.escalatedCount).toBe('number')
+        expect(queue.stats.closedCount).toBe(0)
+        expect(queue.stats.acknowledgedCount).toBe(0)
+        expect(queue.stats.ahtSampleCount).toBe(0)
+        expect(queue.stats.resolutionSampleCount).toBe(0)
+        expect(queue.stats.avgHandlingTimeSec).toBeUndefined()
+        expect(queue.stats.avgResolutionTimeSec).toBeUndefined()
       }
+    })
+
+    it('returns stored lifecycle counts and durations in queue stats', async ({
+      network,
+      ozoneQueues: { listQueues },
+      queueIds,
+    }) => {
+      const modClient = network.ozone.getModClient()
+      await modClient.computeStats()
+      const stored = {
+        inboundCount: 20,
+        pendingCount: 5,
+        closedCount: 10,
+        actionedCount: 6,
+        acknowledgedCount: 4,
+        escalatedCount: 2,
+        labelActionCount: 1,
+        tagActionCount: 2,
+        takedownActionCount: 3,
+        ahtDurationSec: 1200,
+        ahtSampleCount: 4,
+        resolutionDurationSec: 36000,
+        resolutionSampleCount: 10,
+        actionRate: 60,
+        avgHandlingTimeSec: 300,
+        avgResolutionTimeSec: 3600,
+      }
+      await network.ozone.ctx.db.db
+        .updateTable('report_stat')
+        .set(stored)
+        .where('queueId', '=', queueIds[0])
+        .where('moderatorDid', 'is', null)
+        .where('reportTypes', 'is', null)
+        .execute()
+
+      const { queues } = await listQueues()
+      expect(queues.find((q) => q.id === queueIds[0])?.stats).toEqual({
+        ...stored,
+        closureTargetMetCount: 0,
+        closureTargetMissedCount: 0,
+        closureTargetOverdueCount: 0,
+        lastUpdated: expect.any(String),
+      })
+    })
+
+    it('omits unavailable lifecycle fields from legacy queue stats', async ({
+      network,
+      ozoneQueues: { listQueues },
+      queueIds,
+    }) => {
+      const modClient = network.ozone.getModClient()
+      await modClient.computeStats()
+      await network.ozone.ctx.db.db
+        .updateTable('report_stat')
+        .set({
+          closedCount: null,
+          acknowledgedCount: null,
+          labelActionCount: null,
+          tagActionCount: null,
+          takedownActionCount: null,
+          ahtDurationSec: null,
+          ahtSampleCount: null,
+          resolutionDurationSec: null,
+          resolutionSampleCount: null,
+          avgResolutionTimeSec: null,
+          avgHandlingTimeSec: 120,
+        })
+        .where('queueId', '=', queueIds[0])
+        .where('moderatorDid', 'is', null)
+        .where('reportTypes', 'is', null)
+        .execute()
+
+      const { queues } = await listQueues()
+      expect(queues.find((q) => q.id === queueIds[0])?.stats).toEqual({
+        inboundCount: 0,
+        pendingCount: 0,
+        actionedCount: 0,
+        escalatedCount: 0,
+        avgHandlingTimeSec: 120,
+        closureTargetMetCount: 0,
+        closureTargetMissedCount: 0,
+        closureTargetOverdueCount: 0,
+        lastUpdated: expect.any(String),
+      })
     })
   })
 
   describe('updateQueue', () => {
-    let testQueueId: number
-
-    beforeEach(async () => {
-      const { data } = await createQueue({
-        name: 'UQ: Test Queue',
-        subjectTypes: ['account'],
-        reportTypes: ['com.atproto.moderation.defs#reasonOther'],
-      })
-      testQueueId = data.queue.id
-    })
-
-    afterEach(async () => {
-      await deleteQueue(testQueueId).catch(() => {})
-    })
-
-    it('updates queue name', async () => {
+    it('updates queue name', async ({
+      ozoneQueues: { updateQueue },
+      testQueueId,
+    }) => {
       const { data } = await updateQueue({
         queueId: testQueueId,
         name: 'UQ: Updated Name',
@@ -548,7 +1156,10 @@ describe('ozone-queues', () => {
       expect(data.queue.id).toBe(testQueueId)
     })
 
-    it('updates queue enabled status', async () => {
+    it('updates queue enabled status', async ({
+      ozoneQueues: { updateQueue },
+      testQueueId,
+    }) => {
       const { data } = await updateQueue({
         queueId: testQueueId,
         enabled: false,
@@ -562,7 +1173,10 @@ describe('ozone-queues', () => {
       expect(reEnabled.queue.enabled).toBe(true)
     })
 
-    it('updates queue description', async () => {
+    it('updates queue description', async ({
+      ozoneQueues: { updateQueue },
+      testQueueId,
+    }) => {
       const { data } = await updateQueue({
         queueId: testQueueId,
         description: 'Updated description',
@@ -570,7 +1184,10 @@ describe('ozone-queues', () => {
       expect(data.queue.description).toBe('Updated description')
     })
 
-    it('updates recommended policies and rejects unknown policies', async () => {
+    it('updates recommended policies and rejects unknown policies', async ({
+      ozoneQueues: { updateQueue },
+      testQueueId,
+    }) => {
       const { data } = await updateQueue({
         queueId: testQueueId,
         recommendedPolicies: ['policy-two'],
@@ -585,7 +1202,10 @@ describe('ozone-queues', () => {
       ).rejects.toMatchObject({ error: 'InvalidRecommendedPolicies' })
     })
 
-    it('updates recommended labels and rejects a conflicting mapping', async () => {
+    it('updates recommended labels and rejects a conflicting mapping', async ({
+      ozoneQueues: { createQueue, deleteQueue, updateQueue },
+      testQueueId,
+    }) => {
       const { data: other } = await createQueue({
         name: 'UQ: Other Label Queue',
         subjectTypes: [],
@@ -607,7 +1227,10 @@ describe('ozone-queues', () => {
       await deleteQueue(other.queue.id)
     })
 
-    it('updates both name and enabled status', async () => {
+    it('updates both name and enabled status', async ({
+      ozoneQueues: { updateQueue },
+      testQueueId,
+    }) => {
       const { data } = await updateQueue({
         queueId: testQueueId,
         name: 'UQ: New Name',
@@ -617,13 +1240,18 @@ describe('ozone-queues', () => {
       expect(data.queue.enabled).toBe(false)
     })
 
-    it('rejects update by non-moderator', async () => {
+    it('rejects update by non-moderator', async ({
+      ozoneQueues: { updateQueue },
+      testQueueId,
+    }) => {
       await expect(
         updateQueue({ queueId: testQueueId, name: 'Should Fail' }, 'triage'),
       ).rejects.toThrow()
     })
 
-    it('returns error for non-existent queue', async () => {
+    it('returns error for non-existent queue', async ({
+      ozoneQueues: { updateQueue },
+    }) => {
       await expect(
         updateQueue({ queueId: 999999, name: 'Ghost Queue' }),
       ).rejects.toThrow()
@@ -631,7 +1259,9 @@ describe('ozone-queues', () => {
   })
 
   describe('deleteQueue', () => {
-    it('deletes a queue', async () => {
+    it('deletes a queue', async ({
+      ozoneQueues: { createQueue, deleteQueue, listQueues },
+    }) => {
       const { data: created } = await createQueue({
         name: 'DQ: Queue To Delete',
         subjectTypes: ['account'],
@@ -648,11 +1278,15 @@ describe('ozone-queues', () => {
       )
     })
 
-    it('returns error for non-existent queue', async () => {
+    it('returns error for non-existent queue', async ({
+      ozoneQueues: { deleteQueue },
+    }) => {
       await expect(deleteQueue(999999)).rejects.toThrow()
     })
 
-    it('rejects deletion by non-moderator', async () => {
+    it('rejects deletion by non-moderator', async ({
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
       const { data: created } = await createQueue({
         name: 'DQ: Auth Test Queue',
         subjectTypes: ['account'],
@@ -667,7 +1301,9 @@ describe('ozone-queues', () => {
       await deleteQueue(created.queue.id)
     })
 
-    it('accepts a valid migrateToQueueId', async () => {
+    it('accepts a valid migrateToQueueId', async ({
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
       const { data: qA } = await createQueue({
         name: 'DQ: Migrate Source',
         subjectTypes: ['record'],
@@ -691,7 +1327,9 @@ describe('ozone-queues', () => {
       await deleteQueue(qB.queue.id)
     })
 
-    it('rejects migrateToQueueId when target does not exist', async () => {
+    it('rejects migrateToQueueId when target does not exist', async ({
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
       const { data: created } = await createQueue({
         name: 'DQ: Bad Migration Source',
         subjectTypes: ['account'],
@@ -711,30 +1349,12 @@ describe('ozone-queues', () => {
     const REASON_SPAM = 'com.atproto.moderation.defs#reasonSpam'
     const REASON_THREAT = 'tools.ozone.report.defs#reasonViolenceThreats'
 
-    const reportAccount = async (did: string, reportType: string) => {
-      await modClient.emitEvent({
-        event: {
-          $type: 'tools.ozone.moderation.defs#modEventReport',
-          reportType,
-          comment: 'test report',
-        },
-        subject: { $type: 'com.atproto.admin.defs#repoRef', did },
-      })
-    }
-
-    const queryLatestReportForSubject = async (
-      subjectOrUri: string,
-      status:
-        'open' | 'closed' | 'escalated' | 'queued' | 'assigned' = 'queued',
-    ) => {
-      const { reports } = await modClient.queryReports({
-        status,
-        subject: subjectOrUri,
-      })
-      return reports[0]
-    }
-
-    it('migrates non-closed reports to the target queue', async () => {
+    it('migrates non-closed reports to the target queue', async ({
+      network,
+      sc,
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const [{ data: qAData }, { data: qBData }] = await Promise.all([
         createQueue({
           name: 'M: Spam Accounts',
@@ -748,7 +1368,7 @@ describe('ozone-queues', () => {
         }),
       ])
 
-      await reportAccount(sc.dids.alice, REASON_SPAM)
+      await reportAccount(modClient, sc.dids.alice, REASON_SPAM)
       await network.ozone.daemon.ctx.queueRouter.routeReports()
 
       const { data } = await deleteQueue(qAData.queue.id, {
@@ -757,7 +1377,7 @@ describe('ozone-queues', () => {
       expect(data.deleted).toBe(true)
       expect(data.reportsMigrated).toBe(1)
 
-      const report = await queryLatestReportForSubject(sc.dids.alice)
+      const report = await queryLatestReportForSubject(modClient, sc.dids.alice)
       expect(report.queue?.id).toBe(qBData.queue.id)
       expect(report.queuedAt).toBeDefined()
 
@@ -765,7 +1385,12 @@ describe('ozone-queues', () => {
       await deleteQueue(qBData.queue.id)
     })
 
-    it('moves non-closed reports to -1 when no target is specified', async () => {
+    it('moves non-closed reports to -1 when no target is specified', async ({
+      network,
+      sc,
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const {
         data: { queue },
       } = await createQueue({
@@ -774,19 +1399,24 @@ describe('ozone-queues', () => {
         reportTypes: [REASON_SPAM],
       })
 
-      await reportAccount(sc.dids.bob, REASON_SPAM)
+      await reportAccount(modClient, sc.dids.bob, REASON_SPAM)
       await network.ozone.daemon.ctx.queueRouter.routeReports()
 
       const { data } = await deleteQueue(queue.id)
       expect(data.deleted).toBe(true)
       expect(data.reportsMigrated).toBe(1)
 
-      const report = await queryLatestReportForSubject(sc.dids.bob)
+      const report = await queryLatestReportForSubject(modClient, sc.dids.bob)
       expect(report.queue).toBeUndefined()
       expect(report.queuedAt).toBeUndefined()
     })
 
-    it('does not migrate closed reports', async () => {
+    it('does not migrate closed reports', async ({
+      network,
+      sc,
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
+      const modClient = network.ozone.getModClient()
       const {
         data: { queue },
       } = await createQueue({
@@ -795,10 +1425,13 @@ describe('ozone-queues', () => {
         reportTypes: [REASON_SPAM],
       })
 
-      await reportAccount(sc.dids.carol, REASON_SPAM)
+      await reportAccount(modClient, sc.dids.carol, REASON_SPAM)
       await network.ozone.daemon.ctx.queueRouter.routeReports()
 
-      const reportBefore = await queryLatestReportForSubject(sc.dids.carol)
+      const reportBefore = await queryLatestReportForSubject(
+        modClient,
+        sc.dids.carol,
+      )
       expect(reportBefore.queue?.id).toBe(queue.id)
 
       // Close the report directly — no API surface for setting status in tests
@@ -814,13 +1447,16 @@ describe('ozone-queues', () => {
 
       // Closed report remains assigned to the soft-deleted queue for historical reference
       const reportAfter = await queryLatestReportForSubject(
+        modClient,
         sc.dids.carol,
         'closed',
       )
       expect(reportAfter.queue?.id).toBe(queue.id)
     })
 
-    it('allows creating a queue with the same name and config after soft delete', async () => {
+    it('allows creating a queue with the same name and config after soft delete', async ({
+      ozoneQueues: { createQueue, deleteQueue },
+    }) => {
       const {
         data: { queue: original },
       } = await createQueue({

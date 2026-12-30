@@ -21,10 +21,7 @@ import { CtxMigrationProvider } from './migrations/provider.js'
 import type { DatabaseSchema, DatabaseSchemaType } from './schema/index.js'
 import type { PgOptions } from './types.js'
 
-export {
-  MATERIALIZED_VIEW_REFRESH_LOCK_ID,
-  STATS_COMPUTER_LOCK_ID,
-} from '../daemon/locks.js'
+export { STATS_COMPUTER_LOCK_ID } from '../daemon/locks.js'
 
 export class Database {
   pool: PgPool
@@ -137,6 +134,10 @@ export class Database {
     if (this.destroyed) return
     await this.db.destroy()
     this.destroyed = true
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close()
   }
 
   // Lightweight connectivity check for readiness probes. Throws if the database

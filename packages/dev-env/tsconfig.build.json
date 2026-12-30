@@ -1,6 +1,7 @@
 {
   "extends": ["../../tsconfig/node.tsconfig.json"],
   "include": ["./src"],
+  "exclude": ["**/*.test.ts"],
   "references": [
     { "path": "../api/tsconfig.build.json" },
     { "path": "../bsky/tsconfig.build.json" },
@@ -8,7 +9,8 @@
     { "path": "../common-web/tsconfig.build.json" },
     { "path": "../crypto/tsconfig.build.json" },
     { "path": "../identity/tsconfig.build.json" },
-    { "path": "../lex/lex/tsconfig.build.json" },
+    { "path": "../lex/lex-client/tsconfig.build.json" },
+    { "path": "../lex/lex-schema/tsconfig.build.json" },
     { "path": "../lexicon/tsconfig.build.json" },
     { "path": "../ozone/tsconfig.build.json" },
     { "path": "../pds/tsconfig.build.json" },
@@ -21,5 +23,13 @@
     "outDir": "./dist",
     // @TODO Change to true and fix implicit any errors
     "noImplicitAny": false,
+    // @NOTE AsyncDisposableStack is polyfilled on Node < 24 (see setup-stack.ts)
+    "lib": [
+      "es2024",
+      "ESNext.Array",
+      "ESNext.Collection",
+      "ESNext.Iterator",
+      "ESNext.Disposable",
+    ],
   },
 }

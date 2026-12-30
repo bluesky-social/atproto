@@ -1,8 +1,8 @@
 {
   "name": "@atproto/aws",
-  "version": "0.3.19",
+  "version": "0.4.3",
   "license": "MIT",
-  "description": "Shared AWS cloud API helpers for atproto services",
+  "description": "Shared AWS cloud API helpers for (NodeJS) atproto services",
   "keywords": [
     "atproto",
     "aws"
@@ -29,7 +29,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@atproto/common": "workspace:^",
     "@atproto/common-web": "workspace:^",
     "@atproto/crypto": "workspace:^",
     "@atproto/repo": "workspace:^",
@@ -37,8 +36,8 @@
     "@aws-sdk/client-kms": "^3.879.0",
     "@aws-sdk/client-s3": "^3.879.0",
     "@aws-sdk/lib-storage": "3.879.0",
+    "@aws-sdk/s3-request-presigner": "3.879.0",
     "@noble/curves": "^1.7.0",
-    "multiformats": "^13.0.0",
     "uint8arrays": "^5.0.0"
   },
   "scripts": {
@@ -46,6 +45,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "vitest": "^4.1.10"
+    "@atproto/lex-data": "workspace:^",
+    "vitest": "^5.1.1"
   }
 }

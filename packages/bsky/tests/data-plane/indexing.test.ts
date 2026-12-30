@@ -1,13 +1,5 @@
 import { sql } from 'kysely'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import {
   type AppBskyActorProfile,
   type AppBskyFeedLike,
@@ -20,7 +12,7 @@ import {
 import { TID, cidForCbor } from '@atproto/common'
 import {
   type SeedClient,
-  TestNetwork,
+  type TestNetwork,
   basicSeed,
   usersSeed,
 } from '@atproto/dev-env'
@@ -31,45 +23,35 @@ import { AtUri } from '@atproto/syntax'
 import type { Database } from '../../src/data-plane/server/db/index.js'
 import type { IndexingService } from '../../src/data-plane/server/indexing/index.js'
 import { Gate } from '../../src/feature-gates/gates.js'
+import { networkTestWithSeed } from '../_fixtures.js'
 import { forSnapshot } from '../_util.js'
 
+const it = networkTestWithSeed(async (sc) => {
+  const { network } = sc
+  vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
+    () => ({
+      Gate,
+      checkGate: (gate) => gate === Gate.KnownLikersFeedEnable,
+      checkGates: (gates) =>
+        new Map(
+          gates.map((gate) => [gate, gate === Gate.KnownLikersFeedEnable]),
+        ),
+    }),
+  )
+  await usersSeed(sc)
+  await network.processAll()
+
+  // Data in tests is not processed from subscription, instead we call
+  // indexing service methods directly.
+  await network.bsky.sub.stop()
+})
+
 describe('indexing', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let pdsAgent: AtpAgent
-  let sc: SeedClient
-  let db: Database
+  it.beforeEach(({ network }) => network.processAll())
 
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'bsky_indexing',
-    })
-    vi.spyOn(network.bsky.ctx.featureGatesClient, 'scope').mockImplementation(
-      () => ({
-        Gate,
-        checkGate: (gate) => gate === Gate.KnownLikersFeedEnable,
-        checkGates: (gates) =>
-          new Map(
-            gates.map((gate) => [gate, gate === Gate.KnownLikersFeedEnable]),
-          ),
-      }),
-    )
-    agent = network.bsky.getAgent()
-    pdsAgent = network.pds.getAgent()
-    sc = network.getSeedClient()
-    db = network.bsky.db
-    await usersSeed(sc)
-    await network.processAll()
-
-    // Data in tests is not processed from subscription, instead we call
-    // indexing service methods directly.
-    await network.bsky.sub.stop()
-  })
-
-  beforeEach(async () => network.processAll())
-  afterAll(async () => network?.close())
-
-  it('indexes posts.', async () => {
+  it('indexes posts.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
+    const db = network.bsky.db
     const createdAt = new Date().toISOString()
     const createRecord = await prepareCreate<AppBskyFeedPost.Record>({
       did: sc.dids.alice,
@@ -98,14 +80,14 @@ describe('indexing', () => {
       rkey: uri.rkey,
       record: {
         $type: ids.AppBskyFeedPost,
-        text: '@carol.test how are you?',
+        text: '@bob.test how are you now?',
         facets: [
           {
-            index: { byteStart: 0, byteEnd: 11 },
+            index: { byteStart: 0, byteEnd: 9 },
             features: [
               {
                 $type: `${ids.AppBskyRichtextFacet}#mention` as const,
-                did: sc.dids.carol,
+                did: sc.dids.bob,
               },
             ],
           },
@@ -121,6 +103,28 @@ describe('indexing', () => {
 
     // Create
     await network.bsky.sub.indexingSvc.indexRecord(...createRecord)
+
+    const repostUri = AtUri.make(
+      sc.dids.bob,
+      ids.AppBskyFeedRepost,
+      TID.nextStr(),
+    )
+    const repostCid = await cidForCbor({
+      $type: ids.AppBskyFeedRepost,
+      subject: { uri: uri.toString(), cid: createRecord[1].toString() },
+      createdAt,
+    })
+    await db.db
+      .insertInto('feed_item')
+      .values({
+        type: 'repost',
+        uri: repostUri.toString(),
+        cid: repostCid.toString(),
+        postUri: uri.toString(),
+        originatorDid: sc.dids.bob,
+        sortAt: createdAt,
+      })
+      .execute()
 
     const getAfterCreate = await agent.api.app.bsky.feed.getPostThread(
       { uri: uri.toString() },
@@ -148,6 +152,25 @@ describe('indexing', () => {
     )
     expect(forSnapshot(getAfterUpdate.data)).toMatchSnapshot()
     const updateNotifications = await getNotifications(db, uri)
+    expect(
+      await db.db
+        .selectFrom('feed_item')
+        .where('postUri', '=', uri.toString())
+        .select(['type', 'uri', 'cid'])
+        .orderBy('type')
+        .execute(),
+    ).toEqual([
+      {
+        type: 'post',
+        uri: uri.toString(),
+        cid: updateRecord[1].toString(),
+      },
+      {
+        type: 'repost',
+        uri: repostUri.toString(),
+        cid: repostCid.toString(),
+      },
+    ])
 
     // Delete
     await network.bsky.sub.indexingSvc.deleteRecord(...deleteRecord)
@@ -163,6 +186,13 @@ describe('indexing', () => {
     )
     await expect(getAfterDelete).rejects.toThrow(/Post not found:/)
     const deleteNotifications = await getNotifications(db, uri)
+    expect(
+      await db.db
+        .selectFrom('feed_item')
+        .where('postUri', '=', uri.toString())
+        .select('uri')
+        .execute(),
+    ).toEqual([])
 
     expect(
       forSnapshot({
@@ -173,7 +203,8 @@ describe('indexing', () => {
     ).toMatchSnapshot()
   })
 
-  it('indexes profiles.', async () => {
+  it('indexes profiles.', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const createRecord = await prepareCreate({
       did: sc.dids.dan,
       collection: ids.AppBskyActorProfile,
@@ -242,7 +273,8 @@ describe('indexing', () => {
     expect(forSnapshot(getAfterDelete.data)).toMatchSnapshot()
   })
 
-  it('handles post aggregations out of order.', async () => {
+  it('handles post aggregations out of order.', async ({ network, sc }) => {
+    const db = network.bsky.db
     const createdAt = new Date().toISOString()
     const originalPost = await prepareCreate({
       did: sc.dids.alice,
@@ -321,7 +353,8 @@ describe('indexing', () => {
     await network.bsky.sub.indexingSvc.deleteRecord(...del(originalPost[0]))
   })
 
-  it('does not notify user of own like or repost', async () => {
+  it('does not notify user of own like or repost', async ({ network, sc }) => {
+    const agent = network.bsky.getAgent()
     const createdAt = new Date().toISOString()
 
     const originalPost = await prepareCreate({
@@ -421,7 +454,8 @@ describe('indexing', () => {
     await network.bsky.sub.indexingSvc.deleteRecord(...del(originalPost[0]))
   })
 
-  it('handles profile aggregations out of order.', async () => {
+  it('handles profile aggregations out of order.', async ({ network, sc }) => {
+    const db = network.bsky.db
     const createdAt = new Date().toISOString()
     const unknownDid = 'did:example:unknown'
     const follow = await prepareCreate({
@@ -456,14 +490,16 @@ describe('indexing', () => {
   })
 
   describe('indexRepo', () => {
-    beforeAll(async () => {
+    it.beforeAll(async ({ network, sc }) => {
       await network.bsky.sub.restart()
       await basicSeed(sc, false)
       await network.processAll()
       await network.bsky.sub.stop()
     })
 
-    it('preserves indexes when no record changes.', async () => {
+    it('preserves indexes when no record changes.', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       // Mark originals
       const { data: origProfile } = await agent.api.app.bsky.actor.getProfile(
         { actor: sc.dids.alice },
@@ -532,7 +568,9 @@ describe('indexing', () => {
       )
     })
 
-    it('updates indexes when records change.', async () => {
+    it('updates indexes when records change.', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       // Update profile
       await pdsAgent.api.com.atproto.repo.putRecord(
         {
@@ -593,7 +631,9 @@ describe('indexing', () => {
       expect(forSnapshot([profile, feed, follows])).toMatchSnapshot()
     })
 
-    it('skips invalid records.', async () => {
+    it('skips invalid records.', async ({ network, sc }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const { accountManager } = network.pds.ctx
       // const { db: pdsDb, services: pdsServices } = network.pds.ctx
       // Create a good and a bad post record
@@ -651,7 +691,12 @@ describe('indexing', () => {
   })
 
   describe('indexHandle', () => {
-    const getIndexedHandle = async (did) => {
+    const getIndexedHandle = async (
+      network: TestNetwork,
+      sc: SeedClient,
+      did,
+    ) => {
+      const agent = network.bsky.getAgent()
       const res = await agent.api.app.bsky.actor.getProfile(
         { actor: did },
         {
@@ -664,7 +709,7 @@ describe('indexing', () => {
       return res.data.handle
     }
 
-    it('indexes handle for a fresh did', async () => {
+    it('indexes handle for a fresh did', async ({ network, sc }) => {
       const now = new Date().toISOString()
       const sessionAgent = new AtpAgent({ service: network.pds.url })
       const {
@@ -674,12 +719,19 @@ describe('indexing', () => {
         handle: 'did1.test',
         password: 'password',
       })
-      await expect(getIndexedHandle(did)).rejects.toThrow('Profile not found')
+      await expect(getIndexedHandle(network, sc, did)).rejects.toThrow(
+        'Profile not found',
+      )
       await network.bsky.sub.indexingSvc.indexHandle(did, now)
-      await expect(getIndexedHandle(did)).resolves.toEqual('did1.test')
+      await expect(getIndexedHandle(network, sc, did)).resolves.toEqual(
+        'did1.test',
+      )
     })
 
-    it('reindexes handle for existing did when forced', async () => {
+    it('reindexes handle for existing did when forced', async ({
+      network,
+      sc,
+    }) => {
       const now = new Date().toISOString()
       const sessionAgent = network.pds.getAgent()
       const {
@@ -690,17 +742,24 @@ describe('indexing', () => {
         password: 'password',
       })
       await network.bsky.sub.indexingSvc.indexHandle(did, now)
-      await expect(getIndexedHandle(did)).resolves.toEqual('did2.test')
+      await expect(getIndexedHandle(network, sc, did)).resolves.toEqual(
+        'did2.test',
+      )
       await sessionAgent.com.atproto.identity.updateHandle({
         handle: 'did2-updated.test',
       })
       await network.bsky.sub.indexingSvc.indexHandle(did, now)
-      await expect(getIndexedHandle(did)).resolves.toEqual('did2.test') // Didn't update, not forced
+      await expect(getIndexedHandle(network, sc, did)).resolves.toEqual(
+        'did2.test',
+      ) // Didn't update, not forced
       await network.bsky.sub.indexingSvc.indexHandle(did, now, true)
-      await expect(getIndexedHandle(did)).resolves.toEqual('did2-updated.test')
+      await expect(getIndexedHandle(network, sc, did)).resolves.toEqual(
+        'did2-updated.test',
+      )
     })
 
-    it('handles profile aggregations out of order', async () => {
+    it('handles profile aggregations out of order', async ({ network, sc }) => {
+      const db = network.bsky.db
       const now = new Date().toISOString()
       const agent = network.pds.getAgent()
       await agent.createAccount({
@@ -734,7 +793,11 @@ describe('indexing', () => {
   })
 
   describe('deleteActor', () => {
-    it('does not unindex actor when they are still being hosted by their pds', async () => {
+    it('does not unindex actor when they are still being hosted by their pds', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
       const { data: profileBefore } = await agent.api.app.bsky.actor.getProfile(
         { actor: sc.dids.alice },
         {
@@ -758,7 +821,12 @@ describe('indexing', () => {
       expect(profileAfter).toEqual(profileBefore)
     })
 
-    it('unindexes actor when they are no longer hosted by their pds', async () => {
+    it('unindexes actor when they are no longer hosted by their pds', async ({
+      network,
+      sc,
+    }) => {
+      const agent = network.bsky.getAgent()
+      const pdsAgent = network.pds.getAgent()
       const { alice } = sc.dids
       const getProfileBefore = agent.api.app.bsky.actor.getProfile(
         { actor: alice },

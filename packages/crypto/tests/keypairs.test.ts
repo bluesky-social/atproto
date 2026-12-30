@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest'
 import { randomBytes } from '../src/index.js'
 import { P256Keypair } from '../src/p256/keypair.js'
 import * as p256 from '../src/p256/operations.js'
@@ -66,6 +67,13 @@ describe('keypairs', () => {
       const sig = await imported.sign(sliceView)
       const validSig = await p256.verifyDidSig(keypair.did(), sliceView, sig)
       expect(validSig).toBeTruthy()
+    })
+
+    it('agrees on an ECDH shared secret', async () => {
+      const other = await P256Keypair.create()
+      const secret = keypair.ecdh(other.publicKeyBytes())
+      expect(secret.length).toBe(32)
+      expect(other.ecdh(keypair.publicKeyBytes())).toEqual(secret)
     })
   })
 })

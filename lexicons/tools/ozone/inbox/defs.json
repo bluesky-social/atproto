@@ -117,6 +117,21 @@
           "format": "datetime",
           "description": "When the appeal's report was closed."
         },
+        "outcome": {
+          "type": "string",
+          "knownValues": ["approved", "denied"],
+          "description": "Decision on a resolved appeal."
+        },
+        "appealedAction": {
+          "type": "string",
+          "knownValues": ["takedown", "label"],
+          "description": "The action linked when the appeal was filed, when known."
+        },
+        "resolutionAction": {
+          "type": "string",
+          "knownValues": ["takedownReversed", "labelRemoved"],
+          "description": "The corrective action linked to an approved appeal, when known."
+        },
         "appealableUntil": {
           "type": "string",
           "format": "datetime"
@@ -209,6 +224,11 @@
           "type": "unknown",
           "description": "Raw record JSON for the subject, when the subject is a record and the record is available."
         },
+        "account": {
+          "type": "ref",
+          "ref": "#accountPreview",
+          "description": "Best-effort current profile information for an account subject."
+        },
         "enforcement": {
           "type": "ref",
           "ref": "#enforcementView"
@@ -249,6 +269,17 @@
         "updatedAt": {
           "type": "string",
           "format": "datetime"
+        }
+      }
+    },
+    "accountPreview": {
+      "type": "object",
+      "description": "Current account information, when available; this is not a snapshot of the account at the time of the action.",
+      "properties": {
+        "handle": { "type": "string", "format": "handle" },
+        "profile": {
+          "type": "unknown",
+          "description": "Raw app.bsky.actor.profile record, when available."
         }
       }
     },
@@ -309,10 +340,20 @@
     },
     "notificationPreferences": {
       "type": "object",
-      "required": ["push"],
+      "description": "Push notification preferences by moderation notification category. These preferences do not hide in-app inbox activity. Each category defaults to enabled.",
+      "required": ["reports", "account", "labels"],
       "properties": {
-        "push": {
-          "type": "boolean"
+        "reports": {
+          "type": "boolean",
+          "description": "Notify about outcomes of reports filed by the account (reportResolved and reportReopened)."
+        },
+        "account": {
+          "type": "boolean",
+          "description": "Notify about moderation actions against the account or its content, action reversals, appeal outcomes, and standing changes. Label application and removal are controlled by labels."
+        },
+        "labels": {
+          "type": "boolean",
+          "description": "Notify when labels are applied to or removed from the account or its content (labelApplied and labelRemoved actions)."
         }
       }
     },
@@ -341,6 +382,11 @@
       "type": "object",
       "required": ["subject"],
       "properties": {
+        "appealOutcome": {
+          "type": "string",
+          "knownValues": ["approved", "denied"],
+          "description": "Decision captured when an appealResolved notification was created. Omitted when the outcome is unknown."
+        },
         "subject": {
           "type": "union",
           "refs": [

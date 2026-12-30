@@ -1,4 +1,4 @@
-import { InfoIcon } from 'lucide-react'
+import { AppWindowIcon } from 'lucide-react'
 import type { OAuthClientMetadata } from '@atproto/oauth-types'
 import { Avatar, AvatarFallback, AvatarImage } from '#/components/ui/avatar.tsx'
 import { cn } from '#/lib/utils.ts'
@@ -21,10 +21,13 @@ export function ClientAvatar({
   const alt = clientMetadata.client_name || clientId
 
   return (
-    <Avatar className={cn('-ml-1 size-8 rounded-none', className)} aria-hidden>
+    <Avatar className={cn('size-9 rounded-full', className)} aria-hidden>
       <AvatarImage src={src} alt={alt} className="object-contain" />
-      <AvatarFallback className="bg-primary text-primary-foreground rounded-full">
-        <InfoIcon className="size-4" />
+      {/* @NOTE Neutral, like the disc of every permission row it heads: on the
+        consent screen colour means severity, and a filled info disc read as a
+        notice. */}
+      <AvatarFallback className="text-foreground bg-transparent">
+        <AppWindowIcon />
       </AvatarFallback>
     </Avatar>
   )

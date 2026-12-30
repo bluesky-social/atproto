@@ -3,6 +3,8 @@ import type { Redis, RedisOptions } from 'ioredis'
 import type { Jwks } from '@atproto/jwk'
 import { LexResolver } from '@atproto/lex-resolver'
 import type { Account } from '@atproto/oauth-provider-api'
+import { createOAuthResolver } from '@atproto/oauth-resolver'
+import { listSpacePermissions } from '@atproto/oauth-scopes'
 import {
   CLIENT_ASSERTION_TYPE_JWT_BEARER,
   type OAuthAccessToken,
@@ -23,7 +25,21 @@ import {
   atprotoLoopbackClientMetadata,
   oauthAuthorizationRequestParametersSchema,
 } from '@atproto/oauth-types'
-import { safeFetchWrap } from '@atproto-labs/fetch-node'
+import {
+  type CreateDidResolverOptions,
+  createDidResolver,
+} from '@atproto-labs/did-resolver'
+import {
+  type GetSafeFetchOptions,
+  createSafeFetch,
+  getSafeFetch,
+} from '@atproto-labs/fetch-node'
+import {
+  type CreateHandleResolverNodeOptions,
+  type HandleResolver,
+  createHandleResolverNode,
+} from '@atproto-labs/handle-resolver-node'
+import { AtprotoIdentityResolver } from '@atproto-labs/identity-resolver'
 import type { SimpleStore } from '@atproto-labs/simple-store'
 import { SimpleStoreMemory } from '@atproto-labs/simple-store-memory'
 import { AccessTokenMode } from './access-token/access-token-mode.js'
@@ -64,6 +80,8 @@ import { InvalidDpopProofError } from './errors/invalid-dpop-proof-error.js'
 import { InvalidGrantError } from './errors/invalid-grant-error.js'
 import { InvalidRequestError } from './errors/invalid-request-error.js'
 import { LoginRequiredError } from './errors/login-required-error.js'
+import { HCaptchaManager } from './hcaptcha/hcaptcha-manager.js'
+import { resolveSpaceHandles } from './identity/space-handles.js'
 import { LexiconManager } from './lexicon/lexicon-manager.js'
 import { type LexiconStore, asLexiconStore } from './lexicon/lexicon-store.js'
 import type { HcaptchaConfig } from './lib/hcaptcha.js'
@@ -71,6 +89,7 @@ import type { RequestMetadata } from './lib/http/request.js'
 import { dateToRelativeSeconds } from './lib/util/date.js'
 import { formatError } from './lib/util/error.js'
 import type { MultiLangString } from './lib/util/locale.js'
+import { isOlderThan } from './lib/util/time.js'
 import {
   type CustomMetadata,
   buildMetadata,
@@ -83,13 +102,39 @@ import {
   type OAuthVerifierOptions,
   type VerifyTokenPayloadOptions,
 } from './oauth-verifier.js'
+import { RateLimitManager } from './rate-limit/rate-limit-manager.js'
+import {
+  DEFAULT_RATE_LIMIT_POLICIES,
+  type RateLimitAuthorizationContext,
+  type RateLimitClientContext,
+  type RateLimitContext,
+  type RateLimitDeviceContext,
+  type RateLimitKeyGetter,
+  type RateLimitPolicies,
+  type RateLimitPolicy,
+  type RateLimitPolicyContexts,
+  type RateLimitPolicyName,
+  type RateLimitRule,
+  type RateLimitsOptions,
+  authenticatedClientKey,
+  clientIpKey,
+  identifierIpKey,
+  identifierKey,
+  ipKey,
+  publicClientIpKey,
+} from './rate-limit/rate-limit-policies.js'
+import type {
+  RateLimiter,
+  RateLimiterFactory,
+  RateLimiterOptions,
+} from './rate-limit/rate-limiter.js'
 import { type ReplayStore, ifReplayStore } from './replay/replay-store.js'
 import { codeSchema } from './request/code.js'
 import { RequestManager } from './request/request-manager.js'
 import { type RequestStore, asRequestStore } from './request/request-store.js'
-import { parseRequestUri } from './request/request-uri.js'
+import { type RequestUri, parseRequestUri } from './request/request-uri.js'
 import type { AuthorizationRedirectParameters } from './result/authorization-redirect-parameters.js'
-import type { AuthorizationResultAuthorizePage } from './result/authorization-result-authorize-page.js'
+import type { AuthorizationResultAuthorize } from './result/authorization-result-authorize.js'
 import type { AuthorizationResultRedirect } from './result/authorization-result-redirect.js'
 import type { ErrorHandler } from './router/error-handler.js'
 import type { AccessTokenPayload } from './signer/access-token-payload.js'
@@ -97,11 +142,15 @@ import { refreshTokenSchema } from './token/refresh-token.js'
 import type { TokenData } from './token/token-data.js'
 import { TokenManager } from './token/token-manager.js'
 import { type TokenStore, asTokenStore } from './token/token-store.js'
+import {
+  type AuthorizationTerms,
+  authorizationTermsSchema,
+} from './types/authorization-terms.js'
 import { isPARResponseError } from './types/par-response-error.js'
 
 // Re-export dependencies that are part of the public API of this package, so
 // that consumers don't have to install them separately.
-export { safeFetchWrap } from '@atproto-labs/fetch-node'
+export { createSafeFetch } from '@atproto-labs/fetch-node'
 export type * from '@atproto/jwk'
 export { Keyset } from '@atproto/jwk'
 export type * from '@atproto/jwk-jose'
@@ -109,11 +158,20 @@ export { JoseKey } from '@atproto/jwk-jose'
 export type * from '@atproto/lex-resolver'
 export { LexResolver, LexResolverError } from '@atproto/lex-resolver'
 
-export { AccessTokenMode }
+export {
+  AccessTokenMode,
+  DEFAULT_RATE_LIMIT_POLICIES,
+  authenticatedClientKey,
+  clientIpKey,
+  identifierIpKey,
+  identifierKey,
+  ipKey,
+  publicClientIpKey,
+}
 export type {
   AccessTokenPayload,
   AuthorizationRedirectParameters,
-  AuthorizationResultAuthorizePage as AuthorizationResultAuthorize,
+  AuthorizationResultAuthorize,
   AuthorizationResultRedirect,
   Branding,
   BrandingConfig,
@@ -121,10 +179,25 @@ export type {
   Customization,
   CustomizationConfig,
   ErrorHandler,
+  HandleResolver,
   HcaptchaConfig,
   LoopbackMetadataGetter,
   MultiLangString,
   OAuthAuthorizationServerMetadata,
+  RateLimitAuthorizationContext,
+  RateLimitClientContext,
+  RateLimitContext,
+  RateLimitDeviceContext,
+  RateLimitKeyGetter,
+  RateLimitPolicies,
+  RateLimitPolicy,
+  RateLimitPolicyContexts,
+  RateLimitPolicyName,
+  RateLimitRule,
+  RateLimiter,
+  RateLimiterFactory,
+  RateLimiterOptions,
+  RateLimitsOptions,
   VerifyTokenPayloadOptions,
 }
 
@@ -177,15 +250,6 @@ type OAuthProviderConfig = {
   lexResolver?: LexResolver
 
   /**
-   * A custom fetch function that can be used to fetch the client metadata from
-   * the internet. By default, the fetch function is a safeFetchWrap() function
-   * that protects against SSRF attacks, large responses & known bad domains. If
-   * you want to disable all protections, you can provide `globalThis.fetch` as
-   * fetch function.
-   */
-  safeFetch?: typeof globalThis.fetch
-
-  /**
    * A redis instance to use for replay protection. If not provided, replay
    * protection will use memory storage.
    */
@@ -233,15 +297,29 @@ type OAuthProviderConfig = {
    * @default is as specified by ATPROTO
    */
   loopbackMetadata?: null | false | LoopbackMetadataGetter
+
+  /**
+   * Enables rate limiting of the OAuth and account routes that create
+   * authorization requests, check credentials, or send emails. The host
+   * provides the storage backend through {@link RateLimitsOptions.factory}.
+   *
+   * When not provided, no rate limiting is performed. The default rules that
+   * have no points, which need no storage, still apply: sign-ups always require
+   * a captcha (when hCaptcha is configured).
+   */
+  rateLimits?: RateLimitsOptions
 }
 
 export type OAuthProviderOptions = OAuthProviderConfig &
   OAuthVerifierOptions &
   OAuthHooks &
+  CreateDidResolverOptions &
+  CreateHandleResolverNodeOptions &
   DeviceManagerOptions &
+  GetSafeFetchOptions &
   CustomizationConfig
 
-export class OAuthProvider extends OAuthVerifier {
+export class OAuthProvider extends OAuthVerifier implements AsyncDisposable {
   protected readonly accessTokenMode: AccessTokenMode
   protected readonly hooks: OAuthHooks
 
@@ -250,6 +328,10 @@ export class OAuthProvider extends OAuthVerifier {
 
   public readonly authenticationMaxAge: number
 
+  public readonly identityResolver: AtprotoIdentityResolver
+
+  public readonly hcaptchaManager: HCaptchaManager
+  public readonly rateLimitManager: RateLimitManager
   public readonly accountManager: AccountManager
   public readonly deviceManager: DeviceManager
   public readonly clientManager: ClientManager
@@ -257,18 +339,21 @@ export class OAuthProvider extends OAuthVerifier {
   public readonly requestManager: RequestManager
   public readonly tokenManager: TokenManager
 
+  // @TODO Replace with AsyncDisposableStack when Node 24 is the minimum
+  readonly #destroyers: (() => Promise<void>)[] = []
+
   public constructor({
     // OAuthProviderConfig
+    plcDirectoryUrl,
     authenticationMaxAge = AUTHENTICATION_MAX_AGE,
     tokenMaxAge = TOKEN_MAX_AGE,
     accessTokenMode = AccessTokenMode.stateless,
 
     metadata,
     loopbackMetadata = atprotoLoopbackClientMetadata,
+    rateLimits,
 
-    // Services
-    safeFetch = safeFetchWrap(),
-    lexResolver = new LexResolver({ fetch: safeFetch }),
+    lexResolver = undefined,
 
     // compound store implementation
     store,
@@ -294,12 +379,25 @@ export class OAuthProvider extends OAuthVerifier {
     }),
 
     // OAuthHooks &
+    // CreateDidResolverOptions &
+    // CreateHandleResolverNodeOptions &
     // OAuthVerifierOptions &
     // DeviceManagerOptions &
+    // GetSafeFetchOptions &
     // Customization
     ...rest
   }: OAuthProviderOptions) {
     super({ replayStore, ...rest })
+
+    const fetch = rest.fetch ?? globalThis.fetch
+    // Only `fetch`: the provider's other options (e.g. `allowHttp`, meant for
+    // OAuth servers and DID documents) must not relax its safe fetch.
+    const safeFetchLocal = rest.safeFetch
+      ? undefined
+      : createSafeFetch({ fetch })
+    if (safeFetchLocal) this.#destroyers.push(() => safeFetchLocal.destroy())
+
+    const safeFetch = safeFetchLocal ?? getSafeFetch(rest)
 
     // @NOTE: hooks don't really need a type parser, as all zod can actually
     // check at runtime is the fact that the values are functions. The only way
@@ -310,7 +408,7 @@ export class OAuthProvider extends OAuthVerifier {
 
     this.accessTokenMode = accessTokenMode
     this.authenticationMaxAge = authenticationMaxAge
-    this.metadata = buildMetadata(this.issuer, this.keyset, metadata)
+    this.metadata = buildMetadata(this.issuer, metadata)
     this.customization = customizationSchema.parse(rest)
 
     this.deviceManager = new DeviceManager(deviceStore, {
@@ -324,15 +422,58 @@ export class OAuthProvider extends OAuthVerifier {
         secure: !this.issuer.startsWith('http:'),
       },
     })
+    this.hcaptchaManager = new HCaptchaManager(
+      this.issuer,
+      this.hooks,
+      this.customization.hcaptcha,
+    )
+    this.rateLimitManager = new RateLimitManager(
+      this.hcaptchaManager,
+      rateLimits,
+    )
+
+    // Shared by the OAuth resolver (account identities) and the identity
+    // manager (space authorities), so that both use the same caches.
+    const allowHttp = rest.allowHttp ?? false
+    const didResolver = createDidResolver({
+      didResolver: rest.didResolver,
+      didCache: rest.didCache,
+      onDidCacheError: rest.onDidCacheError,
+      plcDirectoryUrl,
+      fetch,
+      safeFetch,
+      allowHttp,
+    })
+    const handleResolver = createHandleResolverNode({
+      ...rest,
+      fetch,
+      safeFetch,
+    })
+
+    // Only releases what `createHandleResolverNode()` created: a
+    // `handleResolver` given as an option belongs to the caller
+    this.#destroyers.push(async () => handleResolver[Symbol.asyncDispose]())
+
+    const identityResolver = new AtprotoIdentityResolver(
+      didResolver,
+      handleResolver,
+    )
+
+    this.identityResolver = identityResolver
     this.accountManager = new AccountManager(
       this.issuer,
       accountStore,
       this.hooks,
+      createOAuthResolver({
+        identityResolver,
+        fetch,
+        safeFetch,
+        allowHttp,
+      }),
       this.customization,
     )
     this.clientManager = new ClientManager(
       this.metadata,
-      this.keyset,
       this.hooks,
       clientStore || null,
       loopbackMetadata || null,
@@ -340,11 +481,23 @@ export class OAuthProvider extends OAuthVerifier {
       clientJwksCache,
       clientMetadataCache,
     )
-    this.lexiconManager = new LexiconManager(lexiconStore, lexResolver)
+    this.lexiconManager = new LexiconManager(
+      lexiconStore,
+      lexResolver ??
+        new LexResolver({
+          fetch,
+          safeFetch,
+          plcDirectoryUrl,
+          // We let LexResolver create it's own DidResolver instance, so that it can
+          // have a separate cache. This prevents identity DIDs (accounts, space
+          // authorities) from causing lex resolver caches to expire, and vice-versa.
+          didResolver: undefined,
+          didCache: undefined, // Memory cache
+        }),
+    )
     this.requestManager = new RequestManager(
       requestStore,
       this.lexiconManager,
-      this.signer,
       this.metadata,
       this.hooks,
     )
@@ -356,6 +509,28 @@ export class OAuthProvider extends OAuthVerifier {
       this.accessTokenMode,
       tokenMaxAge,
     )
+  }
+
+  /**
+   * Releases the resources the provider created (its safe fetch, when given
+   * none).
+   */
+  async destroy(): Promise<void> {
+    const errors: unknown[] = []
+    while (this.#destroyers.length) {
+      try {
+        await this.#destroyers.pop()!()
+      } catch (err) {
+        errors.push(err)
+      }
+    }
+    if (errors.length) {
+      throw new AggregateError(errors, 'Failed to destroy some resources')
+    }
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.destroy()
   }
 
   get jwks() {
@@ -384,9 +559,33 @@ export class OAuthProvider extends OAuthVerifier {
     return !requestedScopes.every((scope) => authorizedScopes.includes(scope))
   }
 
+  /**
+   * The terms `account` must agree to before authorizing this request, as
+   * listed by the {@link OAuthHooks.getAuthorizationTerms} hook. Without that
+   * hook, there are none.
+   */
+  public async getAuthorizationTerms(
+    client: Client,
+    account: Account,
+    parameters: Readonly<OAuthAuthorizationRequestParameters>,
+  ): Promise<AuthorizationTerms[]> {
+    const { getAuthorizationTerms } = this.hooks
+    if (!getAuthorizationTerms) return []
+
+    const permissionSets = await this.lexiconManager.getPermissionSetsFromScope(
+      parameters.scope,
+    )
+    const terms = await getAuthorizationTerms.call(null, {
+      client,
+      account,
+      parameters,
+      permissionSets,
+    })
+    return authorizationTermsSchema.array().parse(terms ?? [])
+  }
+
   public checkLoginRequired(deviceAccount: DeviceAccount) {
-    const authAge = Date.now() - deviceAccount.updatedAt.getTime()
-    return authAge > this.authenticationMaxAge
+    return isOlderThan(deviceAccount.updatedAt, this.authenticationMaxAge)
   }
 
   protected async authenticateClient(
@@ -482,6 +681,7 @@ export class OAuthProvider extends OAuthVerifier {
     credentials: OAuthClientCredentials,
     authorizationRequest: OAuthAuthorizationRequestPar,
     dpopProof: null | DpopProof,
+    deviceMetadata: RequestMetadata,
   ): Promise<OAuthParResponse> {
     try {
       const { client, clientAuth } = await this.authenticateClient(
@@ -492,6 +692,13 @@ export class OAuthProvider extends OAuthVerifier {
         // check bellow).
         { allowMissingDpopProof: true },
       )
+
+      await this.rateLimitManager.consume('pushed-authorization-request', {
+        kind: 'client',
+        deviceMetadata,
+        client,
+        clientAuth,
+      })
 
       const parameters =
         'request' in authorizationRequest // Handle JAR
@@ -549,8 +756,12 @@ export class OAuthProvider extends OAuthVerifier {
   private async processAuthorizationRequest(
     client: Client,
     deviceId: DeviceId,
+    deviceMetadata: RequestMetadata,
     query: OAuthAuthorizationRequestQuery,
-  ) {
+  ): Promise<{
+    parameters: OAuthAuthorizationRequestParameters
+    requestUri: RequestUri
+  }> {
     // PAR
     if ('request_uri' in query) {
       const requestUri = parseRequestUri(query.request_uri, {
@@ -558,6 +769,31 @@ export class OAuthProvider extends OAuthVerifier {
       })
       return this.requestManager.get(requestUri, deviceId, client.id)
     }
+
+    // https://datatracker.ietf.org/doc/html/rfc9126#section-4
+    //
+    // > [...] the authorization server will refuse, using the "invalid_request"
+    // > error code, to process any request to the authorization endpoint that
+    // > does not have a "request_uri" parameter with a value obtained from the
+    // > PAR endpoint.
+    if (this.metadata.require_pushed_authorization_requests) {
+      // @NOTE Not an AuthorizationError, which would redirect the user to a
+      // redirect_uri that was never validated against the client metadata.
+      throw new InvalidRequestError('Pushed authorization request required')
+    }
+
+    // Requests passed by value are created (and stored) here, on behalf of
+    // a client that is not authenticated. Pushed authorization requests are
+    // rate limited by the PAR endpoint instead.
+    //
+    // @NOTE Not wrapped in an AuthorizationError, which would redirect the
+    // user to a redirect_uri that was not validated yet.
+    await this.rateLimitManager.consume('authorization-request', {
+      kind: 'authorization',
+      deviceId,
+      deviceMetadata,
+      client,
+    })
 
     // JAR
     if ('request' in query) {
@@ -592,33 +828,33 @@ export class OAuthProvider extends OAuthVerifier {
   }
 
   /**
+   * Processes a request to the authorization endpoint: either a reference to
+   * a request created through
+   * {@link OAuthProvider.pushedAuthorizationRequest PAR}, or an authorization
+   * request passed by value (as a request object or as plain parameters).
+   *
+   * Requests passed by value are refused when PAR is required (see
+   * {@link CustomMetadata.require_pushed_authorization_requests}), and are
+   * otherwise rate limited by client and IP address (the
+   * `authorization-request` policy).
+   *
    * @see {@link https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-11#section-4.1.1}
+   * @see {@link https://datatracker.ietf.org/doc/html/rfc9126#section-4}
    */
   public async authorize(
     query: OAuthAuthorizationRequestQuery,
     { deviceId, deviceMetadata }: DeviceInfo,
-  ): Promise<AuthorizationResultRedirect | AuthorizationResultAuthorizePage> {
+  ): Promise<AuthorizationResultRedirect | AuthorizationResultAuthorize> {
     const { issuer } = this
 
-    // If there is a chance to redirect the user to the client, let's do
-    // it by wrapping the error in an AuthorizationError.
-    const throwAuthorizationError =
-      'redirect_uri' in query
-        ? (err: unknown): never => {
-            // https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-11#section-4.1.2.1
-            throw AuthorizationError.from(query, err)
-          }
-        : null
-
-    const client = await this.clientManager
-      .getClient(query.client_id)
-      .catch(throwAuthorizationError)
+    const client = await this.clientManager.getClient(query.client_id)
 
     const { parameters, requestUri } = await this.processAuthorizationRequest(
       client,
       deviceId,
+      deviceMetadata,
       query,
-    ).catch(throwAuthorizationError)
+    )
 
     try {
       const sessions = (
@@ -681,7 +917,7 @@ export class OAuthProvider extends OAuthVerifier {
           throw new ConsentRequiredError(parameters)
         }
 
-        const code = await this.requestManager.setAuthorized(
+        const { code } = await this.requestManager.setAuthorized(
           requestUri,
           client,
           ssoSession.account,
@@ -697,7 +933,7 @@ export class OAuthProvider extends OAuthVerifier {
         if (ssoSessions.length === 1) {
           const ssoSession = ssoSessions[0]!
           if (!ssoSession.loginRequired && !ssoSession.consentRequired) {
-            const code = await this.requestManager.setAuthorized(
+            const { code } = await this.requestManager.setAuthorized(
               requestUri,
               client,
               ssoSession.account,
@@ -709,6 +945,22 @@ export class OAuthProvider extends OAuthVerifier {
           }
         }
       }
+
+      const permissionSets = await this.lexiconManager
+        .getPermissionSetsFromScope(parameters.scope)
+        .catch((cause) => {
+          throw new AuthorizationError(
+            parameters,
+            'Unable to retrieve permission sets',
+            'invalid_scope',
+            cause,
+          )
+        })
+
+      const spacePermissions = listSpacePermissions(
+        parameters.scope ?? [],
+        (nsid) => permissionSets.get(nsid),
+      )
 
       return {
         issuer,
@@ -728,16 +980,21 @@ export class OAuthProvider extends OAuthVerifier {
           parameters.login_hint,
           this.accountManager,
         ),
-        permissionSets: await this.lexiconManager
-          .getPermissionSetsFromScope(parameters.scope)
+        permissionSets,
+        spaces: await this.lexiconManager
+          .getSpacesFromPermissions(spacePermissions)
           .catch((cause) => {
             throw new AuthorizationError(
               parameters,
-              'Unable to retrieve permission sets',
+              'Unable to retrieve space declarations',
               'invalid_scope',
               cause,
             )
           }),
+        spaceHandles: await resolveSpaceHandles.call(
+          this.identityResolver,
+          spacePermissions,
+        ),
       }
     } catch (err) {
       try {
@@ -834,12 +1091,11 @@ export class OAuthProvider extends OAuthVerifier {
     }
 
     if (!initial.clientAuth) {
-      // If the client did not use PAR, it was not authenticated when the request
-      // was initially created (see authorize() method in OAuthProvider). Since
-      // PAR is not mandatory, and since the token exchange currently taking place
-      // *is* authenticated (`clientAuth`), we allow "upgrading" the
-      // authentication method (the token created will be bound to the current
-      // clientAuth).
+      // Sessions whose authorization request was not pushed (PAR) were not
+      // authenticated when the request was created. Since the token exchange
+      // currently taking place *is* authenticated (`clientAuth`), we allow
+      // "upgrading" the authentication method (the token created will be bound
+      // to the current clientAuth).
       return
     }
 
@@ -890,22 +1146,11 @@ export class OAuthProvider extends OAuthVerifier {
     const data = await this.requestManager
       .consumeCode(code)
       .catch(async (err) => {
-        // Code not found in request manager: check for replays
+        // Code not found in request manager: delete the existing OAuth session
+        // if the code was replayed (already converted into a token)
         const tokenInfo = await this.tokenManager.findByCode(code)
         if (tokenInfo) {
-          // try/finally to ensure that both code path get executed (sequentially)
-          try {
-            // "code" was replayed, delete existing session
-            await this.tokenManager.deleteToken(tokenInfo.id)
-          } finally {
-            // As an additional security measure, we also sign the device out,
-            // so that the device cannot be used to access the account anymore
-            // without a new authentication.
-            const { deviceId, did } = tokenInfo.data
-            if (deviceId) {
-              await this.accountManager.removeDeviceAccount(deviceId, did)
-            }
-          }
+          await this.tokenManager.deleteToken(tokenInfo.id)
         }
 
         throw InvalidGrantError.from(err, `Invalid code`)
@@ -929,13 +1174,17 @@ export class OAuthProvider extends OAuthVerifier {
 
     await this.validateCodeGrant(parameters, input)
 
-    const { account } = await this.accountManager.getAccount(data.did)
+    const accountData = await this.accountManager.getAccount(data.did)
+
+    if (!accountData) {
+      throw new InvalidGrantError('Account no longer exists')
+    }
 
     return this.tokenManager.createToken(
       client,
       clientAuth,
       clientMetadata,
-      account,
+      accountData.account,
       data.deviceId,
       parameters,
       code,

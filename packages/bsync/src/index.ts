@@ -2,7 +2,11 @@ import events, { setMaxListeners } from 'node:events'
 import http from 'node:http'
 import { connectNodeAdapter } from '@connectrpc/connect-node'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import type { ServerConfig } from './config.js'
+import {
+  type ServerConfig,
+  type ServerEnvironment,
+  envToCfg,
+} from './config.js'
 import { AppContext, type AppContextOptions } from './context.js'
 import { createMuteOpChannel } from './db/schema/mute_op.js'
 import { createNotifOpChannel } from './db/schema/notif_op.js'
@@ -34,6 +38,10 @@ export class BsyncService {
     this.server = opts.server
     this.ac = opts.ac
     this.terminator = createHttpTerminator(opts)
+  }
+
+  static async fromEnv(enc: ServerEnvironment): Promise<BsyncService> {
+    return BsyncService.create(envToCfg(enc))
   }
 
   static async create(

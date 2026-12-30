@@ -1,4 +1,4 @@
-import { com, tools } from '../lexicons/index.js'
+import { chat, com, tools } from '../lexicons/index.js'
 import type { ModerationEventRow } from '../mod-service/types.js'
 
 type ActionEvent = Pick<
@@ -14,6 +14,8 @@ type ActionEvent = Pick<
 export function publicActionType(row: ActionEvent): string | null {
   switch (row.action) {
     case tools.ozone.moderation.defs.modEventTakedown.$type:
+      if (row.subjectType === chat.bsky.convo.defs.messageRef.$type)
+        return 'actionTaken'
       if (row.subjectType !== com.atproto.admin.defs.repoRef.$type)
         return 'contentRemoved'
       return row.durationInHours ? 'accountSuspended' : 'accountTakedown'

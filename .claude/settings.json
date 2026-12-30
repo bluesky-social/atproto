@@ -37,7 +37,6 @@
       "Bash(pnpm codegen:*)",
       "Bash(pnpm dev)",
       "Bash(pnpm exec eslint:*)",
-      "Bash(pnpm exec jest:*)",
       "Bash(pnpm exec prettier:*)",
       "Bash(pnpm exec tsc:*)",
       "Bash(pnpm exec vitest:*)",
@@ -74,8 +73,6 @@
       "Bash(brew install *)",
       "Bash(dropdb *)",
       "Bash(git clean -fd *)",
-      "Bash(git push *)",
-      "Bash(git push)",
       "Bash(rm -rf /)",
       "Bash(rm -rf ~)"
     ]

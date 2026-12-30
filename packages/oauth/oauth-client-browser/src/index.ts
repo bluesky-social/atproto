@@ -1,5 +1,4 @@
-import 'core-js/es/symbol/async-dispose.js'
-import 'core-js/es/symbol/dispose.js'
+// @NOTE @atproto/oauth-client polyfills Symbol.dispose & Symbol.asyncDispose
 
 export * from '@atproto/jwk-webcrypto'
 export * from '@atproto/oauth-client'

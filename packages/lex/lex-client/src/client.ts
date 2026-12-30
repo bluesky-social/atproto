@@ -1,23 +1,49 @@
 import type { LexMap, LexValue, TypedLexMap } from '@atproto/lex-data'
-import type {
-  AtIdentifierString,
-  AtUriString,
-  CidString,
-  DidString,
-  Infer,
-  InferMethodInputBody,
-  InferMethodOutputBody,
-  InferRecordKey,
-  LexiconRecordKey,
-  Main,
-  NsidString,
-  Params,
-  Restricted,
+import {
+  type AccountAgent,
+  type Agent,
+  type AgentOptions,
+  type BinaryBodyInit,
+  type IfXrpcStreamable,
+  type RecordKeyOptions,
+  type Service,
+  type XrpcCancellationErrorHandler,
+  type XrpcFailure,
+  type XrpcOptions,
+  type XrpcRequestParams,
+  type XrpcResponse,
+  type XrpcResponseBody,
+  type XrpcStreamResponse,
+  type XrpcStreamResult,
+  buildAgent,
+  isService,
+  mergeHeaders,
+  rkeyFor,
+  rkeyForCreate,
+  throwIfAborted,
+  xrpc,
+  xrpcSafe,
+  xrpcStream,
+  xrpcStreamSafe,
+} from '@atproto/lex-rpc'
+import {
+  type AtIdentifierString,
+  type AtUriString,
+  type CidString,
+  type DidString,
+  type Infer,
+  type InferMethodInputBody,
+  type InferMethodOutputBody,
+  type LexValidationError,
+  type Main,
+  type NsidString,
+  type Params,
+  Procedure,
+  Query,
+  type RecordSchema,
+  type Restricted,
+  getMain,
 } from '@atproto/lex-schema'
-import { Procedure, Query, RecordSchema, getMain } from '@atproto/lex-schema'
-import type { Agent, AgentOptions } from './agent.js'
-import { buildAgent } from './agent.js'
-import type { XrpcFailure } from './errors.js'
 // @NOTE We could use import { com } from "./lexicons/index.js" here, but some
 // consumers might not know how to properly tree-shake that, so we import only
 // the needed lexicon schemas directly.
@@ -31,63 +57,11 @@ import listRecords, {
 import putRecord from './lexicons/com/atproto/repo/putRecord.js'
 import uploadBlob from './lexicons/com/atproto/repo/uploadBlob.js'
 import getBlob from './lexicons/com/atproto/sync/getBlob.js'
-import type {
-  XrpcResponse,
-  XrpcResponseBody,
-  XrpcResponseOptions,
-} from './response.js'
-import { type BinaryBodyInit, type Service, isService } from './types.js'
+import { applyDefaults } from './util.js'
 import {
-  type RecordKeyOptions,
-  type XrpcRequestHeadersOptions,
-  applyDefaults,
-  getDefaultRecordKey,
-  getLiteralRecordKey,
-  mergeHeaders,
-  throwIfAborted,
-} from './util.js'
-import {
-  type WriteOperation,
-  type WriteOperationCreateOptions,
-  type WriteOperationDeleteOptions,
   WriteOperationHelper,
-  type WriteOperationUpdateOptions,
   type WriteOperationsFactory,
 } from './write-operation-builder.js'
-import {
-  type XrpcOptions,
-  type XrpcRequestParams,
-  type XrpcRequestProcessingOptions,
-  xrpc,
-  xrpcSafe,
-} from './xrpc.js'
-
-export {
-  type AtIdentifierString,
-  type CidString,
-  type DidString,
-  type Infer,
-  type InferMethodInputBody,
-  type InferMethodOutputBody,
-  type InferRecordKey,
-  type LexMap,
-  type LexValue,
-  type LexiconRecordKey,
-  type Main,
-  type NsidString,
-  type Params,
-  Procedure,
-  Query,
-  RecordSchema,
-  type Restricted,
-  type TypedLexMap,
-  type WriteOperation,
-  type WriteOperationCreateOptions,
-  type WriteOperationDeleteOptions,
-  WriteOperationHelper,
-  type WriteOperationUpdateOptions,
-  type WriteOperationsFactory,
-}
 
 /**
  * Configuration options for creating a {@link Client}.
@@ -96,8 +70,10 @@ export {
  * @property {@link ClientOptions.service} - An optional service identifier (DID or URL) for routing requests with service proxying.
  * @property {@link ClientOptions.headers} - Custom headers to include in all requests made by this client instance.
  * @property {@link ClientOptions.validateRequest} - If true, validates request bodies against their lexicon schemas before sending. Defaults to false for performance.
+ * @property {@link ClientOptions.redirect} - The redirect mode of requests made by this client instance. Defaults to `"follow"`.
  * @property {@link ClientOptions.validateResponse} - If false, skips validation of response bodies against their lexicon schemas. Defaults to true to catch errors, but can be disabled for performance if you trust the server responses. Note that defaults will not be applied if validation is disabled, which can cause typing inconsistencies, so use with caution.
  * @property {@link ClientOptions.strictResponseProcessing} - If false, relaxes certain validation rules during response processing (e.g., allowing floats, deeper nesting, etc.). Defaults to true for strict compliance with {@link https://atproto.com/specs/data-model lexicon data model}, but can be disabled to handle non-compliant responses.
+ * @property {@link ClientOptions.onCancellationError} - How discarded response bodies get cancelled. Defaults to `"propagate"` (awaited, failures thrown). Fetch handlers that may return responses with pending clones must use `"log"` (not awaited, failures logged) or a function, to avoid dead locks.
  *
  * @see {@link XrpcRequestHeadersOptions}
  * @see {@link XrpcRequestProcessingOptions}
@@ -115,9 +91,41 @@ export {
  * }
  * ```
  */
-export type ClientOptions = XrpcRequestHeadersOptions &
-  Pick<XrpcRequestProcessingOptions, 'validateRequest'> &
-  XrpcResponseOptions
+export type ClientOptions = {
+  /** @see {@link XrpcRequestHeadersOptions.headers} */
+  headers?: HeadersInit
+
+  /** @see {@link XrpcRequestProcessingOptions.validateRequest} */
+  validateRequest?: boolean
+
+  /** @see {@link XrpcRequestProcessingOptions.redirect} */
+  redirect?: RequestRedirect
+
+  /** @see {@link XrpcResponseOptions.validateResponse} */
+  validateResponse?: boolean
+
+  /** @see {@link XrpcResponseOptions.strictResponseProcessing} */
+  strictResponseProcessing?: boolean
+
+  /** @see {@link XrpcResponseOptions.onCancellationError} */
+  onCancellationError?: XrpcCancellationErrorHandler
+
+  /** @see {@link XrpcRequestHeadersOptions.labelers} */
+  labelers?: null | Iterable<DidString>
+
+  /** @see {@link XrpcRequestHeadersOptions.appLabelers} */
+  appLabelers?: null | Iterable<DidString>
+
+  /** @see {@link XrpcRequestHeadersOptions.service} */
+  service?: null | Service
+}
+
+// @NOTE When several overloads apply, TypeScript first selects them with the
+// (stricter) subtype relation, which a value only passes against this type if
+// it has the (never present) property. Overloads accepting it are thus only
+// selected with the assignability relation, i.e. after every other overload.
+declare const subtypePassGuard: unique symbol
+type SubtypePassGuard = { readonly [subtypePassGuard]?: never }
 
 export type ActionOptions = {
   /** AbortSignal to cancel the request. */
@@ -366,8 +374,20 @@ export type ListOutput<T extends RecordSchema> = Omit<
  * operation.
  */
 export type ListRecordItem<Value extends LexMap> =
-  | { uri: AtUriString; cid: CidString; valid: true; value: Value }
-  | { uri: AtUriString; cid: CidString; valid: false; value: LexMap }
+  | {
+      uri: AtUriString
+      cid: CidString
+      valid: true
+      value: Value
+      error?: never
+    }
+  | {
+      uri: AtUriString
+      cid: CidString
+      valid: false
+      value: LexMap
+      error: LexValidationError
+    }
 
 /**
  * The Client class is the primary interface for interacting with AT Protocol
@@ -408,8 +428,10 @@ export class Client {
     labelers: Set<DidString>
     appLabelers?: null | Iterable<DidString>
     validateRequest: boolean
+    redirect: RequestRedirect
     validateResponse: boolean
     strictResponseProcessing: boolean
+    onCancellationError: XrpcCancellationErrorHandler
   }>
 
   constructor(agent: Agent | AgentOptions, options: ClientOptions = {}) {
@@ -433,8 +455,10 @@ export class Client {
           ? new Set(options.appLabelers)
           : options.appLabelers,
       validateRequest: options.validateRequest ?? false,
+      redirect: options.redirect ?? 'follow',
       validateResponse: options.validateResponse ?? true,
       strictResponseProcessing: options.strictResponseProcessing ?? true,
+      onCancellationError: options.onCancellationError ?? 'propagate',
     })
   }
 
@@ -475,7 +499,10 @@ export class Client {
    * console.log(client.did)
    * ```
    */
-  public assertAuthenticated(): asserts this is { did: DidString } {
+  public assertAuthenticated(): asserts this is {
+    did: DidString
+    agent: AccountAgent
+  } {
     if (!this.did) throw new Error('Client is not authenticated')
   }
 
@@ -531,20 +558,21 @@ export class Client {
    * ```
    *
    * @see {@link xrpcSafe} for a non-throwing variant
+   * @see {@link xrpcStream} to stream binary payloads instead
    */
-  async xrpc<const M extends Query | Procedure>(
-    ns: NonNullable<unknown> extends XrpcOptions<M>
-      ? Main<M>
+  async xrpc<const TMethod extends Query | Procedure>(
+    ns: NonNullable<unknown> extends XrpcOptions<TMethod>
+      ? Main<TMethod>
       : Restricted<'This XRPC method requires an "options" argument'>,
-  ): Promise<XrpcResponse<M>>
-  async xrpc<const M extends Query | Procedure>(
-    ns: Main<M>,
-    options: XrpcOptions<M>,
-  ): Promise<XrpcResponse<M>>
-  async xrpc<const M extends Query | Procedure>(
-    ns: Main<M>,
-    options: XrpcOptions<M> = {} as XrpcOptions<M>,
-  ): Promise<XrpcResponse<M>> {
+  ): Promise<XrpcResponse<TMethod>>
+  async xrpc<const TMethod extends Query | Procedure>(
+    ns: Main<TMethod>,
+    options: XrpcOptions<TMethod>,
+  ): Promise<XrpcResponse<TMethod>>
+  async xrpc<const TMethod extends Query | Procedure>(
+    ns: Main<TMethod>,
+    options: XrpcOptions<TMethod> = {} as XrpcOptions<TMethod>,
+  ): Promise<XrpcResponse<TMethod>> {
     return xrpc(this.agent, ns, this.buildXrpcOptions(options))
   }
 
@@ -571,27 +599,101 @@ export class Client {
    *
    * @see {@link xrpc} for a throwing variant
    */
-  async xrpcSafe<const M extends Query | Procedure>(
-    ns: NonNullable<unknown> extends XrpcOptions<M>
-      ? Main<M>
+  async xrpcSafe<const TMethod extends Query | Procedure>(
+    ns: NonNullable<unknown> extends XrpcOptions<TMethod>
+      ? Main<TMethod>
       : Restricted<'This XRPC method requires an "options" argument'>,
-  ): Promise<XrpcResponse<M> | XrpcFailure<M>>
-  async xrpcSafe<const M extends Query | Procedure>(
-    ns: Main<M>,
-    options: XrpcOptions<M>,
-  ): Promise<XrpcResponse<M> | XrpcFailure<M>>
-  async xrpcSafe<const M extends Query | Procedure>(
-    ns: Main<M>,
-    options: XrpcOptions<M> = {} as XrpcOptions<M>,
-  ): Promise<XrpcResponse<M> | XrpcFailure<M>> {
+  ): Promise<XrpcResponse<TMethod> | XrpcFailure<TMethod>>
+  async xrpcSafe<const TMethod extends Query | Procedure>(
+    ns: Main<TMethod>,
+    options: XrpcOptions<TMethod>,
+  ): Promise<XrpcResponse<TMethod> | XrpcFailure<TMethod>>
+  async xrpcSafe<const TMethod extends Query | Procedure>(
+    ns: Main<TMethod>,
+    options: XrpcOptions<TMethod> = {} as XrpcOptions<TMethod>,
+  ): Promise<XrpcResponse<TMethod> | XrpcFailure<TMethod>> {
     return xrpcSafe(this.agent, ns, this.buildXrpcOptions(options))
   }
 
-  protected buildXrpcOptions<M extends Query | Procedure>(
-    options: XrpcOptions<M>,
-  ): XrpcOptions<M> {
-    // Apply the instance-wide defaults for service, labelers, and validation
-    // options.
+  /**
+   * Makes an XRPC request, returning binary (non JSON) payloads unread, as a
+   * {@link ReadableStream}. Throws on failure.
+   *
+   * The caller owns the stream, and must either consume it or cancel it
+   * ({@link XrpcStreamResponse.cancel}, or by disposing of the response).
+   * Only accepts methods declaring a binary output (a non-JSON encoding,
+   * without schema) or no output encoding at all.
+   *
+   * @example
+   * ```typescript
+   * await using response = await client.xrpcStream(com.atproto.sync.getRepo, {
+   *   params: { did },
+   * })
+   *
+   * for await (const chunk of response.body) {
+   *   // ...
+   * }
+   * ```
+   *
+   * @see {@link xrpc} for the buffered variant
+   * @see {@link xrpcStreamSafe} for a non-throwing variant
+   */
+  async xrpcStream<const TMethod extends Query | Procedure>(
+    ns: NonNullable<unknown> extends XrpcOptions<TMethod>
+      ? IfXrpcStreamable<TMethod, Main<TMethod>>
+      : Restricted<'This XRPC method requires an "options" argument'>,
+  ): Promise<XrpcStreamResponse<TMethod>>
+  async xrpcStream<const TMethod extends Query | Procedure>(
+    ns: IfXrpcStreamable<TMethod, Main<TMethod>>,
+    options: XrpcOptions<TMethod>,
+  ): Promise<XrpcStreamResponse<TMethod>>
+  async xrpcStream<const TMethod extends Query | Procedure>(
+    ns: IfXrpcStreamable<TMethod, Main<TMethod>>,
+    options: XrpcOptions<TMethod> = {} as XrpcOptions<TMethod>,
+  ): Promise<XrpcStreamResponse<TMethod>> {
+    return xrpcStream(this.agent, ns, this.buildXrpcOptions(options))
+  }
+
+  /**
+   * Same as {@link xrpcStream}, but returns failures instead of throwing them.
+   *
+   * @returns Either a successful {@link XrpcStreamResponse} or an
+   * {@link XrpcFailure}, both of which are disposable.
+   *
+   * @example
+   * ```typescript
+   * await using result = await client.xrpcStreamSafe(com.atproto.sync.getRepo, {
+   *   params: { did },
+   * })
+   *
+   * if (result.success) {
+   *   for await (const chunk of result.body) {
+   *     // ...
+   *   }
+   * }
+   * ```
+   */
+  async xrpcStreamSafe<const TMethod extends Query | Procedure>(
+    ns: NonNullable<unknown> extends XrpcOptions<TMethod>
+      ? IfXrpcStreamable<TMethod, Main<TMethod>>
+      : Restricted<'This XRPC method requires an "options" argument'>,
+  ): Promise<XrpcStreamResult<TMethod>>
+  async xrpcStreamSafe<const TMethod extends Query | Procedure>(
+    ns: IfXrpcStreamable<TMethod, Main<TMethod>>,
+    options: XrpcOptions<TMethod>,
+  ): Promise<XrpcStreamResult<TMethod>>
+  async xrpcStreamSafe<const TMethod extends Query | Procedure>(
+    ns: IfXrpcStreamable<TMethod, Main<TMethod>>,
+    options: XrpcOptions<TMethod> = {} as XrpcOptions<TMethod>,
+  ): Promise<XrpcStreamResult<TMethod>> {
+    return xrpcStreamSafe(this.agent, ns, this.buildXrpcOptions(options))
+  }
+
+  protected buildXrpcOptions<TMethod extends Query | Procedure>(
+    options: XrpcOptions<TMethod>,
+  ): XrpcOptions<TMethod> {
+    // Apply the instance-wide defaults for service, labelers, redirect, and
+    // validation options.
     const combined = applyDefaults(options, this.xrpcDefaults)
 
     // Dynamically apply the class-wide appLabelers if they are not already set
@@ -600,24 +702,13 @@ export class Client {
       combined.appLabelers = (this.constructor as typeof Client).appLabelers
     }
 
-    const optionsHeaders =
-      options.headers != null ? new Headers(options.headers) : null
-
-    // @NOTE we allow the "service" options to fallback to the "atproto-proxy"
-    // header if it is present in the request-specific headers.
-    if (options.service === undefined && optionsHeaders?.has('atproto-proxy')) {
-      const serviceHeader = optionsHeaders.get('atproto-proxy')?.trim()
-      if (serviceHeader != null && isService(serviceHeader)) {
-        combined.service = serviceHeader
-      }
-    }
-
-    // Merge the instance-wide headers with the request-specific headers.
-    // Request-specific headers take precedence. This cannot be done in the
-    // applyDefaults step above because headers require special merging logic.
-    combined.headers = optionsHeaders
-      ? mergeHeaders(this.headers, optionsHeaders)
-      : new Headers(this.headers)
+    // @NOTE Needs custom merging logic for headers as applyDefaults only deals
+    // with plain objects.
+    const { headers } = options
+    combined.headers =
+      typeof headers === 'function'
+        ? async () => mergeHeaders(this.headers, await headers())
+        : mergeHeaders(this.headers, headers)
 
     // @NOTE Since the combined options here always contain a defined
     // "service" (even if null), any "atproto-proxy" header in either the
@@ -880,6 +971,8 @@ export class Client {
    * @note This method will ignore the `service` and `labelers` instance wide
    * defaults, and will always use `null` unless explicitly overridden in the
    * options.
+   *
+   * @see {@link getBlobStream} to stream the blob instead
    */
   async getBlob(
     did: DidString,
@@ -887,6 +980,32 @@ export class Client {
     { service = null, labelers = null, ...options }: GetBlobOptions = {},
   ): Promise<XrpcResponse<typeof getBlob>> {
     return this.xrpc(getBlob, {
+      ...options,
+      service,
+      labelers,
+      params: { did, cid },
+    })
+  }
+
+  /**
+   * Same as {@link getBlob}, but returns the blob unread, as a
+   * {@link ReadableStream} (see {@link xrpcStream}).
+   *
+   * @example
+   * ```typescript
+   * await using response = await client.getBlobStream(did, cid)
+   *
+   * for await (const chunk of response.body) {
+   *   // ...
+   * }
+   * ```
+   */
+  async getBlobStream(
+    did: DidString,
+    cid: CidString,
+    { service = null, labelers = null, ...options }: GetBlobOptions = {},
+  ): Promise<XrpcStreamResponse<typeof getBlob>> {
+    return this.xrpcStream(getBlob, {
       ...options,
       service,
       labelers,
@@ -938,12 +1057,25 @@ export class Client {
       : Restricted<'This procedure type requires an "input" argument'>,
   ): Promise<XrpcResponseBody<T>>
   public async call<const T extends Action>(
-    ns: void extends InferActionInput<T>
+    ns: undefined extends InferActionInput<T>
       ? Main<T>
       : Restricted<'This action type requires an "input" argument'>,
   ): Promise<InferActionOutput<T>>
+  // @NOTE Inferring the input and output from the action's own signature, rather
+  // than through InferActionInput / InferActionOutput, lets generic actions
+  // infer their type parameters from the input. Intersecting the input with its
+  // mapped type lowers the priority of the inference from the input, so that
+  // excess properties are still reported (for non-generic actions). A generic
+  // action fails the subtype relation when its input has optional properties
+  // left out, hence the guard on the next overload, which would otherwise be
+  // selected (with the type parameters of the action erased).
+  public async call<I, O>(
+    ns: (client: Client, input: I, options: ActionOptions) => O | Promise<O>,
+    arg: I & { [K in keyof I]: I[K] },
+    options?: ActionOptions,
+  ): Promise<O>
   public async call<const T extends Action | Procedure | Query>(
-    ns: Main<T>,
+    ns: Main<T> & SubtypePassGuard,
     arg: T extends Action
       ? InferActionInput<T>
       : T extends Procedure
@@ -1034,8 +1166,7 @@ export class Client {
     const schema: T = getMain(ns)
     const record = schema.build(input) as TypedLexMap<NsidString>
     if (options?.validateRequest) schema.validate(record)
-    const rkey = options.rkey ?? getDefaultRecordKey(schema)
-    if (rkey !== undefined) schema.keySchema.assert(rkey)
+    const rkey = rkeyForCreate(schema, options?.rkey)
     const response = await this.createRecord(record, rkey, options)
     return response.body
   }
@@ -1063,9 +1194,7 @@ export class Client {
     options: DeleteOptions<T> = {} as DeleteOptions<T>,
   ): Promise<DeleteOutput> {
     const schema = getMain(ns)
-    const rkey = schema.keySchema.parse(
-      options.rkey ?? getLiteralRecordKey(schema),
-    )
+    const rkey = rkeyFor(schema, options.rkey)
     const response = await this.deleteRecord(schema.$type, rkey, options)
     return response.body
   }
@@ -1100,9 +1229,7 @@ export class Client {
     options: GetOptions<T> = {} as GetOptions<T>,
   ): Promise<GetOutput<T>> {
     const schema = getMain(ns)
-    const rkey = schema.keySchema.parse(
-      options.rkey ?? getLiteralRecordKey(schema),
-    )
+    const rkey = rkeyFor(schema, options.rkey)
     const response = await this.getRecord(schema.$type, rkey, options)
     const value = schema.validate(response.body.value)
     return { ...response.body, value }
@@ -1153,7 +1280,7 @@ export class Client {
     const schema: T = getMain(ns)
     const record = schema.build(input) as TypedLexMap<NsidString>
     if (options?.validateRequest) schema.validate(record)
-    const rkey = options.rkey ?? getLiteralRecordKey(schema)
+    const rkey = rkeyFor(schema, options.rkey)
     const response = await this.putRecord(record, rkey, options)
     return response.body
   }
@@ -1239,6 +1366,6 @@ function processListRecord<T extends RecordSchema>(
   if (result.success) {
     return { ...record, valid: true, value: result.value }
   } else {
-    return { ...record, valid: false }
+    return { ...record, valid: false, error: result.reason }
   }
 }

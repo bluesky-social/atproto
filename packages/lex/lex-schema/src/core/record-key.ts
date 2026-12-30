@@ -1,6 +1,12 @@
 import { isValidRecordKey } from '@atproto/syntax'
 import type { NsidString, TidString } from '@atproto/syntax'
 
+export const LEXICON_RKEY_ANY = 'any'
+export const LEXICON_RKEY_TID = 'tid'
+export const LEXICON_RKEY_NSID = 'nsid'
+
+export const LEXICON_RKEY_LITERAL_PREFIX = 'literal:'
+
 /**
  * The valid record key constraint types in a lexicon definition.
  *
@@ -35,33 +41,34 @@ export type LexiconRecordKey = 'any' | 'nsid' | 'tid' | `literal:${string}`
 /*@__NO_SIDE_EFFECTS__*/
 export function isLexiconRecordKey<T>(key: T): key is T & LexiconRecordKey {
   return (
-    key === 'any' ||
-    key === 'nsid' ||
-    key === 'tid' ||
+    key === LEXICON_RKEY_ANY ||
+    key === LEXICON_RKEY_NSID ||
+    key === LEXICON_RKEY_TID ||
     (typeof key === 'string' &&
-      key.startsWith('literal:') &&
-      key.length > 8 &&
-      isValidRecordKey(key.slice(8)))
+      key.length > LEXICON_RKEY_LITERAL_PREFIX.length &&
+      key.startsWith(LEXICON_RKEY_LITERAL_PREFIX) &&
+      isValidRecordKey(key.slice(LEXICON_RKEY_LITERAL_PREFIX.length)))
   )
 }
 
 /**
  * Validates and returns a value as a lexicon record key constraint, throwing if invalid.
  *
+ * @typeParam T - The input type
  * @param key - The value to validate
- * @returns The value typed as {@link LexiconRecordKey}
+ * @returns The value typed as `T & LexiconRecordKey`
  * @throws {Error} If the value is not a valid record key constraint
  *
  * @example
  * ```typescript
  * const constraint = asLexiconRecordKey('tid')
- * // constraint is typed as LexiconRecordKey
+ * // constraint is typed as 'tid'
  *
  * asLexiconRecordKey('invalid') // throws Error
  * ```
  */
 /*@__NO_SIDE_EFFECTS__*/
-export function asLexiconRecordKey(key: unknown): LexiconRecordKey {
+export function asLexiconRecordKey<T>(key: T): T & LexiconRecordKey {
   if (isLexiconRecordKey(key)) return key
   throw new Error(`Invalid record key: ${String(key)}`)
 }

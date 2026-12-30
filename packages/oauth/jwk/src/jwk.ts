@@ -1,24 +1,31 @@
 import { z } from 'zod'
 import { isLastOccurrence } from './util.js'
 
-export const PUBLIC_KEY_USAGE = ['verify', 'encrypt', 'wrapKey'] as const
-export const publicKeyUsageSchema = z.enum(PUBLIC_KEY_USAGE)
-export type PublicKeyUsage = (typeof PUBLIC_KEY_USAGE)[number]
-export function isPublicKeyUsage(usage: unknown): usage is PublicKeyUsage {
-  return (PUBLIC_KEY_USAGE as readonly unknown[]).includes(usage)
-}
-
+export const SIG_KEY_USAGE = Object.freeze(['sign', 'verify'] as const)
+export type SigKeyUsage = (typeof SIG_KEY_USAGE)[number]
 /**
- * Determines if the given key usage is consistent for "sig" (signature) public
- * key use.
+ * Determines if the given key usage is a signature operation, consistent with
+ * the "sig" (signature) key use. Combine with {@link isPublicKeyUsage} or
+ * {@link isPrivateKeyUsage} to only allow the public or private key operation.
  */
-export function isSigKeyUsage(v: KeyUsage) {
-  return v === 'verify'
+export function isSigKeyUsage(v: unknown): v is SigKeyUsage {
+  return (SIG_KEY_USAGE as readonly unknown[]).includes(v)
 }
 
+export const ENC_KEY_USAGE = Object.freeze([
+  'encrypt',
+  'decrypt',
+  'wrapKey',
+  'unwrapKey',
+  'deriveKey',
+  'deriveBits',
+] as const)
+export type EncKeyUsage = (typeof ENC_KEY_USAGE)[number]
 /**
- * Determines if the given key usage is consistent for "enc" (encryption) public
- * key use.
+ * Determines if the given key usage is an encryption, key wrapping or key
+ * agreement operation, consistent with the "enc" (encryption) key use. Combine
+ * with {@link isPublicKeyUsage} or {@link isPrivateKeyUsage} to only allow the
+ * public or private key operations.
  *
  * > When a key is used to wrap another key and a public key use
  * > designation for the first key is desired, the "enc" (encryption)
@@ -27,26 +34,40 @@ export function isSigKeyUsage(v: KeyUsage) {
  * > agreement operations.
  * @see {@link https://datatracker.ietf.org/doc/html/rfc7517#section-4.2}
  */
-export function isEncKeyUsage(v: KeyUsage) {
-  return v === 'encrypt' || v === 'wrapKey'
+export function isEncKeyUsage(v: unknown): v is EncKeyUsage {
+  return (ENC_KEY_USAGE as readonly unknown[]).includes(v)
 }
 
-export const PRIVATE_KEY_USAGE = [
+export const PUBLIC_KEY_USAGE = Object.freeze([
+  'verify',
+  'encrypt',
+  'wrapKey',
+] as const)
+export type PublicKeyUsage = (typeof PUBLIC_KEY_USAGE)[number]
+export function isPublicKeyUsage(usage: unknown): usage is PublicKeyUsage {
+  return (PUBLIC_KEY_USAGE as readonly unknown[]).includes(usage)
+}
+
+export const PRIVATE_KEY_USAGE = Object.freeze([
   'sign',
   'decrypt',
   'unwrapKey',
   'deriveKey',
   'deriveBits',
-] as const
-export const privateKeyUsageSchema = z.enum(PRIVATE_KEY_USAGE)
+] as const)
 export type PrivateKeyUsage = (typeof PRIVATE_KEY_USAGE)[number]
 export function isPrivateKeyUsage(usage: unknown): usage is PrivateKeyUsage {
   return (PRIVATE_KEY_USAGE as readonly unknown[]).includes(usage)
 }
 
-export const KEY_USAGE = [...PRIVATE_KEY_USAGE, ...PUBLIC_KEY_USAGE] as const
-export const keyUsageSchema = z.enum(KEY_USAGE)
+export const KEY_USAGE = Object.freeze([
+  ...PRIVATE_KEY_USAGE,
+  ...PUBLIC_KEY_USAGE,
+] as const)
 export type KeyUsage = (typeof KEY_USAGE)[number]
+export function isKeyUsage(usage: unknown): usage is KeyUsage {
+  return (KEY_USAGE as readonly unknown[]).includes(usage)
+}
 
 /**
  * @see {@link https://datatracker.ietf.org/doc/html/rfc7517#section-4 JSON Web Key (JWK) Format}
@@ -58,7 +79,7 @@ const jwkBaseSchema = z.object({
   kid: z.string().min(1).optional(),
   use: z.enum(['sig', 'enc']).optional(),
   key_ops: z
-    .array(keyUsageSchema)
+    .array(z.enum(KEY_USAGE))
     .min(1, { message: 'At least one key usage must be specified' })
     // https://datatracker.ietf.org/doc/html/rfc7517#section-4.3
     // > Duplicate key operation values MUST NOT be present in the array.
@@ -191,11 +212,16 @@ export const jwkSchema = z
     // > The "use" and "key_ops" JWK members SHOULD NOT be used together;
     // > however, if both are used, the information they convey MUST be
     // > consistent.
+    // "use" is a public key member (see above)
     (k): boolean =>
       k.use == null ||
       k.key_ops == null ||
-      (k.use === 'sig' && k.key_ops.every(isSigKeyUsage)) ||
-      (k.use === 'enc' && k.key_ops.every(isEncKeyUsage)),
+      (k.use === 'sig' &&
+        k.key_ops.every(isPublicKeyUsage) &&
+        k.key_ops.every(isSigKeyUsage)) ||
+      (k.use === 'enc' &&
+        k.key_ops.every(isPublicKeyUsage) &&
+        k.key_ops.every(isEncKeyUsage)),
     {
       message: '"key_ops" must be consistent with "use"',
       path: ['key_ops'],
@@ -249,8 +275,49 @@ export function hasPrivateSecretJwk<J extends object>(
   return 'd' in jwk && jwk.d != null
 }
 
-export function isPrivateJwk<J extends object>(jwk: J) {
-  return hasPrivateSecretJwk(jwk) || hasSharedSecretJwk(jwk)
+/**
+ * Every JWK member that holds private key material. A JWK with any of them is
+ * private, even if it lacks "d" (which RFC 7518 requires of RSA private keys).
+ *
+ * @see {@link https://datatracker.ietf.org/doc/html/rfc7518#section-6.2.2 EC private keys}
+ * @see {@link https://datatracker.ietf.org/doc/html/rfc7518#section-6.3.2 RSA private keys}
+ * @see {@link https://datatracker.ietf.org/doc/html/rfc7518#section-6.4 Symmetric keys}
+ * @see {@link https://datatracker.ietf.org/doc/html/rfc8037#section-2 OKP private keys}
+ * @see {@link https://www.rfc-editor.org/rfc/rfc9964 AKP (ML-DSA) private keys}
+ * @see {@link https://www.iana.org/assignments/jose/jose.xhtml#web-key-parameters IANA "JSON Web Key Parameters" registry} (every member of class "Private")
+ */
+const PRIVATE_JWK_PARAMETER_NAMES = Object.freeze([
+  // EC, OKP & RSA
+  'd',
+  // RSA
+  'p',
+  'q',
+  'dp',
+  'dq',
+  'qi',
+  'oth',
+  // oct
+  'k',
+  // AKP (ML-DSA)
+  'priv',
+] as const)
+export type PrivateJwkParameterName =
+  (typeof PRIVATE_JWK_PARAMETER_NAMES)[number]
+
+type WithPrivateMember = {
+  [K in PrivateJwkParameterName]: { [P in K]: NonNullable<unknown> | null }
+}[PrivateJwkParameterName]
+
+export function isPrivateJwk<J extends object>(
+  jwk: J,
+): jwk is J & WithPrivateMember {
+  for (const name of PRIVATE_JWK_PARAMETER_NAMES) {
+    // Even null: such a JWK is invalid, so fail closed
+    if ((jwk as Record<string, unknown>)[name] !== undefined) {
+      return true
+    }
+  }
+  return false
 }
 
 export function isPublicJwk<J extends object>(
@@ -258,6 +325,51 @@ export function isPublicJwk<J extends object>(
 ): jwk is Extract<
   Exclude<J, { k: NonNullable<unknown> }>,
   { d?: NonNullable<unknown> }
-> & { d?: never } {
-  return !hasPrivateSecretJwk(jwk) && !hasSharedSecretJwk(jwk)
+> & { [K in PrivateJwkParameterName]?: never } {
+  return !isPrivateJwk(jwk)
+}
+
+/**
+ * The members of a private key's JWK that its public JWK keeps. Anything else
+ * (private key material, or members this library doesn't know) is left out.
+ * "use" and "key_ops" are left out too, as they describe the private key.
+ */
+const PUBLIC_JWK_PARAMETER_NAMES = Object.freeze([
+  'kty',
+  'alg',
+  'kid',
+  'x5c',
+  'x5t',
+  'x5t#S256',
+  'x5u',
+  'ext',
+  'iat',
+  'exp',
+  'nbf',
+  'revoked',
+  // EC & OKP
+  'crv',
+  'x',
+  'y',
+  // RSA
+  'n',
+  'e',
+  // AKP (ML-DSA)
+  'pub',
+] as const)
+export type PublicJwkParameterName = (typeof PUBLIC_JWK_PARAMETER_NAMES)[number]
+
+export function pickPublicMembers<J extends object>(
+  jwk: J,
+): J extends unknown
+  ? { -readonly [K in PublicJwkParameterName & keyof J]?: J[K] }
+  : never {
+  const members: Record<string, unknown> = {}
+  for (const name of PUBLIC_JWK_PARAMETER_NAMES) {
+    if (name in jwk) {
+      const value = (jwk as Record<string, unknown>)[name]
+      if (value !== undefined) members[name] = value
+    }
+  }
+  return members as any
 }

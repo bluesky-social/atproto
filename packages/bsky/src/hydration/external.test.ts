@@ -1,7 +1,14 @@
-import { Timestamp } from '@bufbuild/protobuf'
-import { createPromiseClient, createRouterTransport } from '@connectrpc/connect'
-import { describe, expect, it, test, vi } from 'vitest'
+import { type PartialMessage, Timestamp } from '@bufbuild/protobuf'
+import {
+  Code,
+  ConnectError,
+  createPromiseClient,
+  createRouterTransport,
+} from '@connectrpc/connect'
+import { describe, expect, expectTypeOf, it, test, vi } from 'vitest'
 import { type AtUriString, lexStringify, parseCid } from '@atproto/lex'
+import { Gate } from '../feature-gates/gates.js'
+import type { ScopedFeatureGatesClient } from '../feature-gates/index.js'
 import { site } from '../lexicons/index.js'
 import { Service } from '../proto/bsky_connect.js'
 import {
@@ -11,18 +18,20 @@ import {
   GetAtmosphereTimelineResponse,
   GetRecordsByRefResponse,
   GetRecordsByURIResponse,
+  GetWebpageAssociationsResponse,
   Record as RecordEntry,
+  type RecordLookupResult,
   RecordLookupStatus,
 } from '../proto/bsky_pb.js'
 import {
+  type ExactRecordKey,
   ExternalHydrator,
-  type SiteStandardDocument,
-  type SiteStandardDocuments,
-  type SiteStandardPublication,
-  type SiteStandardPublications,
+  type ExternalRecord,
+  type ExternalRecords,
+  type ExternalRecordsByRef,
   genericRecordKey,
-  getSiteStandardRecordsFromHydrationMapsByDocumentUri,
-  getSiteStandardRecordsFromHydrationMapsByRefs,
+  getExternalRootRef,
+  getSiteStandardRecordsFromRefs,
   parseGenericRecordKey,
 } from './external.js'
 import { HydrationMap, type ItemRef } from './util.js'
@@ -37,282 +46,247 @@ const otherPubUri = `at://${otherPubDid}/site.standard.publication/self`
 
 const docCid = 'bafydoc'
 const pubCid = 'bafypub'
-const otherPubCid = 'bafyother'
 
-const makeDocInfo = (
-  record: { site: string; path?: string; title?: string },
-  cid = docCid,
-): SiteStandardDocument =>
-  ({
-    record,
-    cid,
-    sortedAt: new Date(0),
-    indexedAt: new Date(0),
-    takedownRef: undefined,
-  }) as unknown as SiteStandardDocument
+describe(genericRecordKey, () => {
+  it('keys latest lookups by URI and exact lookups by uri@cid', () => {
+    const latest = genericRecordKey({ uri: docUri })
+    const exact = genericRecordKey({ uri: docUri, cid: docCid })
+    expect(latest).toBe(docUri)
+    expect(exact).toBe(`${docUri}@${docCid}`)
+    expectTypeOf(latest).toEqualTypeOf<string>()
+    expectTypeOf(exact).toEqualTypeOf<ExactRecordKey>()
+  })
 
-const makePubInfo = (
-  record: { url: string; name?: string },
-  cid = pubCid,
-): SiteStandardPublication =>
-  ({
-    record,
-    cid,
-    sortedAt: new Date(0),
-    indexedAt: new Date(0),
-    takedownRef: undefined,
-  }) as unknown as SiteStandardPublication
+  it('rejects an empty CID rather than treating it as a latest lookup', () => {
+    expect(() => genericRecordKey({ uri: docUri, cid: '' })).toThrow()
+  })
 
-const makeDocuments = (
-  entries: [
-    uri: AtUriString,
-    cid: string,
-    info: SiteStandardDocument | null,
-  ][] = [],
-): SiteStandardDocuments => {
-  const map: SiteStandardDocuments = new HydrationMap()
-  for (const [uri, cid, info] of entries) {
-    map.set(genericRecordKey(uri, cid), info)
-  }
-  return map
-}
-
-const makePublications = (
-  entries: [
-    uri: AtUriString,
-    cid: string,
-    info: SiteStandardPublication | null,
-  ][] = [],
-): SiteStandardPublications => {
-  const map: SiteStandardPublications = new HydrationMap()
-  for (const [uri, cid, info] of entries) {
-    map.set(genericRecordKey(uri, cid), info)
-  }
-  return map
-}
+  it('only admits exact keys into exact-ref maps', () => {
+    const map: ExternalRecordsByRef = new HydrationMap()
+    const ref: ItemRef = { uri: docUri }
+    // @ts-expect-error a latest lookup key is not an exact key
+    map.set(genericRecordKey(ref), null)
+    // @ts-expect-error a bare string is not an exact key
+    map.set(`${docUri}@${docCid}`, null)
+    map.set(genericRecordKey({ uri: docUri, cid: docCid }), null)
+  })
+})
 
 describe(parseGenericRecordKey, () => {
   test.each([
     docUri,
     `at://${docDid}/${site.standard.document.$type}/a@b`,
   ] as const)('round-trips %s', (uri) => {
-    expect(parseGenericRecordKey(genericRecordKey(uri, docCid))).toEqual({
-      uri,
-      cid: docCid,
+    expect(
+      parseGenericRecordKey(genericRecordKey({ uri, cid: docCid })),
+    ).toEqual({ uri, cid: docCid })
+  })
+
+  it('does not accept latest lookup keys', () => {
+    // @ts-expect-error a latest lookup key is not an exact key
+    const parse = () => parseGenericRecordKey(genericRecordKey({ uri: docUri }))
+    expect(parse).toThrow('Malformed exact record key')
+  })
+
+  test.each([
+    ['a missing separator', docUri],
+    ['an empty URI', `@${docCid}`],
+    ['an empty CID', `${docUri}@`],
+  ])('rejects %s', (_, key) => {
+    // Deliberately malformed, to exercise the runtime safeguard.
+    expect(() => parseGenericRecordKey(key as ExactRecordKey)).toThrow(
+      'Malformed exact record key',
+    )
+  })
+})
+
+describe(getExternalRootRef, () => {
+  const doc = { uri: docUri as AtUriString, cid: docCid }
+  const pub = { uri: pubUri as AtUriString, cid: pubCid }
+  const other = {
+    uri: 'at://did:plc:a/app.example.thing/1' as AtUriString,
+    cid: 'other',
+  }
+
+  test.each([
+    { refs: [doc, pub], expected: doc },
+    { refs: [pub, doc], expected: doc },
+    { refs: [pub], expected: pub },
+    { refs: [other, doc], expected: other },
+    { refs: [pub, other, doc], expected: pub },
+    { refs: [], expected: undefined },
+    { refs: undefined, expected: undefined },
+  ])('selects one root from $refs', ({ refs, expected }) => {
+    expect(getExternalRootRef(refs)).toBe(expected)
+  })
+
+  it('does not inspect the second ref after a document or the tail after a legacy pair', () => {
+    const refs = [doc]
+    Object.defineProperty(refs, 1, {
+      get() {
+        throw new Error('second ref inspected')
+      },
     })
+    expect(getExternalRootRef(refs)).toBe(doc)
+    const legacy = [pub, doc]
+    Object.defineProperty(legacy, 2, {
+      get() {
+        throw new Error('tail inspected')
+      },
+    })
+    expect(getExternalRootRef(legacy)).toBe(doc)
+  })
+
+  test.each([
+    { uri: doc.uri, cid: '' },
+    { uri: 'at://example.com/site.standard.document/1', cid: doc.cid },
+    { uri: doc.uri + '?query', cid: doc.cid },
+    { uri: doc.uri + '#fragment', cid: doc.cid },
+    { uri: 'at://did:plc:a', cid: doc.cid },
+  ])('does not skip an invalid root to hydrate later refs: $uri', (invalid) => {
+    expect(
+      getExternalRootRef([
+        { ...invalid, uri: invalid.uri as AtUriString },
+        doc,
+      ]),
+    ).toBeUndefined()
   })
 })
 
-describe(getSiteStandardRecordsFromHydrationMapsByRefs, () => {
-  it('returns both slots when refs resolve and doc.site matches the publication', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByRefs(
+describe(getSiteStandardRecordsFromRefs, () => {
+  const docRef = { uri: docUri as AtUriString, cid: docCid }
+  const pubRef = { uri: pubUri as AtUriString, cid: pubCid }
+  const doc = site.standard.document.$build({
+    site: pubRef.uri,
+    path: '/post',
+    title: 'Document',
+    publishedAt: '2026-10-01T00:00:00.000Z',
+  })
+  const pub = site.standard.publication.$build({
+    url: 'https://example.com',
+    name: 'Latest',
+  })
+  const info = (record: object, cid: string): ExternalRecord => ({
+    record: record as ExternalRecord['record'],
+    cid,
+    sortedAt: new Date(0),
+    indexedAt: new Date(0),
+    takedownRef: undefined,
+  })
+  const state = () => ({
+    roots: new HydrationMap([
+      [genericRecordKey(docRef), info(doc, docCid)],
+      [genericRecordKey(pubRef), info({ ...pub, name: 'Pinned' }, pubCid)],
+    ]) as ExternalRecordsByRef,
+    dependencies: new HydrationMap([
+      [pubRef.uri, info(pub, 'latest-pub')],
+    ]) as ExternalRecords,
+  })
+  const empty = { document: undefined, publication: undefined }
+
+  it.each([[docRef, pubRef], [pubRef, docRef], [docRef]])(
+    'selects the pinned document and its derived publication for %j',
+    (...refs) => {
+      const { roots, dependencies } = state()
+      const out = getSiteStandardRecordsFromRefs(refs, roots, dependencies)
+      expect(out.document?.ref).toEqual(docRef)
+      expect(out.document?.info.record).toBe(doc)
+      expect(out.publication?.ref).toEqual({
+        uri: pubRef.uri,
+        cid: 'latest-pub',
+      })
+      expect(out.publication?.info.record.name).toBe('Latest')
+    },
+  )
+
+  it('ignores a discarded publication, including its URI and version', () => {
+    const { roots, dependencies } = state()
+    const out = getSiteStandardRecordsFromRefs(
+      [docRef, { uri: otherPubUri as AtUriString, cid: 'wrong' }],
+      roots,
+      dependencies,
+    )
+    expect(out.document?.ref).toEqual(docRef)
+    expect(out.publication?.ref.uri).toBe(pubRef.uri)
+  })
+
+  it('reads a publication root exactly, not from latest dependencies', () => {
+    const { roots, dependencies } = state()
+    expect(
+      getSiteStandardRecordsFromRefs([pubRef], roots, dependencies).publication
+        ?.info.record.name,
+    ).toBe('Pinned')
+    roots.set(genericRecordKey(pubRef), null)
+    expect(
+      getSiteStandardRecordsFromRefs([pubRef], roots, dependencies),
+    ).toEqual(empty)
+  })
+
+  it('never falls back from an unavailable document to another version or authored publication', () => {
+    const { roots, dependencies } = state()
+    roots.set(genericRecordKey(docRef), null)
+    roots.set(genericRecordKey({ ...docRef, cid: 'newer' }), info(doc, 'newer'))
+    for (const refs of [
+      [docRef, pubRef],
+      [pubRef, docRef],
+    ]) {
+      expect(getSiteStandardRecordsFromRefs(refs, roots, dependencies)).toEqual(
+        empty,
+      )
+    }
+  })
+
+  it('requires an available, schema-valid publication dependency for an AT-site document', () => {
+    const { roots, dependencies } = state()
+    expect(getSiteStandardRecordsFromRefs([docRef], roots)).toEqual(empty)
+    dependencies.set(pubRef.uri, null)
+    expect(
+      getSiteStandardRecordsFromRefs([docRef], roots, dependencies),
+    ).toEqual(empty)
+    dependencies.set(pubRef.uri, info(doc, 'wrong-type'))
+    expect(
+      getSiteStandardRecordsFromRefs([docRef], roots, dependencies),
+    ).toEqual(empty)
+    roots.set(genericRecordKey(docRef), info(pub, docCid))
+    expect(
+      getSiteStandardRecordsFromRefs([docRef], roots, dependencies),
+    ).toEqual(empty)
+  })
+
+  it('allows a loose URL document without a publication', () => {
+    const { roots } = state()
+    roots.set(
+      genericRecordKey(docRef),
+      info({ ...doc, site: 'https://example.com' }, docCid),
+    )
+    const out = getSiteStandardRecordsFromRefs([docRef], roots)
+    expect(out.document?.ref).toEqual(docRef)
+    expect(out.publication).toBeUndefined()
+  })
+
+  it('does not scan for a Standard.site root behind another collection', () => {
+    const { roots, dependencies } = state()
+    expect(
+      getSiteStandardRecordsFromRefs(
         [
-          { uri: docUri, cid: docCid },
-          { uri: pubUri, cid: pubCid },
+          {
+            uri: 'at://did:plc:a/app.example.thing/1' as AtUriString,
+            cid: 'other',
+          },
+          docRef,
         ],
-        docs,
-        pubs,
-      )
-    expect(document?.ref).toEqual({ uri: docUri, cid: docCid })
-    expect(publication?.ref).toEqual({ uri: pubUri, cid: pubCid })
-  })
-
-  it('rejects the whole pair when doc.site does not match the resolved publication', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: otherPubUri })],
-    ])
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
-    const result = getSiteStandardRecordsFromHydrationMapsByRefs(
-      [
-        { uri: docUri, cid: docCid },
-        { uri: pubUri, cid: pubCid },
-      ],
-      docs,
-      pubs,
+        roots,
+        dependencies,
+      ),
+    ).toEqual(empty)
+    expect(getSiteStandardRecordsFromRefs([], roots, dependencies)).toEqual(
+      empty,
     )
-    expect(result).toEqual({ document: undefined, publication: undefined })
-  })
-
-  it('rejects the whole pair when doc declares an at-uri site but no publication ref was supplied', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications()
-    const result = getSiteStandardRecordsFromHydrationMapsByRefs(
-      [{ uri: docUri, cid: docCid }],
-      docs,
-      pubs,
-    )
-    expect(result).toEqual({ document: undefined, publication: undefined })
-  })
-
-  it('returns only the doc when site is a web URL (loose doc)', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: 'https://example.com' })],
-    ])
-    const pubs = makePublications()
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByRefs(
-        [{ uri: docUri, cid: docCid }],
-        docs,
-        pubs,
-      )
-    expect(document?.ref).toEqual({ uri: docUri, cid: docCid })
-    expect(publication).toBeUndefined()
-  })
-
-  it('returns only the publication when no doc ref is supplied', () => {
-    const docs = makeDocuments()
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByRefs(
-        [{ uri: pubUri, cid: pubCid }],
-        docs,
-        pubs,
-      )
-    expect(document).toBeUndefined()
-    expect(publication?.ref).toEqual({ uri: pubUri, cid: pubCid })
-  })
-
-  it('returns nothing when the version-exact lookup misses', () => {
-    // Doc indexed at one cid; ref points at a different cid.
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications()
-    const result = getSiteStandardRecordsFromHydrationMapsByRefs(
-      [{ uri: docUri, cid: 'bafy-different' }],
-      docs,
-      pubs,
-    )
-    expect(result).toEqual({ document: undefined, publication: undefined })
-  })
-
-  it('returns nothing when associatedRefs is empty or undefined', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
     expect(
-      getSiteStandardRecordsFromHydrationMapsByRefs([], docs, pubs),
-    ).toEqual({ document: undefined, publication: undefined })
-    expect(
-      getSiteStandardRecordsFromHydrationMapsByRefs(undefined, docs, pubs),
-    ).toEqual({ document: undefined, publication: undefined })
-  })
-
-  it('skips null entries (taken-down records) and reports them as misses', () => {
-    const docs = makeDocuments([[docUri, docCid, null]])
-    const pubs = makePublications()
-    const result = getSiteStandardRecordsFromHydrationMapsByRefs(
-      [{ uri: docUri, cid: docCid }],
-      docs,
-      pubs,
-    )
-    expect(result).toEqual({ document: undefined, publication: undefined })
+      getSiteStandardRecordsFromRefs(undefined, roots, dependencies),
+    ).toEqual(empty)
   })
 })
-
-describe(getSiteStandardRecordsFromHydrationMapsByDocumentUri, () => {
-  it('pairs the first hydrated doc with the publication its site points to', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByDocumentUri(docs, pubs)
-    expect(document?.ref).toEqual({ uri: docUri, cid: docCid })
-    expect(publication?.ref).toEqual({ uri: pubUri, cid: pubCid })
-  })
-
-  it('rejects the pair when the declared publication was not hydrated', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications()
-    const result = getSiteStandardRecordsFromHydrationMapsByDocumentUri(
-      docs,
-      pubs,
-    )
-    expect(result).toEqual({ document: undefined, publication: undefined })
-  })
-
-  it('returns only the doc when site is a web URL (loose doc)', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: 'https://example.com' })],
-    ])
-    const pubs = makePublications()
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByDocumentUri(docs, pubs)
-    expect(document?.ref).toEqual({ uri: docUri, cid: docCid })
-    expect(publication).toBeUndefined()
-  })
-
-  it('falls through to first hydrated publication when no doc was hydrated', () => {
-    const docs = makeDocuments()
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByDocumentUri(docs, pubs)
-    expect(document).toBeUndefined()
-    expect(publication?.ref).toEqual({ uri: pubUri, cid: pubCid })
-  })
-
-  it('ignores extraneous publications not referenced by the doc', () => {
-    const docs = makeDocuments([
-      [docUri, docCid, makeDocInfo({ site: pubUri })],
-    ])
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-      [
-        otherPubUri,
-        otherPubCid,
-        makePubInfo({ url: 'https://other.com' }, otherPubCid),
-      ],
-    ])
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByDocumentUri(docs, pubs)
-    expect(document?.ref.uri).toBe(docUri)
-    expect(publication?.ref.uri).toBe(pubUri)
-  })
-
-  it('returns nothing when both maps are empty', () => {
-    const result = getSiteStandardRecordsFromHydrationMapsByDocumentUri(
-      makeDocuments(),
-      makePublications(),
-    )
-    expect(result).toEqual({ document: undefined, publication: undefined })
-  })
-
-  it('skips null entries (taken-down records)', () => {
-    const docs = makeDocuments([[docUri, docCid, null]])
-    const pubs = makePublications([
-      [pubUri, pubCid, makePubInfo({ url: 'https://example.com' })],
-    ])
-    // No live doc -> falls through to publication-only.
-    const { document, publication } =
-      getSiteStandardRecordsFromHydrationMapsByDocumentUri(docs, pubs)
-    expect(document).toBeUndefined()
-    expect(publication?.ref.uri).toBe(pubUri)
-  })
-})
-
 describe(ExternalHydrator, () => {
   const dataplane = createPromiseClient(
     Service,
@@ -432,11 +406,15 @@ describe(ExternalHydrator, () => {
     const records = await hydrator.getRecordsByRef(refs)
     expect(lookup).toHaveBeenCalledExactlyOnceWith({ refs })
     expect(records.size).toBe(3)
-    expect(records.get(genericRecordKey(docUri, docCid))?.cid).toBe(docCid)
-    expect(records.get(genericRecordKey(docUri, 'other-cid'))?.cid).toBe(
-      'other-cid',
-    )
-    expect(records.get(genericRecordKey(pubUri, pubCid))).toBeNull()
+    expect(
+      records.get(genericRecordKey({ uri: docUri, cid: docCid }))?.cid,
+    ).toBe(docCid)
+    expect(
+      records.get(genericRecordKey({ uri: docUri, cid: 'other-cid' }))?.cid,
+    ).toBe('other-cid')
+    expect(
+      records.get(genericRecordKey({ uri: pubUri, cid: pubCid })),
+    ).toBeNull()
   })
 
   test.each([
@@ -706,232 +684,390 @@ describe(ExternalHydrator, () => {
       })
     },
   )
-})
 
-describe('ExternalHydrator site.standard lookups', () => {
-  const dataplane = createPromiseClient(
-    Service,
-    createRouterTransport(() => {}),
-  )
-  const hydrator = new ExternalHydrator(dataplane)
+  describe('bounded backlink count requests', () => {
+    const limit = 100
+    const uriOf = (i: number): AtUriString =>
+      `at://${docDid}/${collection}/r${i}`
+    const uriList = (count: number) =>
+      Array.from({ length: count }, (_, i) => uriOf(i))
+    // Every target gets a distinct count, except one zero and one empty entry.
+    const countOf = (uri: string) => Number(uri.split('/r').pop()) + 1
+    const respond = (uris: string[]) =>
+      new GetAtmosphereBacklinkCountsResponse({
+        results: uris.map((targetUri) => {
+          const n = countOf(targetUri)
+          if (n === 2) return { targetUri }
+          return {
+            targetUri,
+            counts: { [collection]: n === 3 ? 0n : BigInt(n) },
+          }
+        }),
+      })
+    // Enforces the dataplane's 1-100 limit and records overlapping requests.
+    const mockCounts = () => {
+      const state = { inFlight: 0, maxInFlight: 0 }
+      const spy = vi
+        .spyOn(dataplane, 'getAtmosphereBacklinkCounts')
+        .mockImplementation(async ({ targetUris = [] }) => {
+          state.maxInFlight = Math.max(state.maxInFlight, ++state.inFlight)
+          try {
+            await new Promise((resolve) => setImmediate(resolve))
+            if (targetUris.length < 1 || targetUris.length > limit) {
+              throw new ConnectError(
+                `between 1 and ${limit} target URIs are required`,
+                Code.InvalidArgument,
+              )
+            }
+            return respond(targetUris)
+          } finally {
+            state.inFlight--
+          }
+        })
+      return { spy, state }
+    }
 
-  const doc = site.standard.document.$build({
-    site: pubUri,
-    path: '/post',
-    title: 'Document',
-    publishedAt: '2026-10-01T00:00:00.000Z',
-  })
-  const pub = site.standard.publication.$build({
-    url: 'https://example.com',
-    name: 'Publication',
-  })
-  const found = (uri: AtUriString, cid: string, body: object) => ({
-    ref: { uri, cid },
-    status: RecordLookupStatus.FOUND,
-    record: { cid, record: Buffer.from(lexStringify(body)) },
-  })
-  const notFound = (uri: AtUriString) => ({
-    ref: { uri },
-    status: RecordLookupStatus.NOT_FOUND,
-  })
-  const key = genericRecordKey
+    test.each([
+      { count: 0, requests: [] },
+      { count: 100, requests: [100] },
+      { count: 101, requests: [100, 1] },
+      { count: 205, requests: [100, 100, 5] },
+    ])('fetches counts for $count targets', async ({ count, requests }) => {
+      const input = uriList(count)
+      const { spy, state } = mockCounts()
+      using _ = spy
+      const result = await hydrator.getAtmosphereBacklinkCounts(
+        input,
+        collection,
+      )
 
-  describe('getSiteStandardRecordsByURI', () => {
-    it('short-circuits when no URIs are site.standard records', async () => {
-      using byURI = vi.spyOn(dataplane, 'getRecordsByURI')
-      const res = await hydrator.getSiteStandardRecordsByURI([
-        'at://did:plc:a/app.bsky.feed.post/1' as AtUriString,
+      const calls = spy.mock.calls.map(([req]) => req)
+      expect(calls.map((req) => req.targetUris?.length)).toEqual(requests)
+      expect(calls.flatMap((req) => req.targetUris ?? [])).toEqual(input)
+      for (const req of calls) expect(req.collection).toBe(collection)
+      expect(state.maxInFlight).toBeLessThanOrEqual(1)
+
+      expect([...result.keys()]).toEqual(input)
+      for (const uri of input) {
+        const n = countOf(uri)
+        expect(result.get(uri)).toEqual(
+          n === 2 ? {} : { [collection]: n === 3 ? 0 : n },
+        )
+      }
+    })
+
+    it('forwards an omitted collection on every chunk', async () => {
+      const { spy } = mockCounts()
+      using _ = spy
+      await hydrator.getAtmosphereBacklinkCounts(uriList(101))
+      expect(spy.mock.calls.map(([req]) => req.collection)).toEqual([
+        undefined,
+        undefined,
       ])
-      expect(res.documents.size).toBe(0)
-      expect(res.publications.size).toBe(0)
-      expect(byURI).not.toHaveBeenCalled()
     })
 
-    it('fetches the publications referenced by documents in a second call', async () => {
-      using byURI = vi
-        .spyOn(dataplane, 'getRecordsByURI')
-        .mockResolvedValueOnce(
-          new GetRecordsByURIResponse({
-            results: [found(docUri, docCid, doc)],
-          }),
-        )
-        .mockResolvedValueOnce(
-          new GetRecordsByURIResponse({
-            results: [found(pubUri, pubCid, pub)],
-          }),
-        )
-
-      const res = await hydrator.getSiteStandardRecordsByURI([docUri])
-      expect(byURI).toHaveBeenCalledTimes(2)
-      expect(byURI).toHaveBeenNthCalledWith(1, { uris: [docUri] })
-      expect(byURI).toHaveBeenNthCalledWith(2, { uris: [pubUri] })
-      expect(res.documents.get(key(docUri, docCid))?.record).toEqual(doc)
-      expect(res.publications.get(key(pubUri, pubCid))?.record).toEqual(pub)
-    })
-
-    it('skips the second call when the publication was requested directly', async () => {
-      using byURI = vi.spyOn(dataplane, 'getRecordsByURI').mockResolvedValue(
-        new GetRecordsByURIResponse({
-          results: [found(docUri, docCid, doc), found(pubUri, pubCid, pub)],
-        }),
-      )
-      const res = await hydrator.getSiteStandardRecordsByURI([docUri, pubUri])
-      expect(byURI).toHaveBeenCalledOnce()
-      expect(res.documents.size).toBe(1)
-      expect(res.publications.size).toBe(1)
-    })
-
-    it('skips the second call for loose documents with a web-URL site', async () => {
-      const loose = { ...doc, site: 'https://example.com' }
-      using byURI = vi.spyOn(dataplane, 'getRecordsByURI').mockResolvedValue(
-        new GetRecordsByURIResponse({
-          results: [found(docUri, docCid, loose)],
-        }),
-      )
-      const res = await hydrator.getSiteStandardRecordsByURI([docUri])
-      expect(byURI).toHaveBeenCalledOnce()
-      expect(res.documents.size).toBe(1)
-      expect(res.publications.size).toBe(0)
-    })
-
-    it('dedupes publication URIs shared by several documents', async () => {
-      const docUri2 = `at://${docDid}/site.standard.document/def` as AtUriString
-      using byURI = vi
-        .spyOn(dataplane, 'getRecordsByURI')
-        .mockResolvedValueOnce(
-          new GetRecordsByURIResponse({
-            results: [
-              found(docUri, docCid, doc),
-              found(docUri2, 'bafydoc2', doc),
-            ],
-          }),
-        )
-        .mockResolvedValueOnce(
-          new GetRecordsByURIResponse({
-            results: [found(pubUri, pubCid, pub)],
-          }),
-        )
-      await hydrator.getSiteStandardRecordsByURI([docUri, docUri2])
-      expect(byURI).toHaveBeenNthCalledWith(2, { uris: [pubUri] })
-    })
-
-    it('does not fetch a publication for a taken-down document', async () => {
-      using byURI = vi.spyOn(dataplane, 'getRecordsByURI').mockResolvedValue(
-        new GetRecordsByURIResponse({
-          results: [
-            {
-              ref: { uri: docUri },
-              status: RecordLookupStatus.TAKEN_DOWN,
-              record: {
-                ...found(docUri, docCid, doc).record,
-                takenDown: true,
-              },
-            },
-          ],
-        }),
-      )
-      const res = await hydrator.getSiteStandardRecordsByURI([docUri])
-      expect(byURI).toHaveBeenCalledOnce()
-      expect(res.documents.size).toBe(0)
-    })
-
-    it('ignores a document whose site points at a non-publication AT-URI', async () => {
-      const bad = { ...doc, site: 'at://did:plc:a/app.bsky.feed.post/1' }
-      using byURI = vi.spyOn(dataplane, 'getRecordsByURI').mockResolvedValue(
-        new GetRecordsByURIResponse({
-          results: [found(docUri, docCid, bad)],
-        }),
-      )
-      await hydrator.getSiteStandardRecordsByURI([docUri])
-      expect(byURI).toHaveBeenCalledOnce()
-    })
-
-    it('omits unavailable records and nulls records failing Lexicon validation', async () => {
-      using _ = vi.spyOn(dataplane, 'getRecordsByURI').mockResolvedValue(
-        new GetRecordsByURIResponse({
-          results: [
-            found(docUri, docCid, { ...doc, title: 42 }),
-            notFound(pubUri),
-          ],
-        }),
-      )
-      const res = await hydrator.getSiteStandardRecordsByURI([docUri, pubUri])
-      // Unavailable records have no CID to key on.
-      expect([...res.documents.values()]).toEqual([null])
-      expect(res.publications.size).toBe(0)
-    })
-
-    it('propagates a failure of the publication lookup', async () => {
+    it('rejects the whole call without later requests when a chunk fails', async () => {
       const error = new Error('dataplane unavailable')
-      using _ = vi
-        .spyOn(dataplane, 'getRecordsByURI')
-        .mockResolvedValueOnce(
-          new GetRecordsByURIResponse({
-            results: [found(docUri, docCid, doc)],
-          }),
-        )
+      const { spy } = mockCounts()
+      using _ = spy
+      spy
+        .mockImplementationOnce(spy.getMockImplementation()!)
         .mockRejectedValueOnce(error)
       await expect(
-        hydrator.getSiteStandardRecordsByURI([docUri]),
+        hydrator.getAtmosphereBacklinkCounts(uriList(205), collection),
       ).rejects.toThrow(error)
+      expect(spy).toHaveBeenCalledTimes(2)
     })
   })
 
-  describe('getSiteStandardRecordsByRef', () => {
-    it('short-circuits when no refs are site.standard records with a cid', async () => {
-      using byRef = vi.spyOn(dataplane, 'getRecordsByRef')
-      const res = await hydrator.getSiteStandardRecordsByRef([
-        { uri: 'at://did:plc:a/app.bsky.feed.post/1' as AtUriString, cid: 'x' },
-        { uri: docUri },
-      ])
-      expect(res.documents.size).toBe(0)
-      expect(byRef).not.toHaveBeenCalled()
+  describe('webpage associations', () => {
+    const urlOf = (i: number) => `https://Example.com/page-${i}`
+    const ctx = (killSwitch = false) => ({
+      features: {
+        Gate,
+        checkGate: (gate) =>
+          killSwitch && gate === Gate.WebpageAssociationsDisable,
+        checkGates: (gates) =>
+          new Map(
+            gates.map((gate) => [
+              gate,
+              killSwitch && gate === Gate.WebpageAssociationsDisable,
+            ]),
+          ),
+      } satisfies ScopedFeatureGatesClient,
+    })
+    const mockAssociations = () =>
+      vi
+        .spyOn(dataplane, 'getWebpageAssociations')
+        .mockImplementation(async ({ urls = [] }) => {
+          if (urls.length > 100) {
+            throw new ConnectError('too many URLs', Code.InvalidArgument)
+          }
+          return new GetWebpageAssociationsResponse({
+            associations: urls.map((url, i) => ({
+              // Normalized URLs need not match the request.
+              url: url.toLowerCase(),
+              found: i % 2 === 0,
+              finalUrl: `${url.toLowerCase()}/final`,
+              uris: i % 4 === 0 ? [docUri] : [],
+              observedAt: Timestamp.fromDate(indexedAt),
+            })),
+          })
+        })
+
+    it('chunks deduped URLs and pairs results with requested URLs', async () => {
+      const input = Array.from({ length: 101 }, (_, i) => urlOf(i))
+      using lookup = mockAssociations()
+      const associations = await hydrator.getWebpageAssociations(
+        [...input, input[0]],
+        ctx(),
+      )
+      const calls = lookup.mock.calls.map(([req]) => req.urls ?? [])
+      expect(calls.map((chunk) => chunk.length)).toEqual([100, 1])
+      expect([...(associations?.keys() ?? [])]).toEqual(input)
+      expect(associations?.get(urlOf(0))).toEqual({
+        found: true,
+        finalUrl: 'https://example.com/page-0/final',
+        uris: [docUri],
+        observedAt: indexedAt,
+      })
+      // A successful empty declaration list is distinct from not found.
+      expect(associations?.get(urlOf(2))).toMatchObject({
+        found: true,
+        uris: [],
+      })
+      expect(associations?.get(urlOf(1))).toEqual({ found: false })
+      expect(associations?.get(urlOf(100))).toMatchObject({ found: true })
     })
 
-    it('hydrates exact versions into the matching maps', async () => {
-      const refs: ItemRef[] = [
-        { uri: docUri, cid: docCid },
-        { uri: pubUri, cid: pubCid },
-      ]
-      using byRef = vi.spyOn(dataplane, 'getRecordsByRef').mockResolvedValue(
-        new GetRecordsByRefResponse({
-          results: [found(docUri, docCid, doc), found(pubUri, pubCid, pub)],
-        }),
-      )
-      const res = await hydrator.getSiteStandardRecordsByRef(refs)
-      expect(byRef).toHaveBeenCalledExactlyOnceWith({ refs })
-      expect(res.documents.get(key(docUri, docCid))?.record).toEqual(doc)
-      expect(res.publications.get(key(pubUri, pubCid))?.record).toEqual(pub)
+    test.each([
+      {
+        note: 'an RPC error',
+        respond: async () => {
+          throw new ConnectError('unimplemented', Code.Unimplemented)
+        },
+      },
+      {
+        note: 'a short response',
+        respond: async () => new GetWebpageAssociationsResponse(),
+      },
+    ])('fails open as unknown on $note', async ({ respond }) => {
+      using _lookup = vi
+        .spyOn(dataplane, 'getWebpageAssociations')
+        .mockImplementation(respond)
+      expect(
+        await hydrator.getWebpageAssociations([urlOf(0)], ctx()),
+      ).toBeUndefined()
     })
 
-    it('does not fetch a document-referenced publication that was not pinned', async () => {
-      using byRef = vi.spyOn(dataplane, 'getRecordsByRef').mockResolvedValue(
-        new GetRecordsByRefResponse({
-          results: [found(docUri, docCid, doc)],
-        }),
-      )
-      const res = await hydrator.getSiteStandardRecordsByRef([
-        { uri: docUri, cid: docCid },
-      ])
-      expect(byRef).toHaveBeenCalledOnce()
-      expect(res.publications.size).toBe(0)
+    it('skips lookups as unknown when the kill switch is on', async () => {
+      using lookup = mockAssociations()
+      expect(
+        await hydrator.getWebpageAssociations([urlOf(0)], ctx(true)),
+      ).toBeUndefined()
+      expect(lookup).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('bounded generic record requests', () => {
+    // The dataplane's request limit, enforced by every stub below.
+    const limit = 100
+    const uriOf = (i: number): AtUriString =>
+      `at://${docDid}/${collection}/r${i}`
+    const cidOf = (uri: string) => `cid-${uri.split('/').pop()}`
+    const uriList = (count: number) =>
+      Array.from({ length: count }, (_, i) => uriOf(i))
+    const refList = (count: number): Required<ItemRef>[] =>
+      uriList(count).map((uri) => ({ uri, cid: cidOf(uri) }))
+    // A record whose body names the requested URI, so mispaired results show.
+    const found = (
+      uri: string,
+      cid: string,
+      takenDown = false,
+    ): PartialMessage<RecordLookupResult> => ({
+      ref: { uri, cid },
+      status: takenDown
+        ? RecordLookupStatus.TAKEN_DOWN
+        : RecordLookupStatus.FOUND,
+      record: {
+        cid,
+        record: Buffer.from(lexStringify({ $type: collection, title: uri })),
+        takenDown,
+        takedownRef: takenDown ? 'moderation-ref' : '',
+      },
+    })
+    const expectFound = (
+      info: ExternalRecord | null | undefined,
+      uri: string,
+      cid = cidOf(uri),
+    ) => expect(info).toMatchObject({ cid, record: { title: uri } })
+
+    type Respond = (
+      uri: string,
+      cid: string,
+      request: number,
+    ) => PartialMessage<RecordLookupResult>
+    const mockByURI = (respond: Respond = (uri, cid) => found(uri, cid)) => {
+      let requests = 0
+      return vi
+        .spyOn(dataplane, 'getRecordsByURI')
+        .mockImplementation(async ({ uris = [] }) => {
+          const request = ++requests
+          if (uris.length > limit) {
+            throw new ConnectError(
+              `at most ${limit} URIs are allowed`,
+              Code.InvalidArgument,
+            )
+          }
+          return new GetRecordsByURIResponse({
+            results: uris.map((uri) => respond(uri, cidOf(uri), request)),
+          })
+        })
+    }
+    const mockByRef = (respond: Respond = (uri, cid) => found(uri, cid)) => {
+      let requests = 0
+      return vi
+        .spyOn(dataplane, 'getRecordsByRef')
+        .mockImplementation(async ({ refs = [] }) => {
+          const request = ++requests
+          if (refs.length > limit) {
+            throw new ConnectError(
+              `at most ${limit} refs are allowed`,
+              Code.InvalidArgument,
+            )
+          }
+          return new GetRecordsByRefResponse({
+            results: refs.map(({ uri = '', cid = '' }) =>
+              respond(uri, cid, request),
+            ),
+          })
+        })
+    }
+
+    const sizes = [
+      { count: 0, requests: [] },
+      { count: 100, requests: [100] },
+      { count: 101, requests: [100, 1] },
+      { count: 127, requests: [100, 27] },
+      { count: 201, requests: [100, 100, 1] },
+    ]
+
+    it('bounds requests at the dataplane limit', () => {
+      expect(ExternalHydrator.MAX_RECORDS_PER_REQUEST).toBe(limit)
     })
 
-    it('records missing and invalid versions as null', async () => {
-      using _ = vi.spyOn(dataplane, 'getRecordsByRef').mockResolvedValue(
-        new GetRecordsByRefResponse({
-          results: [
-            notFound(docUri),
-            found(pubUri, pubCid, { ...pub, name: 42 }),
-          ],
-        }),
+    test.each(sizes)('fetches $count URIs', async ({ count, requests }) => {
+      const input = uriList(count)
+      using lookup = mockByURI()
+      const records = await hydrator.getRecordsByURI(input)
+
+      const calls = lookup.mock.calls.map(([req]) => req.uris ?? [])
+      expect(calls.map((chunk) => chunk.length)).toEqual(requests)
+      expect(calls.flat()).toEqual(input)
+      expect([...records.keys()]).toEqual(input)
+      for (const uri of input) expectFound(records.get(uri), uri)
+    })
+
+    test.each(sizes)(
+      'fetches $count exact refs',
+      async ({ count, requests }) => {
+        const input = refList(count)
+        using lookup = mockByRef()
+        const records = await hydrator.getRecordsByRef(input)
+
+        const calls = lookup.mock.calls.map(([req]) => req.refs ?? [])
+        expect(calls.map((chunk) => chunk.length)).toEqual(requests)
+        expect(calls.flat()).toEqual(input)
+        expect([...records.keys()]).toEqual(
+          input.map((ref) => genericRecordKey(ref)),
+        )
+        for (const ref of input) {
+          expectFound(records.get(genericRecordKey(ref)), ref.uri, ref.cid)
+        }
+      },
+    )
+
+    it('pairs results with their own request when a response is short', async () => {
+      const input = uriList(127)
+      using lookup = mockByURI()
+      const impl = lookup.getMockImplementation()!
+      // The first response omits its last result.
+      lookup.mockImplementationOnce(async (req, options) => {
+        const { results } = await impl(req, options)
+        return new GetRecordsByURIResponse({ results: results.slice(0, -1) })
+      })
+      const records = await hydrator.getRecordsByURI(input)
+
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(records.size).toBe(127)
+      for (const uri of input.slice(0, 99)) expectFound(records.get(uri), uri)
+      expect(records.get(input[99])).toBeNull()
+      for (const uri of input.slice(100)) expectFound(records.get(uri), uri)
+    })
+
+    it('keeps unavailable and takedown semantics across request boundaries', async () => {
+      const input = uriList(101)
+      using lookup = mockByURI((uri, cid) =>
+        uri === input[99]
+          ? { ref: { uri }, status: RecordLookupStatus.NOT_FOUND }
+          : found(uri, cid, uri === input[100]),
       )
-      const res = await hydrator.getSiteStandardRecordsByRef([
-        { uri: docUri, cid: docCid },
-        { uri: pubUri, cid: pubCid },
+      const hidden = await hydrator.getRecordsByURI(input)
+      expectFound(hidden.get(input[98]), input[98])
+      expect(hidden.get(input[99])).toBeNull()
+      expect(hidden.get(input[100])).toBeNull()
+
+      const included = await hydrator.getRecordsByURI(input, true)
+      expect(included.get(input[99])).toBeNull()
+      expectFound(included.get(input[100]), input[100])
+      expect(included.get(input[100])?.takedownRef).toBe('moderation-ref')
+      expect(lookup).toHaveBeenCalledTimes(4)
+    })
+
+    it('keeps exact versions distinct and forwards duplicates across request boundaries', async () => {
+      const v1: Required<ItemRef> = { uri: docUri, cid: 'v1' }
+      const v2: Required<ItemRef> = { uri: docUri, cid: 'v2' }
+      const input = refList(101)
+      input[0] = v1
+      input[99] = v2
+      input[100] = v1
+      // The duplicate's later request answers differently: as within one
+      // request, the later result wins.
+      using lookup = mockByRef((uri, cid, request) =>
+        uri === docUri && request === 2
+          ? { ref: { uri, cid }, status: RecordLookupStatus.NOT_FOUND }
+          : found(uri, cid),
+      )
+      const records = await hydrator.getRecordsByRef(input)
+
+      expect(lookup.mock.calls.map(([req]) => req.refs)).toEqual([
+        input.slice(0, 100),
+        [v1],
       ])
-      expect(res.documents.get(key(docUri, docCid))).toBeNull()
-      expect(res.publications.get(key(pubUri, pubCid))).toBeNull()
+      expect(records.size).toBe(100)
+      expect(records.get(genericRecordKey(v1))).toBeNull()
+      expectFound(records.get(genericRecordKey(v2)), docUri, 'v2')
+    })
+
+    it('rejects the whole call without later requests when a request fails', async () => {
+      const error = new Error('dataplane unavailable')
+      using byURI = mockByURI()
+      byURI
+        .mockImplementationOnce(byURI.getMockImplementation()!)
+        .mockRejectedValueOnce(error)
+      await expect(hydrator.getRecordsByURI(uriList(201))).rejects.toThrow(
+        error,
+      )
+      expect(byURI).toHaveBeenCalledTimes(2)
+
+      using byRef = mockByRef()
+      byRef
+        .mockImplementationOnce(byRef.getMockImplementation()!)
+        .mockRejectedValueOnce(error)
+      await expect(hydrator.getRecordsByRef(refList(201))).rejects.toThrow(
+        error,
+      )
+      expect(byRef).toHaveBeenCalledTimes(2)
     })
   })
 })

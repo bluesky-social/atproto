@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import type { DatetimeString, DidString } from '@atproto/lex'
+import type { DatetimeString, DidString } from '@atproto/lex-schema'
 import type { StrikeSuspensionConfig } from '../config/strike-suspension.js'
 import type { Database } from '../db/index.js'
 import { com, tools } from '../lexicons/index.js'
@@ -25,6 +25,7 @@ export class InboxNotificationService {
     private db: Database,
     private config: StrikeSuspensionConfig,
     private startAt?: DatetimeString,
+    private pushEnabled = false,
   ) {}
 
   async captureStanding(did: DidString): Promise<Standing | undefined> {
@@ -42,11 +43,19 @@ export class InboxNotificationService {
     subject: ModSubject,
     event: ModEventType,
   ): Promise<Standing | undefined> {
-    if (!(subject.isRepo() || subject.isRecord())) return undefined
     const defs = tools.ozone.moderation.defs
-    const affectsStanding =
+    const isTakedownOrReversal =
       defs.modEventTakedown.$isTypeOf(event) ||
-      defs.modEventReverseTakedown.$isTypeOf(event) ||
+      defs.modEventReverseTakedown.$isTypeOf(event)
+    if (subject.isMessage()) {
+      if (isTakedownOrReversal && event.strikeCount) {
+        return this.captureStanding(subject.did)
+      }
+      return undefined
+    }
+    if (!(subject.isRepo() || subject.isRecord())) return undefined
+    const affectsStanding =
+      isTakedownOrReversal ||
       (defs.modEventEmail.$isTypeOf(event) &&
         event.strikeCount !== undefined) ||
       (subject.isRepo() &&
@@ -62,6 +71,15 @@ export class InboxNotificationService {
     event: ModerationEventRow,
     previousStanding?: Standing,
   ): Promise<void> {
+    // @NOTE A message decision can change account standing without removing content.
+    if (subject.isMessage()) {
+      return this.notifyStandingChange(
+        subject.did,
+        previousStanding,
+        `moderation-event:${event.id}:standing`,
+        event.createdAt,
+      )
+    }
     if (!(subject.isRepo() || subject.isRecord())) return
     if (!inboxHasStarted(this.startAt)) return
     if (this.startAt && event.createdAt < this.startAt) return
@@ -124,7 +142,12 @@ export class InboxNotificationService {
             ),
           )
       }
-      await createInboxNotifications(txn, notifications, this.startAt)
+      await createInboxNotifications(
+        txn,
+        notifications,
+        this.startAt,
+        this.pushEnabled,
+      )
     })
   }
 
@@ -153,6 +176,7 @@ export class InboxNotificationService {
             ),
           ],
           this.startAt,
+          this.pushEnabled,
         )
     })
   }

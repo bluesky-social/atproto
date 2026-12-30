@@ -3,7 +3,7 @@ import {
   type DatetimeString,
   type DidString,
   currentDatetimeString,
-} from '@atproto/lex'
+} from '@atproto/lex-schema'
 import { DEFAULT_INBOX_POLICY_URL, type InboxConfig } from '../config/config.js'
 import type { Database } from '../db/index.js'
 import type {
@@ -12,24 +12,28 @@ import type {
   SubjectView,
 } from '../lexicons/tools/ozone/inbox/defs.js'
 import { SUSPEND_LABEL, TAKEDOWN_LABEL } from '../mod-service/index.js'
+import { getStatusIdentifierFromEvent } from '../mod-service/status.js'
 import type { ModSubject } from '../mod-service/subject.js'
 import type {
   ModerationEventRow,
   ModerationSubjectStatusRow,
 } from '../mod-service/types.js'
 import { publicActionType } from './action.js'
-import type { AppealReport } from './appeal.js'
 import {
   APPEALABLE_EVENT_ACTIONS,
+  type AppealEligibility,
+  type AppealReport,
   LABEL,
   PUBLIC_EVENT_ACTIONS,
   REVERSE_TAKEDOWN,
   TAKEDOWN,
   eventSubjectFilter,
-  findLatestAppealReport,
+  findAppealHistory,
+  hasKnownLatestAppealable,
   subjectLabelUri,
   toAppealState,
 } from './appeal.js'
+import { findLatestAppealableAt } from './appealable-events.js'
 import {
   type PolicyList,
   loadPolicyList,
@@ -37,7 +41,6 @@ import {
 } from './policies.js'
 import { isRead } from './seen.js'
 import { inboxHasStarted } from './start.js'
-export { publicActionType } from './action.js'
 
 /**
  * Newest events mapped into the action history. The totals query supplies the
@@ -110,12 +113,40 @@ export type SubjectSnapshot = {
   /** Newest action the user is allowed to appeal, if any. */
   latestAppealableAt: DatetimeString | null
   appealReport: AppealReport | null
+  eligibility?: AppealEligibility
 }
 
 type EventTotals = {
   actionCount: number
   firstActionAt: DatetimeString | null
   latestAppealableAt: DatetimeString | null
+}
+
+/** Load current enforcement independently of the visible event history. */
+export async function loadSubjectEnforcement(
+  db: Database,
+  subject: ModSubject,
+) {
+  const statusId = getStatusIdentifierFromEvent(subject.info())
+  const [status, labelRows] = await Promise.all([
+    db.db
+      .selectFrom('moderation_subject_status')
+      .where('did', '=', statusId.did)
+      .where('recordPath', '=', statusId.recordPath)
+      .where('convoId', '=', statusId.convoId)
+      .select(publicStatusSelection)
+      .executeTakeFirst(),
+    db.db
+      .selectFrom('label')
+      .where('uri', '=', subjectLabelUri(subject))
+      .where('neg', '=', false)
+      .where((eb) =>
+        eb.or([eb('exp', 'is', null), eb('exp', '>', currentDatetimeString())]),
+      )
+      .select('val')
+      .execute(),
+  ])
+  return { status: status ?? null, labels: labelRows.map((row) => row.val) }
 }
 
 /**
@@ -140,29 +171,8 @@ export const loadSubject = async (
       latestAppealableAt: null,
       appealReport: null,
     }
-  const appealable = sql.join(
-    APPEALABLE_EVENT_ACTIONS.map((action) => sql.lit(action)),
-  )
-
-  const [status, labelRows, events, totals, appealReport] = await Promise.all([
-    db.db
-      .selectFrom('moderation_subject_status')
-      .where('did', '=', subject.did)
-      .where('recordPath', '=', subject.recordPath ?? '')
-      .where('convoId', '=', subject.convoId ?? '')
-      .select(publicStatusSelection)
-      .executeTakeFirst(),
-
-    db.db
-      .selectFrom('label')
-      .where('uri', '=', subjectLabelUri(subject))
-      .where('neg', '=', false)
-      .where((eb) =>
-        eb.or([eb('exp', 'is', null), eb('exp', '>', currentDatetimeString())]),
-      )
-      .select('val')
-      .execute(),
-
+  const [enforcement, events, totals, appealHistory] = await Promise.all([
+    loadSubjectEnforcement(db, subject),
     db.db
       .selectFrom('moderation_event')
       .where((eb) => eventSubjectFilter(eb, subject))
@@ -189,23 +199,32 @@ export const loadSubject = async (
         ),
         sql<
           string | null
-        >`max("createdAt") FILTER (WHERE action IN (${appealable}))`.as(
+        >`max("createdAt") FILTER (WHERE action IN (${sql.join(APPEALABLE_EVENT_ACTIONS)}))`.as(
           'latestAppealableAt',
         ),
       ])
       .executeTakeFirstOrThrow() as Promise<EventTotals>,
 
-    findLatestAppealReport(db, subject),
+    findAppealHistory(db, subject, startAt),
   ])
 
+  let latestAppealableAt = totals.latestAppealableAt
+  if (
+    (startAt && !latestAppealableAt) ||
+    !hasKnownLatestAppealable(latestAppealableAt, events)
+  ) {
+    latestAppealableAt = await findLatestAppealableAt(db, subject)
+  }
+
   return {
-    status: status ?? null,
+    status: enforcement.status,
     events,
-    labels: labelRows.map((row) => row.val),
+    labels: enforcement.labels,
     actionCount: totals.actionCount,
     firstActionAt: totals.firstActionAt,
-    latestAppealableAt: totals.latestAppealableAt,
-    appealReport: appealReport ?? null,
+    latestAppealableAt,
+    appealReport: appealHistory.report,
+    eligibility: appealHistory.eligibility,
   }
 }
 
@@ -217,6 +236,14 @@ export type SubjectViewInput = {
   snapshot: SubjectSnapshot
   policyList?: PolicyList
   seenAt?: DatetimeString | null
+  /**
+   * Hide a subject whose public actions all predate `cfg.startAt`. Defaults to
+   * true; the appeal response disables it because such a subject stays
+   * appealable.
+   */
+  requireVisibleActions?: boolean
+  /** Do not date a tag-only appeal response by its private status row. */
+  hideStatusCreatedAt?: boolean
 }
 
 export type EnforcementViewInput = {
@@ -267,7 +294,7 @@ export const toActionView = (
   if (row.expiresAt) view.expiresAt = row.expiresAt
 
   if (row.action === TAKEDOWN) {
-    view.scope = takedownScope(row)
+    if (type !== 'actionTaken') view.scope = takedownScope(row)
     const keys = splitMeta(row, 'policies')
     if (keys.length) {
       view.policies = toActionPolicies(keys, policyList, defaultPolicyUrl)
@@ -369,8 +396,12 @@ export const toEnforcementView = ({
     (val) => val !== TAKEDOWN_LABEL && val !== SUSPEND_LABEL,
   )
   const suspendUntil = status?.suspendUntil
-  const temporary = !!suspendUntil && new Date(suspendUntil) > new Date()
-  const enforced = !!status?.takendown || temporary
+  // @NOTE A timed takedown stays temporary until the reversal is processed.
+  const temporary =
+    !!suspendUntil &&
+    (!!status?.takendown || new Date(suspendUntil) > new Date())
+  // @NOTE Ozone records message takedowns without removing the message.
+  const enforced = !subject.isMessage() && (!!status?.takendown || temporary)
 
   let state: EnforcementView['state'] = 'none'
   if (enforced) {
@@ -424,9 +455,11 @@ export const toSubjectView = ({
   cfg,
   policyList = {},
   seenAt = null,
+  requireVisibleActions = true,
+  hideStatusCreatedAt = false,
 }: SubjectViewInput): SubjectView | null => {
   if (!inboxHasStarted(cfg.startAt)) return null
-  if (cfg.startAt && !snapshot.actionCount) return null
+  if (requireVisibleActions && cfg.startAt && !snapshot.actionCount) return null
   if (!snapshot.status && !snapshot.actionCount) return null
 
   const actions = toActionViews(
@@ -456,15 +489,30 @@ export const toSubjectView = ({
         : snapshot.status,
     report: publicAppeal,
     eligibilityReport: snapshot.appealReport,
+    eligibility: snapshot.eligibility,
     latestAppealableAt: snapshot.latestAppealableAt,
     windowMonths: cfg.appealWindowMonths,
   })
+  if (
+    cfg.startAt &&
+    snapshot.latestAppealableAt &&
+    snapshot.latestAppealableAt < cfg.startAt
+  ) {
+    delete appeal.appealableUntil
+  }
 
   // The subject dates from its first action, not from whenever Ozone first
-  // opened a status row for it.
+  // opened a status row for it. A status row older than the inbox start would
+  // date the subject by hidden history, so the visible appeal dates it instead.
+  const statusCreatedAt =
+    (hideStatusCreatedAt && !snapshot.actionCount) ||
+    (cfg.startAt && snapshot.status && snapshot.status.createdAt < cfg.startAt)
+      ? null
+      : snapshot.status?.createdAt
   const createdAt =
     snapshot.firstActionAt ??
-    snapshot.status?.createdAt ??
+    statusCreatedAt ??
+    publicAppeal?.createdAt ??
     currentDatetimeString()
   const updatedAt =
     latest(
@@ -503,6 +551,10 @@ export const hydrateSubjectView = async (
   serviceDid: DidString,
   cfg: InboxConfig,
   seenAt?: DatetimeString | null,
+  options: Pick<
+    SubjectViewInput,
+    'requireVisibleActions' | 'hideStatusCreatedAt'
+  > = {},
 ): Promise<SubjectView | null> => {
   const [snapshot, policyList] = await Promise.all([
     loadSubject(db, subject, cfg.startAt),
@@ -515,5 +567,6 @@ export const hydrateSubjectView = async (
     seenAt,
     snapshot,
     policyList,
+    ...options,
   })
 }

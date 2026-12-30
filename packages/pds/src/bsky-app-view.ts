@@ -1,11 +1,13 @@
 import { format } from 'node:util'
-import { Client } from '@atproto/lex'
+import { Client } from '@atproto/lex-client'
 
 export type AppViewOptions = {
   url: string
   did: string
   cdnUrlPattern?: string
   validateResponse?: boolean
+  /** Sends the client's requests. Defaults to the global `fetch`. */
+  fetch?: typeof globalThis.fetch
 }
 
 export class BskyAppView {
@@ -18,7 +20,7 @@ export class BskyAppView {
     this.did = options.did
     this.url = options.url
     this.client = new Client(
-      { service: options.url },
+      { service: options.url, fetch: options.fetch },
       {
         strictResponseProcessing: false,
         validateResponse: options.validateResponse ?? false,

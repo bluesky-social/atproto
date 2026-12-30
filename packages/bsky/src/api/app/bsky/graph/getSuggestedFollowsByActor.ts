@@ -1,5 +1,6 @@
 import { mapDefined, noUndefinedVals } from '@atproto/common'
-import type { Client, DidString } from '@atproto/lex'
+import type { Client } from '@atproto/lex-client'
+import type { DidString } from '@atproto/lex-schema'
 import {
   type Headers as HeadersMap,
   InternalServerError,
@@ -28,11 +29,12 @@ export default function (server: Server, ctx: AppContext) {
     presentation,
   )
   server.add(app.bsky.graph.getSuggestedFollowsByActor, {
-    auth: ctx.authVerifier.standardOptional,
+    auth: ctx.authVerifier.standardReadOptional(),
     handler: async ({ auth, params, req, signal }) => {
       const viewer = auth.credentials.iss
       const labelers = ctx.reqLabelers(req)
       const hydrateCtx = await ctx.hydrator.createContext({
+        xrpcEndpoint: app.bsky.graph.getSuggestedFollowsByActor.$lxm,
         labelers,
         viewer,
         features: ctx.featureGatesClient.scope(
@@ -127,6 +129,7 @@ const hydration = async (
     return ctx.hydrator.hydrateProfilesDetailed(
       suggestedDids,
       params.hydrateCtx,
+      { knownFollowersDids: suggestedDids, activitySubscriptions: true },
     )
   } else {
     return ctx.hydrator.hydrateProfiles(suggestedDids, params.hydrateCtx)
@@ -151,7 +154,7 @@ const presentation = (
   const { ctx, hydration, skeleton } = input
   const { suggestedDids, contentLanguage } = skeleton
   const suggestions = mapDefined(suggestedDids, (did) =>
-    ctx.views.profileKnownFollowers(did, hydration),
+    ctx.views.profile(did, hydration),
   )
   return {
     recIdStr: skeleton.recIdStr,

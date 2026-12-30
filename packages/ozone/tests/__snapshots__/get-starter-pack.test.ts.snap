@@ -1,6 +1,6 @@
-// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`admin get starter pack view getStarterPack() gets a starterpack by uri 1`] = `
+exports[`admin get starter pack view > getStarterPack() > gets a starterpack by uri 1`] = `
 {
   "starterPack": {
     "cid": "cids(0)",
@@ -109,9 +109,12 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack by uri 
             "activitySubscription": {
               "allowSubscriptions": "followers",
             },
+            "chat": {
+              "allowIncoming": "none",
+            },
           },
           "did": "user(2)",
-          "handle": "carol.test",
+          "handle": "dan.test",
           "labels": [],
           "viewer": {
             "blockedBy": false,
@@ -129,13 +132,8 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack by uri 
               "allowSubscriptions": "followers",
             },
           },
-          "avatar": "https://bsky.public.url/img/avatar/plain/user(4)/cids(1)",
-          "createdAt": "1970-01-01T00:00:00.000Z",
-          "description": "hi im bob label_me",
           "did": "user(3)",
-          "displayName": "bobby",
-          "handle": "bob.test",
-          "indexedAt": "1970-01-01T00:00:00.000Z",
+          "handle": "carol.test",
           "labels": [],
           "viewer": {
             "blockedBy": false,
@@ -152,12 +150,14 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack by uri 
             "activitySubscription": {
               "allowSubscriptions": "followers",
             },
-            "chat": {
-              "allowIncoming": "none",
-            },
           },
-          "did": "user(5)",
-          "handle": "dan.test",
+          "avatar": "https://bsky.public.url/img/avatar/plain/user(5)/cids(1)",
+          "createdAt": "1970-01-01T00:00:00.000Z",
+          "description": "hi im bob label_me",
+          "did": "user(4)",
+          "displayName": "bobby",
+          "handle": "bob.test",
+          "indexedAt": "1970-01-01T00:00:00.000Z",
           "labels": [],
           "viewer": {
             "blockedBy": false,
@@ -185,7 +185,7 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack by uri 
 }
 `;
 
-exports[`admin get starter pack view getStarterPack() gets a starterpack while taken down 1`] = `
+exports[`admin get starter pack view > getStarterPack() > gets a starterpack while taken down 1`] = `
 {
   "cid": "cids(0)",
   "creator": {
@@ -293,14 +293,15 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
           "activitySubscription": {
             "allowSubscriptions": "followers",
           },
+          "chat": {
+            "allowIncoming": "none",
+          },
         },
         "did": "user(2)",
-        "handle": "carol.test",
+        "handle": "dan.test",
         "labels": [],
         "viewer": {
           "blockedBy": false,
-          "followedBy": "record(6)",
-          "following": "record(5)",
           "muted": false,
           "mutedOnlyQuoteposts": false,
           "mutedOnlyReposts": false,
@@ -315,24 +316,17 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
             "allowSubscriptions": "followers",
           },
         },
-        "avatar": "https://bsky.public.url/img/avatar/plain/user(4)/cids(1)",
-        "createdAt": "1970-01-01T00:00:00.000Z",
-        "description": "hi im bob label_me",
         "did": "user(3)",
-        "displayName": "bobby",
-        "handle": "bob.test",
-        "indexedAt": "1970-01-01T00:00:00.000Z",
+        "handle": "carol.test",
         "labels": [],
         "viewer": {
           "blockedBy": false,
-          "followedBy": "record(9)",
-          "following": "record(8)",
           "muted": false,
           "mutedOnlyQuoteposts": false,
           "mutedOnlyReposts": false,
         },
       },
-      "uri": "record(7)",
+      "uri": "record(5)",
     },
     {
       "subject": {
@@ -340,22 +334,23 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
           "activitySubscription": {
             "allowSubscriptions": "followers",
           },
-          "chat": {
-            "allowIncoming": "none",
-          },
         },
-        "did": "user(5)",
-        "handle": "dan.test",
+        "avatar": "https://bsky.public.url/img/avatar/plain/user(5)/cids(1)",
+        "createdAt": "1970-01-01T00:00:00.000Z",
+        "description": "hi im bob label_me",
+        "did": "user(4)",
+        "displayName": "bobby",
+        "handle": "bob.test",
+        "indexedAt": "1970-01-01T00:00:00.000Z",
         "labels": [],
         "viewer": {
           "blockedBy": false,
-          "following": "record(11)",
           "muted": false,
           "mutedOnlyQuoteposts": false,
           "mutedOnlyReposts": false,
         },
       },
-      "uri": "record(10)",
+      "uri": "record(6)",
     },
   ],
   "record": {
@@ -373,7 +368,7 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
 }
 `;
 
-exports[`admin get starter pack view getStarterPack() gets a starterpack while taken down 2`] = `
+exports[`admin get starter pack view > getStarterPack() > gets a starterpack while taken down 2`] = `
 {
   "cid": "cids(0)",
   "creator": {
@@ -489,9 +484,12 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
           "activitySubscription": {
             "allowSubscriptions": "followers",
           },
+          "chat": {
+            "allowIncoming": "none",
+          },
         },
         "did": "user(3)",
-        "handle": "carol.test",
+        "handle": "dan.test",
         "labels": [],
         "viewer": {
           "blockedBy": false,
@@ -509,13 +507,8 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
             "allowSubscriptions": "followers",
           },
         },
-        "avatar": "https://bsky.public.url/img/avatar/plain/user(5)/cids(1)",
-        "createdAt": "1970-01-01T00:00:00.000Z",
-        "description": "hi im bob label_me",
         "did": "user(4)",
-        "displayName": "bobby",
-        "handle": "bob.test",
-        "indexedAt": "1970-01-01T00:00:00.000Z",
+        "handle": "carol.test",
         "labels": [],
         "viewer": {
           "blockedBy": false,
@@ -532,12 +525,14 @@ exports[`admin get starter pack view getStarterPack() gets a starterpack while t
           "activitySubscription": {
             "allowSubscriptions": "followers",
           },
-          "chat": {
-            "allowIncoming": "none",
-          },
         },
-        "did": "user(6)",
-        "handle": "dan.test",
+        "avatar": "https://bsky.public.url/img/avatar/plain/user(6)/cids(1)",
+        "createdAt": "1970-01-01T00:00:00.000Z",
+        "description": "hi im bob label_me",
+        "did": "user(5)",
+        "displayName": "bobby",
+        "handle": "bob.test",
+        "indexedAt": "1970-01-01T00:00:00.000Z",
         "labels": [],
         "viewer": {
           "blockedBy": false,

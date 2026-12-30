@@ -4,6 +4,9 @@ import { CloseCode } from '@atproto/ws-client'
 import { ErrorFrame, type Frame } from './frames.js'
 import { logger } from './logger.js'
 
+// @ts-expect-error Symbol.asyncDispose Nodejs <24
+Symbol.asyncDispose ??= Symbol.for('Symbol.asyncDispose')
+
 /**
  * Thrown by a subscription handler to end the stream with a specific close code.
  * A server-side concept: it describes how this server closes a connection it is
@@ -19,8 +22,9 @@ export class DisconnectError extends Error {
   }
 }
 
-export class XrpcStreamServer {
-  wss: WebSocketServer
+export class XrpcStreamServer implements AsyncDisposable {
+  readonly wss: WebSocketServer
+
   constructor(opts: ServerOptions & { handler: Handler }) {
     const { handler, ...serverOpts } = opts
     this.wss = new WebSocketServer(serverOpts)
@@ -56,6 +60,15 @@ export class XrpcStreamServer {
         }
       }
       socket.close(CloseCode.Normal)
+    })
+  }
+
+  async [Symbol.asyncDispose]() {
+    await new Promise<void>((resolve, reject) => {
+      this.wss.close((err) => {
+        if (err) return reject(err)
+        resolve(undefined)
+      })
     })
   }
 }

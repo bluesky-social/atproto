@@ -51,6 +51,7 @@ The modern, type-safe Lexicon toolchain. Most consumers only need [`@atproto/lex
 - [`crypto`](./crypto): Cryptographic keys and signing.
 - [`repo`](./repo): The atproto repository implementation (a Merkle Search Tree) and CAR handling.
 - [`sync`](./sync): Firehose consumption and repo synchronization.
+- [`star`](./star): Reading and writing [STAR](https://dasl.ing/star.html) archives.
 - [`tap`](./tap): Client for the atproto tap (event stream) interface.
 - [`ws-client`](./ws-client): Long-lived WebSocket client connections.
 - [`lexicon-resolver`](./lexicon-resolver): Network resolution of Lexicon documents.
@@ -90,4 +91,4 @@ A few further shared libraries live at the top level under the `@atproto/*` scop
 ## Development tooling
 
 - [`dev-env`](./dev-env): Boots a full PDS + AppView + bsync + PLC + Ozone constellation in-process, for tests and the `make run-dev-env` REPL.
-- [`dev-infra`](./dev-infra): Docker Compose definitions for the backing services (Postgres, Redis, etc.) used by tests.
+- [`dev-infra`](./dev-infra): Provides the ephemeral Postgres and Redis that integration tests and the dev-env run against.

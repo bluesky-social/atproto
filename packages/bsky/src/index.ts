@@ -6,20 +6,22 @@ import cors from 'cors'
 import { Etcd3 } from 'etcd3'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
-import { DAY, SECOND } from '@atproto/common'
+import { DAY, SECOND, allFulfilled } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
 import { IdResolver } from '@atproto/identity'
-import { Client } from '@atproto/lex'
+import { Client } from '@atproto/lex-client'
 import { createServer } from '@atproto/xrpc-server'
+import { createSafeFetch } from '@atproto-labs/fetch-node'
 import { createBlobDispatcher } from './api/blob-dispatcher.js'
 import API, {
   blobResolver,
+  blobSource,
   external,
   health,
   sitemap,
   wellKnown,
 } from './api/index.js'
-import { AuthVerifier, createPublicKeyObject } from './auth-verifier.js'
+import { AuthVerifier } from './auth/verifier.js'
 import { authWithApiKey as bsyncAuth, createBsyncClient } from './bsync.js'
 import type { ServerConfig } from './config.js'
 import { AppContext } from './context.js'
@@ -39,16 +41,13 @@ import * as imageServer from './image/server.js'
 import { ImageUriBuilder } from './image/uri.js'
 import { createKwsClient } from './kws.js'
 import { loggerMiddleware } from './logger.js'
+import { ProhibitedTerms } from './prohibited-terms.js'
 import {
   authWithApiKey as rolodexAuth,
   createRolodexClient,
 } from './rolodex.js'
 import { createStashClient } from './stash.js'
-import {
-  type UndiciAgent,
-  createUndiciAgent,
-  dispatcherFetch,
-} from './undici.js'
+import { createUndiciAgent, dispatcherFetch } from './undici.js'
 import { Views } from './views/index.js'
 import { VideoUriBuilder } from './views/util.js'
 
@@ -65,12 +64,12 @@ export class BskyAppView {
   public app: express.Application
   public server?: http.Server
   private terminator?: HttpTerminator
-  private dispatchers: UndiciAgent[]
+  private dispatchers: Array<{ close(): Promise<void> }>
 
   constructor(opts: {
     ctx: AppContext
     app: express.Application
-    dispatchers?: UndiciAgent[]
+    dispatchers?: Array<{ close(): Promise<void> }>
   }) {
     this.ctx = opts.ctx
     this.app = opts.app
@@ -92,7 +91,7 @@ export class BskyAppView {
     const idResolver = new IdResolver({
       plcUrl: config.didPlcUrl,
       backupNameservers: config.handleResolveNameservers,
-      fetch: config.disableSsrfProtection ? globalThis.fetch : undefined,
+      safeFetch: config.disableSsrfProtection ? globalThis.fetch : undefined,
     })
 
     const imgUriBuilderUrl =
@@ -111,19 +110,6 @@ export class BskyAppView {
         `${config.publicUrl}/vid/%s/%s/thumbnail.jpg`,
     })
 
-    const searchClient = config.searchUrl
-      ? new Client(
-          {
-            service: config.searchUrl,
-          },
-          {
-            // Trust internal services to send us well-formed responses
-            strictResponseProcessing: false,
-            validateResponse: config.debugMode,
-          },
-        )
-      : undefined
-
     const suggestionsClient = config.suggestionsUrl
       ? new Client(
           {
@@ -140,29 +126,11 @@ export class BskyAppView {
         )
       : undefined
 
-    // @NOTE These bound the connection phase (TCP + TLS) only; once connected,
-    // the request is not bounded here. They are kept for the lifetime of the
+    // @NOTE This bounds the connection phase (TCP + TLS) only; once connected,
+    // the request is not bounded here. It is kept for the lifetime of the
     // service (pooling connections), and closed on `destroy()`.
-    // An unused agent holds no socket, so they can be built unconditionally.
-    const topicsDispatcher = createUndiciAgent({ connectTimeout: SECOND })
+    // An unused agent holds no socket, so it can be built unconditionally.
     const irisDispatcher = createUndiciAgent({ connectTimeout: SECOND })
-
-    const topicsClient = config.topicsUrl
-      ? new Client(
-          {
-            service: config.topicsUrl,
-            headers: config.topicsApiKey
-              ? { authorization: `Bearer ${config.topicsApiKey}` }
-              : undefined,
-            fetch: dispatcherFetch(topicsDispatcher),
-          },
-          {
-            // Trust internal services to send us well-formed responses
-            strictResponseProcessing: false,
-            validateResponse: config.debugMode,
-          },
-        )
-      : undefined
 
     const irisClient = config.irisUrl
       ? new Client(
@@ -204,9 +172,27 @@ export class BskyAppView {
       httpVersion: config.dataplaneHttpVersion,
       rejectUnauthorized: !config.dataplaneIgnoreBadTls,
     })
+    const searchClient = config.searchUrl
+      ? createDataPlaneClient(new BasicHostList([config.searchUrl]), {
+          httpVersion: config.dataplaneHttpVersion,
+          rejectUnauthorized: !config.dataplaneIgnoreBadTls,
+        })
+      : dataplane
+    const typeaheadClient = config.typeaheadUrls.length
+      ? createDataPlaneClient(new BasicHostList(config.typeaheadUrls), {
+          httpVersion: config.dataplaneHttpVersion,
+          rejectUnauthorized: !config.dataplaneIgnoreBadTls,
+        })
+      : undefined
+    const typeaheadProhibitedTerms =
+      typeaheadClient && config.typeaheadProhibitedTermsFile
+        ? ProhibitedTerms.load(config.typeaheadProhibitedTermsFile)
+        : undefined
     const hydrator = new Hydrator(dataplane, config.labelsFromIssuerDids, {
+      postViewCountsStartAt: config.postViewCountsStartAt,
       debugFieldAllowedDids: config.debugFieldAllowedDids,
       featureGatesClient,
+      needsReviewTagSources: [config.modServiceDid],
     })
     const views = new Views({
       imgUriBuilder: imgUriBuilder,
@@ -216,6 +202,7 @@ export class BskyAppView {
       threadTagsHide: [...config.threadTagsHide],
       visibilityTagHide: config.visibilityTagHide,
       visibilityTagRankPrefix: config.visibilityTagRankPrefix,
+      externalRecordsSafeDomains: config.externalRecordsSafeDomains,
     })
 
     const bsyncClient = createBsyncClient({
@@ -251,18 +238,47 @@ export class BskyAppView {
 
     const kwsClient = config.kws ? createKwsClient(config.kws) : undefined
 
-    const entrywayJwtPublicKey = config.entrywayJwtPublicKeyHex
-      ? createPublicKeyObject(config.entrywayJwtPublicKeyHex)
+    const bsgJwtSecret = config.bsgJwtSecret
+      ? Buffer.from(config.bsgJwtSecret, 'utf8')
       : undefined
+    const internalServiceSecrets = Object.fromEntries(
+      Object.entries(config.internalServiceSecrets ?? {}).map(
+        ([name, secret]) => [name, Buffer.from(secret, 'utf8')],
+      ),
+    )
     const authVerifier = new AuthVerifier(dataplane, {
       ownDid: config.serverDid,
       alternateAudienceDids: config.alternateAudienceDids,
       modServiceDid: config.modServiceDid,
-      adminPasses: config.adminPasswords,
-      entrywayJwtPublicKey,
+      bsgJwtSecret,
+      internalServiceSecrets,
+      disableAnonymous: config.authDisableAnonymous,
+      disableService: config.authDisableService,
     })
 
     const blobDispatcher = createBlobDispatcher(config)
+    // Egress to hosts named in DID documents, where the destination is chosen by
+    // the account being resolved. Same policy as blobDispatcher: https only,
+    // unicast addresses only, re-checked per hop by the dispatcher. Redirects
+    // stay enabled because xrpcRequestInit sets `redirect: 'follow'`.
+    //
+    // Its users bound their own requests: feed generator skeletons with
+    // `feedGenSkeletonTimeout` (5 s by default), the Atmosphere Explore
+    // configuration with 5 s. Its timeout and response headers deadline are
+    // only backstops, well above them.
+    const federatedBackstop = Math.max(
+      30 * SECOND,
+      2 * config.feedGenSkeletonTimeout,
+    )
+    const federatedFetch = config.disableSsrfProtection
+      ? globalThis.fetch
+      : createSafeFetch({
+          allowIpHost: false,
+          allowImplicitRedirect: true,
+          responseMaxSize: 5 * 1024 * 1024,
+          timeout: federatedBackstop,
+          headersDeadline: federatedBackstop,
+        })
 
     const ctx = new AppContext({
       cfg: config,
@@ -270,8 +286,9 @@ export class BskyAppView {
       dataplane,
       dataplaneHostList,
       searchClient,
+      typeaheadClient,
+      typeaheadProhibitedTerms,
       suggestionsClient,
-      topicsClient,
       irisClient,
       hydrator,
       views,
@@ -284,6 +301,7 @@ export class BskyAppView {
       authVerifier,
       featureGatesClient,
       blobDispatcher,
+      federatedFetch,
       kwsClient,
     })
 
@@ -300,6 +318,7 @@ export class BskyAppView {
 
     app.use(health.createRouter(ctx))
     app.use(wellKnown.createRouter(ctx))
+    app.use(blobSource.createRouter(ctx))
     app.use(blobResolver.createMiddleware(ctx))
     app.use(imageServer.createMiddleware(ctx, { prefix: '/img/' }))
 
@@ -314,7 +333,7 @@ export class BskyAppView {
     return new BskyAppView({
       ctx,
       app,
-      dispatchers: [topicsDispatcher, irisDispatcher],
+      dispatchers: [irisDispatcher, blobDispatcher],
     })
   }
 
@@ -323,10 +342,14 @@ export class BskyAppView {
       await this.ctx.dataplaneHostList.connect()
     }
     this.ctx.featureGatesClient.start() // lazy, no await
+    this.ctx.typeaheadProhibitedTerms?.start()
     const server = this.app.listen(this.ctx.cfg.port)
     this.server = server
     server.keepAliveTimeout = 90000
-    this.terminator = createHttpTerminator({ server })
+    this.terminator = createHttpTerminator({
+      server,
+      gracefulTerminationTimeout: this.ctx.cfg.httpDrainTimeoutMs,
+    })
     await events.once(server, 'listening')
     const { port } = server.address() as AddressInfo
     this.ctx.cfg.assignPort(port)
@@ -334,6 +357,8 @@ export class BskyAppView {
   }
 
   async destroy(): Promise<void> {
+    // @TODO replace with a proper async disposable stack
+    this.ctx.typeaheadProhibitedTerms?.destroy()
     try {
       await this.ctx.featureGatesClient.destroy()
     } finally {
@@ -343,7 +368,11 @@ export class BskyAppView {
         try {
           await this.ctx.etcd?.close()
         } finally {
-          await Promise.all(this.dispatchers.map((d) => d.close()))
+          await allFulfilled([
+            ...this.dispatchers.map((dispatcher) => dispatcher.close()),
+            this.ctx.idResolver[Symbol.asyncDispose](),
+            this.ctx.federatedFetch[Symbol.asyncDispose]?.(),
+          ])
         }
       }
     }

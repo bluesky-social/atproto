@@ -2,8 +2,31 @@ import type { TestBsky } from '../bsky.js'
 import { EXAMPLE_LABELER } from '../const.js'
 import type { TestNetworkNoAppView } from '../network-no-appview.js'
 import { TestNetwork } from '../network.js'
+import { assetPath } from '../util.js'
 import type { SeedClient } from './client.js'
 import usersSeed from './users.js'
+
+const createdAtMicroseconds = () => ({
+  createdAt: new Date().toISOString().replace('Z', '000Z'), // microseconds
+})
+const createdAtTimezone = () => ({
+  createdAt: new Date().toISOString().replace('Z', '+00:00'), // iso timezone format
+})
+
+/**
+ * The accounts of {@link usersSeed} and the 9 posts of {@link basicSeed}, with
+ * the same text, embeds and images, but none of its follows, likes, replies,
+ * reposts or labels. For tests that only need some posts to point at. As with
+ * basicSeed, the posts are indexed when it returns.
+ */
+export async function postsSeed(
+  sc: SeedClient<TestNetwork | TestNetworkNoAppView>,
+) {
+  await usersSeed(sc)
+  await createPosts(sc)
+  await sc.network.processAll()
+  return sc
+}
 
 export default async function basicSeed(
   sc: SeedClient<TestNetwork | TestNetworkNoAppView>,
@@ -15,12 +38,6 @@ export default async function basicSeed(
   const bob = sc.dids.bob
   const carol = sc.dids.carol
   const dan = sc.dids.dan
-  const createdAtMicroseconds = () => ({
-    createdAt: new Date().toISOString().replace('Z', '000Z'), // microseconds
-  })
-  const createdAtTimezone = () => ({
-    createdAt: new Date().toISOString().replace('Z', '+00:00'), // iso timezone format
-  })
 
   await sc.follow(alice, bob)
   await sc.follow(alice, carol)
@@ -29,6 +46,75 @@ export default async function basicSeed(
   await sc.follow(bob, alice)
   await sc.follow(bob, carol, createdAtMicroseconds())
   await sc.follow(dan, bob, createdAtTimezone())
+  await createPosts(sc)
+  await sc.like(bob, sc.posts[alice][1].ref)
+  await sc.like(bob, sc.posts[alice][2].ref)
+  await sc.like(carol, sc.posts[alice][1].ref)
+  await sc.like(carol, sc.posts[alice][2].ref)
+  await sc.like(dan, sc.posts[alice][1].ref)
+  await sc.like(alice, sc.posts[carol][0].ref, createdAtMicroseconds())
+  await sc.like(bob, sc.posts[carol][0].ref, createdAtTimezone())
+
+  const replyImg = await sc.uploadFile(
+    bob,
+    assetPath('key-landscape-small.jpg'),
+    'image/jpeg',
+  )
+  // must ensure ordering of replies in indexing
+  await sc.network.processAll()
+  await sc.reply(
+    bob,
+    sc.posts[alice][1].ref,
+    sc.posts[alice][1].ref,
+    replies.bob[0],
+    undefined,
+    [replyImg],
+  )
+  await sc.reply(
+    carol,
+    sc.posts[alice][1].ref,
+    sc.posts[alice][1].ref,
+    replies.carol[0],
+  )
+  await sc.network.processAll()
+  const alicesReplyToBob = await sc.reply(
+    alice,
+    sc.posts[alice][1].ref,
+    sc.replies[bob][0].ref,
+    replies.alice[0],
+  )
+  await sc.repost(carol, sc.posts[dan][1].ref)
+  await sc.repost(dan, sc.posts[alice][1].ref)
+  await sc.repost(dan, alicesReplyToBob.ref)
+
+  if (sc.network instanceof TestNetwork) {
+    const bsky = sc.network.bsky
+    await createLabel(bsky, {
+      val: 'test-label',
+      uri: sc.posts[alice][2].ref.uriStr,
+      cid: sc.posts[alice][2].ref.cidStr,
+    })
+    await createLabel(bsky, {
+      val: 'test-label',
+      uri: sc.replies[bob][0].ref.uriStr,
+      cid: sc.replies[bob][0].ref.cidStr,
+    })
+    await createLabel(bsky, {
+      val: 'test-label-2',
+      uri: sc.replies[bob][0].ref.uriStr,
+      cid: sc.replies[bob][0].ref.cidStr,
+    })
+  }
+
+  return sc
+}
+
+async function createPosts(sc: SeedClient<TestNetwork | TestNetworkNoAppView>) {
+  const alice = sc.dids.alice
+  const bob = sc.dids.bob
+  const carol = sc.dids.carol
+  const dan = sc.dids.dan
+
   await sc.post(alice, posts.alice[0], undefined, undefined, undefined, {
     labels: {
       $type: 'com.atproto.label.defs#selfLabels',
@@ -40,12 +126,12 @@ export default async function basicSeed(
   })
   const img1 = await sc.uploadFile(
     carol,
-    '../dev-env/assets/key-landscape-small.jpg',
+    assetPath('key-landscape-small.jpg'),
     'image/jpeg',
   )
   const img2 = await sc.uploadFile(
     carol,
-    '../dev-env/assets/key-alt.jpg',
+    assetPath('key-alt.jpg'),
     'image/jpeg',
   )
   await sc.post(
@@ -96,66 +182,6 @@ export default async function basicSeed(
     undefined,
     sc.posts[dan][1].ref, // This post contains a record embed which contains an images embed
   )
-  await sc.like(bob, sc.posts[alice][1].ref)
-  await sc.like(bob, sc.posts[alice][2].ref)
-  await sc.like(carol, sc.posts[alice][1].ref)
-  await sc.like(carol, sc.posts[alice][2].ref)
-  await sc.like(dan, sc.posts[alice][1].ref)
-  await sc.like(alice, sc.posts[carol][0].ref, createdAtMicroseconds())
-  await sc.like(bob, sc.posts[carol][0].ref, createdAtTimezone())
-
-  const replyImg = await sc.uploadFile(
-    bob,
-    '../dev-env/assets/key-landscape-small.jpg',
-    'image/jpeg',
-  )
-  // must ensure ordering of replies in indexing
-  await sc.network.processAll()
-  await sc.reply(
-    bob,
-    sc.posts[alice][1].ref,
-    sc.posts[alice][1].ref,
-    replies.bob[0],
-    undefined,
-    [replyImg],
-  )
-  await sc.reply(
-    carol,
-    sc.posts[alice][1].ref,
-    sc.posts[alice][1].ref,
-    replies.carol[0],
-  )
-  await sc.network.processAll()
-  const alicesReplyToBob = await sc.reply(
-    alice,
-    sc.posts[alice][1].ref,
-    sc.replies[bob][0].ref,
-    replies.alice[0],
-  )
-  await sc.repost(carol, sc.posts[dan][1].ref)
-  await sc.repost(dan, sc.posts[alice][1].ref)
-  await sc.repost(dan, alicesReplyToBob.ref)
-
-  if (sc.network instanceof TestNetwork) {
-    const bsky = sc.network.bsky
-    await createLabel(bsky, {
-      val: 'test-label',
-      uri: sc.posts[alice][2].ref.uriStr,
-      cid: sc.posts[alice][2].ref.cidStr,
-    })
-    await createLabel(bsky, {
-      val: 'test-label',
-      uri: sc.replies[bob][0].ref.uriStr,
-      cid: sc.replies[bob][0].ref.cidStr,
-    })
-    await createLabel(bsky, {
-      val: 'test-label-2',
-      uri: sc.replies[bob][0].ref.uriStr,
-      cid: sc.replies[bob][0].ref.cidStr,
-    })
-  }
-
-  return sc
 }
 
 export const posts = {

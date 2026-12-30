@@ -1,16 +1,16 @@
-import { type Expression, type Insertable, sql } from 'kysely'
-import { addHoursToDate, chunkArray } from '@atproto/common'
+import { type Insertable, sql } from 'kysely'
+import { DAY, addHoursToDate, chunkArray } from '@atproto/common'
 import type { Keypair } from '@atproto/crypto'
 import type { IdResolver } from '@atproto/identity'
+import type { Client } from '@atproto/lex-client'
 import {
-  type Client,
   type DatetimeString,
   type DidString,
   type UriString,
   currentDatetimeString,
   isDidString,
   toDatetimeString,
-} from '@atproto/lex'
+} from '@atproto/lex-schema'
 import { AtUri, INVALID_HANDLE } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import { getReviewState } from '../api/util.js'
@@ -27,17 +27,26 @@ import type { ImageInvalidator } from '../image-invalidator.js'
 import { InboxNotificationService } from '../inbox/producers.js'
 import { com, tools } from '../lexicons/index.js'
 import { httpLogger as log } from '../logger.js'
+import { reportRowFromEvent } from '../report/create.js'
+import { getEventActivityMetadata } from '../report/metadata.js'
 import { LABELER_HEADER_NAME, type ParsedLabelers } from '../util.js'
 import type { VideoInvalidator } from '../video-invalidator.js'
-import { insertExpiringTags, removeExpiringTags } from './expiring-tags.js'
+import {
+  insertExpiringTags,
+  lockTagSubject,
+  removeExpiringTags,
+} from './expiring-tags.js'
+import { processReportAction } from './report.js'
 import {
   adjustModerationSubjectStatus,
+  getStatusIdentifierFromEvent,
   getStatusIdentifierFromSubject,
   moderationSubjectStatusQueryBuilder,
 } from './status.js'
 import type { StrikeService, StrikeServiceCreator } from './strike.js'
 import {
   CHAT_CONVO_COLLECTION,
+  CHAT_MESSAGE_COLLECTION,
   type ModSubject,
   type RecordSubject,
   type RepoSubject,
@@ -50,7 +59,6 @@ import type {
   ModerationSubjectStatusRow,
   ModerationSubjectStatusRowWithHandle,
   ReporterStats,
-  ReporterStatsResult,
   ReversibleModerationEvent,
 } from './types.js'
 import {
@@ -167,6 +175,7 @@ export class ModerationService {
   }
 
   async getEvents(opts: {
+    signal?: AbortSignal
     subject?: string
     createdBy?: DidString
     limit: number
@@ -192,6 +201,7 @@ export class ModerationService {
     withStrike?: boolean
   }): Promise<{ cursor?: string; events: ModerationEventRow[] }> {
     const {
+      signal,
       subject,
       createdBy,
       limit,
@@ -233,10 +243,14 @@ export class ModerationService {
       // regardless of subjectUri check, we always want to query against subjectDid column since that's indexed
       builder = builder.where('subjectDid', '=', subjectDid)
 
-      // subjectUri or subjectConvoId
+      // Chat subjects use synthetic URIs; their IDs are stored separately.
       if (!includeAllUserRecords) {
-        if (subjectAtUri?.collection === CHAT_CONVO_COLLECTION) {
-          builder = builder.where('subjectConvoId', '=', subjectAtUri.rkey)
+        if (subjectAtUri?.collection === CHAT_MESSAGE_COLLECTION) {
+          builder = builder.where('subjectMessageId', '=', subjectAtUri.rkey)
+        } else if (subjectAtUri?.collection === CHAT_CONVO_COLLECTION) {
+          builder = builder
+            .where('subjectConvoId', '=', subjectAtUri.rkey)
+            .where('subjectMessageId', 'is', null)
         } else if (subjectUri) {
           builder = builder.where('subjectUri', '=', subjectUri)
         } else {
@@ -245,6 +259,7 @@ export class ModerationService {
           builder = builder
             .where('subjectUri', 'is', null)
             .where('subjectConvoId', 'is', null)
+            .where('subjectMessageId', 'is', null)
         }
       }
     } else if (subject) {
@@ -256,10 +271,13 @@ export class ModerationService {
       builder = builder
         .where('subjectUri', 'is', null)
         .where('subjectConvoId', 'is', null)
+        .where('subjectMessageId', 'is', null)
     } else if (subjectType === 'record') {
       builder = builder.where('subjectUri', 'is not', null)
     } else if (subjectType === 'conversation') {
-      builder = builder.where('subjectConvoId', 'is not', null)
+      builder = builder
+        .where('subjectConvoId', 'is not', null)
+        .where('subjectMessageId', 'is', null)
     }
 
     // If subjectType is set to 'account' let that take priority and ignore collections filter
@@ -379,7 +397,10 @@ export class ModerationService {
       tryIndex: true,
     })
 
-    const result = await paginatedBuilder.execute()
+    const result = await paginatedBuilder.execute({
+      signal,
+      inflightQueryAbortStrategy: 'cancel query',
+    })
 
     const infos = await this.views.getAccoutInfosByDid([
       ...result.map((row) => row.subjectDid),
@@ -395,14 +416,17 @@ export class ModerationService {
     return { cursor: keyset.packFromResult(result), events: resultWithHandles }
   }
 
-  async getEventsByIds(ids: number[]): Promise<ModerationEventRowWithHandle[]> {
+  async getEventsByIds(
+    ids: number[],
+    signal?: AbortSignal,
+  ): Promise<ModerationEventRowWithHandle[]> {
     if (!ids.length) return []
 
     const result = await this.db.db
       .selectFrom('moderation_event')
       .selectAll()
       .where('id', 'in', ids)
-      .execute()
+      .execute({ signal, inflightQueryAbortStrategy: 'cancel query' })
 
     if (!result.length) return []
 
@@ -427,11 +451,38 @@ export class ModerationService {
       .executeTakeFirst()
   }
 
-  async resolveSubjectsForAccount(
-    did: DidString,
-    createdBy: DidString,
+  async acknowledgeAccountSubjects(
     accountEvent: ModerationEventRow,
+    {
+      isAutomated,
+      inboxPushEnabled,
+    }: { isAutomated?: boolean; inboxPushEnabled?: boolean },
   ) {
+    const { action, subjectDid: did, subjectType, createdBy } = accountEvent
+    if (
+      !accountEvent.meta?.acknowledgeAccountSubjects ||
+      (action !== tools.ozone.moderation.defs.modEventTakedown.$type &&
+        action !== tools.ozone.moderation.defs.modEventAcknowledge.$type)
+    ) {
+      return
+    }
+
+    if (subjectType === com.atproto.admin.defs.repoRef.$type) {
+      await processReportAction({
+        db: this.db,
+        inboxStartAt: this.cfg.inbox.startAt,
+        inboxPushEnabled,
+        subjectDid: did,
+        subjectUri: null,
+        subjectType,
+        eventId: accountEvent.id,
+        eventType: action,
+        createdBy,
+        reportAction: { allOwned: true, isAutomated },
+        metadata: getEventActivityMetadata(accountEvent.modTool ?? undefined),
+      })
+    }
+
     const subjectsToBeResolved = await this.db.db
       .selectFrom('moderation_subject_status')
       .where('did', '=', did)
@@ -655,6 +706,13 @@ export class ModerationService {
     }
 
     const subjectInfo = subject.info()
+    let initialStatusId: number | undefined
+    if (tools.ozone.moderation.defs.modEventTag.$isTypeOf(event)) {
+      initialStatusId = await lockTagSubject(this.db, {
+        ...getStatusIdentifierFromEvent(subjectInfo),
+        recordCid: subjectInfo.subjectCid,
+      })
+    }
 
     // Store severityLevel, strikeCount, and strikeExpiresAt if provided
     // These values should be calculated by the client based on configuration
@@ -686,11 +744,30 @@ export class ModerationService {
       this.db,
       this.cfg.strikeSuspension,
       this.cfg.inbox.startAt,
+      this.cfg.inbox.pushEnabled,
     )
     const previousStanding = await notifications.beforeModerationEvent(
       subject,
       event,
     )
+
+    let durationInHours: number | undefined
+    if (tools.ozone.moderation.defs.modEventMuteReporter.$isTypeOf(event)) {
+      durationInHours = event.durationInHours ?? 24
+    } else if (tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)) {
+      durationInHours = event.durationInHours || 24
+    } else if ('durationInHours' in event) {
+      durationInHours = event.durationInHours || undefined
+    }
+
+    let expiresAt: DatetimeString | undefined
+    if (
+      (tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) ||
+        tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)) &&
+      durationInHours
+    ) {
+      expiresAt = toDatetimeString(addHoursToDate(durationInHours, createdAt))
+    }
 
     const modEvent = await this.db.db
       .insertInto('moderation_event')
@@ -707,17 +784,9 @@ export class ModerationService {
         negateLabelVals,
         addedTags,
         removedTags,
-        durationInHours:
-          'durationInHours' in event && event.durationInHours
-            ? Number(event.durationInHours)
-            : null,
+        durationInHours,
         meta: Object.assign(meta, subjectInfo.meta),
-        expiresAt:
-          (tools.ozone.moderation.defs.modEventTakedown.$isTypeOf(event) ||
-            tools.ozone.moderation.defs.modEventMute.$isTypeOf(event)) &&
-          event.durationInHours
-            ? toDatetimeString(addHoursToDate(event.durationInHours, createdAt))
-            : undefined,
+        expiresAt,
         subjectType: subjectInfo.subjectType,
         subjectDid: subjectInfo.subjectDid,
         subjectUri: subjectInfo.subjectUri,
@@ -734,34 +803,42 @@ export class ModerationService {
       .returningAll()
       .executeTakeFirstOrThrow()
 
+    if (tools.ozone.moderation.defs.modEventReport.$isTypeOf(event)) {
+      await this.db.db
+        .insertInto('report')
+        .values(reportRowFromEvent(modEvent))
+        .execute()
+    }
+
     const subjectStatus = await adjustModerationSubjectStatus(
       this.db,
       modEvent,
       subject.blobCids,
+      initialStatusId,
     )
 
     // Manage expiring tag rows for temporary tags
     if (tools.ozone.moderation.defs.modEventTag.$isTypeOf(event)) {
+      // @NOTE the tag-subject lock also serializes expiry replacement.
+      const tagSubject = {
+        did: subjectInfo.subjectDid,
+        recordPath: subjectStatus?.recordPath ?? '',
+        convoId: subjectStatus?.convoId ?? '',
+      }
+      await removeExpiringTags(this.db, {
+        ...tagSubject,
+        tags: [...event.add, ...event.remove],
+      })
       if (event.durationInHours && event.add.length > 0) {
         const expiresAt = toDatetimeString(
           addHoursToDate(event.durationInHours, createdAt),
         )
         await insertExpiringTags(this.db, {
           eventId: modEvent.id,
-          did: subjectInfo.subjectDid,
-          recordPath: subjectInfo.subjectUri ?? '',
-          convoId: subjectInfo.subjectConvoId ?? '',
-          tags: event.add,
+          ...tagSubject,
+          tags: event.add.filter((tag) => !event.remove.includes(tag)),
           expiresAt: expiresAt as DatetimeString,
           createdBy,
-        })
-      }
-      if (event.remove.length > 0) {
-        await removeExpiringTags(this.db, {
-          did: subjectInfo.subjectDid,
-          recordPath: subjectInfo.subjectUri ?? '',
-          convoId: subjectInfo.subjectConvoId ?? '',
-          tags: event.remove,
         })
       }
     }
@@ -1150,6 +1227,7 @@ export class ModerationService {
   }
 
   async getSubjectStatuses({
+    signal,
     queueCount,
     queueIndex,
     queueSeed = '',
@@ -1179,13 +1257,12 @@ export class ModerationService {
     excludeTags,
     collections,
     subjectType,
-    minAccountSuspendCount,
-    minReportedRecordsCount,
-    minTakendownRecordsCount,
     minPriorityScore,
     minStrikeCount,
     ageAssuranceState,
-  }: tools.ozone.moderation.queryStatuses.$Params): Promise<{
+  }: tools.ozone.moderation.queryStatuses.$Params & {
+    signal?: AbortSignal
+  }): Promise<{
     statuses: ModerationSubjectStatusRowWithHandle[]
     cursor?: string
   }> {
@@ -1203,11 +1280,13 @@ export class ModerationService {
 
       if (!includeAllUserRecords) {
         if (subjectInfo.convoId) {
-          builder = builder.where(
-            'moderation_subject_status.convoId',
-            '=',
-            subjectInfo.convoId,
-          )
+          builder = builder
+            .where(
+              'moderation_subject_status.convoId',
+              '=',
+              subjectInfo.convoId,
+            )
+            .where('moderation_subject_status.recordPath', '=', '')
         } else if (subjectInfo.recordPath) {
           builder = builder.where(
             'moderation_subject_status.recordPath',
@@ -1227,9 +1306,27 @@ export class ModerationService {
         .where('moderation_subject_status.recordPath', '=', '')
         .where('moderation_subject_status.convoId', '=', '')
     } else if (subjectType === 'record') {
-      builder = builder.where('moderation_subject_status.recordPath', '!=', '')
+      builder = builder
+        .where('moderation_subject_status.recordPath', '!=', '')
+        .where(
+          'moderation_subject_status.recordPath',
+          'not like',
+          `${CHAT_MESSAGE_COLLECTION}/%`,
+        )
     } else if (subjectType === 'conversation') {
-      builder = builder.where('moderation_subject_status.convoId', '!=', '')
+      builder = builder.where((eb) =>
+        eb.or([
+          eb.and([
+            eb('moderation_subject_status.convoId', '!=', ''),
+            eb('moderation_subject_status.recordPath', '=', ''),
+          ]),
+          eb(
+            'moderation_subject_status.recordPath',
+            'like',
+            `${CHAT_MESSAGE_COLLECTION}/%`,
+          ),
+        ]),
+      )
     }
 
     // Only fetch items that belongs to the specified queue when specified
@@ -1444,30 +1541,6 @@ export class ModerationService {
       )
     }
 
-    if (minAccountSuspendCount != null && minAccountSuspendCount > 0) {
-      builder = builder.where(
-        'account_events_stats.suspendCount',
-        '>=',
-        minAccountSuspendCount,
-      )
-    }
-
-    if (minTakendownRecordsCount != null && minTakendownRecordsCount > 0) {
-      builder = builder.where(
-        'account_record_status_stats.takendownCount',
-        '>=',
-        minTakendownRecordsCount,
-      )
-    }
-
-    if (minReportedRecordsCount != null && minReportedRecordsCount > 0) {
-      builder = builder.where(
-        'account_record_events_stats.reportedCount',
-        '>=',
-        minReportedRecordsCount,
-      )
-    }
-
     if (minPriorityScore != null && minPriorityScore >= 0) {
       builder = builder.where(
         'moderation_subject_status.priorityScore',
@@ -1492,14 +1565,15 @@ export class ModerationService {
       )
     }
 
+    const effectiveSortField =
+      sortField === 'reportedRecordsCount' ||
+      sortField === 'takendownRecordsCount'
+        ? 'lastReportedAt'
+        : sortField
     const keyset = new StatusKeyset(
-      sortField === 'reportedRecordsCount'
-        ? ref(`account_record_events_stats.reportedCount`)
-        : sortField === 'takendownRecordsCount'
-          ? ref(`account_record_status_stats.takendownCount`)
-          : sortField === 'priorityScore'
-            ? ref(`moderation_subject_status.priorityScore`)
-            : ref(`moderation_subject_status.${sortField}`),
+      effectiveSortField === 'priorityScore'
+        ? ref('moderation_subject_status.priorityScore')
+        : ref(`moderation_subject_status.${effectiveSortField}`),
       ref('moderation_subject_status.id'),
     )
     const paginatedBuilder = paginate(builder, {
@@ -1510,7 +1584,10 @@ export class ModerationService {
       tryIndex: true,
       nullsLast: true,
     })
-    const results = await paginatedBuilder.execute()
+    const results = await paginatedBuilder.execute({
+      signal,
+      inflightQueryAbortStrategy: 'cancel query',
+    })
 
     const infos = await this.views.getAccoutInfosByDid(
       results.map((r) => r.did),
@@ -1528,11 +1605,12 @@ export class ModerationService {
   async getStatus(
     subject: ModSubject,
   ): Promise<ModerationSubjectStatusRow | null> {
+    const identifier = getStatusIdentifierFromEvent(subject.info())
     const result = await this.db.db
       .selectFrom('moderation_subject_status')
-      .where('did', '=', subject.did)
-      .where('recordPath', '=', subject.recordPath ?? '')
-      .where('convoId', '=', subject.convoId ?? '')
+      .where('did', '=', identifier.did)
+      .where('recordPath', '=', identifier.recordPath)
+      .where('convoId', '=', identifier.convoId)
       .selectAll()
       .executeTakeFirst()
     return result ?? null
@@ -1586,16 +1664,48 @@ export class ModerationService {
       exp,
       cts: currentDatetimeString(),
     }))
-    const toNegate = negate.map((val) => ({
-      src: this.cfg.service.did,
-      uri,
-      cid: cid ?? undefined,
-      val,
-      neg: true,
-      cts: currentDatetimeString(),
-    }))
+    const toNegate = (await this.findLabelsToNegate(uri, cid, negate)).map(
+      (label) => ({
+        src: this.cfg.service.did,
+        uri,
+        cid: label.cid,
+        val: label.val,
+        neg: true,
+        cts: currentDatetimeString(),
+      }),
+    )
     const formatted = [...toCreate, ...toNegate]
     return this.createLabels(formatted)
+  }
+
+  /*
+   * A negation only cancels a label with the same CID, and an edited post has a
+   * new CID, so a label applied to an earlier version must be negated with that
+   * version's CID. Values with no label of ours to cancel keep the given CID.
+   */
+  private async findLabelsToNegate(
+    uri: UriString,
+    cid: string | null,
+    vals: string[],
+  ): Promise<{ val: string; cid?: string }[]> {
+    if (!vals.length || !uri.startsWith('at://')) {
+      return vals.map((val) => ({ val, cid: cid ?? undefined }))
+    }
+    const now = currentDatetimeString()
+    const existing = await this.db.db
+      .selectFrom('label')
+      .where('src', '=', this.cfg.service.did)
+      .where('uri', '=', uri)
+      .where('val', 'in', vals)
+      .where('neg', '=', false)
+      .where((eb) => eb.or([eb('exp', 'is', null), eb('exp', '>', now)]))
+      .select(['val', 'cid'])
+      .execute()
+    return vals.flatMap((val) => {
+      const cids = existing.filter((row) => row.val === val).map((r) => r.cid)
+      if (!cids.length) return [{ val, cid: cid ?? undefined }]
+      return cids.map((labelCid) => ({ val, cid: labelCid || undefined }))
+    })
   }
 
   async createLabels(
@@ -1665,181 +1775,62 @@ export class ModerationService {
     }
   }
 
-  async buildModerationQuery(
-    subjectType: 'account' | 'record',
-    createdByDids: DidString[] | undefined,
-    isActionQuery: boolean,
-  ): Promise<(Partial<ReporterStatsResult> & { did: DidString })[]> {
-    if (!createdByDids?.length) return []
+  async getReporterStats(
+    dids?: DidString[],
+    signal?: AbortSignal,
+  ): Promise<ReporterStats[]> {
+    if (!dids?.length) return []
 
-    const actionTypes = [
-      tools.ozone.moderation.defs.modEventTakedown.$type,
-      tools.ozone.moderation.defs.modEventLabel.$type,
-    ] as const
+    const since = toDatetimeString(
+      Date.now() - this.cfg.stats.reporterWindowDays * DAY,
+    )
+    const takedown = sql.lit(tools.ozone.moderation.defs.modEventTakedown.$type)
+    const label = sql.lit(tools.ozone.moderation.defs.modEventLabel.$type)
 
-    const countAll = () => {
-      return sql<number>`COUNT(*)`
-    }
-    const countAllDistinctBy = (ref: Expression<unknown>) => {
-      return sql<number>`COUNT(DISTINCT ${ref})`
-    }
-    const countTakedownsDistinctBy = (ref: Expression<unknown>) => {
-      return sql<number>`COUNT(DISTINCT ${ref}) FILTER (
-        WHERE actions."action" = ${tools.ozone.moderation.defs.modEventTakedown.$type}
-      )`
-    }
-    const countLabelsDistinctBy = (ref: Expression<unknown>) => {
-      return sql<number>`COUNT(DISTINCT ${ref}) FILTER (
-        WHERE actions."action" = ${tools.ozone.moderation.defs.modEventLabel.$type}
-      )`
-    }
-
-    const query = this.db.db
-      .selectFrom('moderation_event as reports')
-      .where(
-        'reports.action',
-        '=',
-        tools.ozone.moderation.defs.modEventReport.$type,
+    const { rows } = await sql<ReporterStats>`
+      WITH reports AS MATERIALIZED (
+        SELECT r."reporterDid" AS reporter, r.did, r."recordPath", r."actionEventIds"
+        FROM report r
+        WHERE r."reporterDid" IN (${sql.join(dids)})
+          AND r."createdAt" >= ${since}
+          AND r."reportType" <> ${sql.lit(tools.ozone.report.defs.ReasonAppeal)}
+      ), subjects AS (
+        SELECT reporter, did, "recordPath", count(*) AS "reportCount"
+        FROM reports
+        GROUP BY reporter, did, "recordPath"
+      ), linked_actions AS MATERIALIZED (
+        SELECT DISTINCT reporter, did, "recordPath",
+          jsonb_array_elements_text("actionEventIds")::integer AS "actionEventId"
+        FROM reports
+      ), outcomes AS (
+        SELECT l.reporter, l.did, l."recordPath",
+          bool_or(a.action = ${takedown}) AS takendown,
+          bool_or(a.action = ${label}) AS labeled
+        FROM linked_actions l
+        -- @NOTE LIMIT keeps event lookups on the primary key even when JSON
+        -- array cardinality estimates would favor scanning the event table.
+        JOIN LATERAL (
+          SELECT action FROM moderation_event WHERE id = l."actionEventId" LIMIT 1
+        ) a ON true
+        GROUP BY l.reporter, l.did, l."recordPath"
       )
-      .where(
-        'reports.subjectUri',
-        subjectType === 'account' ? 'is' : 'is not',
-        null,
-      )
-      .where('reports.createdBy', 'in', createdByDids)
-      .select(['reports.createdBy as did'])
-
-    if (!isActionQuery) {
-      if (subjectType === 'account') {
-        return query
-          .select([
-            () => countAll().as('accountReportCount'),
-            (eb) =>
-              countAllDistinctBy(eb.ref('reports.subjectDid')).as(
-                'reportedAccountCount',
-              ),
-          ])
-          .groupBy('reports.createdBy')
-          .execute()
-      } else {
-        return query
-          .select([
-            () => countAll().as('recordReportCount'),
-            (eb) =>
-              countAllDistinctBy(eb.ref('reports.subjectUri')).as(
-                'reportedRecordCount',
-              ),
-          ])
-          .groupBy('reports.createdBy')
-          .execute()
-      }
-    }
-
-    if (subjectType === 'account') {
-      return query
-        .leftJoin('moderation_event as actions', (join) =>
-          join
-            .onRef('actions.subjectDid', '=', 'reports.subjectDid')
-            .on('actions.subjectUri', 'is', null)
-            .onRef('actions.createdAt', '>', 'reports.createdAt')
-            .on('actions.action', 'in', actionTypes),
-        )
-        .select([
-          (eb) =>
-            countTakedownsDistinctBy(eb.ref('actions.subjectDid')).as(
-              'takendownAccountCount',
-            ),
-          (eb) =>
-            countLabelsDistinctBy(eb.ref('actions.subjectDid')).as(
-              'labeledAccountCount',
-            ),
-        ])
-        .groupBy('reports.createdBy')
-        .execute()
-    } else {
-      return query
-        .leftJoin('moderation_event as actions', (join) =>
-          join
-            .onRef('actions.subjectDid', '=', 'reports.subjectDid')
-            .onRef('actions.subjectUri', '=', 'reports.subjectUri')
-            .onRef('actions.createdAt', '>', 'reports.createdAt')
-            .on('actions.action', 'in', actionTypes),
-        )
-        .select([
-          (eb) =>
-            countTakedownsDistinctBy(eb.ref('actions.subjectUri')).as(
-              'takendownRecordCount',
-            ),
-          (eb) =>
-            countLabelsDistinctBy(eb.ref('actions.subjectUri')).as(
-              'labeledRecordCount',
-            ),
-        ])
-        .groupBy('reports.createdBy')
-        .execute()
-    }
-  }
-
-  async getReporterStats(dids?: DidString[]) {
-    const [accountReports, recordReports, accountActions, recordActions] =
-      await Promise.all([
-        this.buildModerationQuery('account', dids, false),
-        this.buildModerationQuery('record', dids, false),
-        this.buildModerationQuery('account', dids, true),
-        this.buildModerationQuery('record', dids, true),
-      ])
-
-    // Create a map to hold the aggregated stats for each `did`
-    const statsMap = new Map<string, ReporterStats>()
-
-    // Helper function to ensure a `did` entry exists in the map
-    const ensureDidEntry = (did: DidString) => {
-      if (!statsMap.has(did)) {
-        statsMap.set(did, {
-          did,
-          accountReportCount: 0,
-          recordReportCount: 0,
-          reportedAccountCount: 0,
-          reportedRecordCount: 0,
-          takendownAccountCount: 0,
-          takendownRecordCount: 0,
-          labeledAccountCount: 0,
-          labeledRecordCount: 0,
-        })
-      }
-      return statsMap.get(did)!
-    }
-
-    // Merge accountReports
-    for (const report of accountReports) {
-      const entry = ensureDidEntry(report.did)
-      entry.accountReportCount = report.accountReportCount ?? 0
-      entry.reportedAccountCount = report.reportedAccountCount ?? 0
-    }
-
-    // Merge recordReports
-    for (const report of recordReports) {
-      const entry = ensureDidEntry(report.did)
-      entry.recordReportCount = report.recordReportCount ?? 0
-      entry.reportedRecordCount = report.reportedRecordCount ?? 0
-    }
-
-    // Merge accountActions
-    for (const action of accountActions) {
-      const entry = ensureDidEntry(action.did)
-      entry.takendownAccountCount = action.takendownAccountCount ?? 0
-      entry.labeledAccountCount = action.labeledAccountCount ?? 0
-    }
-
-    // Merge recordActions
-    for (const action of recordActions) {
-      const entry = ensureDidEntry(action.did)
-      entry.takendownRecordCount = action.takendownRecordCount ?? 0
-      entry.labeledRecordCount = action.labeledRecordCount ?? 0
-    }
-
-    // Convert map values to an array and return
-    return Array.from(statsMap.values())
+      SELECT s.reporter AS did,
+        coalesce(sum(s."reportCount") FILTER (WHERE s."recordPath" = ''), 0)::bigint AS "accountReportCount",
+        coalesce(sum(s."reportCount") FILTER (WHERE s."recordPath" <> ''), 0)::bigint AS "recordReportCount",
+        count(*) FILTER (WHERE s."recordPath" = '') AS "reportedAccountCount",
+        count(*) FILTER (WHERE s."recordPath" <> '') AS "reportedRecordCount",
+        count(*) FILTER (WHERE s."recordPath" = '' AND o.takendown) AS "takendownAccountCount",
+        count(*) FILTER (WHERE s."recordPath" <> '' AND o.takendown) AS "takendownRecordCount",
+        count(*) FILTER (WHERE s."recordPath" = '' AND o.labeled) AS "labeledAccountCount",
+        count(*) FILTER (WHERE s."recordPath" <> '' AND o.labeled) AS "labeledRecordCount"
+      FROM subjects s
+      LEFT JOIN outcomes o USING (reporter, did, "recordPath")
+      GROUP BY s.reporter
+    `.execute(this.db.db, {
+      signal,
+      inflightQueryAbortStrategy: 'cancel query',
+    })
+    return rows
   }
 
   async getAccountTimeline(did: DidString) {

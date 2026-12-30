@@ -82,13 +82,18 @@ const did = await resolver.resolve('my-handle.bsky.social')
 > "@atproto-labs/handle-resolver-node" package. The example below applies to
 > Node.js code running on a user's machine (e.g. through Electron).
 
+Outside of browsers and React Native apps, the well-known resolution requires a
+`safeFetch`, as it requests hosts named by the handle. Pass one that refuses
+private and loopback addresses (e.g. `createSafeFetch()` from
+`@atproto-labs/fetch-node`), or opt out explicitly with `globalThis.fetch`.
+
 ```ts
 import { AtprotoHandleResolver } from '@atproto-labs/handle-resolver'
 import { resolveTxt } from 'node:dns/promises'
 
 const resolver = new AtprotoHandleResolver({
-  // Optional: Custom fetch function (used for well-known resolution)
-  fetch: globalThis.fetch.bind(globalThis),
+  // On a user's machine, the well-known resolution may use the standard fetch
+  safeFetch: globalThis.fetch,
 
   resolveTxt: async (domain: string) =>
     resolveTxt(domain).then((chunks) => chunks.join('')),
@@ -129,7 +134,7 @@ import {
 // See previous examples for creating a resolver
 declare const sourceResolver: HandleResolver
 
-const cache: HandleCache = {
+const handleCache: HandleCache = {
   set(handle, did): Promise<void> {
     /* TODO */
   },
@@ -141,7 +146,7 @@ const cache: HandleCache = {
   },
 }
 
-const resolver = new CachedHandleResolver(sourceResolver, cache)
+const resolver = new CachedHandleResolver(sourceResolver, handleCache)
 const did = await resolver.resolve('my-handle.bsky.social')
 const did = await resolver.resolve('my-handle.bsky.social') // Result from cache
 const did = await resolver.resolve('my-handle.bsky.social') // Result from cache

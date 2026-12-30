@@ -369,6 +369,15 @@ describe('StringSchema', () => {
       expect(result.success).toBe(true)
     })
 
+    it('accepts space URIs', () => {
+      const space = 'at:space/did:plc:abc123/com.example.group/default'
+      expect(schema.safeParse(space).success).toBe(true)
+      expect(
+        schema.safeParse(`${space}/did:plc:user1/app.bsky.feed.post/xyz`)
+          .success,
+      ).toBe(true)
+    })
+
     it('rejects invalid AT URI', () => {
       const result = schema.safeParse('https://example.com')
       expect(result.success).toBe(false)
@@ -376,6 +385,24 @@ describe('StringSchema', () => {
 
     it('rejects plain strings', () => {
       const result = schema.safeParse('not an at-uri')
+      expect(result.success).toBe(false)
+    })
+  })
+
+  describe('format: space-ref', () => {
+    const schema = string({ format: 'space-ref' })
+
+    it('accepts a space ref', () => {
+      const result = schema.safeParse(
+        'at:space/did:plc:abc123/com.example.group/default',
+      )
+      expect(result.success).toBe(true)
+    })
+
+    it('rejects a record URI within a space', () => {
+      const result = schema.safeParse(
+        'at:space/did:plc:abc123/com.example.group/default/did:plc:user1/app.bsky.feed.post/3jzfcijpj2z2a',
+      )
       expect(result.success).toBe(false)
     })
   })
@@ -700,6 +727,26 @@ describe('StringSchema', () => {
       // Family emoji is a single grapheme cluster
       const result = schema.safeParse('👨‍👩‍👧‍👦')
       expect(result.success).toBe(true)
+    })
+
+    it('accepts surrogate pairs', () => {
+      expect(string().matches('\ud83d\ude00')).toBe(true)
+    })
+
+    it.each([
+      ['a lone high surrogate', 'a\ud83d'],
+      ['a lone low surrogate', '\ude00a'],
+      ['reversed surrogates', '\ude00\ud83d'],
+      ['two high surrogates', '\ud83d\ud83d'],
+    ])('rejects %s', (_, value) => {
+      expect(string().safeParse(value)).toMatchObject({
+        success: false,
+        reason: {
+          issues: [
+            { code: 'custom', message: 'String contains a lone surrogate' },
+          ],
+        },
+      })
     })
   })
 

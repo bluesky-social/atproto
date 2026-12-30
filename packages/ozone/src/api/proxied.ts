@@ -1,6 +1,15 @@
-import type { Server } from '@atproto/xrpc-server'
+import { AuthRequiredError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../context.js'
 import { app, com, tools } from '../lexicons/index.js'
+import { LABELER_HEADER_NAME } from '../util.js'
+
+function assertFullModerator(isModerator: boolean) {
+  if (!isModerator) {
+    throw new AuthRequiredError(
+      'Must be a full moderator to access account data',
+    )
+  }
+}
 
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.actor.getProfile, {
@@ -70,6 +79,21 @@ export default function (server: Server, ctx: AppContext) {
         app.bsky.feed.getPostThread,
         request.params,
         await ctx.appviewAuth(app.bsky.feed.getPostThread.$lxm),
+      )
+      return {
+        encoding: 'application/json',
+        body,
+      }
+    },
+  })
+
+  server.add(app.bsky.feed.getPostVersions, {
+    auth: ctx.authVerifier.modOrAdminToken,
+    handler: async (request) => {
+      const body = await ctx.appviewClient.call(
+        app.bsky.feed.getPostVersions,
+        request.params,
+        await ctx.appviewAuth(app.bsky.feed.getPostVersions.$lxm),
       )
       return {
         encoding: 'application/json',
@@ -153,9 +177,33 @@ export default function (server: Server, ctx: AppContext) {
     },
   })
 
+  server.add(app.bsky.unspecced.getAtmosphereRecordView, {
+    auth: ctx.authVerifier.modOrAdminToken,
+    handler: async ({ params, req }) => {
+      const auth = await ctx.appviewAuth(
+        app.bsky.unspecced.getAtmosphereRecordView.$lxm,
+      )
+      const headers = new Headers(auth.headers)
+      const labelers = req.header(LABELER_HEADER_NAME)
+      if (labelers !== undefined) {
+        headers.set(LABELER_HEADER_NAME, labelers)
+      }
+      const body = await ctx.appviewClient.call(
+        app.bsky.unspecced.getAtmosphereRecordView,
+        params,
+        { headers },
+      )
+      return {
+        encoding: 'application/json',
+        body,
+      }
+    },
+  })
+
   server.add(com.atproto.admin.searchAccounts, {
     auth: ctx.authVerifier.moderator,
     handler: async (request) => {
+      assertFullModerator(request.auth.credentials.isModerator)
       if (!ctx.pdsClient) {
         throw new Error('PDS not configured')
       }
@@ -174,6 +222,11 @@ export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.temp.revokeAccountCredentials, {
     auth: ctx.authVerifier.moderator,
     handler: async (request) => {
+      if (!request.auth.credentials.isAdmin) {
+        throw new AuthRequiredError(
+          'Must be an admin to revoke account credentials',
+        )
+      }
       if (!ctx.pdsClient) {
         throw new Error('PDS not configured')
       }
@@ -189,6 +242,7 @@ export default function (server: Server, ctx: AppContext) {
   server.add(tools.ozone.hosting.getAccountHistory, {
     auth: ctx.authVerifier.moderator,
     handler: async (request) => {
+      assertFullModerator(request.auth.credentials.isModerator)
       if (!ctx.pdsClient) {
         throw new Error('PDS not configured')
       }
@@ -207,6 +261,7 @@ export default function (server: Server, ctx: AppContext) {
   server.add(tools.ozone.signature.findRelatedAccounts, {
     auth: ctx.authVerifier.moderator,
     handler: async (request) => {
+      assertFullModerator(request.auth.credentials.isModerator)
       if (!ctx.pdsClient) {
         throw new Error('PDS not configured')
       }
@@ -225,6 +280,7 @@ export default function (server: Server, ctx: AppContext) {
   server.add(tools.ozone.signature.searchAccounts, {
     auth: ctx.authVerifier.moderator,
     handler: async (request) => {
+      assertFullModerator(request.auth.credentials.isModerator)
       if (!ctx.pdsClient) {
         throw new Error('PDS not configured')
       }
@@ -243,6 +299,7 @@ export default function (server: Server, ctx: AppContext) {
   server.add(tools.ozone.signature.findCorrelation, {
     auth: ctx.authVerifier.moderator,
     handler: async (request) => {
+      assertFullModerator(request.auth.credentials.isModerator)
       if (!ctx.pdsClient) {
         throw new Error('PDS not configured')
       }

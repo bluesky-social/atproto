@@ -1,254 +1,308 @@
-import { ComAtprotoModerationDefs, ids } from '@atproto/api'
-import type AtpAgent from '@atproto/api'
-import { type SeedClient, TestNetwork, basicSeed } from '@atproto/dev-env'
+import { describe, expect } from 'vitest'
+import { com } from '../src/lexicons/index.js'
+import {
+  CHAT_CONVO_COLLECTION,
+  CHAT_MESSAGE_COLLECTION,
+} from '../src/mod-service/subject.js'
+import { closeReportsTest } from './_close-reports.js'
 
-const DEFS = 'tools.ozone.report.defs'
+const it = closeReportsTest()
 
 describe('report-close-reports', () => {
-  let network: TestNetwork
-  let agent: AtpAgent
-  let sc: SeedClient
+  describe.each(['account', 'record', 'message', 'conversation'] as const)(
+    '%s explicitly targeted report',
+    (kind) => {
+      it('closes the current assigned report and eligible matching reports', async ({
+        closing: {
+          closeReports,
+          listActivities,
+          fixture,
+          reports,
+          detail,
+          setStatus,
+          snapshotReports,
+          expectUnchanged,
+        },
+      }) => {
+        const f = await fixture()
+        const [
+          current,
+          matching,
+          assigned,
+          activeAssignment,
+          escalated,
+          otherType,
+          otherSubject,
+        ] = await reports([
+          {
+            subject: f[kind],
+            reasonType: com.atproto.moderation.defs.ReasonRude,
+          },
+          f[kind],
+          f[kind],
+          f[kind],
+          f[kind],
+          {
+            subject: f[kind],
+            reasonType: com.atproto.moderation.defs.ReasonRude,
+          },
+          kind === 'account' ? f.record : f.account,
+        ])
+        await setStatus(current.id, 'assigned')
+        await setStatus(assigned.id, 'assigned')
+        await setStatus(activeAssignment.id, 'assigned')
+        await setStatus(activeAssignment.id, 'queued')
+        await setStatus(escalated.id, 'escalated')
+        const before = await snapshotReports([
+          assigned,
+          activeAssignment,
+          escalated,
+          otherType,
+          otherSubject,
+        ])
+        const subject =
+          kind === 'account'
+            ? f.did
+            : kind === 'record'
+              ? f.record.uri
+              : `at://${f.did}/${kind === 'message' ? CHAT_MESSAGE_COLLECTION : CHAT_CONVO_COLLECTION}/${kind === 'message' ? f.message.messageId : f.conversation.convoId}`
+        const input = {
+          subject,
+          reportId: current.id,
+          reportTypes: [com.atproto.moderation.defs.ReasonSpam],
+          internalNote: 'reviewed',
+        }
 
-  const modHeaders = async (nsid: string) =>
-    network.ozone.modHeaders(nsid, 'admin')
+        expect((await closeReports(input)).data).toEqual({
+          closedCount: 2,
+          reportIds: [current.id, matching.id],
+        })
+        for (const r of [current, matching]) {
+          expect((await detail(r.id)).status).toBe('closed')
+          expect(await listActivities(r.id)).toContainEqual(
+            expect.objectContaining({
+              internalNote: 'reviewed',
+              meta: { resolution: 'noAction' },
+            }),
+          )
+        }
+        await expectUnchanged(before)
+        expect((await closeReports(input)).data).toEqual({
+          closedCount: 0,
+          reportIds: [],
+        })
+      })
+    },
+  )
 
-  const reportSubject = async (
-    subject:
-      | { $type: 'com.atproto.admin.defs#repoRef'; did: string }
-      | { $type: 'com.atproto.repo.strongRef'; uri: string; cid: string },
-    reasonType: string = ComAtprotoModerationDefs.REASONSPAM,
-  ) => {
-    await sc.createReport({
-      reasonType,
-      subject,
-      reportedBy: sc.dids.bob,
-    })
-    await network.processAll()
-  }
+  it.for([false, true])(
+    'closes the current report with all eligible reports when includeAllOwned is %s',
+    async (
+      includeAllOwned,
+      { closing: { closeReports, fixture, reports, detail, setStatus } },
+    ) => {
+      const f = await fixture()
+      const [current, otherAccount, record, protectedRecord] = await reports([
+        f.account,
+        f.account,
+        f.record,
+        f.record,
+      ])
+      await setStatus(current.id, 'assigned')
+      await setStatus(protectedRecord.id, 'assigned')
 
-  const queryReports = async (params: {
-    status: string
-    subject?: string
-    did?: string
-  }) => {
-    const { data } = await agent.tools.ozone.report.queryReports(params, {
-      headers: await modHeaders(ids.ToolsOzoneReportQueryReports),
-    })
-    return data.reports
-  }
-
-  const closeReports = async (input: {
-    subject: string
-    reportTypes?: string[]
-    internalNote?: string
-    isAutomated?: boolean
-  }) => {
-    return agent.tools.ozone.report.closeReports(input, {
-      encoding: 'application/json',
-      headers: await network.ozone.modHeaders(
-        ids.ToolsOzoneReportCloseReports,
-        'admin',
-      ),
-    })
-  }
-
-  const listActivities = async (reportId: number) => {
-    const { data } = await agent.tools.ozone.report.listActivities(
-      { reportId },
-      { headers: await modHeaders(ids.ToolsOzoneReportListActivities) },
-    )
-    return data.activities
-  }
-
-  beforeAll(async () => {
-    network = await TestNetwork.create({
-      dbPostgresSchema: 'ozone_report_close_reports',
-    })
-    agent = network.ozone.getAgent()
-    sc = network.getSeedClient()
-    await basicSeed(sc)
-    await network.processAll()
-  })
-
-  afterAll(async () => {
-    await network?.close()
-  })
-
-  it('closes all open reports on an account subject', async () => {
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
-      ComAtprotoModerationDefs.REASONSPAM,
-    )
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
-      ComAtprotoModerationDefs.REASONRUDE,
-    )
-
-    const openBefore = await queryReports({
-      status: 'open',
-      subject: sc.dids.alice,
-    })
-    expect(openBefore.length).toBeGreaterThanOrEqual(2)
-
-    const { data } = await closeReports({
-      subject: sc.dids.alice,
-      internalNote: 'Auto-closed by rules engine.',
-      isAutomated: true,
-    })
-
-    expect(data.closedCount).toBe(openBefore.length)
-    expect(data.reportIds.sort()).toEqual(openBefore.map((r) => r.id).sort())
-
-    const openAfter = await queryReports({
-      status: 'open',
-      subject: sc.dids.alice,
-    })
-    expect(openAfter).toHaveLength(0)
-
-    // Each closed report gets a closeActivity with the note + isAutomated
-    for (const reportId of data.reportIds) {
-      const activities = await listActivities(reportId)
-      const close = activities.find(
-        (a) => a.activity.$type === `${DEFS}#closeActivity`,
+      const { data } = await closeReports({
+        subject: f.did,
+        reportId: current.id,
+        includeAllOwned,
+      })
+      expect(data).toEqual({
+        closedCount: includeAllOwned ? 3 : 2,
+        reportIds: includeAllOwned
+          ? [current.id, otherAccount.id, record.id]
+          : [current.id, otherAccount.id],
+      })
+      expect((await detail(current.id)).status).toBe('closed')
+      expect((await detail(protectedRecord.id)).status).toBe('assigned')
+      expect((await detail(record.id)).status).toBe(
+        includeAllOwned ? 'closed' : 'open',
       )
-      expect(close).toBeDefined()
-      expect(close!.internalNote).toBe('Auto-closed by rules engine.')
-      expect(close!.isAutomated).toBe(true)
+    },
+  )
+
+  it('does not allow an explicit report outside the subject scope or excluded types', async ({
+    closing: {
+      closeReports,
+      fixture,
+      reports,
+      setStatus,
+      snapshotReports,
+      expectUnchanged,
+    },
+  }) => {
+    const f = await fixture()
+    const [outside, excluded] = await reports([
+      f.record,
+      {
+        subject: f.account,
+        reasonType: com.atproto.moderation.defs.ReasonRude,
+      },
+    ])
+    await setStatus(outside.id, 'assigned')
+    await setStatus(excluded.id, 'escalated')
+    const before = await snapshotReports([outside, excluded])
+
+    expect(
+      (
+        await closeReports({
+          subject: f.did,
+          reportId: outside.id,
+          reportTypes: [com.atproto.moderation.defs.ReasonSpam],
+        })
+      ).data,
+    ).toEqual({ closedCount: 0, reportIds: [] })
+    expect(
+      (
+        await closeReports({
+          subject: f.did,
+          reportId: excluded.id,
+          excludedReportTypes: [com.atproto.moderation.defs.ReasonRude],
+        })
+      ).data,
+    ).toEqual({ closedCount: 0, reportIds: [] })
+    await expectUnchanged(before)
+
+    expect(
+      (await closeReports({ subject: f.did, reportId: excluded.id })).data,
+    ).toEqual({
+      closedCount: 1,
+      reportIds: [excluded.id],
+    })
+  })
+
+  it.for([undefined, false])(
+    'keeps account closure exact when includeAllOwned is %s',
+    async (
+      includeAllOwned,
+      { closing: { closeReports, fixture, reports, detail } },
+    ) => {
+      const f = await fixture()
+      const [selected, ...untouched] = await reports([
+        f.account,
+        f.record,
+        f.message,
+        f.conversation,
+      ])
+      expect(
+        (await closeReports({ subject: f.did, includeAllOwned })).data,
+      ).toEqual({ closedCount: 1, reportIds: [selected.id] })
+      for (const r of untouched)
+        expect((await detail(r.id)).status).toBe('open')
+    },
+  )
+
+  it.for([undefined, false])(
+    'keeps record closure exact when includeAllOwned is %s',
+    async (
+      includeAllOwned,
+      { closing: { closeReports, fixture, reports, detail } },
+    ) => {
+      const f = await fixture()
+      const [selected, ...untouched] = await reports([
+        f.record,
+        f.account,
+        f.message,
+        f.conversation,
+      ])
+      expect(
+        (await closeReports({ subject: f.record.uri, includeAllOwned })).data,
+      ).toEqual({ closedCount: 1, reportIds: [selected.id] })
+      for (const r of untouched)
+        expect((await detail(r.id)).status).toBe('open')
+    },
+  )
+
+  it('closes every same-DID subject from an account input and isolates shared chat IDs', async ({
+    closing: { closeReports, listActivities, fixture, reports, detail },
+  }) => {
+    const f = await fixture()
+    const foreign = await fixture()
+    const created = await reports([
+      f.account,
+      f.record,
+      f.message,
+      f.conversation,
+      foreign.account,
+      foreign.record,
+      foreign.message,
+      foreign.conversation,
+    ])
+    const selected = created.slice(0, 4)
+    const untouched = created.slice(4)
+    const input = {
+      subject: f.did,
+      includeAllOwned: true,
+      internalNote: 'Reports reviewed',
+      isAutomated: true,
     }
+    const { data } = await closeReports(input)
+    expect(data.closedCount).toBe(selected.length)
+    expect(data.reportIds.sort()).toEqual(selected.map((r) => r.id).sort())
+    for (const r of selected) {
+      const view = await detail(r.id)
+      expect(view.status).toBe('closed')
+      expect(view.actionEventIds ?? []).toEqual([])
+      expect(await listActivities(r.id)).toEqual([
+        expect.objectContaining({
+          internalNote: 'Reports reviewed',
+          isAutomated: true,
+        }),
+      ])
+    }
+    for (const r of untouched) {
+      expect((await detail(r.id)).status).toBe('open')
+      expect(await listActivities(r.id)).toHaveLength(0)
+    }
+    expect((await closeReports(input)).data).toEqual({
+      closedCount: 0,
+      reportIds: [],
+    })
   })
 
-  it('filters by report types', async () => {
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.carol },
-      ComAtprotoModerationDefs.REASONSPAM,
-    )
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.carol },
-      ComAtprotoModerationDefs.REASONMISLEADING,
-    )
-
-    const { data } = await closeReports({
-      subject: sc.dids.carol,
-      reportTypes: [ComAtprotoModerationDefs.REASONSPAM],
-    })
-    expect(data.closedCount).toBe(1)
-
-    const stillOpen = await queryReports({
-      status: 'open',
-      subject: sc.dids.carol,
-    })
-    expect(stillOpen).toHaveLength(1)
-    expect(stillOpen[0].reportType).toBe(
-      ComAtprotoModerationDefs.REASONMISLEADING,
-    )
-  })
-
-  it('scopes to record-level reports when subject is an AT-URI', async () => {
-    const post = sc.posts[sc.dids.alice][0].ref
-    await reportSubject(
-      {
-        $type: 'com.atproto.repo.strongRef',
-        uri: post.uriStr,
-        cid: post.cidStr,
-      },
-      ComAtprotoModerationDefs.REASONSPAM,
-    )
-    // account-level report on the same DID should not be touched
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.alice },
-      ComAtprotoModerationDefs.REASONSPAM,
-    )
-
-    const { data } = await closeReports({ subject: post.uriStr })
-    expect(data.closedCount).toBe(1)
-
-    const accountReports = await queryReports({
-      status: 'open',
-      subject: sc.dids.alice,
-    })
-    expect(accountReports).toHaveLength(1)
-  })
-
-  it('scopes message, conversation, and account reports independently', async () => {
-    const convoId = 'close-reports-convo'
-    const messageId = 'close-reports-message'
-    const convoUri = `at://${sc.dids.dan}/chat.bsky.convo/${convoId}`
-    const messageUri = `at://${sc.dids.dan}/chat.bsky.convo.message/${messageId}`
-
-    await sc.createReport({
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'chat.bsky.convo.defs#messageRef',
-        did: sc.dids.dan,
-        convoId,
-        messageId,
-      },
-      reportedBy: sc.dids.bob,
-    })
-    await sc.createReport({
-      reasonType: ComAtprotoModerationDefs.REASONSPAM,
-      subject: {
-        $type: 'chat.bsky.convo.defs#convoRef',
-        did: sc.dids.dan,
-        convoId,
-      },
-      reportedBy: sc.dids.bob,
-    })
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.dan },
-      ComAtprotoModerationDefs.REASONSPAM,
-    )
-    await network.processAll()
-
-    const accountResult = await closeReports({ subject: sc.dids.dan })
-    expect(accountResult.data.closedCount).toBe(1)
-
-    const messageResult = await closeReports({ subject: messageUri })
-    expect(messageResult.data.closedCount).toBe(1)
-
-    const convoResult = await closeReports({ subject: convoUri })
-    expect(convoResult.data.closedCount).toBe(1)
-  })
-
-  it('returns zero when no reports match', async () => {
-    const { data } = await closeReports({
-      subject: 'did:plc:doesnotexistanywhere',
-    })
-    expect(data.closedCount).toBe(0)
-    expect(data.reportIds).toEqual([])
-  })
-
-  it('rejects a subject that is neither a DID nor an AT-URI', async () => {
-    await expect(
-      closeReports({ subject: 'https://example.com' }),
-    ).rejects.toMatchObject({ error: 'InvalidRequest' })
-  })
-
-  it('closes queued reports too', async () => {
-    await reportSubject(
-      { $type: 'com.atproto.admin.defs#repoRef', did: sc.dids.dan },
-      ComAtprotoModerationDefs.REASONSPAM,
-    )
-    const [report] = await queryReports({
-      status: 'open',
-      subject: sc.dids.dan,
-    })
-    await agent.tools.ozone.report.createActivity(
-      {
-        reportId: report.id,
-        activity: { $type: `${DEFS}#queueActivity` },
-      },
-      {
-        encoding: 'application/json',
-        headers: await network.ozone.modHeaders(
-          ids.ToolsOzoneReportCreateActivity,
-          'admin',
+  it.for(['record', 'message', 'conversation'] as const)(
+    'rejects includeAllOwned for a %s AT-URI without closing any reports',
+    async (
+      kind,
+      { closing: { closeReports, listActivities, fixture, reports, detail } },
+    ) => {
+      const f = await fixture()
+      const [selected, ...untouched] = await reports([
+        f[kind],
+        ...[f.account, f.record, f.message, f.conversation].filter(
+          (subject) => subject !== f[kind],
         ),
-      },
-    )
-
-    const { data } = await closeReports({ subject: sc.dids.dan })
-    expect(data.closedCount).toBe(1)
-    expect(data.reportIds).toEqual([report.id])
-  })
+      ])
+      const subject =
+        kind === 'record'
+          ? f.record.uri
+          : kind === 'message'
+            ? `at://${f.did}/${CHAT_MESSAGE_COLLECTION}/${f.message.messageId}`
+            : `at://${f.did}/${CHAT_CONVO_COLLECTION}/${f.conversation.convoId}`
+      await expect(
+        closeReports({ subject, includeAllOwned: true }),
+      ).rejects.toMatchObject({
+        error: 'InvalidRequest',
+        message: 'includeAllOwned is only valid for account subjects',
+      })
+      for (const r of [selected, ...untouched]) {
+        expect((await detail(r.id)).status).toBe('open')
+        expect(await listActivities(r.id)).toHaveLength(0)
+      }
+      expect(
+        (await closeReports({ subject, includeAllOwned: false })).data,
+      ).toEqual({ closedCount: 1, reportIds: [selected.id] })
+      for (const r of untouched)
+        expect((await detail(r.id)).status).toBe('open')
+    },
+  )
 })
