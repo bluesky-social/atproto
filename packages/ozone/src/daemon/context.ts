@@ -15,6 +15,7 @@ import { ScheduledActionService } from '../scheduled-action/service.js'
 import { SettingService } from '../setting/service.js'
 import { TeamService } from '../team/index.js'
 import { getSigningKeyId } from '../util.js'
+import { VerificationService } from '../verification/service.js'
 import { EventPusher } from './event-pusher.js'
 import { EventReverser } from './event-reverser.js'
 import { QueueRouter } from './queue-router.js'
@@ -143,7 +144,7 @@ export class DaemonContext {
     const verificationListener =
       cfg.verifier && cfg.jetstreamUrl
         ? new VerificationListener(
-            db,
+            VerificationService.creator()(db),
             cfg.jetstreamUrl,
             cfg.verifier?.issuersToIndex,
           )

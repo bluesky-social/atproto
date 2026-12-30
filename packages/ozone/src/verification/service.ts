@@ -1,4 +1,4 @@
-import type { Selectable } from 'kysely'
+import { type Selectable, sql } from 'kysely'
 import {
   type $Typed,
   type AtUriString,
@@ -191,28 +191,36 @@ export class VerificationService {
     return entry?.cursor || null
   }
 
-  createFirehoseCursor() {
-    return this.db.db
+  /** Save the initial replay position if one does not already exist. */
+  async initializeFirehoseCursor(cursor: number) {
+    const initialized = await this.db.db
       .insertInto('firehose_cursor')
-      .values({
-        service: 'verification',
-        cursor: null,
-      })
-      .onConflict((oc) => oc.doNothing())
-      .execute()
+      .values({ service: 'verification', cursor })
+      .onConflict((oc) =>
+        oc
+          .column('service')
+          .doUpdateSet({ cursor })
+          .where('firehose_cursor.cursor', 'is', null),
+      )
+      .returning('cursor')
+      .executeTakeFirst()
+    return initialized !== undefined
   }
 
   async updateFirehoseCursor(cursor: number) {
-    const updated = await this.db.db
-      .updateTable('firehose_cursor')
-      .set({ cursor })
-      .where('service', '=', 'verification')
-      .where((eb) =>
-        eb.or([eb('cursor', '<', cursor), eb('cursor', 'is', null)]),
+    // @NOTE A retry after a lost acknowledgement must return the durable
+    // position even when this write did not advance it.
+    const saved = await this.db.db
+      .insertInto('firehose_cursor')
+      .values({ service: 'verification', cursor })
+      .onConflict((oc) =>
+        oc.column('service').doUpdateSet({
+          cursor: sql<number>`greatest(firehose_cursor.cursor, excluded.cursor)`,
+        }),
       )
-      .returningAll()
-      .executeTakeFirst()
-
-    return updated?.cursor
+      .returning('cursor')
+      .$narrowType<{ cursor: number }>()
+      .executeTakeFirstOrThrow()
+    return saved.cursor
   }
 }
