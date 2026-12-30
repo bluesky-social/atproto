@@ -1,5 +1,11 @@
 # @atproto/api
 
+## 0.35.0
+
+### Minor Changes
+
+- [#5767](https://github.com/bluesky-social/atproto/pull/5767) [`a533e38`](https://github.com/bluesky-social/atproto/commit/a533e382d8972d0c201b83738093aba815dbf714) Thanks [@gcwill70](https://github.com/gcwill70)! - Accept report targeting when scheduling takedowns. Reports are closed immediately but are reopened if failures occur during execution.
+
 ## 0.34.3
 
 ### Patch Changes
