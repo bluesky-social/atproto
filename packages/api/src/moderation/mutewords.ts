@@ -132,7 +132,7 @@ export function matchMuteWords({
          * allow e.g. `and/or` should not match `Andor`.
          */
         if (/[/]+/.test(wordTrimmedPunctuation)) {
-          continue outer
+          continue
         }
 
         const spacedWord = wordTrimmedPunctuation.replace(/\p{P}+/gu, ' ')
