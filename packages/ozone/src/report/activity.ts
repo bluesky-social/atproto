@@ -8,7 +8,10 @@ import { currentDatetimeString } from '@atproto/lex-schema'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import type { Database } from '../db/index.js'
 import { TimeIdKeyset, paginate } from '../db/pagination.js'
-import { tools } from '../lexicons/index.js'
+import { jsonb } from '../db/types.js'
+import { publicActionType } from '../inbox/action.js'
+import { chat, com, tools } from '../lexicons/index.js'
+import type { QueueAccess } from '../queue/access.js'
 import {
   AlreadyInTargetState,
   InvalidStateTransition,
@@ -47,6 +50,11 @@ export type CreateActivityParams = {
   createdBy: DidString
   inboxStartAt?: DatetimeString
   inboxPushEnabled?: boolean
+  closure?: {
+    actionEventId?: number
+    overrideActiveReview?: boolean
+    queueAccess: QueueAccess
+  }
 }
 
 export async function createReportActivity(
@@ -61,6 +69,7 @@ export async function createReportActivity(
     publicNote,
     isAutomated = false,
     createdBy,
+    closure,
   } = params
 
   const metadata = getActivityMetadata(params.meta)
@@ -70,6 +79,9 @@ export async function createReportActivity(
       'Exactly one of reportId or eventId must be provided',
     )
   }
+  if (closure && activityType !== 'closeActivity') {
+    throw new InvalidRequestError('Closure options require a close activity')
+  }
 
   const createActivity = async (dbTxn: Database) => {
     // Lock the report row for the duration of the transaction to prevent
@@ -78,7 +90,14 @@ export async function createReportActivity(
     // locks at most one row.
     const report = await dbTxn.db
       .selectFrom('report')
-      .select(['id', 'status', 'reportType'])
+      .select([
+        'id',
+        'status',
+        'reportType',
+        'eventId',
+        'queueId',
+        'actionEventIds',
+      ])
       .where((eb) =>
         reportId !== undefined
           ? eb('id', '=', reportId)
@@ -87,7 +106,10 @@ export async function createReportActivity(
       .forUpdate()
       .executeTakeFirst()
 
-    if (!report) {
+    if (
+      !report ||
+      (closure && !closure.queueAccess.canAccessQueue(report.queueId ?? -1))
+    ) {
       throw new InvalidRequestError(
         reportId !== undefined
           ? `Report ${reportId} not found`
@@ -95,7 +117,6 @@ export async function createReportActivity(
         'ReportNotFound',
       )
     }
-
     let result
     try {
       result = handleReportUpdate(report.status, {
@@ -112,6 +133,30 @@ export async function createReportActivity(
       throw err
     }
 
+    if (
+      closure &&
+      !closure.overrideActiveReview &&
+      (report.status === 'assigned' ||
+        report.status === 'escalated' ||
+        (await dbTxn.db
+          .selectFrom('moderator_assignment')
+          .select('id')
+          .where('reportId', '=', report.id)
+          .where('endAt', 'is', null)
+          .limit(1)
+          .executeTakeFirst()))
+    ) {
+      throw new InvalidRequestError(
+        'Report is under active review',
+        'ReportUnderReview',
+      )
+    }
+
+    const actionEventId = closure?.actionEventId
+    if (actionEventId !== undefined) {
+      await assertActionMatchesReport(dbTxn, report.eventId, actionEventId)
+    }
+    const actionEventIds = report.actionEventIds ?? []
     const now = currentDatetimeString()
 
     if (result.nextStatus !== null) {
@@ -126,7 +171,13 @@ export async function createReportActivity(
       }
       await dbTxn.db
         .updateTable('report')
-        .set(updateSet)
+        .set({
+          ...updateSet,
+          ...(actionEventId !== undefined &&
+            actionEventIds.at(-1) !== actionEventId && {
+              actionEventIds: jsonb([...actionEventIds, actionEventId]),
+            }),
+        })
         .where('id', '=', report.id)
         .execute()
     }
@@ -144,13 +195,15 @@ export async function createReportActivity(
             ? {
                 ...metadata,
                 ...(activityType === 'closeActivity'
-                  ? {
-                      resolution: 'noAction',
-                      ...(report.reportType ===
-                      tools.ozone.report.defs.ReasonAppeal
-                        ? { appealOutcome: 'denied' }
-                        : {}),
-                    }
+                  ? actionEventId !== undefined
+                    ? { resolution: 'linked', actionEventId }
+                    : {
+                        resolution: 'noAction',
+                        ...(report.reportType ===
+                        tools.ozone.report.defs.ReasonAppeal
+                          ? { appealOutcome: 'denied' }
+                          : {}),
+                      }
                   : {}),
               }
             : null,
@@ -178,6 +231,75 @@ export async function createReportActivity(
     return activity
   }
   return db.isTransaction ? createActivity(db) : db.transaction(createActivity)
+}
+
+async function assertActionMatchesReport(
+  db: Database,
+  reportEventId: number,
+  actionEventId: number,
+): Promise<void> {
+  const action = await db.db
+    .selectFrom('moderation_event as action')
+    .innerJoin('moderation_event as intake', (join) =>
+      join.on('intake.id', '=', reportEventId),
+    )
+    .select([
+      'action.action',
+      'action.subjectType',
+      'action.durationInHours',
+      'action.createLabelVals',
+      'action.negateLabelVals',
+    ])
+    .where('action.id', '=', actionEventId)
+    .where(
+      'intake.action',
+      '=',
+      tools.ozone.moderation.defs.modEventReport.$type,
+    )
+    .whereRef('action.subjectDid', '=', 'intake.subjectDid')
+    .where((eb) =>
+      eb.or([
+        eb('action.subjectType', '=', com.atproto.admin.defs.repoRef.$type),
+        eb.and([
+          eb('action.subjectType', '=', eb.ref('intake.subjectType')),
+          eb(
+            'action.subjectUri',
+            'is not distinct from',
+            eb.ref('intake.subjectUri'),
+          ),
+          eb(
+            'action.subjectCid',
+            'is not distinct from',
+            eb.ref('intake.subjectCid'),
+          ),
+          eb(
+            'action.subjectMessageId',
+            'is not distinct from',
+            eb.ref('intake.subjectMessageId'),
+          ),
+          eb(
+            'action.subjectConvoId',
+            'is not distinct from',
+            eb.ref('intake.subjectConvoId'),
+          ),
+        ]),
+      ]),
+    )
+    .executeTakeFirst()
+  if (
+    !action ||
+    (!publicActionType(action) &&
+      !(
+        action.action ===
+          tools.ozone.moderation.defs.modEventReverseTakedown.$type &&
+        action.subjectType !== chat.bsky.convo.defs.messageRef.$type
+      ))
+  ) {
+    throw new InvalidRequestError(
+      'actionEventId must reference an action on the reported subject or its owning account',
+      'InvalidActionEvent',
+    )
+  }
 }
 
 export type BulkActivityInsert = {

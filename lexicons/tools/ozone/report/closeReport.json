@@ -1,0 +1,57 @@
+{
+  "lexicon": 1,
+  "id": "tools.ozone.report.closeReport",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Close a report as actioned with provided `actionEventId` or no-action if it is omitted.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["reportId"],
+          "properties": {
+            "reportId": { "type": "integer", "minimum": 1 },
+            "actionEventId": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "An existing action on the reported subject or its owning account. The action may predate the report. The link records the outcome without applying the action again."
+            },
+            "overrideActiveReview": {
+              "type": "boolean",
+              "default": false,
+              "description": "Allow closing an assigned or escalated report."
+            },
+            "internalNote": {
+              "type": "string",
+              "description": "Optional moderator-only note recorded on the closure."
+            },
+            "isAutomated": { "type": "boolean", "default": false },
+            "meta": {
+              "type": "unknown",
+              "description": "Optional metadata for the close activity. The server controls lifecycle and resolution fields."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["closed"],
+          "properties": {
+            "closed": {
+              "type": "boolean",
+              "description": "True when the report transitioned to closed. False when the report is already closed or the active review guard applies."
+            }
+          }
+        }
+      },
+      "errors": [
+        { "name": "ReportNotFound" },
+        { "name": "InvalidActionEvent" },
+        { "name": "InvalidStateTransition" }
+      ]
+    }
+  }
+}
