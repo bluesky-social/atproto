@@ -204,7 +204,7 @@ export class RequestLimiter {
 
 /**
  * An undici interceptor that holds each request until the limiter grants it,
- * or `undefined` when `options` sets no limit. Inside the retry interceptor,
+ * or `undefined` when `options` sets no limit. Inside a retry interceptor,
  * it sees every attempt, so retries count against the limit too.
  *
  * A request keeps its in-flight slot only while the service is working on it:

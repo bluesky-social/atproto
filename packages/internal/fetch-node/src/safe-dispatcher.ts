@@ -1,17 +1,8 @@
 import type { WebSocket } from 'node:http'
 import type { LookupFunction } from 'node:net'
-import {
-  Agent as Undici6Agent,
-  interceptors as undici6Interceptors,
-} from 'undici_v6' // NodeJS 22
-import {
-  Agent as Undici7Agent,
-  interceptors as undici7Interceptors,
-} from 'undici_v7' // NodeJS 24
-import {
-  Agent as Undici8Agent,
-  interceptors as undici8Interceptors,
-} from 'undici_v8' // NodeJS 26
+import { Agent as Undici6Agent } from 'undici_v6' // NodeJS 22
+import { Agent as Undici7Agent } from 'undici_v7' // NodeJS 24
+import { Agent as Undici8Agent } from 'undici_v8' // NodeJS 26
 import {
   DEFAULT_FORBIDDEN_DOMAIN_NAMES,
   type ProtocolConfig,
@@ -33,7 +24,7 @@ import {
 import { type UrlCheck, urlCheckInterceptor } from './interceptors/url-check.js'
 import { createLimitedLookup } from './lookup.js'
 import { checkUnicastPolicy, createUnicastLookup } from './unicast.js'
-import { compareVersions, isDefined, isFunction, parseVersion } from './util.js'
+import { isDefined, isFunction, parseVersion } from './util.js'
 
 // The part of the interceptors' API that the options and the errors of
 // {@link buildSafeDispatcher} expose.
@@ -58,14 +49,6 @@ export type Dispatcher = NonNullable<
     { dispatcher?: unknown; protocols?: unknown }
   >['dispatcher']
 >
-
-export type SafeDispatcherRetryOptions = {
-  maxRetries: number
-  /** Defaults to undici's: the idempotent methods. */
-  methods?: string[]
-  /** Defaults to undici's. `[]` retries on connection errors only. */
-  statusCodes?: number[]
-}
 
 export type SafeDispatcherOptions = {
   allowH2?: boolean
@@ -160,12 +143,6 @@ export type SafeDispatcherOptions = {
 
   /** Limits how fast, and how many at once, requests are sent. */
   limiter?: RequestLimiterOptions
-
-  /**
-   * Retries a failed request. Each attempt goes through {@link checkUrl} and
-   * {@link limiter} again.
-   */
-  retry?: SafeDispatcherRetryOptions
 }
 
 /**
@@ -199,20 +176,8 @@ export function buildSafeDispatcher({
   useSystemDnsLookup = false,
   lookup,
   checkUrl,
-  limiter,
-  retry,
+  limiter: limiterOptions,
 }: SafeDispatcherOptions = {}): Dispatcher {
-  // @NOTE we parse here instead of top-level to allow version mocking in tests.
-  const nodeUndiciVersion = parseVersion(process.versions.undici)
-
-  if (
-    !nodeUndiciVersion ||
-    // https://github.com/nodejs/undici/pull/2928
-    compareVersions(nodeUndiciVersion, [6, 11, 1]) < 0
-  ) {
-    throw new Error('@atproto-labs/fetch-node requires Node.js 20.6+')
-  }
-
   const connectLookup = !allowPrivateIps
     ? createUnicastLookup({
         lookup:
@@ -233,37 +198,32 @@ export function buildSafeDispatcher({
     connect: connectLookup ? { lookup: connectLookup } : undefined,
   }
 
-  // @NOTE Because this is used by security features, we don't want to fallback
-  // to using Agent8 to "future proof" this package. Although future version of
-  // undici may have a backwards compatible dispatcher interface, we don't want
-  // to assume that and risk a security issue.
-  // @NOTE `retry` is cast because each major types its methods on its own.
-  const [agent, retryInterceptor] =
-    nodeUndiciVersion[0] === 6
-      ? [
-          new Undici6Agent(agentOptions),
-          retry && undici6Interceptors.retry(retry as never),
-        ]
-      : nodeUndiciVersion[0] === 7
-        ? [
-            new Undici7Agent(agentOptions),
-            retry && undici7Interceptors.retry(retry as never),
-          ]
-        : nodeUndiciVersion[0] === 8
-          ? [
-              new Undici8Agent(agentOptions),
-              retry && undici8Interceptors.retry(retry as never),
-            ]
-          : []
+  // @NOTE we parse here instead of top-level to allow version mocking in tests.
+  const bundledUndiciVersion = parseVersion(process.versions.undici)
 
-  if (!agent) {
+  // @NOTE Because we use the returned agent as "dispatcher" for fetch (we could
+  // also setGlobalDispatcher with it), and because, per it's documentation, the
+  // dispatcher interface may change between major versions, we must select the
+  // agent that matches the bundled undici version exactly. We could make this
+  // optional.
+  const agent =
+    bundledUndiciVersion?.[0] === 6
+      ? new Undici6Agent(agentOptions)
+      : bundledUndiciVersion?.[0] === 7
+        ? new Undici7Agent(agentOptions)
+        : bundledUndiciVersion?.[0] === 8
+          ? new Undici8Agent(agentOptions)
+          : undefined
+
+  if (!bundledUndiciVersion || !agent) {
     throw new Error(
       'This version of @atproto-labs/fetch-node does not support your version of undici. Please upgrade @atproto-labs/fetch-node, and use a version of NodeJS that uses undici 6, 7, or 8 internally.',
     )
   }
 
-  const handler: DispatchInterceptor | undefined =
-    limiter && limiterInterceptor(limiter)
+  const limiter: DispatchInterceptor | undefined = limiterOptions
+    ? limiterInterceptor(limiterOptions)
+    : undefined
 
   const urlCheck = buildUrlCheck([
     checkUrl,
@@ -274,20 +234,20 @@ export function buildSafeDispatcher({
   ])
 
   // Composed in list order, the first one innermost. The url check is outside
-  // the limiter, so that a refused origin takes no slot, and the retry outside
-  // both, so that each attempt is checked and limited.
-  const composed = [
+  // the limiter, so that a refused origin takes no slot.
+  const interceptors = [
     // undici 6 uses an older handler API on both sides of an interceptor. The
     // url check passes the handler on as it is, and needs no translation.
-    handler && nodeUndiciVersion[0] === 6
-      ? legacyInterceptor(handler)
-      : handler,
-    urlCheck && urlCheckInterceptor(urlCheck),
-    retryInterceptor,
+    limiter && bundledUndiciVersion[0] === 6
+      ? legacyInterceptor(limiter)
+      : limiter,
+    urlCheck ? urlCheckInterceptor(urlCheck) : undefined,
   ].filter(isDefined)
 
-  // @ts-expect-error Undici 6 types method as HttpMethod
-  if (composed.length === 0) return agent
+  if (interceptors.length === 0) {
+    // @ts-expect-error Undici 6 types method as HttpMethod
+    return agent
+  }
 
   // @NOTE Feature-detected rather than gated on a version number: `compose()`
   // landed partway through the undici 6.x line, and guessing the exact
@@ -301,7 +261,7 @@ export function buildSafeDispatcher({
 
   // @ts-expect-error Undici agents from different versions are not compatible
   // with each other
-  return agent.compose(composed)
+  return agent.compose(interceptors)
 }
 
 /** The checks in order: the first reason one of them gives wins. */

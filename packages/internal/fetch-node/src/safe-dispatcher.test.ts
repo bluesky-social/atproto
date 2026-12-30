@@ -111,7 +111,7 @@ describe(buildSafeDispatcher, () => {
       expect(granted).toHaveBeenCalledTimes(2)
     })
 
-    it('does not retry a request that the limiter turns away', async () => {
+    it('turns away a request over the limit with RequestLimitExceededError', async () => {
       let answer: (() => void) | undefined
       await using server = await startServer((_req, res) => {
         answer = () => res.end('ok')
@@ -126,7 +126,6 @@ describe(buildSafeDispatcher, () => {
             maxQueuedRequests: 0,
             onRejected: rejected,
           },
-          retry: { maxRetries: 2, methods: ['GET'] },
         }),
         (d) => d.destroy(),
       )
@@ -173,17 +172,8 @@ describe(buildSafeDispatcher, () => {
       expect(rejected).not.toHaveBeenCalled()
     })
 
-    it('checks the url before the limiter, and retries outside both', async () => {
-      // Drops the first connection without answering.
-      let dropped = false
-      await using server = await startServer((req, res) => {
-        if (!dropped) {
-          dropped = true
-          req.socket.destroy()
-        } else {
-          res.end('ok')
-        }
-      })
+    it('checks the url before the limiter', async () => {
+      await using server = await startServer((_req, res) => res.end('ok'))
       const log: string[] = []
       await using stack = new AsyncDisposableStack()
       const dispatcher = stack.adopt(
@@ -194,7 +184,6 @@ describe(buildSafeDispatcher, () => {
             return port === '1' ? 'Refused port' : undefined
           },
           limiter: { ...oneAtATime, onGranted: () => log.push('grant') },
-          retry: { maxRetries: 1, methods: ['GET'], statusCodes: [] },
         }),
         (d) => d.destroy(),
       )
@@ -205,8 +194,7 @@ describe(buildSafeDispatcher, () => {
         method: 'GET',
       })
       expect(await res.body.text()).toBe('ok')
-      expect(server.arrivals()).toBe(2)
-      expect(log).toEqual(['check', 'grant', 'check', 'grant'])
+      expect(log).toEqual(['check', 'grant'])
 
       // A refused origin takes no slot.
       log.length = 0
@@ -428,24 +416,27 @@ describe(buildSafeDispatcher, () => {
     })
   })
 
-  test.each(['6.11.0', '5.28.4', '9.0.0', ''])(
-    'refuses undici %o',
-    (version) => {
+  test.each(['5.28.4', '9.0.0', ''])('refuses undici %o', (version) => {
+    using _ = vi
+      .spyOn(process.versions, 'undici', 'get')
+      .mockReturnValue(version)
+
+    expect(() => buildSafeDispatcher()).toThrowError(
+      'does not support your version of undici',
+    )
+  })
+
+  // The minor version is checked by createDispatcherFetch(), which needs it.
+  test.each(['6.0.0', '7.0.0', '8.0.0'])(
+    'accepts undici %o',
+    async (version) => {
       using _ = vi
         .spyOn(process.versions, 'undici', 'get')
         .mockReturnValue(version)
 
-      expect(() => buildSafeDispatcher()).toThrowError()
+      await buildSafeDispatcher().destroy()
     },
   )
-
-  it('accepts undici 6.11.1, the oldest it supports', async () => {
-    using _ = vi
-      .spyOn(process.versions, 'undici', 'get')
-      .mockReturnValue('6.11.1')
-
-    await buildSafeDispatcher().destroy()
-  })
 })
 
 /** One request in flight, the others queued. */

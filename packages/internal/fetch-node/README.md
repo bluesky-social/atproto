@@ -45,7 +45,6 @@ Hostnames are resolved with `createResolverLookup()`, which queries DNS through 
 
 - `checkUrl(url)`: a check of your own, which runs first. It receives the origin of each request, redirects included, and returns a reason string to refuse it or `undefined` to allow it.
 - `limiter`: limits how many requests are sent per second and at once. A request it turns away fails with `RequestLimitExceededError`, whose `retryAfterMs` says when to retry.
-- `retry`: retries a request that failed. Each attempt goes through the checks and the limiter again.
 
 `createDispatcherFetch(dispatcher, fetch?)` returns a `fetch()` that sends every request, redirects included, through `dispatcher`. It does not own `dispatcher`: destroy the dispatcher yourself.
 

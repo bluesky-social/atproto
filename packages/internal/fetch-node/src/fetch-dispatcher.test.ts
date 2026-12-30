@@ -2,9 +2,9 @@ import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Agent as Undici8Agent } from 'undici_v8'
-import { assert, describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, test, vi } from 'vitest'
 import { createDispatcherFetch } from './fetch-dispatcher.js'
-import { buildSafeDispatcher } from './safe-dispatcher.js'
+import { type Dispatcher, buildSafeDispatcher } from './safe-dispatcher.js'
 
 type TestServer = AsyncDisposable & { url: string }
 
@@ -109,5 +109,26 @@ describe(createDispatcherFetch, () => {
 
     expect(fetch).not.toHaveProperty('destroy')
     await expect((await fetch(server.url)).text()).resolves.toBe('ok')
+  })
+
+  // A dispatcher that is never used: the version is checked first.
+  const unused = {} as Dispatcher
+
+  test.each(['6.11.0', '5.28.4', ''])('refuses undici %o', (version) => {
+    using _ = vi
+      .spyOn(process.versions, 'undici', 'get')
+      .mockReturnValue(version)
+
+    expect(() => createDispatcherFetch(unused)).toThrowError(
+      'requires undici 6.11.1+',
+    )
+  })
+
+  it('accepts undici 6.11.1, the oldest it supports', () => {
+    using _ = vi
+      .spyOn(process.versions, 'undici', 'get')
+      .mockReturnValue('6.11.1')
+
+    expect(createDispatcherFetch(unused)).toBeTypeOf('function')
   })
 })

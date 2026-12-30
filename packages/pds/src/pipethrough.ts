@@ -59,16 +59,6 @@ export function buildProxyAgent(options: BuildProxyAgentOptions): Dispatcher {
     forbiddenDomainNames: options.disableSsrfProtection ? [] : undefined,
     useSystemDnsLookup: options.useSystemDnsLookup,
     limiter: options?.limiter,
-    // A retried attempt counts against the limit like any other request on
-    // the wire.
-    retry:
-      options.maxRetries > 0
-        ? {
-            maxRetries: options.maxRetries,
-            methods: ['GET', 'HEAD'],
-            statusCodes: [], // Only retry on socket errors
-          }
-        : undefined,
   })
 }
 

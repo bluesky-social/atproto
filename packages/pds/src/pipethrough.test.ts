@@ -25,7 +25,6 @@ const proxyConfig: ProxyConfig = {
   bodyTimeout: 30e3,
   timeout: 60e3,
   maxResponseSize: 1024,
-  maxRetries: 1,
   preferCompressed: false,
 }
 
@@ -34,12 +33,10 @@ const it = test
   .extend('upstream', async ({}, { onCleanup }) => {
     await using stack = new AsyncDisposableStack()
     let arrivals = 0
-    // Drops the first connection without answering, which the agent retries.
     const server = stack.use(
-      http.createServer((req, res) => {
+      http.createServer((_req, res) => {
         arrivals++
-        if (arrivals === 1) req.socket.destroy()
-        else res.end('ok')
+        res.end('ok')
       }),
     )
     await once(server.listen(0, '127.0.0.1'), 'listening')
@@ -57,8 +54,8 @@ const it = test
     }
   })
 
-// buildSafeDispatcher() builds an Agent, and its retry interceptor, of the
-// undici major that Node.js bundles.
+// buildSafeDispatcher() builds an Agent of the undici major that Node.js
+// bundles.
 describe.each(['6.29.1', '7.30.1', '8.12.3'])(
   'buildProxyAgent with undici %s',
   (version) => {
@@ -68,39 +65,15 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
         .mockReturnValue(version)
       return () => spy.mockRestore()
     })
-    it('takes a limiter grant for every attempt, retries included', async ({
-      upstream: { origin, arrivals },
-    }) => {
-      let grants = 0
-      await using stack = new AsyncDisposableStack()
-      const agent = stack.adopt(
-        buildProxyAgent({
-          ...proxyConfig,
-          limiter: {
-            maxRequestsPerSecond: 0,
-            maxConcurrentRequests: 100,
-            maxQueuedRequests: 0,
-            maxQueueMs: 0,
-            onGranted: () => grants++,
-          },
-        }),
-        (agent) => agent.close(),
-      )
-      const res = await agent.request({ origin, path: '/', method: 'GET' })
-      await res.body.text()
 
-      expect(arrivals()).toBe(2)
-      expect(grants).toBe(2)
-    })
-
-    it('does not retry a request the limiter turned away', async ({
+    it('turns away a request over the limit', async ({
       upstream: { origin, arrivals },
     }) => {
       let grants = 0
       const rejections: string[] = []
       await using stack = new AsyncDisposableStack()
-      // One grant a second and no queue: the first attempt takes the grant, and
-      // the retry of the dropped connection is turned away.
+      // One grant a second and no queue: the first request takes the grant,
+      // and the second is turned away.
       const agent = stack.adopt(
         buildProxyAgent({
           ...proxyConfig,
@@ -116,13 +89,15 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
         (agent) => agent.close(),
       )
 
+      const res = await agent.request({ origin, path: '/', method: 'GET' })
+      expect(await res.body.text()).toBe('ok')
+
       await expect(
         agent.request({ origin, path: '/', method: 'GET' }),
       ).rejects.toBeInstanceOf(RequestLimitExceededError)
 
       expect(arrivals()).toBe(1)
       expect(grants).toBe(1)
-      // A retry of the rejection would be a second one.
       expect(rejections).toEqual(['queue_full'])
     })
   },
@@ -219,8 +194,6 @@ describe('buildProxyAgent hostname resolution', () => {
       ...proxyConfig,
       disableSsrfProtection: false,
       useSystemDnsLookup: true,
-      // A retry would queue another lookup, never answered
-      maxRetries: 0,
     }
     await using stack = new AsyncDisposableStack()
     const agents = [0, 1].map(() =>

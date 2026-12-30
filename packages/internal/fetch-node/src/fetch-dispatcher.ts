@@ -7,6 +7,7 @@ import {
   extractUrl,
 } from '@atproto-labs/fetch'
 import type { Dispatcher } from './safe-dispatcher.js'
+import { compareVersions, parseVersion } from './util.js'
 
 /**
  * A `fetch()` that sends every request it issues, including every redirect
@@ -28,11 +29,26 @@ import type { Dispatcher } from './safe-dispatcher.js'
  * @note The refusal comes once `fetch` answers: a `fetch` that ignores the
  * `dispatcher` has already sent the request. It keeps the response from its
  * caller, and makes such a `fetch` fail every request it is used for.
+ *
+ * @note This helper is unable to verify that the provided dispatcher matches
+ * the bundled undici version. It assumes that the caller provides a compatible
+ * dispatcher.
  */
 export function createDispatcherFetch<C = FetchContext>(
   dispatcher: Dispatcher,
   fetch: Fetch<C> = globalThis.fetch,
 ): Fetch<C> {
+  // @NOTE we parse here instead of top-level to allow version mocking in tests.
+  const bundledUndiciVersion = parseVersion(process.versions.undici)
+
+  // https://github.com/nodejs/undici/pull/2928
+  if (
+    !bundledUndiciVersion ||
+    compareVersions(bundledUndiciVersion, [6, 11, 1]) < 0
+  ) {
+    throw new Error('@atproto-labs/fetch-node requires undici 6.11.1+')
+  }
+
   return async function dispatcherFetch(input, init): Promise<Response> {
     const { protocol } = extractUrl(input)
 
