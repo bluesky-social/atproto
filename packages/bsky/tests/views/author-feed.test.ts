@@ -17,7 +17,10 @@ import {
   type TestNetwork,
   authorFeedSeed,
 } from '@atproto/dev-env'
+import { atUri } from '@atproto/lex-schema'
 import { Gate } from '../../src/feature-gates/gates.js'
+import { app } from '../../src/lexicons/index.js'
+import { GetAuthorFeedResponse } from '../../src/proto/bsky_pb.js'
 import { uriToDid } from '../../src/util/uris.js'
 import { networkTestWithSeed } from '../_fixtures.js'
 import {
@@ -314,6 +317,90 @@ describe('pds author feed views', () => {
       older.ref.uriStr,
     ])
     expect(data.cursor).toBeUndefined()
+  })
+
+  it('keeps the post and its original record when a quote uses a handle', async ({
+    network,
+    sc,
+  }) => {
+    const { did, handle } = await sc.createAccount('author-refs', {
+      handle: 'author-refs.test',
+      email: 'author-refs@example.com',
+      password: 'hunter2',
+    })
+    const older = await sc.post(did, 'older post')
+    const target = {
+      uri: atUri(handle, app.bsky.feed.post.$type, older.ref.uri.rkey),
+      cid: older.ref.cidStr,
+    }
+    const embed = app.bsky.embed.record.$build({ record: target })
+    const quote = await sc.post(did, 'quote', undefined, undefined, undefined, {
+      embed,
+    })
+    await sc.updateProfile(
+      did,
+      app.bsky.actor.profile.$build({ pinnedPost: target }),
+    )
+    await network.processAll()
+
+    const agent = network.bsky.getAgent()
+    const params = { actor: handle, filter: 'posts_and_replies_only' }
+    const { data } = await agent.api.app.bsky.feed.getAuthorFeed(params)
+    expect(data.feed.map((item) => item.post.uri)).toEqual([
+      quote.ref.uriStr,
+      older.ref.uriStr,
+    ])
+    expect(data.feed[0].post).toMatchObject({
+      cid: quote.ref.cidStr,
+      record: { embed },
+      embed: { record: { uri: target.uri, notFound: true } },
+    })
+
+    const { data: signedIn } = await agent.api.app.bsky.feed.getAuthorFeed(
+      { ...params, includePins: true },
+      {
+        headers: await network.serviceHeaders(
+          did,
+          ids.AppBskyFeedGetAuthorFeed,
+        ),
+      },
+    )
+    expect(signedIn.feed.map((item) => item.post.uri)).toEqual([
+      quote.ref.uriStr,
+      older.ref.uriStr,
+    ])
+    expect(signedIn.feed[1].reason).toBeUndefined()
+  })
+
+  it('refills past unusable feed rows without losing the next cursor', async ({
+    network,
+    sc,
+  }) => {
+    const { alice } = sc.dids
+    const post = sc.posts[alice][0].ref.raw
+    const handle = sc.accounts[alice].handle
+    const target = atUri(handle, app.bsky.feed.post.$type, 'target')
+    const repost = atUri(handle, app.bsky.feed.repost.$type, 'repost')
+    using pages = vi
+      .spyOn(network.bsky.ctx.dataplane, 'getAuthorFeed')
+      .mockResolvedValueOnce(
+        new GetAuthorFeedResponse({
+          items: [{ uri: target }, { ...post, repost }],
+          cursor: 'refill',
+        }),
+      )
+      .mockResolvedValueOnce(
+        new GetAuthorFeedResponse({ items: [post], cursor: 'more' }),
+      )
+    const { data } = await network.bsky
+      .getAgent()
+      .api.app.bsky.feed.getAuthorFeed({
+        actor: alice,
+        limit: 2,
+      })
+    expect(data.feed.map((item) => item.post.uri)).toEqual([post.uri])
+    expect(data.cursor).toBe('more')
+    expect(pages.mock.calls[1][0].cursor).toBe('refill')
   })
 
   it('includes authored posts and replies without reposts only when requested', async ({

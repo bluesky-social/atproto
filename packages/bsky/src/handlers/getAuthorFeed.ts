@@ -12,10 +12,14 @@ import {
   mergeStates,
 } from '../hydration/hydrator.js'
 import { parseString } from '../hydration/util.js'
-import type { app } from '../lexicons/index.js'
+import { app } from '../lexicons/index.js'
 import { createPipeline } from '../pipeline.js'
 import { FeedType } from '../proto/bsky_pb.js'
-import { safePinnedPost, uriToDid } from '../util/uris.js'
+import {
+  hasPublicDidAuthority,
+  recordUriOf,
+  safePinnedPost,
+} from '../util/uris.js'
 import type { Views } from '../views/index.js'
 
 const FILTER_TO_FEED_TYPE = {
@@ -50,14 +54,6 @@ export const skeleton = async (inputs: {
     return { actor, filter: params.filter, items: [] }
   }
 
-  const pinnedPost = safePinnedPost(actor.profile?.pinnedPost)
-  const isFirstPageRequest = !params.cursor
-  const shouldInsertPinnedPost =
-    isFirstPageRequest &&
-    params.includePins &&
-    pinnedPost &&
-    uriToDid(pinnedPost.uri) === actor.did
-
   const res = await ctx.dataplane.getAuthorFeed({
     actorDid: did,
     limit: params.limit,
@@ -65,28 +61,34 @@ export const skeleton = async (inputs: {
     feedType: FILTER_TO_FEED_TYPE[params.filter],
   })
 
-  let items: FeedItem[] = res.items.map((item) => ({
-    post: { uri: item.uri as AtUriString, cid: item.cid || undefined },
-    repost: item.repost
-      ? { uri: item.repost as AtUriString, cid: item.repostCid || undefined }
-      : undefined,
-  }))
-
-  if (params.filter === 'posts_and_replies_only') {
-    items = items.filter((item) => !item.repost)
+  const items: FeedItem[] = []
+  let pinnedUri: AtUriString | undefined
+  if (!params.cursor && params.includePins) {
+    const pin = safePinnedPost(actor.profile?.pinnedPost)
+    if (
+      pin?.uri.startsWith(`at://${actor.did}/`) &&
+      recordUriOf(pin.uri, app.bsky.feed.post.$type)
+    ) {
+      pinnedUri = pin.uri
+      items.push({ post: pin, authorPinned: true })
+    }
   }
 
-  if (shouldInsertPinnedPost && pinnedPost) {
-    const pinnedItem = {
-      post: {
-        uri: pinnedPost.uri,
-        cid: pinnedPost.cid,
-      },
-      authorPinned: true,
-    }
-
-    items = items.filter((item) => item.post.uri !== pinnedItem.post.uri)
-    items.unshift(pinnedItem)
+  for (const item of res.items) {
+    if (item.uri === pinnedUri) continue
+    if (item.repost && params.filter === 'posts_and_replies_only') continue
+    // @NOTE A repost can project its subject's URI directly into the feed.
+    const uri = recordUriOf(item.uri, app.bsky.feed.post.$type)
+    if (!uri || !hasPublicDidAuthority(uri)) continue
+    const repost =
+      item.repost && recordUriOf(item.repost, app.bsky.feed.repost.$type)
+    if (item.repost && (!repost || !hasPublicDidAuthority(repost))) continue
+    items.push({
+      post: { uri, cid: item.cid || undefined },
+      repost: repost
+        ? { uri: repost, cid: item.repostCid || undefined }
+        : undefined,
+    })
   }
 
   return {

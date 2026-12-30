@@ -25,7 +25,12 @@ import type {
 } from '../proto/bsky_pb.js'
 import { type HydrationXrpcEndpoint, events } from '../telemetry/events.js'
 import { requiresWebpageAssociations } from '../util/external/validation.js'
-import { recordUriOf, uriToDid, uriToDid as didFromUri } from '../util/uris.js'
+import {
+  hasPublicDidAuthority,
+  recordUriOf,
+  uriToDid,
+  uriToDid as didFromUri,
+} from '../util/uris.js'
 import type { ParsedLabelers } from '../util.js'
 import { MAX_PROFILE_LINKS } from '../views/profile-link-rules.js'
 import {
@@ -690,8 +695,20 @@ export class Hydrator {
       : undefined
 
     state.posts ??= new HydrationMap()
+    let unavailableReplyRoots: Map<AtUriString, AtUriString> | undefined
     const addPostsToHydrationState = (posts: Posts) => {
       posts.forEach((post, uri) => {
+        if (post && !options.skipReplyBlocks && !hasUsableReplyRefs(post)) {
+          // @NOTE A child still needs the parent-to-root block even when we
+          // cannot render its parent because the grandparent uses a handle.
+          const rootUri = rootUriFromPost(post)
+          if (rootUri && hasPublicDidAuthority(rootUri)) {
+            unavailableReplyRoots ??= new Map()
+            unavailableReplyRoots.set(uri, rootUri)
+          }
+          posts.set(uri, null)
+          post = null
+        }
         state.posts ??= new HydrationMap()
         state.posts.set(uri, post)
       })
@@ -869,6 +886,7 @@ export class Hydrator {
       this.label.getLabelsForSubjects(allPostUris, ctx.labelers),
       this.hydratePostBlocks(posts, ctx, authorsAndKnownLikersRelationships, {
         skipReplyBlocks: options.skipReplyBlocks,
+        unavailableReplyRoots,
       }),
       this.hydrateProfiles(knownProfileDids, ctx),
       this.hydrateLists([...nestedListUris, ...threadgateListUris], ctx),
@@ -931,7 +949,10 @@ export class Hydrator {
     posts: Posts,
     ctx: HydrateCtx,
     additionalRelationships: RelationshipPair[] = [],
-    opts?: { skipReplyBlocks?: boolean },
+    opts?: {
+      skipReplyBlocks?: boolean
+      unavailableReplyRoots?: Map<AtUriString, AtUriString>
+    },
   ): Promise<{
     postBlocks: PostBlocks
     additionalRelationshipsBidirectionalBlocks: BidirectionalBlocks
@@ -940,20 +961,21 @@ export class Hydrator {
     const postBlocksPairs = new Map<AtUriString, PostBlockPairs>()
     const relationships: RelationshipPair[] = []
     for (const [uri, item] of posts) {
-      if (!item) continue
-      const post = item.record
+      const post = item?.record
+      const rootUri =
+        post?.reply?.root.uri ?? opts?.unavailableReplyRoots?.get(uri)
+      if (!post && !rootUri) continue
       const creator = didFromUri(uri)
       const postBlockPairs: PostBlockPairs = {}
       postBlocksPairs.set(uri, postBlockPairs)
       if (!opts?.skipReplyBlocks) {
-        const parentUri = post.reply?.parent.uri
+        const parentUri = post?.reply?.parent.uri
         const parentDid = parentUri && didFromUri(parentUri)
         if (parentDid && parentDid !== creator) {
           const pair: RelationshipPair = [creator, parentDid]
           relationships.push(pair)
           postBlockPairs.parent = pair
         }
-        const rootUri = post.reply?.root.uri
         const rootDid = rootUri && didFromUri(rootUri)
         if (rootDid && rootDid !== creator) {
           const pair: RelationshipPair = [creator, rootDid]
@@ -962,7 +984,8 @@ export class Hydrator {
         }
       }
       // 3p block for record embeds
-      for (const embedUri of nestedRecordUris(post)) {
+      const embedUri = post && nestedRecordUri(post)
+      if (embedUri) {
         const pair: RelationshipPair = [creator, didFromUri(embedUri)]
         relationships.push(pair)
         postBlockPairs.embed = pair
@@ -1029,7 +1052,7 @@ export class Hydrator {
     // hydrated for the root rather than for the feed item itself.
     const knownLikerSubjectUris: AtUriString[] = []
     posts.forEach((post, uri) => {
-      if (!post) return
+      if (!post || !hasUsableReplyRefs(post)) return
       postAndReplyRefs.push({ uri, cid: post.cid })
       if (post.record.reply) {
         rootUris.push(post.record.reply.root.uri)
@@ -1048,7 +1071,7 @@ export class Hydrator {
     const replyParentAuthors: DidString[] = []
     parentUris.forEach((uri) => {
       const parent = replies.get(uri)
-      if (!parent?.record.reply) return
+      if (!parent?.record.reply || !hasUsableReplyRefs(parent)) return
       replyParentAuthors.push(didFromUri(parent.record.reply.parent.uri))
     })
     // hydrate state for all posts, reposts, authors of reposts + reply parent authors
@@ -2630,22 +2653,30 @@ const nestedRecordUrisFromPosts = (
   const postUris = fromUris ?? posts.keys()
   for (const uri of postUris) {
     const item = posts.get(uri)
-    if (item) {
-      uris.push(...nestedRecordUris(item.record))
-    }
+    const nested = item && nestedRecordUri(item.record)
+    if (nested) uris.push(nested)
   }
   return uris
 }
 
-const nestedRecordUris = (post: Post['record']): AtUriString[] => {
-  const uris: AtUriString[] = []
-  if (!post?.embed) return uris
-  if (isRecordEmbedType(post.embed)) {
-    uris.push(post.embed.record.uri)
-  } else if (isRecordWithMediaType(post.embed)) {
-    uris.push(post.embed.record.record.uri)
-  }
-  return uris
+// @NOTE Without both authors we cannot check reply blocks or the thread gate.
+function hasUsableReplyRefs(post: Post): boolean {
+  const { reply } = post.record
+  return (
+    !reply ||
+    (hasPublicDidAuthority(reply.root.uri) &&
+      hasPublicDidAuthority(reply.parent.uri))
+  )
+}
+
+function nestedRecordUri({ embed }: Post['record']): AtUriString | undefined {
+  if (!embed) return
+  const uri = isRecordEmbedType(embed)
+    ? embed.record.uri
+    : isRecordWithMediaType(embed)
+      ? embed.record.record.uri
+      : undefined
+  return uri && hasPublicDidAuthority(uri) ? uri : undefined
 }
 
 const getListUrisFromThreadgates = (gates: Threadgates): AtUriString[] => {
@@ -2653,7 +2684,7 @@ const getListUrisFromThreadgates = (gates: Threadgates): AtUriString[] => {
   for (const gate of gates.values()) {
     const listRules = gate?.record.allow?.filter(isListRuleType) ?? []
     for (const rule of listRules) {
-      uris.push(rule.list)
+      if (hasPublicDidAuthority(rule.list)) uris.push(rule.list)
     }
   }
   return uris

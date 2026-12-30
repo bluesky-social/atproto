@@ -60,8 +60,12 @@ export function postUriToPostgateUri(postUri: string) {
   return urip.toString()
 }
 
+/** Discriminate already validated public DID references from handles and space URIs. */
+export function hasPublicDidAuthority(uri: AtUriString): boolean {
+  return uri.startsWith('at://did:')
+}
+
 export function uriToDid(uri: string): DidString {
-  // @NOTE URIs returned from the dataplane are always in DID form.
   return new AtUri(uri).did
 }
 
