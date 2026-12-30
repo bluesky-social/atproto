@@ -1,5 +1,12 @@
 # @atproto/bsky
 
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [[`4a84628`](https://github.com/bluesky-social/atproto/commit/4a84628d91b3ad5f00a398fd5b592c9f87545a86)]:
+  - @atproto/api@0.35.1
+
 ## 0.7.1
 
 ### Patch Changes

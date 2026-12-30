@@ -1,5 +1,11 @@
 # @atproto/api
 
+## 0.35.1
+
+### Patch Changes
+
+- [#6245](https://github.com/bluesky-social/atproto/pull/6245) [`4a84628`](https://github.com/bluesky-social/atproto/commit/4a84628d91b3ad5f00a398fd5b592c9f87545a86) Thanks [@gcwill70](https://github.com/gcwill70)! - Add `tools.ozone.report.closeReport` to close a single report with or without linking an existing moderation action.
+
 ## 0.35.0
 
 ### Minor Changes
