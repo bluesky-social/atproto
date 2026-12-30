@@ -46,6 +46,7 @@ import type { Notification } from '../proto/bsky_pb.js'
 import { estimateSiteStandardReadingTimeMinutes } from '../util/external/lexicons/site-standard.js'
 import { validateExternalEmbedRecord } from '../util/external/validation.js'
 import {
+  hasPublicDidAuthority,
   postUriToPostgateUri,
   postUriToThreadgateUri,
   safePinnedPost,
@@ -2699,6 +2700,7 @@ export class Views {
     withTypeTag = true,
   ): RecordEmbedView {
     const uri = embed.record.uri
+    if (!hasPublicDidAuthority(uri)) return this.embedNotFound(uri)
     const parsedUri = new AtUri(uri)
     if (
       this.viewerBlockExists(parsedUri.did, state) ||

@@ -3295,6 +3295,94 @@ describe('Hydrator.hydrateExternalViewDependencies', () => {
         vi.spyOn(hydrator, 'hydrateStarterPacksBasic').mockResolvedValue({})
       }
 
+      it.for(['root', 'parent'] as const)(
+        'omits a reply with a handle-based %s but keeps its sibling',
+        async (field, { fixture }) => {
+          const { hydrator, ctx } = fixture
+          const target = atUri(
+            'author.test',
+            app.bsky.feed.post.$type,
+            'target',
+          )
+          setup(fixture, [
+            makePost(feedUri, undefined, {
+              root: rootUri,
+              parent: rootUri,
+              [field]: target,
+            }),
+            makePost(rootUri),
+          ])
+          const state = await hydrator.hydrateFeedItems(
+            [{ post: { uri: feedUri } }, { post: { uri: rootUri } }],
+            ctx,
+          )
+          expect(state.posts?.get(feedUri)).toBeFalsy()
+          expect(state.posts?.get(rootUri)?.cid).toBe(postCid(rootUri))
+          expect(state.posts?.has(target)).toBe(false)
+        },
+      )
+
+      it('preserves the parent-to-root block when a grandparent uses a handle', async ({
+        fixture,
+      }) => {
+        const { hydrator, ctx } = fixture
+        const parentDid = 'did:plc:parent'
+        const parent = atUri(parentDid, app.bsky.feed.post.$type, 'parent')
+        const grandparent = atUri('author.test', app.bsky.feed.post.$type, 'gp')
+        setup(fixture, [
+          makePost(feedUri, undefined, { root: rootUri, parent }),
+          makePost(parent, undefined, { root: rootUri, parent: grandparent }),
+          makePost(rootUri),
+        ])
+        vi.mocked(hydrator.hydrateBidirectionalBlocks).mockImplementation(
+          async (pairs) => {
+            const blocks = new HydrationMap<
+              DidString,
+              HydrationMap<DidString, boolean>
+            >()
+            if (pairs.get(parentDid)?.includes(author)) {
+              blocks.set(parentDid, new HydrationMap([[author, true]]))
+            }
+            return blocks
+          },
+        )
+        const state = await hydrator.hydrateFeedItems(
+          [{ post: { uri: feedUri } }],
+          ctx,
+        )
+        expect(state.posts?.get(feedUri)?.cid).toBe(postCid(feedUri))
+        expect(state.posts?.get(parent)).toBeNull()
+        expect(state.postBlocks?.get(parent)?.root).toBe(true)
+        expect(state.posts?.get(rootUri)?.cid).toBe(postCid(rootUri))
+      })
+
+      it('does not expand a nested record-with-media quote that uses a handle', async ({
+        fixture,
+      }) => {
+        const { hydrator, ctx } = fixture
+        const target = atUri('author.test', app.bsky.feed.post.$type, 'target')
+        const quote = (uri: AtUriString) =>
+          app.bsky.embed.record.$build({
+            record: { uri, cid: postCid(uri) },
+          })
+        setup(fixture, [
+          makePost(feedUri, quote(quotedUri)),
+          makePost(
+            quotedUri,
+            app.bsky.embed.recordWithMedia.$build({
+              record: quote(target),
+              media: external(),
+            }),
+          ),
+        ])
+        const state = await hydrator.hydrateFeedItems(
+          [{ post: { uri: feedUri } }],
+          ctx,
+        )
+        expect(state.posts?.get(quotedUri)?.cid).toBe(postCid(quotedUri))
+        expect(state.posts?.has(target)).toBe(false)
+      })
+
       it('shares URI viewer interactions with pinned post roots without treating discarded refs as targets', async ({
         fixture,
       }) => {

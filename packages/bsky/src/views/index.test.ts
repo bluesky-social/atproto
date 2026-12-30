@@ -113,6 +113,29 @@ function addLink(
   })
 }
 
+describe('Views.recordWithMediaEmbed', () => {
+  it('keeps the media but does not render a handle-based record', () => {
+    const uri = atUri('author.test', app.bsky.feed.post.$type, 'target')
+    const media = app.bsky.embed.external.$build({
+      external: { uri: 'https://example.com/', title: 'Link', description: '' },
+    })
+    const embed = app.bsky.embed.recordWithMedia.$build({
+      record: app.bsky.embed.record.$build({ record: { uri, cid } }),
+      media,
+    })
+    const view = views.recordWithMediaEmbed(
+      atUri(did, app.bsky.feed.post.$type, 'quote'),
+      embed,
+      createState(),
+      1,
+    )
+    expect(view?.record.record).toEqual(
+      app.bsky.embed.record.viewNotFound.$build({ uri, notFound: true }),
+    )
+    expect(view?.media).toMatchObject({ external: media.external })
+  })
+})
+
 describe('Views.profileLinks', () => {
   it('exposes hydrated labels on the right link', () => {
     const state = createState()
