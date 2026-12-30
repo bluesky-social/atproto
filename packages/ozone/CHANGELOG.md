@@ -1,5 +1,17 @@
 # @atproto/ozone
 
+## 0.17.0
+
+### Minor Changes
+
+- [#5767](https://github.com/bluesky-social/atproto/pull/5767) [`a533e38`](https://github.com/bluesky-social/atproto/commit/a533e382d8972d0c201b83738093aba815dbf714) Thanks [@gcwill70](https://github.com/gcwill70)! - Accept report targeting when scheduling takedowns. Reports are closed immediately but are reopened if failures occur during execution.
+
+### Patch Changes
+
+- [#6242](https://github.com/bluesky-social/atproto/pull/6242) [`6f48ed9`](https://github.com/bluesky-social/atproto/commit/6f48ed9d0b3d8d72f2bf6f370477f515b686e3a3) Thanks [@blackmichael](https://github.com/blackmichael)! - Resume the Ozone verification listener from its latest saved cursor when Jetstream reconnects.
+
+- [#6225](https://github.com/bluesky-social/atproto/pull/6225) [`b1d1880`](https://github.com/bluesky-social/atproto/commit/b1d1880b0c8803bc02a11e3cbf0e8c9dfe625c59) Thanks [@rafaeleyng](https://github.com/rafaeleyng)! - Use Ozone’s service token for `app.bsky.labeler.getServices` and `com.atproto.label.queryLabels` requests to AppView.
+
 ## 0.16.19
 
 ### Patch Changes
