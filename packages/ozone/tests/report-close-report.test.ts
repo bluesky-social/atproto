@@ -1,5 +1,6 @@
 import { expect } from 'vitest'
 import { ids } from '@atproto/api'
+import { AtUri } from '@atproto/syntax'
 import { com, tools } from '../src/lexicons/index.js'
 import { closeReportsTest } from './_close-reports.js'
 
@@ -77,6 +78,45 @@ it.for([
     expect((await detail(target.id)).status).toBe('closed')
   },
 )
+
+it('links a takedown on a newer version of the reported record', async ({
+  network,
+  sc,
+  closeReport,
+  closing: { fixture, report, detail },
+}) => {
+  const { did, record } = await fixture()
+  const target = await report(record)
+  const { data } = await sc.agent.com.atproto.repo.putRecord(
+    {
+      repo: did,
+      collection: ids.AppBskyFeedPost,
+      rkey: new AtUri(record.uri).rkey,
+      swapRecord: record.cid,
+      record: {
+        $type: ids.AppBskyFeedPost,
+        text: 'Edited example post',
+        createdAt: new Date().toISOString(),
+      },
+    },
+    { headers: sc.getHeaders(did), encoding: 'application/json' },
+  )
+  expect(data.uri).toBe(record.uri)
+  expect(data.cid).not.toBe(record.cid)
+  await network.processAll()
+
+  const action = await network.ozone.getModClient().emitEvent({
+    subject: com.atproto.repo.strongRef.$build({
+      uri: record.uri,
+      cid: data.cid,
+    }),
+    event: tools.ozone.moderation.defs.modEventTakedown.$build({}),
+  })
+  expect(
+    await closeReport({ reportId: target.id, actionEventId: action.id }),
+  ).toEqual({ closed: true })
+  expect((await detail(target.id)).actionEventIds).toEqual([action.id])
+})
 
 it('rejects unrelated actions and No action acknowledgments', async ({
   network,

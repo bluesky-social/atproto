@@ -262,15 +262,11 @@ async function assertActionMatchesReport(
         eb('action.subjectType', '=', com.atproto.admin.defs.repoRef.$type),
         eb.and([
           eb('action.subjectType', '=', eb.ref('intake.subjectType')),
+          // Record actions apply to the URI across edits.
           eb(
             'action.subjectUri',
             'is not distinct from',
             eb.ref('intake.subjectUri'),
-          ),
-          eb(
-            'action.subjectCid',
-            'is not distinct from',
-            eb.ref('intake.subjectCid'),
           ),
           eb(
             'action.subjectMessageId',
