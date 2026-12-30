@@ -191,7 +191,7 @@ export class VerificationService {
     return entry?.cursor || null
   }
 
-  /** Only the daemon that establishes the initial position can subscribe live. */
+  /** Save the initial replay position if one does not already exist. */
   async initializeFirehoseCursor(cursor: number) {
     const initialized = await this.db.db
       .insertInto('firehose_cursor')

@@ -228,7 +228,7 @@ describe(VerificationListener, () => {
     expect(initialize).not.toHaveBeenCalled()
   })
 
-  it('starts live despite an endpoint cursor and uses the saved start on redial', async () => {
+  it('uses the saved start on the first dial and redial despite an endpoint cursor', async () => {
     using initialize = vi
       .fn<Store['initializeFirehoseCursor']>()
       .mockResolvedValue(true)
@@ -239,12 +239,12 @@ describe(VerificationListener, () => {
       },
       `?cursor=${initial}&compress=false`,
     )
-    expect(stream.params.has('cursor')).toBe(false)
+    const [start] = initialize.mock.calls[0]
+    expect(stream.params.get('cursor')).toBe(String(start - 5_000_000))
     expect(stream.params.get('compress')).toBe('false')
     const next = stream.nextConnection()
     stream.socket.close(1001)
     const { params } = await next
-    const [start] = initialize.mock.calls[0]
     expect(params.get('cursor')).toBe(String(start - 5_000_000))
   })
 
@@ -302,8 +302,9 @@ describe(VerificationListener, () => {
     }
     using insert = vi.fn(store.create)
     await using first = await connect({ ...store, create: insert })
-    expect(first.params.has('cursor')).toBe(false)
     const start = await store.getFirehoseCursor()
+    assert(start !== null)
+    expect(first.params.get('cursor')).toBe(String(start - 5_000_000))
     const time = Date.now() * 1000 + 1
     const events = [
       { ...create, time_us: time },

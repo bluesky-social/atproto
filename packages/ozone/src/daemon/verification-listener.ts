@@ -15,7 +15,6 @@ const REPLAY_OVERLAP_US = 5_000_000
 
 export class VerificationListener {
   private cursor?: number
-  private startLive = false
   private readonly jetstream: Jetstream
   private readonly collection = app.bsky.graph.verification.$nsid
   private running?: Promise<void>
@@ -35,10 +34,6 @@ export class VerificationListener {
     this.jetstream = new Jetstream({
       endpoint: jetstreamUrl,
       getCursor: () => {
-        if (this.startLive) {
-          this.startLive = false
-          return undefined
-        }
         return this.cursor === undefined
           ? undefined
           : Math.max(0, this.cursor - REPLAY_OVERLAP_US)
@@ -99,7 +94,7 @@ export class VerificationListener {
   }
 
   private async listen() {
-    // @NOTE Save a replay point before the first live dial. A shutdown during
+    // @NOTE Save a replay point before the first dial. A shutdown during
     // the first write can discard buffered events while the DB is unavailable.
     const start = Date.now() * 1000
     const { signal } = this.jetstream
@@ -113,7 +108,6 @@ export class VerificationListener {
         if (signal.aborted) return
         if (await this.verificationService.initializeFirehoseCursor(start)) {
           this.cursor = start
-          this.startLive = true
           return
         }
         // @NOTE Another daemon initialized first. Read its position even

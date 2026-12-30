@@ -71,9 +71,10 @@ describe('verification-listener', () => {
     jetstream,
   }) => {
     const { socket: relay, params } = await jetstream.initial
-    expect(params.has('cursor')).toBe(false)
     const { verificationListener } = network.ozone.daemon.ctx
     const start = await verificationListener?.getCursor()
+    assert(start != null)
+    expect(params.get('cursor')).toBe(String(start - 5_000_000))
     const createEvent = {
       kind: 'commit',
       did: sc.dids.bob,
@@ -155,7 +156,6 @@ describe('verification-listener', () => {
       deleteEvent.commit.collection,
     ])
 
-    assert(start != null)
     expect(start).toBeGreaterThan(0)
     expect(start).toBeLessThan(createEvent.time_us)
 
