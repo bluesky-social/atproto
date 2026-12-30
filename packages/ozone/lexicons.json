@@ -405,6 +405,7 @@
     "tools.ozone.queue.unassignModerator",
     "tools.ozone.queue.updateQueue",
     "tools.ozone.report.assignModerator",
+    "tools.ozone.report.closeReport",
     "tools.ozone.report.closeReports",
     "tools.ozone.report.createActivity",
     "tools.ozone.report.defs",
@@ -2020,6 +2021,10 @@
     "tools.ozone.report.assignModerator": {
       "uri": "file://../../lexicons/tools/ozone/report/assignModerator.json",
       "cid": "bafyreicpgs3iwzawxk3zqc4dxasb6ay2r6z6l7eigp26acn5e76brwbbeq"
+    },
+    "tools.ozone.report.closeReport": {
+      "uri": "file://../../lexicons/tools/ozone/report/closeReport.json",
+      "cid": "bafyreicfcahm3tef327sant5cvqyep6qhedgr26n6wkyek3nvtdzk5ds64"
     },
     "tools.ozone.report.closeReports": {
       "uri": "file://../../lexicons/tools/ozone/report/closeReports.json",
