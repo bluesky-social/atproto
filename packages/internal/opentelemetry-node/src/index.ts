@@ -25,6 +25,7 @@ import {
 } from './instrumentations.js'
 import { FilteredW3CTraceContextPropagator } from './propagators/filtered-w3c-trace-context-propagator.js'
 import { getResourceDetectors } from './resource-detectors.js'
+import { buildViews } from './views.js'
 
 export type { Attributes, Instrumentation }
 export { InstrumentationMismatchError }
@@ -32,6 +33,11 @@ export { InstrumentationMismatchError }
 export type SetupOptions = BuildInstrumentationsOptions & {
   name: string
   version: string
+  /**
+   * Whether to keep the XRPC server metrics (`xrpc.server.*`). Kept by
+   * default.
+   */
+  xrpcMetrics?: boolean
   /**
    * Extra resource attributes merged on top of the internal defaults (service
    * name/version/namespace and deployment environment). Detected resources
@@ -103,6 +109,7 @@ export async function setup(getOptions: () => SetupOptions): Promise<void> {
       // "container" detector. Cloud provider detectors are left out.
       resourceDetectors: getResourceDetectors(),
       instrumentations,
+      views: buildViews({ xrpcMetrics: options.xrpcMetrics !== false }),
 
       // @NOTE The gate above enables the SDK as soon as *any* signal is
       // configured, but NodeSDK then defaults every unspecified

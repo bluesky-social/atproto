@@ -407,7 +407,9 @@ export class MockEntryway {
       },
     })
 
-    server.routes.get('/.well-known/atproto-did', (req, res) => {
+    // @ts-expect-error protected
+    const { routes } = server
+    routes.get('/.well-known/atproto-did', (req, res) => {
       const handle = req.hostname
       const account = [...accounts.values()].find(
         (acc) => acc.handle === handle,

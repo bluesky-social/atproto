@@ -30,6 +30,7 @@ import {
   createLimitedLookup,
   createUnicastLookup,
   isUnicastIp,
+  untrustedDestinationInterceptor,
 } from '@atproto-labs/fetch-node'
 import { buildProxiedContentEncoding } from '@atproto-labs/xrpc-utils'
 import { AuthScope, isAccessPrivileged } from './auth-scope.js'
@@ -37,6 +38,13 @@ import type { ProxyConfig } from './config/config.js'
 import type { AppContext } from './context.js'
 import { com, tools } from './lexicons/index.js'
 import { httpLogger } from './logger.js'
+import {
+  type ProxyMessage,
+  type ProxyRoute,
+  proxyDispatchChannel,
+  proxyErrorChannel,
+  proxyResponseChannel,
+} from './pipethrough-diagnostics.js'
 import {
   ProxyLimitExceededError,
   type ProxyLimiter,
@@ -50,9 +58,14 @@ import {
  */
 export const safeSystemDnsLookup = createLimitedLookup()
 
+/**
+ * @param trustedUrls - The URLs of the services the operator configured, whose
+ * origins the agent does not report as untrusted destinations.
+ */
 export function buildProxyAgent(
   cfg: ProxyConfig,
   limiter?: ProxyLimiter,
+  trustedUrls: Iterable<string> = [],
 ): Dispatcher {
   const agent = new Agent({
     allowH2: cfg.allowHTTP2,
@@ -87,16 +100,48 @@ export function buildProxyAgent(
   return agent.compose(
     // compose() wraps in list order, so the first interceptor is the innermost
     // one. The limiter has to be inside the retry interceptor for a retried
-    // attempt to count against the limit like any other request on the wire.
-    limiter ? limiterInterceptor(limiter) : (dispatch) => dispatch,
+    // attempt to count against the limit like any other request on the wire,
+    // and so does the untrusted destination report for a retried attempt to
+    // be reported.
+    cfg.disableSsrfProtection
+      ? noopInterceptor
+      : untrustedDestinationInterceptorExcept(trustedUrls),
+    limiter ? limiterInterceptor(limiter) : noopInterceptor,
     cfg.maxRetries > 0
       ? interceptors.retry({
           statusCodes: [], // Only retry on socket errors
           methods: ['GET', 'HEAD'],
           maxRetries: cfg.maxRetries,
         })
-      : (dispatch) => dispatch,
+      : noopInterceptor,
   )
+}
+
+// https://github.com/nodejs/undici/pull/5443
+const noopInterceptor: Dispatcher.DispatcherComposeInterceptor = (dispatch) =>
+  dispatch
+
+/**
+ * Reports the requests dispatched to any origin but those of `trustedUrls` as
+ * sent to an untrusted destination.
+ */
+function untrustedDestinationInterceptorExcept(
+  trustedUrls: Iterable<string>,
+): Dispatcher.DispatcherComposeInterceptor {
+  const trustedOrigins = new Set(Array.from(trustedUrls, toOrigin))
+  if (!trustedOrigins.size) return untrustedDestinationInterceptor
+
+  return (dispatch) => {
+    const reported = untrustedDestinationInterceptor(dispatch)
+    return (opts, handler) =>
+      opts.origin != null && trustedOrigins.has(toOrigin(opts.origin))
+        ? dispatch(opts, handler)
+        : reported(opts, handler)
+  }
+}
+
+function toOrigin(url: string | URL): string {
+  return (url instanceof URL ? url : new URL(url)).origin
 }
 
 export const proxyHandler = (ctx: AppContext): CatchallHandler => {
@@ -108,89 +153,96 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
     authorize: (permissions, { params }) => permissions.assertRpc(params),
   })
 
-  return async (req, res, next) => {
+  // @NOTE Errors are thrown, for the xrpc-server catchall to handle them as
+  // errors of the request.
+  return async (req, res) => {
     // /!\ Hot path
-    try {
-      if (
-        req.method !== 'GET' &&
-        req.method !== 'HEAD' &&
-        req.method !== 'POST'
-      ) {
-        throw new XRPCServerError(
-          ResponseType.InvalidRequest,
-          'XRPC requests only supports GET and POST',
-        )
-      }
+    if (
+      req.method !== 'GET' &&
+      req.method !== 'HEAD' &&
+      req.method !== 'POST'
+    ) {
+      throw new XRPCServerError(
+        ResponseType.InvalidRequest,
+        'XRPC requests only supports GET and POST',
+      )
+    }
 
-      const body = req.method === 'POST' ? req : undefined
-      if (body != null && !body.readable) {
-        // Body was already consumed by a previous middleware
-        throw new InternalServerError('Request body is not readable')
-      }
+    const body = req.method === 'POST' ? req : undefined
+    if (body != null && !body.readable) {
+      // Body was already consumed by a previous middleware
+      throw new InternalServerError('Request body is not readable')
+    }
 
-      const lxm = parseReqNsid(req)
-      if (isProtectedMethod(lxm)) {
-        throw new InvalidRequestError('Bad token method', 'InvalidToken')
-      }
+    const lxm = parseReqNsid(req)
+    if (isProtectedMethod(lxm)) {
+      throw new InvalidRequestError('Bad token method', 'InvalidToken')
+    }
 
-      const {
-        url: origin,
-        did,
-        serviceId,
-        isConfiguredAppView,
-        isConfiguredChat,
-      } = await parseProxyInfo(ctx, req, lxm)
-      // Phase 1 of service auth updates: the scope check sees the combined
-      // did#serviceId form (so OAuth callers' rpc:?aud=did#service scopes
-      // match), while the outbound service-auth JWT keeps bare-DID aud
-      // regardless of session type.
-      const scopeAud = `${did}#${serviceId}`
-      const tokenAud = did
+    const {
+      url: origin,
+      did,
+      serviceId,
+      isConfiguredAppView,
+      isConfiguredChat,
+    } = await parseProxyInfo(ctx, req, lxm)
+    // Phase 1 of service auth updates: the scope check sees the combined
+    // did#serviceId form (so OAuth callers' rpc:?aud=did#service scopes
+    // match), while the outbound service-auth JWT keeps bare-DID aud
+    // regardless of session type.
+    const scopeAud = `${did}#${serviceId}`
+    const tokenAud = did
 
-      const authResult = await (
-        lxm.startsWith('tools.ozone.inbox.') ? performInboxAuth : performAuth
-      )({
-        req,
-        res,
-        params: { lxm, aud: scopeAud },
-      })
+    const authResult = await (
+      lxm.startsWith('tools.ozone.inbox.') ? performInboxAuth : performAuth
+    )({
+      req,
+      res,
+      params: { lxm, aud: scopeAud },
+    })
 
-      const { credentials } = excludeErrorResult(authResult)
+    const { credentials } = excludeErrorResult(authResult)
 
-      if (
-        credentials.type === 'access' &&
-        !isAccessPrivileged(credentials.scope) &&
-        isPrivilegedMethod(lxm)
-      ) {
-        throw new InvalidRequestError('Bad token method', 'InvalidToken')
-      }
+    if (
+      credentials.type === 'access' &&
+      !isAccessPrivileged(credentials.scope) &&
+      isPrivilegedMethod(lxm)
+    ) {
+      throw new InvalidRequestError('Bad token method', 'InvalidToken')
+    }
 
-      const headers: IncomingHttpHeaders = {
-        'accept-encoding': req.headers['accept-encoding'] || 'identity',
-        'accept-language': req.headers['accept-language'],
-        'atproto-accept-labelers': req.headers['atproto-accept-labelers'],
-        ...getAtprotoPassthroughHeaders(req.headers),
-        // @NOTE deprecated; use `x-atproto-bsky-topics`
-        'x-bsky-topics': req.headers['x-bsky-topics'],
+    const headers: IncomingHttpHeaders = {
+      'accept-encoding': req.headers['accept-encoding'] || 'identity',
+      'accept-language': req.headers['accept-language'],
+      'atproto-accept-labelers': req.headers['atproto-accept-labelers'],
+      ...getAtprotoPassthroughHeaders(req.headers),
+      // @NOTE deprecated; use `x-atproto-bsky-topics`
+      'x-bsky-topics': req.headers['x-bsky-topics'],
 
-        'content-type': body && req.headers['content-type'],
-        'content-encoding': body && req.headers['content-encoding'],
-        'content-length': body && req.headers['content-length'],
+      'content-type': body && req.headers['content-type'],
+      'content-encoding': body && req.headers['content-encoding'],
+      'content-length': body && req.headers['content-length'],
 
-        authorization: `Bearer ${await ctx.serviceAuthJwt(credentials.did, tokenAud, lxm)}`,
-      }
+      authorization: `Bearer ${await ctx.serviceAuthJwt(credentials.did, tokenAud, lxm)}`,
+    }
 
-      const dispatchOptions: Dispatcher.RequestOptions = {
-        origin,
-        method: req.method,
-        path: req.originalUrl,
-        body,
-        headers,
-      }
+    const dispatchOptions: Dispatcher.RequestOptions = {
+      origin,
+      method: req.method,
+      path: req.originalUrl,
+      body,
+      headers,
+    }
 
-      const agent = proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat)
+    const agent = proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat)
+    const message = proxyMessage(req, 'catchall', did, serviceId)
 
-      await pipethroughStream(ctx, req, agent, dispatchOptions, (upstream) => {
+    await pipethroughStream(
+      ctx,
+      req,
+      agent,
+      dispatchOptions,
+      (upstream) => {
         res.status(upstream.statusCode)
 
         for (const [name, val] of responseHeaders(upstream.headers)) {
@@ -203,10 +255,9 @@ export const proxyHandler = (ctx: AppContext): CatchallHandler => {
 
         // Tell undici to write the upstream response directly to the response
         return res
-      })
-    } catch (err) {
-      next(err)
-    }
+      },
+      message,
+    )
   }
 }
 
@@ -258,6 +309,7 @@ export async function pipethrough(
   const {
     url: origin,
     did: aud,
+    serviceId,
     isConfiguredAppView,
     isConfiguredChat,
   } = await parseProxyInfo(ctx, req, lxm)
@@ -299,6 +351,7 @@ export async function pipethrough(
     req,
     proxyAgentFor(ctx, isConfiguredAppView, isConfiguredChat),
     dispatchOptions,
+    proxyMessage(req, 'handler', aud, serviceId),
   )
 
   return {
@@ -488,10 +541,17 @@ async function pipethroughStream(
   agent: Dispatcher,
   dispatchOptions: Dispatcher.RequestOptions,
   successStreamFactory: Dispatcher.StreamFactory,
+  message?: ProxyMessage,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    if (message) proxyDispatchChannel.publish(message)
     void agent
       .stream(dispatchOptions, (upstream) => {
+        if (message) {
+          message.statusCode = upstream.statusCode
+          proxyResponseChannel.publish(message)
+        }
+
         if (upstream.statusCode >= 400) {
           const passThrough = new PassThrough()
 
@@ -526,7 +586,7 @@ async function pipethroughStream(
       // or writable stream errors. In the latter case, the promise will already
       // be resolved, and reject()ing it there after will have no effect. Those
       // error would still be logged by the successStreamFactory() function.
-      .catch(handleUpstreamRequestError.bind(req))
+      .catch((err: unknown) => handleUpstreamRequestError(req, err, message))
       .catch(reject)
   })
 }
@@ -540,13 +600,21 @@ async function pipethroughRequest(
   req: Request,
   agent: Dispatcher,
   dispatchOptions: Dispatcher.RequestOptions,
+  message?: ProxyMessage,
 ) {
   // HandlerPipeThroughStream requires a readable stream to be returned, so we
   // use the (less efficient) request() function instead.
 
+  if (message) proxyDispatchChannel.publish(message)
   const upstream = await agent
     .request(dispatchOptions)
-    .catch(handleUpstreamRequestError.bind(req))
+    .catch((err: unknown) => handleUpstreamRequestError(req, err, message))
+
+  if (message) {
+    message.statusCode = upstream.statusCode
+    message.body = upstream.body
+    proxyResponseChannel.publish(message)
+  }
 
   if (upstream.statusCode >= 400) {
     const parsed = await tryParsingError(
@@ -564,17 +632,38 @@ async function pipethroughRequest(
 }
 
 function handleUpstreamRequestError(
-  this: Request,
+  req: Request,
   err: unknown,
-  message = 'Upstream service unreachable',
+  proxy?: ProxyMessage,
 ): never {
-  throwIfLimitExceeded(this.res, err)
+  if (proxy) {
+    proxy.error = err
+    proxy.limited = limitExceeded(err) !== undefined
+    proxyErrorChannel.publish(proxy)
+  }
 
-  const logger = isPinoHttpRequest(this) ? this.log : httpLogger
+  throwIfLimitExceeded(req.res, err)
+
+  const message = 'Upstream service unreachable'
+  const logger = isPinoHttpRequest(req) ? req.log : httpLogger
   logger.error({ err }, message)
   throw new XRPCServerError(ResponseType.UpstreamFailure, message, undefined, {
     cause: err,
   })
+}
+
+/**
+ * The message the proxy channels publish for a request, when they have
+ * subscribers.
+ */
+function proxyMessage(
+  req: Request,
+  route: ProxyRoute,
+  did: string,
+  serviceId: string,
+): ProxyMessage | undefined {
+  if (!proxyDispatchChannel.hasSubscribers || !req.res) return undefined
+  return { req, res: req.res, route, did, serviceId }
 }
 
 /**

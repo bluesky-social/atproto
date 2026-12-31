@@ -1,3 +1,4 @@
+import diagnosticsChannel, { tracingChannel } from 'node:diagnostics_channel'
 import dns from 'node:dns'
 import { Resolver } from 'node:dns/promises'
 import { once } from 'node:events'
@@ -5,6 +6,7 @@ import http from 'node:http'
 import type { LookupFunction } from 'node:net'
 import { describe, expect, test, vi } from 'vitest'
 import { IdResolver } from '@atproto/identity'
+import { UNTRUSTED_DESTINATION_CHANNEL } from '@atproto-labs/fetch-node'
 import type { ProxyConfig } from './config/config.js'
 import { envToCfg } from './config/index.js'
 import {
@@ -84,6 +86,23 @@ describe('buildProxyAgent', () => {
     expect(limiter.acquisitions).toBe(2)
   })
 
+  it('does not report the requests of an agent without SSRF protection', async ({
+    upstream: { origin },
+  }) => {
+    using requests = recordCreatedRequests()
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(buildProxyAgent(proxyConfig), (agent) =>
+      agent.close(),
+    )
+    const res = await agent.request({ origin, path: '/', method: 'GET' })
+    await res.body.text()
+
+    expect(requests.created).toEqual([
+      ['/', false],
+      ['/', false],
+    ])
+  })
+
   it('does not retry a request the limiter turned away', async ({
     upstream: { origin, arrivals },
   }) => {
@@ -110,6 +129,40 @@ describe('buildProxyAgent', () => {
     expect(arrivals()).toBe(0)
   })
 })
+
+/**
+ * Records the path of every request undici creates, and whether it was created
+ * during a dispatch reported as sent to an untrusted destination.
+ */
+function recordCreatedRequests() {
+  const channel = tracingChannel(UNTRUSTED_DESTINATION_CHANNEL)
+  let depth = 0
+  const subscribers = {
+    start: () => {
+      depth++
+    },
+    end: () => {
+      depth--
+    },
+    asyncStart: () => {},
+    asyncEnd: () => {},
+    error: () => {},
+  }
+  const created: Array<[path: string, untrusted: boolean]> = []
+  const onCreate = (message: unknown) => {
+    const { request } = message as { request: { path: string } }
+    created.push([request.path, depth > 0])
+  }
+  channel.subscribe(subscribers)
+  diagnosticsChannel.subscribe('undici:request:create', onCreate)
+  return {
+    created,
+    [Symbol.dispose]() {
+      diagnosticsChannel.unsubscribe('undici:request:create', onCreate)
+      channel.unsubscribe(subscribers)
+    },
+  }
+}
 
 describe('buildProxyAgent hostname resolution', () => {
   // Both the resolver and `dns.lookup` answer with a loopback address, which
@@ -157,6 +210,72 @@ describe('buildProxyAgent hostname resolution', () => {
 
     expect(stubs.resolve4).toHaveBeenCalledWith('pds.example.social')
     expect(stubs.lookup).not.toHaveBeenCalled()
+  })
+
+  it('reports the requests it sends as sent to an untrusted destination, retries included', async () => {
+    using _stubs = stubLookups()
+    using requests = recordCreatedRequests()
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({ ...proxyConfig, disableSsrfProtection: false }),
+      (agent) => agent.close(),
+    )
+
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    // The connect-time lookup fails, which the agent retries
+    expect(requests.created).toEqual([
+      ['/', true],
+      ['/', true],
+    ])
+  })
+
+  it('does not report the requests it sends to a configured service', async () => {
+    using _stubs = stubLookups()
+    using requests = recordCreatedRequests()
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent(
+        { ...proxyConfig, disableSsrfProtection: false },
+        undefined,
+        [`${origin}/some/path`],
+      ),
+      (agent) => agent.close(),
+    )
+
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    expect(requests.created).toEqual([
+      ['/', false],
+      ['/', false],
+    ])
+  })
+
+  it('reports the requests it sends to other hosts than the configured services', async () => {
+    using _stubs = stubLookups()
+    using requests = recordCreatedRequests()
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent(
+        { ...proxyConfig, disableSsrfProtection: false },
+        undefined,
+        ['https://mod.example.com', 'https://report.example.com'],
+      ),
+      (agent) => agent.close(),
+    )
+
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toThrow('Hostname resolved to non-unicast address')
+
+    expect(requests.created).toEqual([
+      ['/', true],
+      ['/', true],
+    ])
   })
 
   it('uses dns.lookup with useSystemDnsLookup', async () => {

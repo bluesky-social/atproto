@@ -201,12 +201,14 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       expect(handlerSignal?.aborted).toBe(true)
     })
 
-    test('does not abort the handler signal after a completed response', async () => {
-      let handlerSignal: AbortSignal | undefined
+    test('aborts the handler signal once the response was sent', async () => {
+      const aborted = deferred<void>()
       const server = await buildServer(LEXICONS, {
         ...handlers,
         'io.example.pingOne': (ctx: xrpcServer.HandlerContext) => {
-          handlerSignal = ctx.signal
+          ctx.signal.addEventListener('abort', () => aborted.resolve(), {
+            once: true,
+          })
           return { encoding: 'text/plain', body: ctx.params.message }
         },
       })
@@ -221,19 +223,23 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       response.resume()
       await once(response, 'end')
 
-      expect(handlerSignal?.aborted).toBe(false)
+      expect(response.statusCode).toBe(200)
+      await aborted.promise
     })
 
-    test('does not abort a procedure when the client disconnects', async () => {
+    test('aborts the handler signal of a procedure when the client disconnects', async () => {
       let handlerSignal: AbortSignal | undefined
       const started = deferred<void>()
-      const proceed = deferred<void>()
+      const aborted = deferred<void>()
       const server = await buildServer(LEXICONS, {
         ...handlers,
         'io.example.postPing': async (ctx: xrpcServer.HandlerContext) => {
           handlerSignal = ctx.signal
+          ctx.signal.addEventListener('abort', () => aborted.resolve(), {
+            once: true,
+          })
           started.resolve()
-          await proceed.promise
+          await aborted.promise
           return { encoding: 'application/json', body: { message: 'pong' } }
         },
       })
@@ -249,10 +255,8 @@ for (const buildServer of [buildMethodLexicons, buildAddLexicons]) {
       await started.promise
       expect(handlerSignal?.aborted).toBe(false)
       request.destroy()
-      // Give the 'close' event a chance to fire before asserting.
-      await new Promise((r) => setTimeout(r, 50))
-      expect(handlerSignal?.aborted).toBe(false)
-      proceed.resolve()
+      await aborted.promise
+      expect(handlerSignal?.aborted).toBe(true)
     })
   })
 }

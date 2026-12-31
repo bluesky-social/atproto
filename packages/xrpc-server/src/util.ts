@@ -1,8 +1,13 @@
 import assert from 'node:assert'
-import type { IncomingMessage, OutgoingMessage } from 'node:http'
+import type {
+  IncomingMessage,
+  OutgoingMessage,
+  ServerResponse,
+} from 'node:http'
 import { type Duplex, type Readable, pipeline } from 'node:stream'
 import bodyParser from 'body-parser'
 import type {
+  NextFunction,
   Request as ExpressRequest,
   Response as ExpressResponse,
 } from 'express'
@@ -25,6 +30,7 @@ import {
   InvalidRequestError,
   XRPCError,
 } from './errors.js'
+import { getLogger } from './logger.js'
 import {
   type Auth,
   type Input,
@@ -672,19 +678,28 @@ export interface ServerTiming {
   description?: string
 }
 
-export const parseReqNsid = (req: ExpressRequest | IncomingMessage) =>
-  parseUrlNsid('originalUrl' in req ? req.originalUrl : req.url || '/')
+const kNsid = Symbol('nsid')
+type Nsid = string & { [kNsid]: true }
 
-/**
- * Validates and extracts the nsid from an xrpc path
- */
-export const parseUrlNsid = (url: string): string => {
-  const nsid = extractUrlNsid(url)
+export function parseReqNsid(req: ExpressRequest | IncomingMessage): Nsid {
+  const nsid = extractReqNsid(req)
   if (nsid) return nsid
   throw new InvalidRequestError('invalid xrpc path')
 }
 
-export const extractUrlNsid = (url: string): string | undefined => {
+export function extractReqNsid(
+  req: ExpressRequest | IncomingMessage,
+): Nsid | undefined {
+  const reqWithNsid = req as typeof req & { [kNsid]?: Nsid }
+  if (kNsid in reqWithNsid) return reqWithNsid[kNsid]
+  const nsid = extractUrlNsid(
+    'originalUrl' in req ? req.originalUrl : req.url || '/',
+  )
+  reqWithNsid[kNsid] = nsid
+  return nsid
+}
+
+export function extractUrlNsid(url: string): Nsid | undefined {
   // /!\ Hot path
 
   if (
@@ -743,5 +758,62 @@ export const extractUrlNsid = (url: string): string | undefined => {
 
   // @TODO check max length of nsid
 
-  return url.slice(startOfNsid, curr)
+  return url.slice(startOfNsid, curr) as Nsid
+}
+
+export function withAbortHandling<
+  const TReq extends IncomingMessage,
+  const TRes extends ServerResponse,
+  const TThis = null,
+>(
+  handler: (
+    this: TThis,
+    signal: AbortSignal,
+    req: TReq,
+    res: TRes,
+    next: NextFunction,
+  ) => PromiseLike<void>,
+): (this: TThis, req: TReq, res: TRes, next: NextFunction) => Promise<void> {
+  return async function (req, res, next) {
+    // Response was already destroyed, no need to proceed.
+    if (res.destroyed) return
+
+    const controller = new AbortController()
+
+    const onClose = () => controller.abort()
+
+    // signal.aborted means that the client is no longer able to receive data
+    // (typically because the response was fully sent, or because the client
+    // disconnected)
+    res.once('close', onClose)
+
+    const { signal } = controller
+    try {
+      await handler.call(this, signal, req, res, next)
+    } catch (err) {
+      // Once the client has disconnected the socket is closed and no
+      // response is deliverable, so we don't forward the rejection. We key on
+      // the abort flag rather than the error's type on purpose: cancellation
+      // surfaces in different shapes (fetch AbortError, Connect-RPC "canceled"
+      // ConnectError, ...) and matching on one would miss the others. The
+      // signal is also aborted once the response was fully sent, which is not
+      // a disconnect: an error thrown after that is forwarded. The error is
+      // still logged so a genuine error racing with a disconnect leaves a
+      // trace rather than vanishing.
+      if (signal.aborted && !res.writableFinished && !res.errored) {
+        getLogger(req).info({ err }, 'request aborted after client disconnect')
+      } else {
+        // Calling "next" so that the "createErrorMiddleware" can handle (and
+        // log) the error.
+
+        // Express will not call the next middleware (errorMiddleware in this case)
+        // if the value passed to next is false-y (e.g. null, undefined, 0).
+        // Hence we replace it with an InternalServerError, in case something used
+        // `throw undefined` or similar.
+        const error = err instanceof Error ? err : XRPCError.fromError(err)
+
+        next(error)
+      }
+    }
+  }
 }

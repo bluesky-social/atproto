@@ -100,13 +100,16 @@ different handler for the same NSID on each branch of an `if`.
 
 ### Handler context
 
-`{ params, input, auth, req, res, resetRouteRateLimits }`. Queries read
+`{ params, input, auth, req, res, signal, resetRouteRateLimits }`. Queries read
 `params`, procedures read `input.body`; `req`/`res` are Express objects, useful
 for reading request headers or setting response headers directly.
 
-There is **no `signal`** on a method handler — only subscription handlers get
-one. `resetRouteRateLimits()` clears the consumed points for this route,
-e.g. after a successful login.
+`signal` aborts once the response closes, whether the client disconnected or
+the response was fully sent, for procedures too. Thread it into the reads and
+outbound calls the handler awaits, but never into a write that must complete
+once started, nor into work that outlives the response.
+`resetRouteRateLimits()` clears the consumed points for this route, e.g. after
+a successful login.
 
 ### Route options and rate limits
 

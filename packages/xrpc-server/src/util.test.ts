@@ -1,15 +1,38 @@
+import type { IncomingMessage } from 'node:http'
+import type { Request } from 'express'
 import { describe, expect, it } from 'vitest'
-import { parseUrlNsid } from '../src/util.js'
+import { extractReqNsid, extractUrlNsid } from './util.js'
 
 const testValid = (url: string, expected: string) => {
-  expect(parseUrlNsid(url)).toBe(expected)
+  expect(extractUrlNsid(url)).toBe(expected)
 }
 
-const testInvalid = (url: string, errorMessage = 'invalid xrpc path') => {
-  expect(() => parseUrlNsid(url)).toThrow(errorMessage)
+const testInvalid = (url: string) => {
+  expect(extractUrlNsid(url)).toBeUndefined()
 }
 
-describe('parseUrlNsid', () => {
+describe(extractReqNsid, () => {
+  it('reads the original URL of express requests', () => {
+    const req = { originalUrl: '/xrpc/com.example.nsid', url: '/' } as Request
+    expect(extractReqNsid(req)).toBe('com.example.nsid')
+  })
+
+  it('parses the URL of a request once', () => {
+    const req = { url: '/xrpc/com.example.first' } as IncomingMessage
+    expect(extractReqNsid(req)).toBe('com.example.first')
+    req.url = '/xrpc/com.example.second'
+    expect(extractReqNsid(req)).toBe('com.example.first')
+  })
+
+  it('parses an invalid URL once', () => {
+    const req = { url: '/xrpc/' } as IncomingMessage
+    expect(extractReqNsid(req)).toBeUndefined()
+    req.url = '/xrpc/com.example.nsid'
+    expect(extractReqNsid(req)).toBeUndefined()
+  })
+})
+
+describe(extractUrlNsid, () => {
   it('should extract the NSID from the URL', () => {
     testValid('/xrpc/blee.blah.bloo', 'blee.blah.bloo')
     testValid('/xrpc/blee.blah.bloo?foo[]', 'blee.blah.bloo')
