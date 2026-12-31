@@ -67,10 +67,12 @@ export class SqlRepoTransactor extends SqlRepoReader implements RepoStorage {
   async deleteMany(cids: Iterable<Cid>) {
     const cidStrs = Array.from(cids, (c) => c.toString())
     if (cidStrs.length < 1) return
-    await this.db.db
-      .deleteFrom('repo_block')
-      .where('cid', 'in', cidStrs)
-      .execute()
+    for (const batch of chunkArray(cidStrs, 500)) {
+      await this.db.db
+        .deleteFrom('repo_block')
+        .where('cid', 'in', batch)
+        .execute()
+    }
   }
 
   async applyCommit(commit: CommitData, isCreate?: boolean) {
