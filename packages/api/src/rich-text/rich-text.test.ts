@@ -215,6 +215,41 @@ describe('RichText#insert w/fat unicode', () => {
     ).toEqual('three👨‍👩‍👧‍👧')
   })
 
+  it('shifts facets by utf8 byte length of inserted multibyte text', () => {
+    const rt = new RichText({
+      text: 'example.com',
+      facets: [
+        { index: { byteStart: 0, byteEnd: 11 }, features: [{ $type: '' }] },
+      ],
+    })
+    const output = rt.insert(0, '😀 ')
+    expect(output.text).toEqual('😀 example.com')
+    expect(output.facets?.[0].index).toEqual({ byteStart: 5, byteEnd: 16 })
+    expect(
+      output.unicodeText.slice(
+        output.facets?.[0].index.byteStart,
+        output.facets?.[0].index.byteEnd,
+      ),
+    ).toEqual('example.com')
+  })
+
+  it('extends facet by utf8 byte length of inner multibyte insert', () => {
+    const rt = new RichText({
+      text: 'hello world',
+      facets: [
+        { index: { byteStart: 2, byteEnd: 7 }, features: [{ $type: '' }] },
+      ],
+    })
+    const output = rt.insert(4, '😀')
+    expect(output.facets?.[0].index).toEqual({ byteStart: 2, byteEnd: 11 })
+    expect(
+      output.unicodeText.slice(
+        output.facets?.[0].index.byteStart,
+        output.facets?.[0].index.byteEnd,
+      ),
+    ).toEqual('ll😀o w')
+  })
+
   it('correctly adjusts facets (scenario C - after)', () => {
     const output = input.clone().insert(28, 'test')
     expect(output.text).toEqual('one👨‍👩‍👧‍👧test two👨‍👩‍👧‍👧 three👨‍👩‍👧‍👧')
