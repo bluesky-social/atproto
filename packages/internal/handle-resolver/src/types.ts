@@ -21,9 +21,9 @@ export type HandleResolverErrorContext = {
 /**
  * Observability hook invoked when a resolver hits a non-abort error during
  * handle resolution. The resolver still returns `null` per its contract; this
- * only exposes the cause (SSRF blocks, 5xx upstream errors, redirects, network
- * errors, etc.) for logging, telemetry, or surfacing a specific failure mode to
- * end users.
+ * only exposes the cause (SSRF blocks, 5xx upstream errors, too many redirects,
+ * network errors, etc.) for logging, telemetry, or surfacing a specific failure
+ * mode to end users.
  */
 export type HandleResolverErrorHandler = (
   err: unknown,
