@@ -669,31 +669,13 @@ export class ClientManager {
     const clientIdUrl = parseDiscoverableClientId(clientId)
 
     if (metadata.client_uri) {
-      // https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html
-      //
-      // The client_uri must be a parent of the client_id URL. This might be
-      // relaxed in the future.
-
+      // client_uri is an informative URI and need not share an origin or path
+      // with the client_id, but discoverable clients must still use https:.
       const clientUriUrl = new URL(metadata.client_uri)
-
-      if (clientUriUrl.origin !== clientIdUrl.origin) {
+      if (clientUriUrl.protocol !== 'https:') {
         throw new InvalidClientMetadataError(
-          `client_uri must have the same origin as the client_id`,
+          `client_uri must use the "https:" protocol`,
         )
-      }
-
-      if (clientIdUrl.pathname !== clientUriUrl.pathname) {
-        if (
-          !clientIdUrl.pathname.startsWith(
-            clientUriUrl.pathname.endsWith('/')
-              ? clientUriUrl.pathname
-              : `${clientUriUrl.pathname}/`,
-          )
-        ) {
-          throw new InvalidClientMetadataError(
-            `client_uri must be a parent URL of the client_id`,
-          )
-        }
       }
     }
 
