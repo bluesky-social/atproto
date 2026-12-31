@@ -150,6 +150,7 @@ async function startServer({ hook }: { hook: 'terms' | 'failing' | 'none' }) {
     updateHandle: noop,
     upsertDeviceAccount: noop,
     verifyEmailConfirm: noop,
+    confirmEmail: noop,
     verifyEmailRequest: noop,
     verifyHandleAvailability: noop,
     createDevice: async (id: string, data: never) => devices.set(id, data),

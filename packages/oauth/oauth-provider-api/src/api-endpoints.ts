@@ -115,6 +115,16 @@ export type ApiEndpoints = {
     input: ConfirmEmailVerificationInput
     output: ConfirmEmailVerificationOutput
   }
+  /**
+   * Confirms an account's email address using the token sent to it, without
+   * requiring a session. This is the target of the link in the confirmation
+   * email, for users who open it on a device where they are not signed in.
+   */
+  '/confirm-email': {
+    method: 'POST'
+    input: ConfirmEmailInput
+    output: { success: true }
+  }
   '/enable-email-otp': {
     method: 'POST'
     input: EnableEmailAuthFactorInput
@@ -276,6 +286,11 @@ export type ConfirmEmailVerificationInput = {
   did: DidString
   token: string
   email: string
+}
+
+export type ConfirmEmailInput = {
+  token: string
+  hcaptchaToken?: string
 }
 
 export type ConfirmEmailVerificationOutput = {

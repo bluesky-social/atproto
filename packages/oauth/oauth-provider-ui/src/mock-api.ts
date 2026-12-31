@@ -576,6 +576,19 @@ export function buildMockFetch(origFetch = window.fetch): typeof window.fetch {
         }
         return Response.json({ success: true })
       }
+      case `POST ${API_ENDPOINT_PREFIX}/confirm-email`: {
+        const { token } = await request.json()
+        if (token !== 'AAAAA-AAAAA') {
+          return Response.json(
+            {
+              error: 'invalid_request',
+              error_description: 'Invalid token',
+            },
+            { status: 400 },
+          )
+        }
+        return Response.json({ success: true })
+      }
       case `POST ${API_ENDPOINT_PREFIX}/enable-email-otp`: {
         const { did } = await request.json()
         const account = accounts.get(did)

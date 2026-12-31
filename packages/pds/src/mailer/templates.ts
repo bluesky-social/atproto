@@ -15,5 +15,5 @@ export type Config = {
   logoUrl: string
   markUrl: string
   primaryColor: string
-  showBskyAppEmailConfirmationLink: boolean
+  showEmailConfirmationLink: boolean
 }
