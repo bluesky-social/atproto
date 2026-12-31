@@ -1162,11 +1162,26 @@ function SpaceLabel({
   row: SpaceAccessRow
   hideAuthority?: boolean
 }) {
-  const { type, space, authority, authorityHandle } = row
+  const { type, space, authority, authorityHandle, skey } = row
+  // `*` is every space of the type. A named key is only the spaces that use
+  // it, so the summary has to say the name or two grants look identical.
+  const named = skey !== '*'
 
   if (hideAuthority) {
-    return type === '*' ? (
-      <Trans>All spaces</Trans>
+    if (type === '*') {
+      return named ? (
+        <Trans>
+          Spaces named <code>{skey}</code>
+        </Trans>
+      ) : (
+        <Trans>All spaces</Trans>
+      )
+    }
+    return named ? (
+      <Trans>
+        <SpaceTypeLabel type={type} space={space} /> spaces named{' '}
+        <code>{skey}</code>
+      </Trans>
     ) : (
       <Trans>
         <SpaceTypeLabel type={type} space={space} /> spaces
@@ -1175,8 +1190,20 @@ function SpaceLabel({
   }
 
   if (authority === 'self') {
-    return type === '*' ? (
-      <Trans>All spaces you own</Trans>
+    if (type === '*') {
+      return named ? (
+        <Trans>
+          Spaces you own named <code>{skey}</code>
+        </Trans>
+      ) : (
+        <Trans>All spaces you own</Trans>
+      )
+    }
+    return named ? (
+      <Trans>
+        <SpaceTypeLabel type={type} space={space} /> spaces you own named{' '}
+        <code>{skey}</code>
+      </Trans>
     ) : (
       <Trans>
         <SpaceTypeLabel type={type} space={space} /> spaces you own
@@ -1185,8 +1212,20 @@ function SpaceLabel({
   }
 
   if (authority === '*') {
-    return type === '*' ? (
-      <Trans>All spaces on the network</Trans>
+    if (type === '*') {
+      return named ? (
+        <Trans>
+          Spaces on the network named <code>{skey}</code>
+        </Trans>
+      ) : (
+        <Trans>All spaces on the network</Trans>
+      )
+    }
+    return named ? (
+      <Trans>
+        <SpaceTypeLabel type={type} space={space} /> spaces named{' '}
+        <code>{skey}</code>
+      </Trans>
     ) : (
       <Trans>
         All <SpaceTypeLabel type={type} space={space} /> spaces
@@ -1194,9 +1233,25 @@ function SpaceLabel({
     )
   }
 
-  return type === '*' ? (
+  if (type === '*') {
+    return named ? (
+      <Trans>
+        Spaces on <SpaceAuthority did={authority} handle={authorityHandle} />{' '}
+        named <code>{skey}</code>
+      </Trans>
+    ) : (
+      <Trans>
+        All spaces on{' '}
+        <SpaceAuthority did={authority} handle={authorityHandle} />
+      </Trans>
+    )
+  }
+
+  return named ? (
     <Trans>
-      All spaces on <SpaceAuthority did={authority} handle={authorityHandle} />
+      <SpaceTypeLabel type={type} space={space} /> spaces on{' '}
+      <SpaceAuthority did={authority} handle={authorityHandle} /> named{' '}
+      <code>{skey}</code>
     </Trans>
   ) : (
     <Trans>
