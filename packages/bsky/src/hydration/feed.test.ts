@@ -223,3 +223,36 @@ describe('post view count hydration', () => {
     ).toBe(0)
   })
 })
+
+describe('getPosts with non-post collections', () => {
+  it('resolves non-post URIs as unavailable without querying them', async () => {
+    const profileUri = atUri('did:plc:alice', 'app.bsky.actor.profile', 'self')
+    const unknownUri = atUri('did:plc:alice', 'core.shadow.feed.post', '1')
+    const getPostRecords = vi.fn(async (req: { uris: string[] }) => ({
+      records: req.uris.map(() => ({
+        record: new TextEncoder().encode('null'),
+        cid: undefined,
+        takenDown: false,
+        tags: [],
+      })),
+      meta: req.uris.map(() => ({
+        violatesThreadGate: false,
+        violatesEmbeddingRules: false,
+        hasThreadGate: false,
+        hasPostGate: false,
+      })),
+      opThreads: [],
+    }))
+    const feed = new FeedHydrator(
+      { getPostRecords } as unknown as ConstructorParameters<
+        typeof FeedHydrator
+      >[0],
+    )
+    const posts = await feed.getPosts([uri, profileUri, unknownUri])
+    expect(posts.get(uri)).toBeNull()
+    expect(posts.get(profileUri)).toBeNull()
+    expect(posts.get(unknownUri)).toBeNull()
+    expect(getPostRecords).toHaveBeenCalledTimes(1)
+    expect(getPostRecords.mock.calls[0]?.[0].uris).toEqual([uri])
+  })
+})
