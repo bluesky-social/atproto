@@ -10,6 +10,8 @@ This package implements the two currently supported cryptographic systems:
 - P-256 elliptic curve: aka "NIST P-256", aka secp256r1 (note the r), aka prime256v1
 - K-256 elliptic curve: aka "NIST K-256", aka secp256k1 (note the k)
 
+It also implements ML-DSA (FIPS 204) post-quantum signatures, for the ML-DSA-44, ML-DSA-65 and ML-DSA-87 parameter sets. These are not part of the atproto cryptography specification, so the did:key helpers and `verifySignature` accept ML-DSA keys only when passed `{ plugins: [p256Plugin, secp256k1Plugin, ...mlDsaPlugins] }`. ML-DSA signs the message bytes directly (pure ML-DSA, empty context), and its signatures are randomized.
+
 The details of cryptography in atproto are described in [the specification](https://atproto.com/specs/cryptography). This includes string encodings, validity of "low-S" signatures, byte representation "compression", hashing, and more.
 
 ## Usage

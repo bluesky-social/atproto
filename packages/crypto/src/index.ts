@@ -13,3 +13,6 @@ export * from './p256/plugin.js'
 
 export * from './secp256k1/keypair.js'
 export * from './secp256k1/plugin.js'
+
+export * from './ml-dsa/keypair.js'
+export * from './ml-dsa/plugin.js'

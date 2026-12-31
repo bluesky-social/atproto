@@ -21,20 +21,27 @@ const MAX_BASE58_KEY_LENGTH = 128
  * @throws if the input is too long to be a supported public key, or is not
  * valid base58btc.
  */
-export const base58ToKeyBytes = (str: string): Uint8Array => {
-  if (str.length > MAX_BASE58_KEY_LENGTH) {
-    throw new Error(
-      `base58btc key too long (${str.length} > ${MAX_BASE58_KEY_LENGTH})`,
-    )
+export const base58ToKeyBytes = (
+  str: string,
+  maxLength = MAX_BASE58_KEY_LENGTH,
+): Uint8Array => {
+  if (str.length > maxLength) {
+    throw new Error(`base58btc key too long (${str.length} > ${maxLength})`)
   }
   return uint8arrays.fromString(str, 'base58btc')
 }
 
-export const extractPrefixedBytes = (multikey: string): Uint8Array => {
+export const extractPrefixedBytes = (
+  multikey: string,
+  maxLength?: number,
+): Uint8Array => {
   if (!multikey.startsWith(BASE58_MULTIBASE_PREFIX)) {
     throw new Error(`Incorrect prefix for multikey: ${multikey}`)
   }
-  return base58ToKeyBytes(multikey.slice(BASE58_MULTIBASE_PREFIX.length))
+  return base58ToKeyBytes(
+    multikey.slice(BASE58_MULTIBASE_PREFIX.length),
+    maxLength,
+  )
 }
 
 export const hasPrefix = (bytes: Uint8Array, prefix: Uint8Array): boolean => {
