@@ -19,6 +19,7 @@ import {
   createRecordMacHeaders,
   decapsulate,
   parseMacRequest,
+  spaceHostAud,
 } from '@atproto/space'
 import { StarParseError } from '@atproto/star'
 import {
@@ -326,6 +327,23 @@ export async function resolveNotifyTarget(
     keypair,
   })
   return { endpoint, headers }
+}
+
+/**
+ * Whether this PDS is the host the space authority's DID document names. An
+ * account that migrated away leaves its deactivated account row behind on the
+ * old host, while its DID document points at the new one. A DID that cannot be
+ * resolved is taken to be hosted here, as it was before migration was told apart.
+ */
+export async function isSpaceAuthorityHost(
+  ctx: AppContext,
+  spaceDid: DidString,
+): Promise<boolean> {
+  const endpoint = await resolveServiceEndpoint(
+    ctx.idResolver,
+    spaceHostAud(spaceDid),
+  )
+  return endpoint === undefined || endpoint === ctx.cfg.service.publicUrl
 }
 
 /** Process a repo update notification when this PDS hosts the space authority. */
