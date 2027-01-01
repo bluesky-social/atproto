@@ -25,7 +25,9 @@ const CSRF_COOKIE_OPTIONS: Readonly<CookieSerializeOptions> = {
 // served over plain http (local development) must not mark the cookie Secure.
 // This mirrors the device cookies, which are Secure only when the issuer is not http:.
 function csrfCookieOptions(secure: boolean): Readonly<CookieSerializeOptions> {
-  return secure ? CSRF_COOKIE_OPTIONS : { ...CSRF_COOKIE_OPTIONS, secure: false }
+  return secure
+    ? CSRF_COOKIE_OPTIONS
+    : { ...CSRF_COOKIE_OPTIONS, secure: false }
 }
 
 async function generateCsrfToken() {
