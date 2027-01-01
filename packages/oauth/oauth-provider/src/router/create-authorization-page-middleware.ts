@@ -44,8 +44,11 @@ export function createAuthorizationPageMiddleware<
   const issuerUrl = new URL(server.issuer)
   const issuerOrigin = issuerUrl.origin
 
-  const securityOptions: SecurityHeadersOptions = {
+  const securityOptions: SecurityHeadersOptions & {
+    csrfCookieSecure: boolean
+  } = {
     hsts: issuerUrl.protocol === 'http:' ? false : undefined,
+    csrfCookieSecure: issuerUrl.protocol !== 'http:',
   }
 
   const sendAuthorizePage = sendAuthorizePageFactory(

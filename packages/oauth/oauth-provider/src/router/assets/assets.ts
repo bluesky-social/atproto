@@ -45,7 +45,11 @@ const AVATAR_CSP: CspConfig = {
   'img-src': ['https:'],
 }
 
-export type SendWebAppOptions = SecurityHeadersOptions & WriteResponseOptions
+export type SendWebAppOptions = SecurityHeadersOptions &
+  WriteResponseOptions & {
+    /** Whether the CSRF cookie is marked Secure. Defaults to true. */
+    csrfCookieSecure?: boolean
+  }
 
 /**
  * Pre-computes page rendering assets and data and returns a function that can
@@ -85,7 +89,11 @@ export function sendWebAppFactory<P extends keyof HydrationData>(
       data: Omit<HydrationData[P], '__customizationData'>
     },
   ): Promise<void> {
-    await setupCsrfToken(req, res)
+    await setupCsrfToken(
+      req,
+      res,
+      options.csrfCookieSecure ?? defaults.csrfCookieSecure ?? true,
+    )
 
     const script = declareHydrationData({
       ...options.data,
