@@ -367,6 +367,24 @@ describe(verifySpaceToken, () => {
     ])
   })
 
+  it('retries with a freshly resolved key after rotation to another key type', async () => {
+    const staleKey = await P256Keypair.create()
+    const rotatedKey = await Secp256k1Keypair.create()
+    const jwt = await tamper(await mint.credential(), {}, rotatedKey)
+    using getSigningKey = vi
+      .fn()
+      .mockResolvedValueOnce(staleKey.did())
+      .mockResolvedValueOnce(rotatedKey.did())
+
+    await expect(verifyCredential(jwt, getSigningKey)).resolves.toMatchObject({
+      payload: { iss: AUTHORITY },
+    })
+    expect(getSigningKey.mock.calls).toEqual([
+      [AUTHORITY, false],
+      [AUTHORITY, true],
+    ])
+  })
+
   it('rejects a bad signature after refreshing the key', async () => {
     const otherKey = await Secp256k1Keypair.create()
     const jwt = await tamper(await mint.credential(), {}, otherKey)

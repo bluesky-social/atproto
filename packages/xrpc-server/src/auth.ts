@@ -131,48 +131,47 @@ export const verifyJwt = async (
   const msgBytes = Buffer.from(parts.slice(0, 2).join('.'), 'utf8')
   const sigBytes = Buffer.from(sig, 'base64url')
 
-  const signingKey = await getSigningKey(payload.iss, false)
   const { alg } = header
 
-  let validSig: boolean
-  try {
-    validSig = await verifySignatureWithKey(signingKey, msgBytes, sigBytes, alg)
-  } catch (err) {
-    throw new AuthRequiredError(
-      'could not verify jwt signature',
-      'BadJwtSignature',
-    )
-  }
-
-  if (!validSig) {
-    // get fresh signing key in case it failed due to a recent rotation
-    const freshSigningKey = await getSigningKey(payload.iss, true)
+  const checkSignature = async (
+    key: string,
+  ): Promise<{ valid: boolean; error?: unknown }> => {
     try {
-      validSig =
-        freshSigningKey !== signingKey
-          ? await verifySignatureWithKey(
-              freshSigningKey,
-              msgBytes,
-              sigBytes,
-              alg,
-            )
-          : false
+      const valid = await verifySignatureWithKey(key, msgBytes, sigBytes, alg)
+      return { valid }
     } catch (err) {
-      throw new AuthRequiredError(
-        'could not verify jwt signature',
-        'BadJwtSignature',
-      )
+      // A key that can't verify the signature at all, such as one of another
+      // type than `alg`, doesn't match it.
+      return { valid: false, error: err }
     }
   }
 
-  if (!validSig) {
-    throw new AuthRequiredError(
-      'jwt signature does not match jwt issuer',
-      'BadJwtSignature',
-    )
+  const signingKey = await getSigningKey(payload.iss, false)
+  let check = await checkSignature(signingKey)
+  if (check.valid) {
+    return payload
   }
 
-  return payload
+  // get fresh signing key in case it failed due to a recent rotation
+  const freshSigningKey = await getSigningKey(payload.iss, true)
+  if (freshSigningKey !== signingKey) {
+    check = await checkSignature(freshSigningKey)
+    if (check.valid) {
+      return payload
+    }
+  }
+
+  if (check.error !== undefined) {
+    throw new AuthRequiredError(
+      'could not verify jwt signature',
+      'BadJwtSignature',
+      { cause: check.error },
+    )
+  }
+  throw new AuthRequiredError(
+    'jwt signature does not match jwt issuer',
+    'BadJwtSignature',
+  )
 }
 
 export const cryptoVerifySignatureWithKey: VerifySignatureWithKeyFn = async (

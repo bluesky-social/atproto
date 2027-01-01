@@ -309,37 +309,45 @@ export async function verifySpaceToken<T extends SpaceTokenType>(
     )
   }
   const didKey = await opts.getSigningKey(payload.iss, false)
-  if (await matchesSignature(didKey, header, signingInput, sig)) {
+  let check = await checkSignature(didKey, header, signingInput, sig)
+  if (check.valid) {
     return { header, payload }
   }
 
   // The signing key may have rotated since the one we hold was cached.
   const freshDidKey = await opts.getSigningKey(payload.iss, true)
-  if (
-    freshDidKey !== didKey &&
-    (await matchesSignature(freshDidKey, header, signingInput, sig))
-  ) {
-    return { header, payload }
+  if (freshDidKey !== didKey) {
+    check = await checkSignature(freshDidKey, header, signingInput, sig)
+    if (check.valid) {
+      return { header, payload }
+    }
   }
 
+  if (check.error !== undefined) {
+    throw new SpaceTokenError(
+      `could not verify token signature: ${errMsg(check.error)}`,
+      'BadJwtSignature',
+      { cause: check.error },
+    )
+  }
   throw new SpaceTokenError('invalid token signature', 'BadJwtSignature')
 }
 
-async function matchesSignature(
+async function checkSignature(
   didKey: string,
   header: SpaceTokenHeader,
   signingInput: Uint8Array,
   sig: Uint8Array,
-): Promise<boolean> {
+): Promise<{ valid: boolean; error?: unknown }> {
   try {
-    return await verifySignature(didKey, signingInput, sig, {
+    const valid = await verifySignature(didKey, signingInput, sig, {
       jwtAlg: header.alg,
     })
+    return { valid }
   } catch (err) {
-    throw new SpaceTokenError(
-      `could not verify token signature: ${errMsg(err)}`,
-      'BadJwtSignature',
-    )
+    // A key that can't verify the signature at all, such as one of another
+    // type than `alg`, doesn't match it.
+    return { valid: false, error: err }
   }
 }
 
