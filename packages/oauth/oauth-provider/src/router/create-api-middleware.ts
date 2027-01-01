@@ -1158,7 +1158,7 @@ export function createApiMiddleware<
             : undefined
 
         // Validate CSRF token
-        await validateCsrfToken(req, res)
+        await validateCsrfToken(req, res, issuerUrl.protocol !== 'http:')
 
         // Parse and validate the input data
         const input = await parseInput.call(this, req)

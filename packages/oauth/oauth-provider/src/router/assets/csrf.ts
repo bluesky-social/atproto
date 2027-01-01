@@ -21,6 +21,13 @@ const CSRF_COOKIE_OPTIONS: Readonly<CookieSerializeOptions> = {
   path: `/`,
 }
 
+// WebKit does not store a Secure cookie set over http://localhost, so an issuer
+// served over plain http (local development) must not mark the cookie Secure.
+// This mirrors the device cookies, which are Secure only when the issuer is not http:.
+function csrfCookieOptions(secure: boolean): Readonly<CookieSerializeOptions> {
+  return secure ? CSRF_COOKIE_OPTIONS : { ...CSRF_COOKIE_OPTIONS, secure: false }
+}
+
 async function generateCsrfToken() {
   return randomHexId(TOKEN_BYTE_LENGTH)
 }
@@ -28,16 +35,18 @@ async function generateCsrfToken() {
 export async function setupCsrfToken(
   req: IncomingMessage,
   res: ServerResponse,
+  secure = true,
 ): Promise<void> {
   const token = getCookieCsrf(req) || (await generateCsrfToken())
 
   // Refresh cookie (See Chrome's "Lax+POST" behavior)
-  setCookie(res, CSRF_COOKIE_NAME, token, CSRF_COOKIE_OPTIONS)
+  setCookie(res, CSRF_COOKIE_NAME, token, csrfCookieOptions(secure))
 }
 
 export async function validateCsrfToken(
   req: IncomingMessage,
   res: ServerResponse,
+  secure = true,
 ) {
   const cookieValue = getCookieCsrf(req)
   const headerValue = getHeadersCsrf(req)
@@ -48,7 +57,7 @@ export async function validateCsrfToken(
     res,
     CSRF_COOKIE_NAME,
     cookieValue || (await generateCsrfToken()),
-    CSRF_COOKIE_OPTIONS,
+    csrfCookieOptions(secure),
   )
 
   if (!headerValue) {
