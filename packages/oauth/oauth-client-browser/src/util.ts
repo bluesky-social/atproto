@@ -27,7 +27,6 @@ export function buildLoopbackClientId(
 
   const redirectUri = `http://${location.hostname === 'localhost' ? localhost : location.hostname}${location.port && !location.port.startsWith(':') ? `:${location.port}` : location.port}${location.pathname}`
 
-  return `http://localhost${
-    location.pathname === '/' ? '' : location.pathname
-  }?redirect_uri=${encodeURIComponent(redirectUri)}`
+  // A loopback client ID can't have a path: only the redirect URI keeps it
+  return `http://localhost?redirect_uri=${encodeURIComponent(redirectUri)}`
 }
