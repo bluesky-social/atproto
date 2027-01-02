@@ -105,9 +105,10 @@ export function createDispatcherFetch<C = FetchContext>(
         dispatch: (opts, handler) => {
           dispatched = true
           return dispatcher.dispatch(
-            // @ts-expect-error undici-types (from @types/node) and undici
-            // itself have incompatible types (due to FormData) but it's fine in
-            // practice
+            // @ts-expect-error The undici-types of @types/node and undici 8
+            // type the FormData of `opts.body` differently. `fetch()` never
+            // passes a FormData: it sends a null or async iterable body, and
+            // options undici 8 accepts.
             opts,
             wrapHandler(handler),
           )

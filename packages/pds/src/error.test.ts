@@ -64,4 +64,24 @@ describe(errorHandler, () => {
       ['Access-Control-Expose-Headers', 'retry-after'],
     ])
   })
+
+  it('finds the limiter error however deep in the cause chain', () => {
+    const res = mockResponse()
+    let err: Error = new RequestLimitExceededError(1500)
+    for (let i = 0; i < 12; i++) err = new Error('wrapper', { cause: err })
+
+    handle(err, res)
+
+    expect(res.status).toHaveBeenCalledWith(503)
+  })
+
+  it('stops at a cause chain that loops', () => {
+    const res = mockResponse()
+    const a = new Error('a')
+    a.cause = new Error('b', { cause: a })
+
+    handle(a, res)
+
+    expect(res.status).toHaveBeenCalledWith(500)
+  })
 })

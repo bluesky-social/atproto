@@ -185,9 +185,9 @@ export function buildSafeDispatcher({
     : undefined
   const lookup: LookupFunction | undefined = lookupLocal ?? lookupInput
 
-  // @NOTE the local lookup ideally needs to be "destroyed" whenever the agent
-  // itself is destroyed. However, since all that happens is the cancellation
-  // of pending lookups,
+  // @NOTE Destroying the agent does not destroy the local lookup, which would
+  // only cancel the lookups in flight: each ends on its own once the resolver
+  // answers or times out.
 
   const agentOptions = {
     allowH2,
