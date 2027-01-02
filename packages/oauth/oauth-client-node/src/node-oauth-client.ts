@@ -54,9 +54,9 @@ export type NodeOAuthClientOptions = Override<
     /**
      * The fetch for the hosts users choose (with SSRF protection). Defaults to
      * a `createSafeFetch()` built on {@link NodeOAuthClientOptions.fetch},
-     * which follows redirects, takes no size limit and stops a request after
-     * 5 minutes, closed when the client is disposed of. A supplied fetch is
-     * used as is.
+     * which follows redirects, takes no size limit and stops a request only
+     * when its peer stays idle for 5 minutes, closed when the client is
+     * disposed of. A supplied fetch is used as is.
      */
     safeFetch?: OAuthClientOptions['safeFetch']
 

@@ -1,6 +1,6 @@
 ---
 '@atproto/xrpc-server': patch
-'@atproto/pds': patch
+'@atproto/pds': minor
 ---
 
 `XRPCError` takes `headers` to send with the error response, exposed to browsers through CORS. They are sent as they are: set only headers that are safe to send downstream.
