@@ -6,10 +6,19 @@ import { Agent, fetch as undici8Fetch } from 'undici'
 import { fetch as undici6Fetch } from 'undici_v6'
 import { fetch as undici7Fetch } from 'undici_v7'
 import { assert, describe, expect, it, test, vi } from 'vitest'
+import { createLimitedLookup } from './dns/lookup.js'
 import { createDispatcherFetch } from './fetch-dispatcher.js'
 import { RequestLimitExceededError } from './interceptors/request-limiter.js'
 import { RequestTimeoutError } from './interceptors/request-timeout.js'
 import { type Dispatcher, buildSafeDispatcher } from './safe-dispatcher.js'
+
+vi.mock(import('./dns/lookup.js'), async (importOriginal) => {
+  const original = await importOriginal()
+  return {
+    ...original,
+    createLimitedLookup: vi.fn(original.createLimitedLookup),
+  }
+})
 
 type TestServer = AsyncDisposable & { origin: string; arrivals: () => number }
 
@@ -278,6 +287,23 @@ describe(buildSafeDispatcher, () => {
       }
 
       expect(rejected).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('useSystemDnsLookup', () => {
+    // The shared limited lookup is created once, by the first dispatcher that
+    // uses it: this runs in order, in one file, with no other test using it.
+    it('does not limit the lookups of hosts when private ips are allowed', async () => {
+      await buildSafeDispatcher({
+        useSystemDnsLookup: true,
+        allowPrivateIps: true,
+      }).destroy()
+      expect(createLimitedLookup).not.toHaveBeenCalled()
+    })
+
+    it('limits the lookups of hosts users name', async () => {
+      await buildSafeDispatcher({ useSystemDnsLookup: true }).destroy()
+      expect(createLimitedLookup).toHaveBeenCalledOnce()
     })
   })
 

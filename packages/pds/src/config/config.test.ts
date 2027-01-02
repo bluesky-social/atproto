@@ -115,6 +115,20 @@ describe('proxy timeout config', () => {
   })
 
   it.each([
+    { headers: undefined, request: 30e3 },
+    { headers: 0, request: 30e3 },
+    { headers: 45e3, request: 45e3 },
+  ])(
+    'defaults requestTimeout to $request with a headersTimeout of $headers.',
+    ({ headers, request }) => {
+      expect(
+        envToCfg({ ...baseEnv, proxyHeadersTimeout: headers }).proxy
+          .requestTimeout,
+      ).toBe(request)
+    },
+  )
+
+  it.each([
     ['proxyHeadersTimeout', 'PDS_PROXY_HEADERS_TIMEOUT'],
     ['proxyBodyTimeout', 'PDS_PROXY_BODY_TIMEOUT'],
     ['proxyRequestTimeout', 'PDS_PROXY_REQUEST_TIMEOUT'],

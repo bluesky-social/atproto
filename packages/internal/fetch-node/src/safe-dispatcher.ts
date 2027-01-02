@@ -122,7 +122,8 @@ export type SafeDispatcherOptions = {
    * (through one limit that the whole process shares, see
    * {@link createLimitedLookup}) rather than a `dns.Resolver`, so that
    * `/etc/hosts` and search domains apply. With {@link allowPrivateIps},
-   * hostnames are always resolved with `dns.lookup`.
+   * hostnames are always resolved with `dns.lookup`, without that limit: the
+   * hosts are the operator's, whose nameservers users cannot pick.
    *
    * @default false
    */
@@ -174,7 +175,7 @@ export function buildSafeDispatcher({
   allowPrivateIps = !ssrfProtection,
   forbiddenDomainNames = DEFAULT_FORBIDDEN_DOMAIN_NAMES,
   useSystemDnsLookup = false,
-  lookup: lookupInput = useSystemDnsLookup
+  lookup: lookupInput = useSystemDnsLookup && !allowPrivateIps
     ? (systemLookup ??= createLimitedLookup())
     : undefined,
   checkUrl,

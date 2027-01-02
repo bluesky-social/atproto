@@ -307,7 +307,10 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     allowHTTP2: env.proxyAllowHTTP2 ?? false,
     headersTimeout: env.proxyHeadersTimeout ?? 10e3,
     bodyTimeout: env.proxyBodyTimeout ?? 30e3,
-    requestTimeout: env.proxyRequestTimeout ?? 30e3,
+    // It also bounds the wait for the response headers, so it never cuts one
+    // shorter than headersTimeout does.
+    requestTimeout:
+      env.proxyRequestTimeout ?? Math.max(30e3, env.proxyHeadersTimeout ?? 0),
     timeout: env.proxyTimeout ?? 60e3,
     maxResponseSize: env.proxyMaxResponseSize ?? 10 * 1024 * 1024, // 10mb
     preferCompressed: env.proxyPreferCompressed ?? false,
