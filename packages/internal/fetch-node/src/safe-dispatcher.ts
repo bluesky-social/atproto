@@ -1,8 +1,5 @@
-import type { WebSocket } from 'node:http'
 import type { LookupFunction } from 'node:net'
-import { Agent as Undici6Agent } from 'undici_v6' // NodeJS 22
-import { Agent as Undici7Agent } from 'undici_v7' // NodeJS 24
-import { Agent as Undici8Agent } from 'undici_v8' // NodeJS 26
+import { Agent, Dispatcher } from 'undici'
 import {
   DEFAULT_FORBIDDEN_DOMAIN_NAMES,
   type ProtocolConfig,
@@ -18,15 +15,13 @@ import {
 } from './constants.js'
 import { createLimitedLookup } from './dns/lookup.js'
 import { checkUnicastPolicy, createUnicastLookup } from './dns/unicast.js'
-import type { DispatchInterceptor } from './interceptors/dispatch-handler.js'
-import { legacyInterceptor } from './interceptors/legacy-handler.js'
 import {
   type RequestLimiterOptions,
   limiterInterceptor,
 } from './interceptors/request-limiter.js'
 import { requestTimeoutInterceptor } from './interceptors/request-timeout.js'
 import { type UrlCheck, urlCheckInterceptor } from './interceptors/url-check.js'
-import { isDefined, isFunction, parseVersion } from './util.js'
+import { isDefined, isFunction } from './util.js'
 
 // The part of the interceptors' API that the options and the errors of
 // {@link buildSafeDispatcher} expose.
@@ -38,20 +33,11 @@ export { RequestTimeoutError } from './interceptors/request-timeout.js'
 export type { UrlCheck } from './interceptors/url-check.js'
 
 /**
- * The undici `Dispatcher` of the `@types/node` of the program, so that its
- * type follows the undici major those types describe. It says nothing of the
- * checks of the dispatcher: {@link buildSafeDispatcher} returns one.
+ * The `Dispatcher` of the undici 8 that {@link buildSafeDispatcher} builds its
+ * agent from, whatever undici Node.js bundles. It says nothing of the checks of
+ * the dispatcher: {@link buildSafeDispatcher} returns one.
  */
-// @NOTE Read from the options of the `WebSocket` of `node:http`, which
-// `@types/node` types with `undici-types`, rather than from the global
-// `RequestInit`: with the DOM lib, the global `RequestInit` is the DOM's, which
-// has no `dispatcher`.
-export type Dispatcher = NonNullable<
-  Extract<
-    ConstructorParameters<typeof WebSocket>[1],
-    { dispatcher?: unknown; protocols?: unknown }
-  >['dispatcher']
->
+export { Dispatcher }
 
 export type SafeDispatcherOptions = {
   allowH2?: boolean
@@ -70,8 +56,7 @@ export type SafeDispatcherOptions = {
    * when it is dispatched (once the {@link limiter} grants it). It bounds a
    * request body that arrives slowly, which {@link headersTimeout} does not.
    *
-   * The end of a request cannot be observed on every undici major, so the
-   * start of the response stands in for it: a request whose response has not
+   * The start of the response stands in for the end of the request: a request whose response has not
    * started `requestTimeout` after it was dispatched fails with a
    * {@link RequestTimeoutError}. `0` or `Infinity` disables it.
    *
@@ -170,14 +155,11 @@ export type SafeDispatcherOptions = {
 let systemLookup: LookupFunction | undefined
 
 /**
- * Builds an undici `Agent` of the major version that Node.js bundles, so that
- * the global `fetch()` can send through it (see {@link createDispatcherFetch})
- * as well as `request()` and `stream()`.
- *
- * Major versions of undici are not guaranteed to be compatible: undici 8, for
- * one, no longer accepts the handlers that Node.js 22's `fetch()` passes to a
- * dispatcher. Each piece of the agent (its pools, its interceptors) must
- * therefore come from that same major, or be translated to it.
+ * Builds an undici 8 `Agent`, whatever undici Node.js bundles, to send through
+ * with its `request()` and `stream()`. The global `fetch()` of Node.js 22 and
+ * 24 passes it handlers that undici 8 no longer accepts: send `fetch()`
+ * requests through it with {@link createDispatcherFetch}, which translates
+ * them.
  */
 export function buildSafeDispatcher({
   allowH2,
@@ -217,34 +199,12 @@ export function buildSafeDispatcher({
     connect: { lookup },
   }
 
-  // @NOTE we parse here instead of top-level to allow version mocking in tests.
-  const bundledUndiciVersion = parseVersion(process.versions.undici)
+  const agent = new Agent(agentOptions)
 
-  // @NOTE Because we use the returned agent as "dispatcher" for fetch (we could
-  // also setGlobalDispatcher with it), and because, per it's documentation, the
-  // dispatcher interface may change between major versions, we must select the
-  // agent that matches the bundled undici version exactly. We could make this
-  // optional.
-  const agent =
-    bundledUndiciVersion?.[0] === 6
-      ? new Undici6Agent(agentOptions)
-      : bundledUndiciVersion?.[0] === 7
-        ? new Undici7Agent(agentOptions)
-        : bundledUndiciVersion?.[0] === 8
-          ? new Undici8Agent(agentOptions)
-          : undefined
+  const limiter: Dispatcher.DispatcherComposeInterceptor | undefined =
+    limiterOptions ? limiterInterceptor(limiterOptions) : undefined
 
-  if (!bundledUndiciVersion || !agent) {
-    throw new Error(
-      'This version of @atproto-labs/fetch-node does not support your version of undici. Please upgrade @atproto-labs/fetch-node, and use a version of NodeJS that uses undici 6, 7, or 8 internally.',
-    )
-  }
-
-  const limiter: DispatchInterceptor | undefined = limiterOptions
-    ? limiterInterceptor(limiterOptions)
-    : undefined
-
-  const timeout: DispatchInterceptor | undefined =
+  const timeout: Dispatcher.DispatcherComposeInterceptor | undefined =
     requestTimeout !== 0 && requestTimeout !== Infinity
       ? requestTimeoutInterceptor(requestTimeout)
       : undefined
@@ -263,30 +223,9 @@ export function buildSafeDispatcher({
   // refused origin takes no slot.
   const interceptors = [timeout, limiter, urlCheck].filter(isDefined)
 
-  if (interceptors.length === 0) {
-    // @ts-expect-error Undici 6 types method as HttpMethod
-    return agent
-  }
+  if (interceptors.length === 0) return agent
 
-  // @NOTE Feature-detected rather than gated on a version number: `compose()`
-  // landed partway through the undici 6.x line, and guessing the exact
-  // release would risk either rejecting a capable runtime or, worse, silently
-  // skipping the interceptors on an incapable one. Fail loudly instead.
-  if (!isFunction(agent.compose)) {
-    throw new Error(
-      `The undici version bundled with this NodeJS release (${process.versions.undici}) does not support dispatcher interceptors. Please upgrade NodeJS.`,
-    )
-  }
-
-  // @ts-expect-error Undici agents from different versions are not compatible
-  // with each other
-  return agent.compose(
-    // undici 6 uses an older handler API on both sides of an interceptor. The
-    // url check passes the handler on as it is, and needs no translation.
-    agent instanceof Undici6Agent
-      ? interceptors.map(legacyInterceptor)
-      : interceptors,
-  )
+  return agent.compose(interceptors)
 }
 
 /** The checks in order: the first reason one of them gives wins. */
@@ -307,7 +246,7 @@ function buildUrlCheck(
 
 function buildUrlCheckInterceptor(
   checks: (UrlCheck | false | undefined)[],
-): DispatchInterceptor | undefined {
+): Dispatcher.DispatcherComposeInterceptor | undefined {
   const urlCheck = buildUrlCheck(checks)
   if (!urlCheck) return undefined
   return urlCheckInterceptor(urlCheck)

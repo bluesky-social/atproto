@@ -1,8 +1,5 @@
+import type { Dispatcher } from 'undici'
 import { TIMEOUT_MAX } from '../constants.js'
-import type {
-  DispatchControllerHandler,
-  DispatchInterceptor,
-} from './dispatch-handler.js'
 
 export type RequestLimiterOptions = {
   /** 0 = no rate limit */
@@ -29,8 +26,7 @@ export class RequestLimitExceededError extends Error {
 
   /**
    * The default `retry` of undici does not retry an error whose `code` is not
-   * in its `errorCodes`. On undici 6, this is what keeps a retry interceptor
-   * from retrying it: undici 6 handlers have no controller to abort.
+   * in its `errorCodes`.
    */
   readonly code = 'ERR_REQUEST_LIMIT_EXCEEDED'
 
@@ -217,7 +213,7 @@ export class RequestLimiter {
  */
 export function limiterInterceptor(
   options: RequestLimiterOptions,
-): DispatchInterceptor | undefined {
+): Dispatcher.DispatcherComposeInterceptor | undefined {
   for (const name of [
     'maxRequestsPerSecond',
     'maxConcurrentRequests',
@@ -271,9 +267,9 @@ export function limiterInterceptor(
  * as undici handlers keep their state on themselves.
  */
 function releasingHandler(
-  handler: DispatchControllerHandler,
+  handler: Dispatcher.DispatchHandler,
   release: () => void,
-): DispatchControllerHandler {
+): Dispatcher.DispatchHandler {
   return {
     onRequestStart: (controller, context) =>
       handler.onRequestStart?.(controller, context),
@@ -305,7 +301,7 @@ function releasingHandler(
 
 /** Fails a request that was never dispatched. */
 function failNeverSent(
-  handler: DispatchControllerHandler,
+  handler: Dispatcher.DispatchHandler,
   cause: unknown,
 ): void {
   if (!handler.onResponseError) return

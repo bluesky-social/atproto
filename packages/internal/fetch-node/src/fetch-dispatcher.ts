@@ -6,8 +6,12 @@ import {
   cancelBody,
   extractUrl,
 } from '@atproto-labs/fetch'
+import {
+  type DispatchLegacyHandler,
+  LegacyToControllerHandler,
+} from './interceptors/legacy-handler.js'
 import type { Dispatcher } from './safe-dispatcher.js'
-import { compareVersions, parseVersion } from './util.js'
+import { compareVersions, identity, parseVersion } from './util.js'
 
 /**
  * A `fetch()` that sends every request it issues, including every redirect
@@ -17,8 +21,10 @@ import { compareVersions, parseVersion } from './util.js'
  * The returned function does not own `dispatcher`: whoever built it destroys
  * it.
  *
- * @param dispatcher - One of {@link buildSafeDispatcher}: Node.js' global
- * `fetch()` only works with a dispatcher of the undici major it bundles.
+ * @param dispatcher - An undici 8 dispatcher, such as one of
+ * {@link buildSafeDispatcher}. The `fetch()` of Node.js 22 and 24 (undici 6
+ * and 7) passes its dispatcher handlers of an older API, which undici 8 no
+ * longer accepts: they are translated to the controller API of undici 8.
  * @param fetch - Defaults to the global `fetch()`. Not undici's own: mixing
  * its `Request`, `Response` and `Headers` classes with the global ones does
  * not reliably work. It must send its `http:` and `https:` requests through
@@ -30,9 +36,8 @@ import { compareVersions, parseVersion } from './util.js'
  * `dispatcher` has already sent the request. It keeps the response from its
  * caller, and makes such a `fetch` fail every request it is used for.
  *
- * @note This helper is unable to verify that the provided dispatcher matches
- * the bundled undici version. It assumes that the caller provides a compatible
- * dispatcher.
+ * @throws {Error} if the undici that Node.js bundles is older than 6.11.1, or
+ * newer than undici 8, whose `fetch()` may pass handlers of another API.
  */
 export function createDispatcherFetch<C = FetchContext>(
   dispatcher: Dispatcher,
@@ -47,6 +52,24 @@ export function createDispatcherFetch<C = FetchContext>(
     compareVersions(bundledUndiciVersion, [6, 11, 1]) < 0
   ) {
     throw new Error('@atproto-labs/fetch-node requires undici 6.11.1+')
+  }
+
+  // @NOTE The handler API of a dispatcher may change between undici majors:
+  // a major that this package does not know is refused, rather than assumed
+  // compatible.
+  const wrapHandler:
+    undefined | ((handler: any) => Dispatcher.DispatchHandler) =
+    bundledUndiciVersion[0] === 6 || bundledUndiciVersion[0] === 7
+      ? (handler: DispatchLegacyHandler) =>
+          new LegacyToControllerHandler(handler)
+      : bundledUndiciVersion[0] === 8
+        ? identity
+        : undefined
+
+  if (!wrapHandler) {
+    throw new Error(
+      `The undici version bundled with this Node.js release (${process.versions.undici}) is not supported. Please upgrade @atproto-labs/fetch-node, or use Node.js 22, 24 or 26.`,
+    )
   }
 
   return async function dispatcherFetch(input, init): Promise<Response> {
@@ -81,7 +104,13 @@ export function createDispatcherFetch<C = FetchContext>(
       dispatcher: {
         dispatch: (opts, handler) => {
           dispatched = true
-          return dispatcher.dispatch(opts, handler)
+          return dispatcher.dispatch(
+            // @ts-expect-error undici-types (from @types/node) and undici
+            // itself have incompatible types (due to FormData) but it's fine in
+            // practice
+            opts,
+            wrapHandler(handler),
+          )
         },
       },
     })

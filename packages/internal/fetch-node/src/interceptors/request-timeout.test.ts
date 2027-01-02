@@ -1,8 +1,5 @@
+import type { Dispatcher } from 'undici'
 import { describe, expect, test, vi } from 'vitest'
-import type {
-  DispatchController,
-  DispatchControllerHandler,
-} from './dispatch-handler.js'
 import {
   RequestTimeoutError,
   requestTimeoutInterceptor,
@@ -15,7 +12,7 @@ describe(requestTimeoutInterceptor, () => {
   })
 
   const setup = (dispatchImpl?: () => boolean) => {
-    const dispatched: DispatchControllerHandler[] = []
+    const dispatched: Dispatcher.DispatchHandler[] = []
     const dispatch = requestTimeoutInterceptor(100)((_opts, handler) => {
       dispatched.push(handler)
       return dispatchImpl ? dispatchImpl() : true
@@ -35,7 +32,7 @@ describe(requestTimeoutInterceptor, () => {
       return c
     }
     return {
-      dispatch: (handler: DispatchControllerHandler) =>
+      dispatch: (handler: Dispatcher.DispatchHandler) =>
         dispatch({ origin: 'http://x', path: '/', method: 'GET' }, handler),
       dispatched,
       controller,
@@ -48,7 +45,7 @@ describe(requestTimeoutInterceptor, () => {
     const c = controller()
 
     dispatch(handler)
-    dispatched[0].onRequestStart!(c as DispatchController, {})
+    dispatched[0].onRequestStart!(c as Dispatcher.DispatchController, {})
     expect(handler.onRequestStart).toHaveBeenCalledWith(c, {})
 
     vi.advanceTimersByTime(99)
@@ -63,7 +60,7 @@ describe(requestTimeoutInterceptor, () => {
 
     dispatch({})
     vi.advanceTimersByTime(100)
-    dispatched[0].onRequestStart!(c as DispatchController, {})
+    dispatched[0].onRequestStart!(c as Dispatcher.DispatchController, {})
     expect(c.abort).toHaveBeenCalledWith(expect.any(RequestTimeoutError))
   })
 
@@ -77,7 +74,7 @@ describe(requestTimeoutInterceptor, () => {
     const c = controller()
 
     dispatch(handler)
-    dispatched[0].onRequestStart!(c as DispatchController, {})
+    dispatched[0].onRequestStart!(c as Dispatcher.DispatchController, {})
     ;(dispatched[0][method] as (...a: unknown[]) => void)(c, ...args)
     expect(handler[method]).toHaveBeenCalledWith(c, ...args)
 
@@ -104,7 +101,7 @@ describe(requestTimeoutInterceptor, () => {
     }
     dispatch(handler)
     dispatched[0].onResponseStart!(
-      controller() as DispatchController,
+      controller() as Dispatcher.DispatchController,
       200,
       {},
       'OK',

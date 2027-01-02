@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { Agent as Undici8Agent } from 'undici_v8'
+import { Agent } from 'undici'
 import { assert, describe, expect, it, test, vi } from 'vitest'
 import { createDispatcherFetch } from './fetch-dispatcher.js'
 import { type Dispatcher, buildSafeDispatcher } from './safe-dispatcher.js'
@@ -51,7 +51,7 @@ describe(createDispatcherFetch, () => {
       buildSafeDispatcher({ ssrfProtection: false }),
       (d) => d.destroy(),
     )
-    const other = stack.adopt(new Undici8Agent(), (d) => d.destroy())
+    const other = stack.adopt(new Agent(), (d) => d.destroy())
 
     await expect(
       createDispatcherFetch(dispatcher)(server.url, {
@@ -124,10 +124,18 @@ describe(createDispatcherFetch, () => {
     )
   })
 
-  it('accepts undici 6.11.1, the oldest it supports', () => {
+  it('refuses an undici major it does not know', () => {
     using _ = vi
       .spyOn(process.versions, 'undici', 'get')
-      .mockReturnValue('6.11.1')
+      .mockReturnValue('9.0.0')
+
+    expect(() => createDispatcherFetch(unused)).toThrowError('is not supported')
+  })
+
+  test.each(['6.11.1', '7.0.0', '8.0.0'])('accepts undici %o', (version) => {
+    using _ = vi
+      .spyOn(process.versions, 'undici', 'get')
+      .mockReturnValue(version)
 
     expect(createDispatcherFetch(unused)).toBeTypeOf('function')
   })

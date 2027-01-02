@@ -870,16 +870,16 @@ importers:
       ipaddr.js:
         specifier: ^2.1.0
         version: 2.1.0
+      undici:
+        specifier: ^8.12.2
+        version: 8.12.3
+    devDependencies:
       undici_v6:
         specifier: npm:undici@^6.29.1
         version: undici@6.29.1
       undici_v7:
         specifier: npm:undici@^7.30.1
         version: undici@7.30.1
-      undici_v8:
-        specifier: npm:undici@^8.12.2
-        version: undici@8.12.3
-    devDependencies:
       vitest:
         specifier: ^5.1.1
         version: 5.1.1(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@22.20.8)(jiti@2.7.0)(terser@5.44.0)(yaml@2.9.1))

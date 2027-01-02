@@ -31,7 +31,7 @@ Pass `redirect` explicitly on each call: use `'follow'`, `'manual'`, or `'error'
 
 - `headersTimeout` (10 seconds): the longest wait for the response headers. Each 1xx response restarts it.
 - `bodyTimeout` (10 seconds): the longest wait between two chunks of the response body.
-- `requestTimeout` (5 minutes): the longest time to send a request, its body included, which `headersTimeout` does not bound. The end of a request cannot be observed on every undici major, so the start of the response stands in for it: a request whose response has not started `requestTimeout` after it was dispatched fails with `RequestTimeoutError`.
+- `requestTimeout` (5 minutes): the longest time to send a request, its body included, which `headersTimeout` does not bound. The start of the response stands in for the end of the request: a request whose response has not started `requestTimeout` after it was dispatched fails with `RequestTimeoutError`.
 - `maxResponseSize` (512 KiB): the largest response body, as received. `createSafeFetch()` also applies it to the body once decoded, so a small compressed body cannot expand past it.
 
 `createSafeFetch()` also takes a `timeout` (10 seconds): the longest a whole call may take, redirects and response body included. No activity of the peer extends it, so that a peer cannot hold a request open by dripping its response. It is also the default of `headersTimeout` and `bodyTimeout`, so that they never cut a call shorter than `timeout`. A dispatcher of `buildSafeDispatcher()` has no such limit: pass a `signal` (e.g. `AbortSignal.timeout()`) with each request to bound it.
@@ -42,12 +42,12 @@ Hostnames are resolved with `createResolverLookup()`, which queries DNS through 
 
 ## Dispatchers
 
-`buildSafeDispatcher(options?)` builds an undici `Agent` of the major version that Node.js bundles (6 on Node.js 22, 7 on 24, 8 on 26), which the global `fetch()` requires. Its type, `Dispatcher`, is the undici `Dispatcher` of your `@types/node`: keep `@types/node` on the major of the Node.js you run, so that the types describe the undici that runs. It takes the options of `createSafeFetch()` that apply to a dispatcher, plus:
+`buildSafeDispatcher(options?)` builds an undici 8 `Agent`, whatever undici Node.js bundles. Its type, `Dispatcher`, is the `Dispatcher` of undici 8. Send the global `fetch()` through it with `createDispatcherFetch()`, never with the `dispatcher` option of `fetch()`: the `fetch()` of Node.js 22 and 24 (undici 6 and 7) passes handlers that undici 8 no longer accepts. It takes the options of `createSafeFetch()` that apply to a dispatcher, plus:
 
 - `checkUrl(url)`: a check of your own, which runs first. It receives the origin of each request, redirects included, and returns a reason string to refuse it or `undefined` to allow it.
 - `limiter`: limits how many requests are sent per second and at once. A request holds its slot until its response headers arrive, so `requestTimeout` bounds how long a slow request body holds one. A request it turns away fails with `RequestLimitExceededError`, whose `retryAfterMs` says when to retry.
 
-`createDispatcherFetch(dispatcher, fetch?)` returns a `fetch()` that sends every request, redirects included, through `dispatcher`. It does not own `dispatcher`: destroy the dispatcher yourself.
+`createDispatcherFetch(dispatcher, fetch?)` returns a `fetch()` that sends every request, redirects included, through `dispatcher`, an undici 8 dispatcher. It translates the handlers of the `fetch()` of Node.js 22 and 24 to the API of undici 8, and throws on an undici major that it does not know. It does not own `dispatcher`: destroy the dispatcher yourself.
 
 ## Other helpers
 

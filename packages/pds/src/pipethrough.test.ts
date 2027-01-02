@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import http from 'node:http'
 import type { LookupFunction } from 'node:net'
 import { Readable } from 'node:stream'
-import { beforeAll, describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { IdResolver } from '@atproto/identity'
 import {
   type Dispatcher,
@@ -58,87 +58,75 @@ const it = test
     }
   })
 
-// buildSafeDispatcher() builds an Agent of the undici major that Node.js
-// bundles.
-describe.each(['6.29.1', '7.30.1', '8.12.3'])(
-  'buildProxyAgent with undici %s',
-  (version) => {
-    beforeAll(() => {
-      const spy = vi
-        .spyOn(process.versions, 'undici', 'get')
-        .mockReturnValue(version)
-      return () => spy.mockRestore()
-    })
+describe('buildProxyAgent', () => {
+  it('turns away a request over the limit', async ({
+    upstream: { origin, arrivals },
+  }) => {
+    let grants = 0
+    const rejections: string[] = []
+    await using stack = new AsyncDisposableStack()
+    // One grant a second and no queue: the first request takes the grant,
+    // and the second is turned away.
+    const agent = stack.adopt(
+      buildProxyAgent({
+        ...proxyConfig,
+        limiter: {
+          maxRequestsPerSecond: 1,
+          maxConcurrentRequests: 0,
+          maxQueuedRequests: 0,
+          maxQueueMs: 0,
+          onGranted: () => grants++,
+          onRejected: (reason) => rejections.push(reason),
+        },
+      }),
+      (agent) => agent.close(),
+    )
 
-    it('turns away a request over the limit', async ({
-      upstream: { origin, arrivals },
-    }) => {
-      let grants = 0
-      const rejections: string[] = []
-      await using stack = new AsyncDisposableStack()
-      // One grant a second and no queue: the first request takes the grant,
-      // and the second is turned away.
-      const agent = stack.adopt(
-        buildProxyAgent({
-          ...proxyConfig,
-          limiter: {
-            maxRequestsPerSecond: 1,
-            maxConcurrentRequests: 0,
-            maxQueuedRequests: 0,
-            maxQueueMs: 0,
-            onGranted: () => grants++,
-            onRejected: (reason) => rejections.push(reason),
-          },
-        }),
-        (agent) => agent.close(),
-      )
+    const res = await agent.request({ origin, path: '/', method: 'GET' })
+    expect(await res.body.text()).toBe('ok')
 
-      const res = await agent.request({ origin, path: '/', method: 'GET' })
-      expect(await res.body.text()).toBe('ok')
+    await expect(
+      agent.request({ origin, path: '/', method: 'GET' }),
+    ).rejects.toBeInstanceOf(RequestLimitExceededError)
 
-      await expect(
-        agent.request({ origin, path: '/', method: 'GET' }),
-      ).rejects.toBeInstanceOf(RequestLimitExceededError)
+    expect(arrivals()).toBe(1)
+    expect(grants).toBe(1)
+    expect(rejections).toEqual(['queue_full'])
+  })
 
-      expect(arrivals()).toBe(1)
-      expect(grants).toBe(1)
-      expect(rejections).toEqual(['queue_full'])
-    })
+  it('fails a request whose body is sent too slowly, and frees its slot', async ({
+    upstream: { origin, arrivals },
+  }) => {
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({
+        ...proxyConfig,
+        requestTimeout: 200,
+        headersTimeout: 100,
+        limiter: {
+          maxRequestsPerSecond: 0,
+          maxConcurrentRequests: 1,
+          maxQueuedRequests: 1,
+          maxQueueMs: 10e3,
+        },
+      }),
+      (agent) => agent.close(),
+    )
+    // A client that writes its body one byte every 50 ms
+    const body = new Readable({ read() {} })
+    const drip = setInterval(() => body.push('.'), 50)
+    stack.defer(() => clearInterval(drip))
+    stack.defer(() => void body.destroy())
 
-    it('fails a request whose body is sent too slowly, and frees its slot', async ({
-      upstream: { origin, arrivals },
-    }) => {
-      await using stack = new AsyncDisposableStack()
-      const agent = stack.adopt(
-        buildProxyAgent({
-          ...proxyConfig,
-          requestTimeout: 200,
-          headersTimeout: 100,
-          limiter: {
-            maxRequestsPerSecond: 0,
-            maxConcurrentRequests: 1,
-            maxQueuedRequests: 1,
-            maxQueueMs: 10e3,
-          },
-        }),
-        (agent) => agent.close(),
-      )
-      // A client that writes its body one byte every 50 ms
-      const body = new Readable({ read() {} })
-      const drip = setInterval(() => body.push('.'), 50)
-      stack.defer(() => clearInterval(drip))
-      stack.defer(() => void body.destroy())
+    const slow = agent.request({ origin, path: '/', method: 'POST', body })
+    const next = agent.request({ origin, path: '/', method: 'GET' })
 
-      const slow = agent.request({ origin, path: '/', method: 'POST', body })
-      const next = agent.request({ origin, path: '/', method: 'GET' })
-
-      await expect(slow).rejects.toBeInstanceOf(RequestTimeoutError)
-      const res = await next
-      expect(await res.body.text()).toBe('ok')
-      expect(arrivals()).toBe(2)
-    })
-  },
-)
+    await expect(slow).rejects.toBeInstanceOf(RequestTimeoutError)
+    const res = await next
+    expect(await res.body.text()).toBe('ok')
+    expect(arrivals()).toBe(2)
+  })
+})
 
 describe('buildProxyAgent hostname resolution', () => {
   // Both the resolver and `dns.lookup` answer with a loopback address, which

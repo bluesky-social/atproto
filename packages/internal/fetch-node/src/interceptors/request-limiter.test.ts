@@ -2,9 +2,9 @@ import { once } from 'node:events'
 import http from 'node:http'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { assert, beforeAll, describe, expect, it, test, vi } from 'vitest'
+import type { Dispatcher } from 'undici'
+import { assert, describe, expect, it, test, vi } from 'vitest'
 import { buildSafeDispatcher } from '../safe-dispatcher.js'
-import type { DispatchControllerHandler } from './dispatch-handler.js'
 import {
   RequestLimitExceededError,
   RequestLimiter,
@@ -388,240 +388,228 @@ describe('RequestLimiter callbacks', () => {
   })
 })
 
-// buildSafeDispatcher() builds an Agent of the undici major that Node.js
-// bundles, and translates the handlers of undici 6 for the limiter.
-describe.each(['6.29.1', '7.30.1', '8.12.3'])(
-  'buildSafeDispatcher limiter with undici %s',
-  (version) => {
-    beforeAll(() => {
-      const spy = vi
-        .spyOn(process.versions, 'undici', 'get')
-        .mockReturnValue(version)
-      return () => spy.mockRestore()
+describe('buildSafeDispatcher limiter', () => {
+  // A server holding each response until the test answers it
+  const it = test.extend('upstream', async ({}, { onCleanup }) => {
+    await using stack = new AsyncDisposableStack()
+    let arrivals = 0
+    const held: http.ServerResponse[] = []
+    let holding = true
+
+    // Also answers requests that arrive later, so that cleanup after a failed
+    // expectation cannot wait on a request that has not reached the server yet.
+    const releaseAll = () => {
+      holding = false
+      for (const res of held.splice(0)) res.end()
+    }
+
+    const server = stack.use(
+      http.createServer((_req, res) => {
+        arrivals++
+        if (holding) held.push(res)
+        else res.end()
+      }),
+    )
+    // Before the server closes (the stack disposes in reverse order)
+    stack.defer(releaseAll)
+    await once(server.listen(0, '127.0.0.1'), 'listening')
+
+    const address = server.address()
+    if (address === null || typeof address === 'string') {
+      throw new Error('expected a TCP address')
+    }
+
+    const cleanup = stack.move()
+    onCleanup(() => cleanup.disposeAsync())
+
+    const respond = () => {
+      const res = held.shift()
+      if (!res) throw new Error('no request is waiting for a response')
+      res.end('ok')
+    }
+
+    return {
+      origin: `http://127.0.0.1:${address.port}`,
+      // The requests that have reached the server so far
+      arrivals: () => arrivals,
+      held,
+      respond,
+      releaseAll,
+    }
+  })
+
+  it('sends a request only once the limiter grants it', async ({
+    upstream: { origin, arrivals, respond, releaseAll },
+  }) => {
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
+    try {
+      const first = agent.request({ origin, path: '/', method: 'GET' })
+      const second = agent.request({ origin, path: '/', method: 'GET' })
 
-    // A server holding each response until the test answers it
-    const it = test.extend('upstream', async ({}, { onCleanup }) => {
-      await using stack = new AsyncDisposableStack()
-      let arrivals = 0
-      const held: http.ServerResponse[] = []
-      let holding = true
+      await sleep(100)
+      expect(arrivals()).toBe(1)
 
-      // Also answers requests that arrive later, so that cleanup after a failed
-      // expectation cannot wait on a request that has not reached the server yet.
-      const releaseAll = () => {
-        holding = false
-        for (const res of held.splice(0)) res.end()
-      }
+      respond()
+      await (await first).body.text()
+      await sleep(100)
+      expect(arrivals()).toBe(2)
 
-      const server = stack.use(
-        http.createServer((_req, res) => {
-          arrivals++
-          if (holding) held.push(res)
-          else res.end()
-        }),
-      )
-      // Before the server closes (the stack disposes in reverse order)
-      stack.defer(releaseAll)
-      await once(server.listen(0, '127.0.0.1'), 'listening')
+      respond()
+      await (await second).body.text()
+    } finally {
+      // Answer anything still waiting first: close() waits for requests in
+      // flight, so a failed expectation would otherwise hang the test.
+      releaseAll()
+      await agent.close()
+    }
+  })
 
-      const address = server.address()
-      if (address === null || typeof address === 'string') {
-        throw new Error('expected a TCP address')
-      }
-
-      const cleanup = stack.move()
-      onCleanup(() => cleanup.disposeAsync())
-
-      const respond = () => {
-        const res = held.shift()
-        if (!res) throw new Error('no request is waiting for a response')
-        res.end('ok')
-      }
-
-      return {
-        origin: `http://127.0.0.1:${address.port}`,
-        // The requests that have reached the server so far
-        arrivals: () => arrivals,
-        held,
-        respond,
-        releaseAll,
-      }
+  it('frees the slot when the response headers arrive, before the body ends', async ({
+    upstream: { origin, arrivals, held, respond, releaseAll },
+  }) => {
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
+    try {
+      const first = agent.request({ origin, path: '/', method: 'GET' })
+      const second = agent.request({ origin, path: '/', method: 'GET' })
 
-    it('sends a request only once the limiter grants it', async ({
-      upstream: { origin, arrivals, respond, releaseAll },
-    }) => {
-      const agent = buildSafeDispatcher({
-        ssrfProtection: false,
-        limiter: {
-          maxRequestsPerSecond: 0,
-          maxConcurrentRequests: 1,
-          maxQueuedRequests: 10,
-          maxQueueMs: 60_000,
-        },
+      await sleep(100)
+      expect(arrivals()).toBe(1)
+
+      // Left in `held`, so that cleanup ends it if an expectation fails.
+      held[0].write('the start of a body that does not end yet')
+      const firstResponse = await first
+      await sleep(100)
+      expect(arrivals()).toBe(2)
+
+      respond()
+      await firstResponse.body.text()
+      respond()
+      await (await second).body.text()
+    } finally {
+      releaseAll()
+      await agent.close()
+    }
+  })
+
+  it('holds the slot while a body is streamed, until requestTimeout', async ({
+    upstream: { origin, arrivals, releaseAll },
+  }) => {
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      requestTimeout: 500,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
+    })
+    // A chunk every 100 ms, as a slow client of a proxy would send it
+    const upload = new PassThrough()
+    const timer = setInterval(() => upload.write('.'), 100)
+    try {
+      const first = agent.request({
+        origin,
+        path: '/',
+        method: 'POST',
+        body: upload,
       })
-      try {
-        const first = agent.request({ origin, path: '/', method: 'GET' })
-        const second = agent.request({ origin, path: '/', method: 'GET' })
+      const second = agent.request({ origin, path: '/', method: 'GET' })
 
-        await sleep(100)
-        expect(arrivals()).toBe(1)
+      await sleep(300)
+      expect(arrivals()).toBe(1)
 
-        respond()
-        await (await first).body.text()
-        await sleep(100)
-        expect(arrivals()).toBe(2)
+      await expect(first).rejects.toBeInstanceOf(RequestTimeoutError)
+      await sleep(100)
+      expect(arrivals()).toBe(2)
 
-        respond()
-        await (await second).body.text()
-      } finally {
-        // Answer anything still waiting first: close() waits for requests in
-        // flight, so a failed expectation would otherwise hang the test.
-        releaseAll()
-        await agent.close()
-      }
+      releaseAll()
+      await (await second).body.text()
+    } finally {
+      clearInterval(timer)
+      upload.destroy()
+      releaseAll()
+      await agent.close()
+    }
+  })
+
+  it('frees the slot of a request that failed', async ({
+    upstream: { origin, arrivals, respond, releaseAll },
+  }) => {
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
-
-    it('frees the slot when the response headers arrive, before the body ends', async ({
-      upstream: { origin, arrivals, held, respond, releaseAll },
-    }) => {
-      const agent = buildSafeDispatcher({
-        ssrfProtection: false,
-        limiter: {
-          maxRequestsPerSecond: 0,
-          maxConcurrentRequests: 1,
-          maxQueuedRequests: 10,
-          maxQueueMs: 60_000,
-        },
+    try {
+      // Port 9 (discard) is closed, so the connection is refused.
+      const failed = agent.request({
+        origin: 'http://127.0.0.1:9',
+        path: '/',
+        method: 'GET',
       })
-      try {
-        const first = agent.request({ origin, path: '/', method: 'GET' })
-        const second = agent.request({ origin, path: '/', method: 'GET' })
+      await expect(failed).rejects.toThrow()
 
-        await sleep(100)
-        expect(arrivals()).toBe(1)
+      const next = agent.request({ origin, path: '/', method: 'GET' })
+      await sleep(100)
+      expect(arrivals()).toBe(1)
 
-        // Left in `held`, so that cleanup ends it if an expectation fails.
-        held[0].write('the start of a body that does not end yet')
-        const firstResponse = await first
-        await sleep(100)
-        expect(arrivals()).toBe(2)
+      respond()
+      await (await next).body.text()
+    } finally {
+      releaseAll()
+      await agent.close()
+    }
+  })
 
-        respond()
-        await firstResponse.body.text()
-        respond()
-        await (await second).body.text()
-      } finally {
-        releaseAll()
-        await agent.close()
-      }
+  it('fails a request the limiter turns away with the limiter error', async ({
+    upstream: { origin, arrivals, respond, releaseAll },
+  }) => {
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 0,
+        maxQueueMs: 60_000,
+      },
     })
+    try {
+      const first = agent.request({ origin, path: '/', method: 'GET' })
+      const second = agent.request({ origin, path: '/', method: 'GET' })
 
-    it('holds the slot while a body is streamed, until requestTimeout', async ({
-      upstream: { origin, arrivals, releaseAll },
-    }) => {
-      const agent = buildSafeDispatcher({
-        ssrfProtection: false,
-        requestTimeout: 500,
-        limiter: {
-          maxRequestsPerSecond: 0,
-          maxConcurrentRequests: 1,
-          maxQueuedRequests: 10,
-          maxQueueMs: 60_000,
-        },
-      })
-      // A chunk every 100 ms, as a slow client of a proxy would send it
-      const upload = new PassThrough()
-      const timer = setInterval(() => upload.write('.'), 100)
-      try {
-        const first = agent.request({
-          origin,
-          path: '/',
-          method: 'POST',
-          body: upload,
-        })
-        const second = agent.request({ origin, path: '/', method: 'GET' })
+      await expect(second).rejects.toBeInstanceOf(RequestLimitExceededError)
+      await sleep(100)
+      expect(arrivals()).toBe(1)
 
-        await sleep(300)
-        expect(arrivals()).toBe(1)
-
-        await expect(first).rejects.toBeInstanceOf(RequestTimeoutError)
-        await sleep(100)
-        expect(arrivals()).toBe(2)
-
-        releaseAll()
-        await (await second).body.text()
-      } finally {
-        clearInterval(timer)
-        upload.destroy()
-        releaseAll()
-        await agent.close()
-      }
-    })
-
-    it('frees the slot of a request that failed', async ({
-      upstream: { origin, arrivals, respond, releaseAll },
-    }) => {
-      const agent = buildSafeDispatcher({
-        ssrfProtection: false,
-        limiter: {
-          maxRequestsPerSecond: 0,
-          maxConcurrentRequests: 1,
-          maxQueuedRequests: 10,
-          maxQueueMs: 60_000,
-        },
-      })
-      try {
-        // Port 9 (discard) is closed, so the connection is refused.
-        const failed = agent.request({
-          origin: 'http://127.0.0.1:9',
-          path: '/',
-          method: 'GET',
-        })
-        await expect(failed).rejects.toThrow()
-
-        const next = agent.request({ origin, path: '/', method: 'GET' })
-        await sleep(100)
-        expect(arrivals()).toBe(1)
-
-        respond()
-        await (await next).body.text()
-      } finally {
-        releaseAll()
-        await agent.close()
-      }
-    })
-
-    it('fails a request the limiter turns away with the limiter error', async ({
-      upstream: { origin, arrivals, respond, releaseAll },
-    }) => {
-      const agent = buildSafeDispatcher({
-        ssrfProtection: false,
-        limiter: {
-          maxRequestsPerSecond: 0,
-          maxConcurrentRequests: 1,
-          maxQueuedRequests: 0,
-          maxQueueMs: 60_000,
-        },
-      })
-      try {
-        const first = agent.request({ origin, path: '/', method: 'GET' })
-        const second = agent.request({ origin, path: '/', method: 'GET' })
-
-        await expect(second).rejects.toBeInstanceOf(RequestLimitExceededError)
-        await sleep(100)
-        expect(arrivals()).toBe(1)
-
-        respond()
-        await (await first).body.text()
-      } finally {
-        releaseAll()
-        await agent.close()
-      }
-    })
-  },
-)
+      respond()
+      await (await first).body.text()
+    } finally {
+      releaseAll()
+      await agent.close()
+    }
+  })
+})
 
 describe('limiterInterceptor options', () => {
   const valid = {
@@ -688,7 +676,7 @@ describe('limiterInterceptor handlers', () => {
       return true
     })
     return {
-      dispatch: (handler: DispatchControllerHandler) =>
+      dispatch: (handler: Dispatcher.DispatchHandler) =>
         dispatch({ origin: 'http://x', path: '/', method: 'GET' }, handler),
       dispatched,
       throwOnDispatch: (value: boolean) => (throwing = value),

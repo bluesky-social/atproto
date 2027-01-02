@@ -2,9 +2,9 @@ import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo, LookupFunction } from 'node:net'
 import { gzipSync } from 'node:zlib'
+import { Agent as Undici8Agent } from 'undici'
 import { Agent as Undici6Agent } from 'undici_v6'
 import { Agent as Undici7Agent } from 'undici_v7'
-import { Agent as Undici8Agent } from 'undici_v8'
 import { assert, describe, expect, it, test, vi } from 'vitest'
 import { stubResolvers } from './dns/_stub-resolvers.test.ts'
 import { createSafeFetch } from './fetch-safe.js'
@@ -655,8 +655,9 @@ function routeOrigin(origin: string, server: TestServer) {
   assert(Agent, `unsupported undici version ${process.versions.undici}`)
   type Dispatching = Pick<Dispatcher, 'dispatch'>
   const instance = new Agent()
-  // The agent of the undici major that runs, which may not be the one the
-  // types of `@types/node` describe.
+  // The agent of the undici major that Node.js bundles, as it receives the
+  // handlers of the global fetch(), which the types of undici 8 do not
+  // describe.
   const agent = instance as unknown as Dispatching
 
   const fetch: typeof globalThis.fetch = (input, init) => {

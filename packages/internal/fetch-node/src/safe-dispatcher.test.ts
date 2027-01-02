@@ -2,18 +2,14 @@ import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo, LookupFunction } from 'node:net'
 import { Readable } from 'node:stream'
-import { Agent as Undici6Agent, fetch as undici6Fetch } from 'undici_v6'
-import { Agent as Undici7Agent, fetch as undici7Fetch } from 'undici_v7'
-import { Agent as Undici8Agent, fetch as undici8Fetch } from 'undici_v8'
-import { assert, describe, expect, expectTypeOf, it, test, vi } from 'vitest'
+import { Agent, fetch as undici8Fetch } from 'undici'
+import { fetch as undici6Fetch } from 'undici_v6'
+import { fetch as undici7Fetch } from 'undici_v7'
+import { assert, describe, expect, it, test, vi } from 'vitest'
 import { createDispatcherFetch } from './fetch-dispatcher.js'
 import { RequestLimitExceededError } from './interceptors/request-limiter.js'
 import { RequestTimeoutError } from './interceptors/request-timeout.js'
-import {
-  type Dispatcher,
-  type SafeDispatcherOptions,
-  buildSafeDispatcher,
-} from './safe-dispatcher.js'
+import { type Dispatcher, buildSafeDispatcher } from './safe-dispatcher.js'
 
 type TestServer = AsyncDisposable & { origin: string; arrivals: () => number }
 
@@ -37,85 +33,167 @@ async function startServer(listener: RequestListener): Promise<TestServer> {
   }
 }
 
-describe('Dispatcher', () => {
-  it('is the undici Dispatcher of @types/node, with or without the DOM lib', () => {
-    // This program loads the DOM lib, whose `RequestInit` has no `dispatcher`.
-    expectTypeOf<Dispatcher>().not.toBeAny()
-    expectTypeOf<Dispatcher>().not.toBeUnknown()
-    expectTypeOf<Dispatcher>().not.toBeNever()
-    expectTypeOf<Dispatcher>().toHaveProperty('dispatch')
-    expectTypeOf<Dispatcher>().toHaveProperty('request')
-    expectTypeOf<Dispatcher>().toHaveProperty('stream')
-    expectTypeOf<Dispatcher>().toHaveProperty('destroy')
-  })
-})
-
 describe(buildSafeDispatcher, () => {
+  it('builds an undici 8 Agent', async () => {
+    await using stack = new AsyncDisposableStack()
+    const dispatcher = stack.adopt(
+      // No interceptor to compose
+      buildSafeDispatcher({
+        ssrfProtection: false,
+        forbiddenDomainNames: [],
+        requestTimeout: 0,
+      }),
+      (d) => d.destroy(),
+    )
+
+    expect(dispatcher).toBeInstanceOf(Agent)
+  })
+
+  it('fails a request whose body is sent slower than requestTimeout allows', async () => {
+    await using server = await startServer(() => {})
+    await using stack = new AsyncDisposableStack()
+    const dispatcher = stack.adopt(
+      buildSafeDispatcher({
+        ssrfProtection: false,
+        requestTimeout: 200,
+        headersTimeout: 100,
+      }),
+      (d) => d.destroy(),
+    )
+    // A chunk every 50 ms, which headersTimeout lets through
+    const drip = setInterval(() => upload.push('.'), 50)
+    stack.defer(() => clearInterval(drip))
+    const upload = new Readable({ read() {} })
+    stack.defer(() => void upload.destroy())
+
+    const startedAt = Date.now()
+    await expect(
+      dispatcher.request({
+        origin: server.origin,
+        path: '/',
+        method: 'POST',
+        body: upload,
+      }),
+    ).rejects.toBeInstanceOf(RequestTimeoutError)
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(190)
+  })
+
+  it('leaves a response that started in time to bodyTimeout', async () => {
+    await using server = await startServer((_req, res) => {
+      res.writeHead(200).write('a')
+      setTimeout(() => res.end('b'), 400)
+    })
+    await using stack = new AsyncDisposableStack()
+    const dispatcher = stack.adopt(
+      buildSafeDispatcher({
+        ssrfProtection: false,
+        requestTimeout: 100,
+        headersTimeout: 100,
+      }),
+      (d) => d.destroy(),
+    )
+
+    const res = await dispatcher.request({
+      origin: server.origin,
+      path: '/',
+      method: 'GET',
+    })
+    expect(await res.body.text()).toBe('ab')
+  })
+
+  it('turns away a request over the limit with RequestLimitExceededError', async () => {
+    let answer: (() => void) | undefined
+    await using server = await startServer((_req, res) => {
+      answer = () => res.end('ok')
+    })
+    const rejected = vi.fn()
+    await using stack = new AsyncDisposableStack()
+    const dispatcher = stack.adopt(
+      buildSafeDispatcher({
+        ssrfProtection: false,
+        limiter: {
+          ...oneAtATime,
+          maxQueuedRequests: 0,
+          onRejected: rejected,
+        },
+      }),
+      (d) => d.destroy(),
+    )
+
+    const first = dispatcher.request({
+      origin: server.origin,
+      path: '/',
+      method: 'GET',
+    })
+    await vi.waitUntil(() => answer)
+
+    await expect(
+      dispatcher.request({ origin: server.origin, path: '/', method: 'GET' }),
+    ).rejects.toBeInstanceOf(RequestLimitExceededError)
+    expect(rejected).toHaveBeenCalledOnce()
+
+    answer!()
+    expect(await (await first).body.text()).toBe('ok')
+  })
+
+  it('checks the url before the limiter', async () => {
+    await using server = await startServer((_req, res) => res.end('ok'))
+    const log: string[] = []
+    await using stack = new AsyncDisposableStack()
+    const dispatcher = stack.adopt(
+      buildSafeDispatcher({
+        ssrfProtection: false,
+        checkUrl: ({ port }) => {
+          log.push('check')
+          return port === '1' ? 'Refused port' : undefined
+        },
+        limiter: { ...oneAtATime, onGranted: () => log.push('grant') },
+      }),
+      (d) => d.destroy(),
+    )
+
+    const res = await dispatcher.request({
+      origin: server.origin,
+      path: '/',
+      method: 'GET',
+    })
+    expect(await res.body.text()).toBe('ok')
+    expect(log).toEqual(['check', 'grant'])
+
+    // A refused origin takes no slot.
+    log.length = 0
+    await expect(
+      dispatcher.request({
+        origin: 'http://127.0.0.1:1',
+        path: '/',
+        method: 'GET',
+      }),
+    ).rejects.toThrow('Blocked by url policy')
+    expect(log).toEqual(['check'])
+  })
+
+  // The fetch() of undici 6 and 7 passes its dispatcher handlers of an older
+  // API than undici 8's, as the fetch() of Node.js 22 and 24 does.
   describe.each([
-    { version: '6.29.1', Agent: Undici6Agent, fetch: undici6Fetch },
-    { version: '7.30.1', Agent: Undici7Agent, fetch: undici7Fetch },
-    { version: '8.12.3', Agent: Undici8Agent, fetch: undici8Fetch },
-  ])('with undici $version', ({ version, Agent, fetch }) => {
-    const build = (options: SafeDispatcherOptions) => {
+    { version: '6.29.1', fetch: undici6Fetch },
+    { version: '7.30.1', fetch: undici7Fetch },
+    { version: '8.12.3', fetch: undici8Fetch },
+  ])('with the fetch() of undici $version', ({ version, fetch }) => {
+    const fetchThrough = (dispatcher: Dispatcher) => {
       using _ = vi
         .spyOn(process.versions, 'undici', 'get')
         .mockReturnValue(version)
-      return buildSafeDispatcher(options)
+      return createDispatcherFetch(
+        dispatcher,
+        fetch as unknown as typeof globalThis.fetch,
+      )
     }
-    const fetchWith = fetch as unknown as (
-      url: string,
-      init: RequestInit & { dispatcher: Dispatcher; duplex?: 'half' },
-    ) => Promise<Response>
-
-    it('builds an Agent of that major', async () => {
-      await using stack = new AsyncDisposableStack()
-      const dispatcher = stack.adopt(
-        // No interceptor to compose
-        build({
-          ssrfProtection: false,
-          forbiddenDomainNames: [],
-          requestTimeout: 0,
-        }),
-        (d) => d.destroy(),
-      )
-
-      expect(dispatcher).toBeInstanceOf(Agent)
-    })
-
-    it('fails a request whose body is sent slower than requestTimeout allows', async () => {
-      await using server = await startServer(() => {})
-      await using stack = new AsyncDisposableStack()
-      const dispatcher = stack.adopt(
-        build({
-          ssrfProtection: false,
-          requestTimeout: 200,
-          headersTimeout: 100,
-        }),
-        (d) => d.destroy(),
-      )
-      // A chunk every 50 ms, which headersTimeout lets through
-      const drip = setInterval(() => upload.push('.'), 50)
-      stack.defer(() => clearInterval(drip))
-      const upload = new Readable({ read() {} })
-      stack.defer(() => void upload.destroy())
-
-      const startedAt = Date.now()
-      await expect(
-        dispatcher.request({
-          origin: server.origin,
-          path: '/',
-          method: 'POST',
-          body: upload,
-        }),
-      ).rejects.toBeInstanceOf(RequestTimeoutError)
-      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(190)
-    })
 
     it('fails a fetch() whose body is sent slower than requestTimeout allows', async () => {
       await using server = await startServer(() => {})
       await using stack = new AsyncDisposableStack()
       const dispatcher = stack.adopt(
-        build({
+        buildSafeDispatcher({
           ssrfProtection: false,
           requestTimeout: 200,
           headersTimeout: 100,
@@ -131,40 +209,16 @@ describe(buildSafeDispatcher, () => {
       })
 
       await expect(
-        fetchWith(`${server.origin}/`, {
-          dispatcher,
+        fetchThrough(dispatcher)(`${server.origin}/`, {
           method: 'POST',
           body,
           duplex: 'half',
-        }),
+        } as RequestInit),
       ).rejects.toSatisfy((err) => {
         assert(err instanceof TypeError)
         expect(err.cause).toBeInstanceOf(RequestTimeoutError)
         return true
       })
-    })
-
-    it('leaves a response that started in time to bodyTimeout', async () => {
-      await using server = await startServer((_req, res) => {
-        res.writeHead(200).write('a')
-        setTimeout(() => res.end('b'), 400)
-      })
-      await using stack = new AsyncDisposableStack()
-      const dispatcher = stack.adopt(
-        build({
-          ssrfProtection: false,
-          requestTimeout: 100,
-          headersTimeout: 100,
-        }),
-        (d) => d.destroy(),
-      )
-
-      const res = await dispatcher.request({
-        origin: server.origin,
-        path: '/',
-        method: 'GET',
-      })
-      expect(await res.body.text()).toBe('ab')
     })
 
     it('limits the requests of request() and fetch(), and passes their responses on whole', async () => {
@@ -177,7 +231,7 @@ describe(buildSafeDispatcher, () => {
       const granted = vi.fn()
       await using stack = new AsyncDisposableStack()
       const dispatcher = stack.adopt(
-        build({
+        buildSafeDispatcher({
           ssrfProtection: false,
           maxResponseSize: Infinity,
           limiter: { ...oneAtATime, onGranted: granted },
@@ -193,53 +247,18 @@ describe(buildSafeDispatcher, () => {
       expect(res.headers['set-cookie']).toEqual(['a=1', 'b=2'])
       expect(await res.body.text()).toBe(body)
 
-      const fetchRes = await fetchWith(`${server.origin}/`, { dispatcher })
+      const fetchRes = await fetchThrough(dispatcher)(`${server.origin}/`)
       expect(fetchRes.headers.getSetCookie()).toEqual(['a=1', 'b=2'])
       expect(await fetchRes.text()).toBe(body)
 
       expect(granted).toHaveBeenCalledTimes(2)
     })
 
-    it('turns away a request over the limit with RequestLimitExceededError', async () => {
-      let answer: (() => void) | undefined
-      await using server = await startServer((_req, res) => {
-        answer = () => res.end('ok')
-      })
-      const rejected = vi.fn()
-      await using stack = new AsyncDisposableStack()
-      const dispatcher = stack.adopt(
-        build({
-          ssrfProtection: false,
-          limiter: {
-            ...oneAtATime,
-            maxQueuedRequests: 0,
-            onRejected: rejected,
-          },
-        }),
-        (d) => d.destroy(),
-      )
-
-      const first = dispatcher.request({
-        origin: server.origin,
-        path: '/',
-        method: 'GET',
-      })
-      await vi.waitUntil(() => answer)
-
-      await expect(
-        dispatcher.request({ origin: server.origin, path: '/', method: 'GET' }),
-      ).rejects.toBeInstanceOf(RequestLimitExceededError)
-      expect(rejected).toHaveBeenCalledOnce()
-
-      answer!()
-      expect(await (await first).body.text()).toBe('ok')
-    })
-
     it('frees the limiter slot of a request that never started', async () => {
       const rejected = vi.fn()
       await using stack = new AsyncDisposableStack()
       const dispatcher = stack.adopt(
-        build({
+        buildSafeDispatcher({
           ssrfProtection: false,
           limiter: { ...oneAtATime, onRejected: rejected },
         }),
@@ -253,48 +272,12 @@ describe(buildSafeDispatcher, () => {
         ).rejects.toSatisfy(
           (err) => !(err instanceof RequestLimitExceededError),
         )
-        await expect(fetchWith(`${origin}/`, { dispatcher })).rejects.toThrow(
+        await expect(fetchThrough(dispatcher)(`${origin}/`)).rejects.toThrow(
           'fetch failed',
         )
       }
 
       expect(rejected).not.toHaveBeenCalled()
-    })
-
-    it('checks the url before the limiter', async () => {
-      await using server = await startServer((_req, res) => res.end('ok'))
-      const log: string[] = []
-      await using stack = new AsyncDisposableStack()
-      const dispatcher = stack.adopt(
-        build({
-          ssrfProtection: false,
-          checkUrl: ({ port }) => {
-            log.push('check')
-            return port === '1' ? 'Refused port' : undefined
-          },
-          limiter: { ...oneAtATime, onGranted: () => log.push('grant') },
-        }),
-        (d) => d.destroy(),
-      )
-
-      const res = await dispatcher.request({
-        origin: server.origin,
-        path: '/',
-        method: 'GET',
-      })
-      expect(await res.body.text()).toBe('ok')
-      expect(log).toEqual(['check', 'grant'])
-
-      // A refused origin takes no slot.
-      log.length = 0
-      await expect(
-        dispatcher.request({
-          origin: 'http://127.0.0.1:1',
-          path: '/',
-          method: 'GET',
-        }),
-      ).rejects.toThrow('Blocked by url policy')
-      expect(log).toEqual(['check'])
     })
   })
 
@@ -548,28 +531,6 @@ describe(buildSafeDispatcher, () => {
       expect(await res.body.text()).toBe('ok')
     })
   })
-
-  test.each(['5.28.4', '9.0.0', ''])('refuses undici %o', (version) => {
-    using _ = vi
-      .spyOn(process.versions, 'undici', 'get')
-      .mockReturnValue(version)
-
-    expect(() => buildSafeDispatcher()).toThrowError(
-      'does not support your version of undici',
-    )
-  })
-
-  // The minor version is checked by createDispatcherFetch(), which needs it.
-  test.each(['6.0.0', '7.0.0', '8.0.0'])(
-    'accepts undici %o',
-    async (version) => {
-      using _ = vi
-        .spyOn(process.versions, 'undici', 'get')
-        .mockReturnValue(version)
-
-      await buildSafeDispatcher().destroy()
-    },
-  )
 })
 
 /** One request in flight, the others queued. */

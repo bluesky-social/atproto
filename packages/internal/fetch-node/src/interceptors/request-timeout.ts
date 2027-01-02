@@ -1,8 +1,5 @@
+import type { Dispatcher } from 'undici'
 import { TIMEOUT_MAX } from '../constants.js'
-import type {
-  DispatchController,
-  DispatchInterceptor,
-} from './dispatch-handler.js'
 
 export class RequestTimeoutError extends Error {
   readonly code = 'ERR_REQUEST_TIMEOUT'
@@ -20,12 +17,12 @@ export class RequestTimeoutError extends Error {
  * undici's `headersTimeout` does not run while a request body is being
  * written, so a peer that writes it slowly (such as the client of a proxy)
  * could otherwise keep the request open, and its slot in a limiter, for as long
- * as it wants. The end of the request body is not observable from an
- * interceptor on every undici major: the response start stands in for it.
+ * as it wants. The response start stands in for the end of the request
+ * body.
  */
 export function requestTimeoutInterceptor(
   timeoutMs: number,
-): DispatchInterceptor {
+): Dispatcher.DispatcherComposeInterceptor {
   // A larger delay makes setTimeout fire at once.
   if (
     !Number.isFinite(timeoutMs) ||
@@ -38,7 +35,7 @@ export function requestTimeoutInterceptor(
   }
 
   return (dispatch) => (opts, handler) => {
-    let controller: DispatchController | undefined
+    let controller: Dispatcher.DispatchController | undefined
     let error: RequestTimeoutError | undefined
 
     const timer = setTimeout(() => {

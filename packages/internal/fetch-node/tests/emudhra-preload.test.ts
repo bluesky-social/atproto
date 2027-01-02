@@ -197,7 +197,7 @@ it.for([
   'fetch',
   'undici_v6',
   'undici_v7',
-  'undici_v8',
+  'undici',
 ])(
   '%s rejects the blocked key and allows its sibling under the same root',
   async (client, { request, allowedServer, blockedServer }) => {
