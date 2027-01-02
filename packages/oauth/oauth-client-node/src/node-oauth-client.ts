@@ -108,10 +108,11 @@ export class NodeOAuthClient extends OAuthClient implements AsyncDisposable {
     }
 
     // SSRF protection only: the authenticated requests sent to a PDS may be
-    // redirected, run long, or return large bodies, and a PDS may listen on
-    // any port. With `allowHttp` (for development), not even that, so that
-    // local services (e.g. a PDS on http://localhost) can be reached. A request
-    // is still cut off after 5 minutes.
+    // redirected, run long (e.g. a repo export or a large blob upload), or
+    // return large bodies, and a PDS may listen on any port. With `allowHttp`
+    // (for development), not even that, so that local services (e.g. a PDS on
+    // http://localhost) can be reached. A request is cut off only when its
+    // peer stays idle for 5 minutes, never for its total duration.
     const safeFetchLocal = safeFetchInput
       ? undefined
       : createSafeFetch({
@@ -120,7 +121,10 @@ export class NodeOAuthClient extends OAuthClient implements AsyncDisposable {
           allowImplicitRedirect: true,
           allowCustomPort: true,
           responseMaxSize: Infinity,
-          timeout: 300e3,
+          timeout: Infinity,
+          requestTimeout: Infinity,
+          headersTimeout: 300e3,
+          bodyTimeout: 300e3,
         })
 
     const safeFetch = safeFetchInput ?? safeFetchLocal!
