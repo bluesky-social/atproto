@@ -146,6 +146,44 @@ const it = test
     onCleanup(() => cleanup.disposeAsync())
     return { appview, network, accessJwt, createPost }
   })
+  // As `limited`, with a PDS_PROXY_REQUEST_TIMEOUT short enough for a test to
+  // wait for.
+  .extend(
+    'requestTimeLimited',
+    { scope: 'file' },
+    async ({}, { onCleanup }) => {
+      await using stack = new AsyncDisposableStack()
+      const appview = stack.use(await FakeUpstream.start())
+      const network = stack.use(
+        await createNetworkWithAppView(appview, {
+          bskyAppViewMaxRequestsPerSecond: 0,
+          bskyAppViewMaxConcurrentRequests: 1,
+          bskyAppViewMaxQueuedRequests: 1,
+          bskyAppViewMaxQueueMs: 60_000,
+          proxyRequestTimeout: 1000,
+        }),
+      )
+      const res = await network.pds.getAgent().createAccount({
+        email: 'alice@test.com',
+        handle: 'alice.test',
+        password: 'alice-pass',
+      })
+      const accessJwt = res.data.accessJwt
+      await network.processAll()
+
+      const getAuthorFeed = () =>
+        pdsGet(
+          network.pds.url,
+          'app.bsky.feed.getAuthorFeed',
+          { actor: 'did:example:alice' },
+          { accessJwt },
+        )
+
+      const cleanup = stack.move()
+      onCleanup(() => cleanup.disposeAsync())
+      return { appview, network, accessJwt, getAuthorFeed }
+    },
+  )
 
 describe('PDS requests to a fake AppView', () => {
   it.beforeEach(({ unlimited: { appview, otherService } }) => {
@@ -477,8 +515,8 @@ describe('PDS limit on requests to the AppView', () => {
     }
   })
 
-  it('holds no slot for a client that stalls while sending its request', async ({
-    limited: { appview, network, accessJwt, getAuthorFeed },
+  it('holds the slot of a client that stalls while sending its request until PDS_PROXY_REQUEST_TIMEOUT', async ({
+    requestTimeLimited: { appview, network, accessJwt, getAuthorFeed },
   }) => {
     const stalled = await openStalledRequest(
       network.pds.url,
@@ -487,8 +525,11 @@ describe('PDS limit on requests to the AppView', () => {
     )
     let next: Promise<Response> | undefined
     try {
+      // The AppView answers once the whole request has arrived, which the
+      // stalled client never lets happen.
       await appview.waitForArrivals(1)
       next = getAuthorFeed()
+      expect(await statusWithin(next, 500)).toBeUndefined()
       expect(await statusWithin(next, 3000)).toBe(200)
     } finally {
       stalled.destroy()
