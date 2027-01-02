@@ -121,7 +121,12 @@ function parseAcceptEncodingDefinition(def: string): Accept | undefined {
   // @NOTE RFC 9110 §5.6.1.2 requires recipients to ignore empty list elements.
   if (!trimmed) return undefined
 
-  const { length, 0: encoding, 1: params } = trimmed.split(';', 3)
+  // @NOTE RFC 9110 §12.4.2 allows optional whitespace around the ";".
+  const {
+    length,
+    0: encoding,
+    1: params,
+  } = trimmed.split(';', 3).map((part) => part.trim())
 
   if (length > 2) {
     throw new InvalidRequestError(`Invalid accept-encoding: "${def}"`)

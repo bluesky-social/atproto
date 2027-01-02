@@ -34,6 +34,27 @@ describe(buildProxiedContentEncoding, () => {
     )
   })
 
+  test.each(
+    [
+      'gzip; q=0.5',
+      'gzip ;q=0.5',
+      'gzip ; q=0.5',
+      'gzip\t;\tq=0.5',
+      // Example from RFC 9110 §12.5.3
+      'gzip;q=1.0, identity; q=0.5, *;q=0',
+    ].map((header) => ({ header })),
+  )('allows whitespace around ";" in $header', ({ header }) => {
+    expect(buildProxiedContentEncoding(header, true)).toBe(
+      'gzip;q=1,identity;q=0.1',
+    )
+  })
+
+  test('preserves encoding exclusions with whitespace before ";"', () => {
+    expect(buildProxiedContentEncoding('gzip, identity ;q=0', true)).toBe(
+      'gzip;q=1,*;q=0',
+    )
+  })
+
   test.each([';q=1', 'gzip;q=2', 'gzip;foo=1'])(
     'rejects malformed nonempty entries in %j',
     (entry) => {
