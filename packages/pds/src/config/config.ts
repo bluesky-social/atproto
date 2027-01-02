@@ -307,6 +307,7 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     allowHTTP2: env.proxyAllowHTTP2 ?? false,
     headersTimeout: env.proxyHeadersTimeout ?? 10e3,
     bodyTimeout: env.proxyBodyTimeout ?? 30e3,
+    requestTimeout: env.proxyRequestTimeout ?? 30e3,
     timeout: env.proxyTimeout ?? 60e3,
     maxResponseSize: env.proxyMaxResponseSize ?? 10 * 1024 * 1024, // 10mb
     preferCompressed: env.proxyPreferCompressed ?? false,
@@ -318,6 +319,10 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
   assert(
     proxyCfg.bodyTimeout >= 0,
     'PDS_PROXY_BODY_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  assert(
+    proxyCfg.requestTimeout >= 0,
+    'PDS_PROXY_REQUEST_TIMEOUT must not be negative (0 means no timeout).',
   )
   assert(
     proxyCfg.timeout >= 0,
@@ -575,6 +580,13 @@ export type ProxyConfig = FetchConfig & {
   headersTimeout: number
   bodyTimeout: number
   /**
+   * Maximum time, in milliseconds, to send a proxied request, its body
+   * included, so that a client that writes its body slowly cannot keep the
+   * request open (and its slot of an AppView limit). A request fails if its
+   * response has not started this long after it was sent. `0` disables it.
+   */
+  requestTimeout: number
+  /**
    * Maximum time, in milliseconds, for a whole request to a service that a DID
    * document names, response body included. Unlike {@link headersTimeout} and
    * {@link bodyTimeout}, no activity of the service extends it, so that a
@@ -685,9 +697,9 @@ export type BksyAppViewConfig = {
    * (PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS). Defaults to 0 (no limit).
    * Requests over the cap wait in the same queue as requests over the rate.
    *
-   * A slot is held until response headers arrive. Proxied requests with
-   * streamed bodies release their slot before sending, so slow clients
-   * cannot hold up other requests.
+   * A slot is held until the response headers arrive.
+   * PDS_PROXY_REQUEST_TIMEOUT bounds how long a client that writes its request
+   * body slowly holds one.
    */
   maxConcurrentRequests: number
   /**

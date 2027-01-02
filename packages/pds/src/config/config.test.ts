@@ -103,14 +103,21 @@ describe('proxy timeout config', () => {
         ...baseEnv,
         proxyHeadersTimeout: 0,
         proxyBodyTimeout: 0,
+        proxyRequestTimeout: 0,
         proxyTimeout: 0,
       }).proxy,
-    ).toMatchObject({ headersTimeout: 0, bodyTimeout: 0, timeout: 0 })
+    ).toMatchObject({
+      headersTimeout: 0,
+      bodyTimeout: 0,
+      requestTimeout: 0,
+      timeout: 0,
+    })
   })
 
   it.each([
     ['proxyHeadersTimeout', 'PDS_PROXY_HEADERS_TIMEOUT'],
     ['proxyBodyTimeout', 'PDS_PROXY_BODY_TIMEOUT'],
+    ['proxyRequestTimeout', 'PDS_PROXY_REQUEST_TIMEOUT'],
     ['proxyTimeout', 'PDS_PROXY_TIMEOUT'],
   ] as const)('rejects a negative %s, naming %s.', (key, name) => {
     expect(() => envToCfg({ ...baseEnv, [key]: -1 })).toThrow(name)

@@ -49,6 +49,7 @@ export function buildProxyAgent(options: BuildProxyAgentOptions): Dispatcher {
     // @NOTE This only applies to the response body, not the decoded content.
     maxResponseSize: options.maxResponseSize,
     bodyTimeout: options.bodyTimeout,
+    requestTimeout: options.requestTimeout,
     // Hostnames come from DID documents, so whoever controls one picks the
     // nameservers that answer: the default `dns.Resolver` lookup keeps
     // unresponsive ones off libuv's threadpool.

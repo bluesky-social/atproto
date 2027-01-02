@@ -3,11 +3,13 @@ import { Resolver } from 'node:dns/promises'
 import { once } from 'node:events'
 import http from 'node:http'
 import type { LookupFunction } from 'node:net'
+import { Readable } from 'node:stream'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { IdResolver } from '@atproto/identity'
 import {
   type Dispatcher,
   RequestLimitExceededError,
+  RequestTimeoutError,
 } from '@atproto-labs/fetch-node'
 import type { ProxyConfig } from './config/config.js'
 import { envToCfg } from './config/index.js'
@@ -23,6 +25,7 @@ const proxyConfig: ProxyConfig = {
   allowHTTP2: false,
   headersTimeout: 10e3,
   bodyTimeout: 30e3,
+  requestTimeout: 30e3,
   timeout: 60e3,
   maxResponseSize: 1024,
   preferCompressed: false,
@@ -34,9 +37,10 @@ const it = test
     await using stack = new AsyncDisposableStack()
     let arrivals = 0
     const server = stack.use(
-      http.createServer((_req, res) => {
+      http.createServer((req, res) => {
         arrivals++
-        res.end('ok')
+        // Once the request body has arrived
+        req.resume().on('end', () => res.end('ok'))
       }),
     )
     await once(server.listen(0, '127.0.0.1'), 'listening')
@@ -99,6 +103,39 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
       expect(arrivals()).toBe(1)
       expect(grants).toBe(1)
       expect(rejections).toEqual(['queue_full'])
+    })
+
+    it('fails a request whose body is sent too slowly, and frees its slot', async ({
+      upstream: { origin, arrivals },
+    }) => {
+      await using stack = new AsyncDisposableStack()
+      const agent = stack.adopt(
+        buildProxyAgent({
+          ...proxyConfig,
+          requestTimeout: 200,
+          headersTimeout: 100,
+          limiter: {
+            maxRequestsPerSecond: 0,
+            maxConcurrentRequests: 1,
+            maxQueuedRequests: 1,
+            maxQueueMs: 10e3,
+          },
+        }),
+        (agent) => agent.close(),
+      )
+      // A client that writes its body one byte every 50 ms
+      const body = new Readable({ read() {} })
+      const drip = setInterval(() => body.push('.'), 50)
+      stack.defer(() => clearInterval(drip))
+      stack.defer(() => void body.destroy())
+
+      const slow = agent.request({ origin, path: '/', method: 'POST', body })
+      const next = agent.request({ origin, path: '/', method: 'GET' })
+
+      await expect(slow).rejects.toBeInstanceOf(RequestTimeoutError)
+      const res = await next
+      expect(await res.body.text()).toBe('ok')
+      expect(arrivals()).toBe(2)
     })
   },
 )

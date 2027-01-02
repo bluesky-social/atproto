@@ -1,3 +1,8 @@
+export function noop() {}
+export function identity<T>(value: T): T {
+  return value
+}
+
 export function isDefined<T>(value: T): value is NonNullable<T> {
   return value != null
 }

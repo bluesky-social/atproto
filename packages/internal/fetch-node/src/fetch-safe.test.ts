@@ -6,7 +6,7 @@ import { Agent as Undici6Agent } from 'undici_v6'
 import { Agent as Undici7Agent } from 'undici_v7'
 import { Agent as Undici8Agent } from 'undici_v8'
 import { assert, describe, expect, it, test, vi } from 'vitest'
-import { stubResolvers } from './_stub-resolvers.test.js'
+import { stubResolvers } from './dns/_stub-resolvers.test.ts'
 import { createSafeFetch } from './fetch-safe.js'
 import type { Dispatcher } from './safe-dispatcher.js'
 

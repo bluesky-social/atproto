@@ -1,3 +1,4 @@
+import { TIMEOUT_MAX } from '../constants.js'
 import type {
   DispatchControllerHandler,
   DispatchInterceptor,
@@ -17,9 +18,6 @@ export type RequestLimiterOptions = {
 }
 
 const WINDOW_MS = 1000
-
-/** The longest delay `setTimeout` takes. */
-const TIMEOUT_MAX = 2 ** 31 - 1
 
 export class RequestLimitExceededError extends Error {
   /**
@@ -207,13 +205,12 @@ export class RequestLimiter {
  * or `undefined` when `options` sets no limit. Inside a retry interceptor,
  * it sees every attempt, so retries count against the limit too.
  *
- * A request keeps its in-flight slot only while the service is working on it:
- * from when it is sent until the response headers arrive. Whoever reads the
- * response, or writes a streamed request body (such as the client of a proxy),
- * must not be able to decide how long a slot is kept, so the slot does not
- * wait for the response body, and a request whose own body is a stream takes
- * no slot at all (it still waits for the limit like any other request before
- * it is sent).
+ * A request keeps its in-flight slot from when it is sent until the response
+ * headers arrive, its body included, however it is written. The slot does
+ * not wait for the response body: whoever reads the response must not be able
+ * to decide how long a slot is kept. The `requestTimeout` of
+ * `buildSafeDispatcher()` bounds how long a request body that arrives slowly
+ * keeps the slot.
  *
  * @throws {TypeError} if a limit is not a non-negative integer, or if
  * `maxQueueMs` is larger than `setTimeout` takes.
@@ -254,41 +251,18 @@ export function limiterInterceptor(
     limiter.acquire().then(
       (release) => {
         try {
-          if (isStreamedBody(opts.body)) {
-            // Whoever writes the body as it arrives would decide how long the
-            // slot is kept.
-            release()
-            dispatch(opts, handler)
-          } else {
-            dispatch(opts, releasingHandler(handler, release))
-          }
+          dispatch(opts, releasingHandler(handler, release))
         } catch (err) {
           release()
-          failNeverSent(
-            handler,
-            err instanceof Error ? err : new Error('Dispatch failed'),
-          )
+          failNeverSent(handler, err)
         }
       },
       (cause: unknown) => {
-        failNeverSent(
-          handler,
-          cause instanceof Error ? cause : new Error('Request limiter failed'),
-        )
+        failNeverSent(handler, cause)
       },
     )
     return true
   }
-}
-
-/** Whether a request body is still to arrive, not already in memory. */
-function isStreamedBody(body: unknown): boolean {
-  return (
-    body != null &&
-    typeof body !== 'string' &&
-    !(body instanceof Uint8Array) &&
-    !(body instanceof FormData)
-  )
 }
 
 /**
@@ -330,10 +304,18 @@ function releasingHandler(
 }
 
 /** Fails a request that was never dispatched. */
-function failNeverSent(handler: DispatchControllerHandler, error: Error): void {
+function failNeverSent(
+  handler: DispatchControllerHandler,
+  cause: unknown,
+): void {
+  if (!handler.onResponseError) return
+
+  const error =
+    cause instanceof Error ? cause : new Error('Request limiter failed')
+
   // An aborted controller, so that a retry interceptor around this one does
   // not retry the request. There is nothing to pause, resume or abort.
-  handler.onResponseError?.(
+  handler.onResponseError(
     {
       aborted: true,
       paused: false,

@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns'
 import type { LookupFunction } from 'node:net'
 import { describe, expect, it, vi } from 'vitest'
-import { stubResolvers } from './_stub-resolvers.test.js'
+import { stubResolvers } from './_stub-resolvers.test.ts'
 import {
   checkUnicastPolicy,
   createUnicastLookup,

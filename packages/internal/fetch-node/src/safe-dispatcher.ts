@@ -14,16 +14,18 @@ import {
   DEFAULT_BODY_TIMEOUT,
   DEFAULT_HEADERS_TIMEOUT,
   DEFAULT_MAX_RESPONSE_SIZE,
+  DEFAULT_REQUEST_TIMEOUT,
 } from './constants.js'
+import { createLimitedLookup } from './dns/lookup.js'
+import { checkUnicastPolicy, createUnicastLookup } from './dns/unicast.js'
 import type { DispatchInterceptor } from './interceptors/dispatch-handler.js'
 import { legacyInterceptor } from './interceptors/legacy-handler.js'
 import {
   type RequestLimiterOptions,
   limiterInterceptor,
 } from './interceptors/request-limiter.js'
+import { requestTimeoutInterceptor } from './interceptors/request-timeout.js'
 import { type UrlCheck, urlCheckInterceptor } from './interceptors/url-check.js'
-import { createLimitedLookup } from './lookup.js'
-import { checkUnicastPolicy, createUnicastLookup } from './unicast.js'
 import { isDefined, isFunction, parseVersion } from './util.js'
 
 // The part of the interceptors' API that the options and the errors of
@@ -32,6 +34,7 @@ export {
   RequestLimitExceededError,
   type RequestLimiterOptions,
 } from './interceptors/request-limiter.js'
+export { RequestTimeoutError } from './interceptors/request-timeout.js'
 export type { UrlCheck } from './interceptors/url-check.js'
 
 /**
@@ -61,6 +64,20 @@ export type SafeDispatcherOptions = {
    * @default 10e3
    */
   headersTimeout?: number
+
+  /**
+   * Maximum time, in milliseconds, to send a request, its body included, from
+   * when it is dispatched (once the {@link limiter} grants it). It bounds a
+   * request body that arrives slowly, which {@link headersTimeout} does not.
+   *
+   * The end of a request cannot be observed on every undici major, so the
+   * start of the response stands in for it: a request whose response has not
+   * started `requestTimeout` after it was dispatched fails with a
+   * {@link RequestTimeoutError}. `0` or `Infinity` disables it.
+   *
+   * @default 300e3
+   */
+  requestTimeout?: number
 
   /**
    * Maximum time, in milliseconds, between two chunks of the response body.
@@ -166,6 +183,7 @@ export function buildSafeDispatcher({
   allowH2,
   headersTimeout = DEFAULT_HEADERS_TIMEOUT,
   bodyTimeout = DEFAULT_BODY_TIMEOUT,
+  requestTimeout = DEFAULT_REQUEST_TIMEOUT,
   maxResponseSize = DEFAULT_MAX_RESPONSE_SIZE,
   ssrfProtection = true,
   allowCustomPort = !ssrfProtection,
@@ -174,19 +192,20 @@ export function buildSafeDispatcher({
   allowPrivateIps = !ssrfProtection,
   forbiddenDomainNames = DEFAULT_FORBIDDEN_DOMAIN_NAMES,
   useSystemDnsLookup = false,
-  lookup,
+  lookup: lookupInput = useSystemDnsLookup
+    ? (systemLookup ??= createLimitedLookup())
+    : undefined,
   checkUrl,
   limiter: limiterOptions,
 }: SafeDispatcherOptions = {}): Dispatcher {
-  const connectLookup = !allowPrivateIps
-    ? createUnicastLookup({
-        lookup:
-          lookup ??
-          (useSystemDnsLookup
-            ? (systemLookup ??= createLimitedLookup())
-            : undefined),
-      })
-    : lookup
+  const lookupLocal = !allowPrivateIps
+    ? createUnicastLookup({ lookup: lookupInput })
+    : undefined
+  const lookup: LookupFunction | undefined = lookupLocal ?? lookupInput
+
+  // @NOTE the local lookup ideally needs to be "destroyed" whenever the agent
+  // itself is destroyed. However, since all that happens is the cancellation
+  // of pending lookups,
 
   const agentOptions = {
     allowH2,
@@ -195,7 +214,7 @@ export function buildSafeDispatcher({
     bodyTimeout: bodyTimeout === Infinity ? 0 : bodyTimeout,
     // undici takes -1, not `Infinity`, for no limit.
     maxResponseSize: maxResponseSize === Infinity ? -1 : maxResponseSize,
-    connect: connectLookup ? { lookup: connectLookup } : undefined,
+    connect: { lookup },
   }
 
   // @NOTE we parse here instead of top-level to allow version mocking in tests.
@@ -225,7 +244,12 @@ export function buildSafeDispatcher({
     ? limiterInterceptor(limiterOptions)
     : undefined
 
-  const urlCheck = buildUrlCheck([
+  const timeout: DispatchInterceptor | undefined =
+    requestTimeout !== 0 && requestTimeout !== Infinity
+      ? requestTimeoutInterceptor(requestTimeout)
+      : undefined
+
+  const urlCheck = buildUrlCheckInterceptor([
     checkUrl,
     buildProtocolCheck(allowHttp, allowCustomPort),
     !allowIpHost && checkHostHeaderPolicy,
@@ -233,16 +257,11 @@ export function buildSafeDispatcher({
     !allowPrivateIps && checkUnicastPolicy,
   ])
 
-  // Composed in list order, the first one innermost. The url check is outside
-  // the limiter, so that a refused origin takes no slot.
-  const interceptors = [
-    // undici 6 uses an older handler API on both sides of an interceptor. The
-    // url check passes the handler on as it is, and needs no translation.
-    limiter && bundledUndiciVersion[0] === 6
-      ? legacyInterceptor(limiter)
-      : limiter,
-    urlCheck ? urlCheckInterceptor(urlCheck) : undefined,
-  ].filter(isDefined)
+  // Composed in list order, the first one innermost. The timeout is inside the
+  // limiter, so that it starts when the request is granted, and the slot is
+  // freed when it fires. The url check is outside the limiter, so that a
+  // refused origin takes no slot.
+  const interceptors = [timeout, limiter, urlCheck].filter(isDefined)
 
   if (interceptors.length === 0) {
     // @ts-expect-error Undici 6 types method as HttpMethod
@@ -261,7 +280,13 @@ export function buildSafeDispatcher({
 
   // @ts-expect-error Undici agents from different versions are not compatible
   // with each other
-  return agent.compose(interceptors)
+  return agent.compose(
+    // undici 6 uses an older handler API on both sides of an interceptor. The
+    // url check passes the handler on as it is, and needs no translation.
+    agent instanceof Undici6Agent
+      ? interceptors.map(legacyInterceptor)
+      : interceptors,
+  )
 }
 
 /** The checks in order: the first reason one of them gives wins. */
@@ -278,6 +303,14 @@ function buildUrlCheck(
     }
     return undefined
   }
+}
+
+function buildUrlCheckInterceptor(
+  checks: (UrlCheck | false | undefined)[],
+): DispatchInterceptor | undefined {
+  const urlCheck = buildUrlCheck(checks)
+  if (!urlCheck) return undefined
+  return urlCheckInterceptor(urlCheck)
 }
 
 /**

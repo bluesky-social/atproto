@@ -8,6 +8,7 @@ import dns, {
 } from 'node:dns'
 import type { Resolver } from 'node:dns/promises'
 import { type LookupFunction, isIP } from 'node:net'
+import { type AsDestroyable, asDestroyable, noop } from '../util.js'
 
 /**
  * A `net.connect` lookup that queries DNS through a {@link Resolver}
@@ -30,7 +31,7 @@ import { type LookupFunction, isIP } from 'node:net'
  */
 export function createResolverLookup(
   options?: ResolverOptions | Resolver,
-): LookupFunction {
+): AsDestroyable<LookupFunction> {
   const resolver =
     options instanceof promises.Resolver
       ? options
@@ -40,7 +41,12 @@ export function createResolverLookup(
           tries: options?.tries ?? 2,
         })
 
-  return (hostname, { family = 0, all = false }, callback) => {
+  const destroy = resolver === options ? noop : () => resolver.cancel()
+  const lookup: LookupFunction = (
+    hostname,
+    { family = 0, all = false },
+    callback,
+  ) => {
     const only = family === 'IPv4' ? 4 : family === 'IPv6' ? 6 : family
     // @NOTE The callback runs on its own tick (as with `util.callbackify`): an
     // exception it throws must be uncaught, as with `dns.lookup`, rather than
@@ -55,6 +61,8 @@ export function createResolverLookup(
         process.nextTick(callback, err, all ? [] : ''),
     )
   }
+
+  return asDestroyable(lookup, destroy)
 }
 
 async function resolveAddresses(

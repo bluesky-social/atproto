@@ -1,12 +1,14 @@
 import { once } from 'node:events'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo, LookupFunction } from 'node:net'
+import { Readable } from 'node:stream'
 import { Agent as Undici6Agent, fetch as undici6Fetch } from 'undici_v6'
 import { Agent as Undici7Agent, fetch as undici7Fetch } from 'undici_v7'
 import { Agent as Undici8Agent, fetch as undici8Fetch } from 'undici_v8'
 import { assert, describe, expect, expectTypeOf, it, test, vi } from 'vitest'
 import { createDispatcherFetch } from './fetch-dispatcher.js'
 import { RequestLimitExceededError } from './interceptors/request-limiter.js'
+import { RequestTimeoutError } from './interceptors/request-timeout.js'
 import {
   type Dispatcher,
   type SafeDispatcherOptions,
@@ -62,20 +64,107 @@ describe(buildSafeDispatcher, () => {
     }
     const fetchWith = fetch as unknown as (
       url: string,
-      init: { dispatcher: Dispatcher },
+      init: RequestInit & { dispatcher: Dispatcher; duplex?: 'half' },
     ) => Promise<Response>
 
     it('builds an Agent of that major', async () => {
       await using stack = new AsyncDisposableStack()
       const dispatcher = stack.adopt(
+        // No interceptor to compose
         build({
           ssrfProtection: false,
           forbiddenDomainNames: [],
+          requestTimeout: 0,
         }),
         (d) => d.destroy(),
       )
 
       expect(dispatcher).toBeInstanceOf(Agent)
+    })
+
+    it('fails a request whose body is sent slower than requestTimeout allows', async () => {
+      await using server = await startServer(() => {})
+      await using stack = new AsyncDisposableStack()
+      const dispatcher = stack.adopt(
+        build({
+          ssrfProtection: false,
+          requestTimeout: 200,
+          headersTimeout: 100,
+        }),
+        (d) => d.destroy(),
+      )
+      // A chunk every 50 ms, which headersTimeout lets through
+      const drip = setInterval(() => upload.push('.'), 50)
+      stack.defer(() => clearInterval(drip))
+      const upload = new Readable({ read() {} })
+      stack.defer(() => void upload.destroy())
+
+      const startedAt = Date.now()
+      await expect(
+        dispatcher.request({
+          origin: server.origin,
+          path: '/',
+          method: 'POST',
+          body: upload,
+        }),
+      ).rejects.toBeInstanceOf(RequestTimeoutError)
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(190)
+    })
+
+    it('fails a fetch() whose body is sent slower than requestTimeout allows', async () => {
+      await using server = await startServer(() => {})
+      await using stack = new AsyncDisposableStack()
+      const dispatcher = stack.adopt(
+        build({
+          ssrfProtection: false,
+          requestTimeout: 200,
+          headersTimeout: 100,
+        }),
+        (d) => d.destroy(),
+      )
+      let drip: ReturnType<typeof setInterval> | undefined
+      stack.defer(() => clearInterval(drip))
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          drip = setInterval(() => controller.enqueue(new Uint8Array(1)), 50)
+        },
+      })
+
+      await expect(
+        fetchWith(`${server.origin}/`, {
+          dispatcher,
+          method: 'POST',
+          body,
+          duplex: 'half',
+        }),
+      ).rejects.toSatisfy((err) => {
+        assert(err instanceof TypeError)
+        expect(err.cause).toBeInstanceOf(RequestTimeoutError)
+        return true
+      })
+    })
+
+    it('leaves a response that started in time to bodyTimeout', async () => {
+      await using server = await startServer((_req, res) => {
+        res.writeHead(200).write('a')
+        setTimeout(() => res.end('b'), 400)
+      })
+      await using stack = new AsyncDisposableStack()
+      const dispatcher = stack.adopt(
+        build({
+          ssrfProtection: false,
+          requestTimeout: 100,
+          headersTimeout: 100,
+        }),
+        (d) => d.destroy(),
+      )
+
+      const res = await dispatcher.request({
+        origin: server.origin,
+        path: '/',
+        method: 'GET',
+      })
+      expect(await res.body.text()).toBe('ab')
     })
 
     it('limits the requests of request() and fetch(), and passes their responses on whole', async () => {
@@ -413,6 +502,50 @@ describe(buildSafeDispatcher, () => {
 
       const res = await createDispatcherFetch(dispatcher)(server.origin)
       expect(await res.text()).toBe('ok')
+    })
+  })
+
+  describe('requestTimeout', () => {
+    test.each([
+      { note: 'a negative value', options: { requestTimeout: -1 } },
+      { note: 'NaN', options: { requestTimeout: NaN } },
+      {
+        note: 'a value that setTimeout cannot wait',
+        options: { requestTimeout: 2 ** 31 },
+      },
+    ])('refuses $note', ({ options }) => {
+      expect(() => buildSafeDispatcher(options)).toThrow(TypeError)
+    })
+
+    test.each([0, Infinity])('is disabled by %o', async (requestTimeout) => {
+      await using server = await startServer((req, res) => {
+        req.resume().on('end', () => res.end('ok'))
+      })
+      await using stack = new AsyncDisposableStack()
+      const dispatcher = stack.adopt(
+        buildSafeDispatcher({
+          ssrfProtection: false,
+          headersTimeout: 100,
+          requestTimeout,
+        }),
+        (d) => d.destroy(),
+      )
+      // A body that takes longer to send than headersTimeout
+      const upload = new Readable({ read() {} })
+      const drip = setInterval(() => upload.push('.'), 50)
+      stack.defer(() => clearInterval(drip))
+      setTimeout(() => {
+        clearInterval(drip)
+        upload.push(null)
+      }, 400)
+
+      const res = await dispatcher.request({
+        origin: server.origin,
+        path: '/',
+        method: 'POST',
+        body: upload,
+      })
+      expect(await res.body.text()).toBe('ok')
     })
   })
 

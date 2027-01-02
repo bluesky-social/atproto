@@ -10,6 +10,7 @@ import {
   RequestLimiter,
   limiterInterceptor,
 } from './request-limiter.js'
+import { RequestTimeoutError } from './request-timeout.js'
 
 type Observed = {
   state: 'pending' | 'granted' | 'rejected'
@@ -517,11 +518,12 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
       }
     })
 
-    it('holds no slot for a request whose body is a stream', async ({
+    it('holds the slot while a body is streamed, until requestTimeout', async ({
       upstream: { origin, arrivals, releaseAll },
     }) => {
       const agent = buildSafeDispatcher({
         ssrfProtection: false,
+        requestTimeout: 500,
         limiter: {
           maxRequestsPerSecond: 0,
           maxConcurrentRequests: 1,
@@ -529,7 +531,9 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
           maxQueueMs: 60_000,
         },
       })
+      // A chunk every 100 ms, as a slow client of a proxy would send it
       const upload = new PassThrough()
+      const timer = setInterval(() => upload.write('.'), 100)
       try {
         const first = agent.request({
           origin,
@@ -537,18 +541,19 @@ describe.each(['6.29.1', '7.30.1', '8.12.3'])(
           method: 'POST',
           body: upload,
         })
-        upload.write('the start of a body that does not end yet')
         const second = agent.request({ origin, path: '/', method: 'GET' })
 
+        await sleep(300)
+        expect(arrivals()).toBe(1)
+
+        await expect(first).rejects.toBeInstanceOf(RequestTimeoutError)
         await sleep(100)
         expect(arrivals()).toBe(2)
 
-        // Both at once: the two requests may have arrived in either order.
-        upload.end()
         releaseAll()
-        await (await first).body.text()
         await (await second).body.text()
       } finally {
+        clearInterval(timer)
         upload.destroy()
         releaseAll()
         await agent.close()

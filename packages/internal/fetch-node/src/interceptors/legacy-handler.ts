@@ -44,7 +44,14 @@ type LegacyDispatchInterceptor = (dispatch: LegacyDispatch) => LegacyDispatch
  */
 export function legacyInterceptor(
   interceptor: DispatchInterceptor,
-): LegacyDispatchInterceptor {
+): LegacyDispatchInterceptor
+export function legacyInterceptor(
+  interceptor?: DispatchInterceptor,
+): LegacyDispatchInterceptor | undefined
+export function legacyInterceptor(
+  interceptor: DispatchInterceptor | undefined,
+): LegacyDispatchInterceptor | undefined {
+  if (!interceptor) return undefined
   return (dispatch) => {
     const next = interceptor((opts, handler) =>
       dispatch(opts, new ControllerToLegacyHandler(handler)),

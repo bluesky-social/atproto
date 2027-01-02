@@ -1,6 +1,7 @@
 import { type LookupFunction, isIP } from 'node:net'
 import ipaddr from 'ipaddr.js'
 import type { UrlPolicyReason } from '@atproto-labs/fetch'
+import { type AsDestroyable, asDestroyable, noop } from '../util.js'
 import { createResolverLookup, systemDnsLookup } from './lookup.js'
 
 const { IPv4, IPv6 } = ipaddr
@@ -52,7 +53,7 @@ export type CreateUnicastLookupOptions = {
 }
 
 /**
- * Applies the unicast check to the addresses returned by {@link lookup}
+ * Applies the unicast check to the addresses returned by {@link lookupInput}
  * ({@link createResolverLookup} by default).
  *
  * @note A custom lookup's result is not trusted to be well formed: an address
@@ -61,15 +62,19 @@ export type CreateUnicastLookupOptions = {
  * family is derived from the address rather than taken from the lookup.
  */
 export function createUnicastLookup({
-  lookup = createResolverLookup(),
-}: CreateUnicastLookupOptions = {}): LookupFunction {
-  return (hostname, options, callback) => {
+  lookup: lookupInput,
+}: CreateUnicastLookupOptions = {}): AsDestroyable<LookupFunction> {
+  const lookupLocal = lookupInput ? undefined : createResolverLookup()
+  const lookupFn = lookupLocal ?? lookupInput!
+  const destroy = lookupLocal ? () => lookupLocal.destroy() : noop
+
+  const lookup: LookupFunction = (hostname, options, callback) => {
     if (isLocalHostname(hostname)) {
       callback(new Error('Hostname is not a public domain'), [])
       return
     }
 
-    lookup(hostname, options, (err, address, family) => {
+    lookupFn(hostname, options, (err, address, family) => {
       if (err) {
         callback(err, address, family)
         return
@@ -111,6 +116,8 @@ export function createUnicastLookup({
       }
     })
   }
+
+  return asDestroyable(lookup, destroy)
 }
 
 /**
