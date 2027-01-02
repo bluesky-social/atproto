@@ -308,7 +308,9 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     headersTimeout: env.proxyHeadersTimeout ?? 10e3,
     bodyTimeout: env.proxyBodyTimeout ?? 30e3,
     // It also bounds the wait for the response headers, so it never cuts one
-    // shorter than headersTimeout does.
+    // shorter than a headersTimeout that sets a bound. With no headersTimeout,
+    // it stays bounded, so that a client that writes its request body slowly
+    // cannot hold a limiter slot for good.
     requestTimeout:
       env.proxyRequestTimeout ?? Math.max(30e3, env.proxyHeadersTimeout ?? 0),
     timeout: env.proxyTimeout ?? 60e3,
@@ -330,6 +332,11 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
   assert(
     proxyCfg.timeout >= 0,
     'PDS_PROXY_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  // AbortSignal.timeout() fires at once above the longest setTimeout delay.
+  assert(
+    proxyCfg.timeout <= 2 ** 31 - 1,
+    `PDS_PROXY_TIMEOUT must be at most ${2 ** 31 - 1} (0 means no timeout).`,
   )
 
   const brandingCfg = {

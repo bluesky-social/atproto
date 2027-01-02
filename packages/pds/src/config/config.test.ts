@@ -128,6 +128,15 @@ describe('proxy timeout config', () => {
     },
   )
 
+  it('rejects a PDS_PROXY_TIMEOUT that setTimeout cannot wait.', () => {
+    expect(() => envToCfg({ ...baseEnv, proxyTimeout: 2 ** 31 })).toThrow(
+      'PDS_PROXY_TIMEOUT',
+    )
+    expect(
+      envToCfg({ ...baseEnv, proxyTimeout: 2 ** 31 - 1 }).proxy.timeout,
+    ).toBe(2 ** 31 - 1)
+  })
+
   it.each([
     ['proxyHeadersTimeout', 'PDS_PROXY_HEADERS_TIMEOUT'],
     ['proxyBodyTimeout', 'PDS_PROXY_BODY_TIMEOUT'],
