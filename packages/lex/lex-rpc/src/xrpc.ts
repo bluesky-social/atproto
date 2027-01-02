@@ -145,7 +145,7 @@ export type XrpcRequestProcessingOptions = {
    * The {@link RequestInit.redirect redirect mode} of the request, which is
    * always passed explicitly to the fetch handler (as required by fetch
    * wrappers that enforce an explicit redirect policy, such as
-   * `@atproto-labs/fetch-node`'s `safeFetchWrap`).
+   * `@atproto-labs/fetch-node`'s `createSafeFetch`).
    *
    * - `"follow"`: redirects are followed by the fetch implementation.
    * - `"error"`: a redirect makes the request fail with an

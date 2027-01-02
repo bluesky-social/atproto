@@ -3,26 +3,21 @@ import { Resolver } from 'node:dns/promises'
 import { once } from 'node:events'
 import http from 'node:http'
 import type { LookupFunction } from 'node:net'
+import { Readable } from 'node:stream'
 import { describe, expect, test, vi } from 'vitest'
 import { IdResolver } from '@atproto/identity'
+import {
+  type Dispatcher,
+  RequestLimitExceededError,
+  RequestTimeoutError,
+} from '@atproto-labs/fetch-node'
 import type { ProxyConfig } from './config/config.js'
 import { envToCfg } from './config/index.js'
 import {
   buildProxyAgent,
   computeProxyTo,
   parseProxyHeader,
-  retryAfterSeconds,
 } from './pipethrough.js'
-import { ProxyLimitExceededError, ProxyLimiter } from './proxy-limiter.js'
-
-class CountingLimiter extends ProxyLimiter {
-  acquisitions = 0
-
-  override acquire(): Promise<() => void> {
-    this.acquisitions++
-    return super.acquire()
-  }
-}
 
 const proxyConfig: ProxyConfig = {
   disableSsrfProtection: true,
@@ -30,8 +25,9 @@ const proxyConfig: ProxyConfig = {
   allowHTTP2: false,
   headersTimeout: 10e3,
   bodyTimeout: 30e3,
+  requestTimeout: 30e3,
+  timeout: 60e3,
   maxResponseSize: 1024,
-  maxRetries: 1,
   preferCompressed: false,
 }
 
@@ -40,12 +36,11 @@ const it = test
   .extend('upstream', async ({}, { onCleanup }) => {
     await using stack = new AsyncDisposableStack()
     let arrivals = 0
-    // Drops the first connection without answering, which the agent retries.
     const server = stack.use(
       http.createServer((req, res) => {
         arrivals++
-        if (arrivals === 1) req.socket.destroy()
-        else res.end('ok')
+        // Once the request body has arrived
+        req.resume().on('end', () => res.end('ok'))
       }),
     )
     await once(server.listen(0, '127.0.0.1'), 'listening')
@@ -64,50 +59,72 @@ const it = test
   })
 
 describe('buildProxyAgent', () => {
-  it('takes a limiter grant for every attempt, retries included', async ({
+  it('turns away a request over the limit', async ({
     upstream: { origin, arrivals },
   }) => {
-    const limiter = new CountingLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 0,
-      maxQueuedRequests: 0,
-      maxQueueMs: 0,
-    })
+    let grants = 0
+    const rejections: string[] = []
     await using stack = new AsyncDisposableStack()
-    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
-      agent.close(),
+    // One grant a second and no queue: the first request takes the grant,
+    // and the second is turned away.
+    const agent = stack.adopt(
+      buildProxyAgent({
+        ...proxyConfig,
+        limiter: {
+          maxRequestsPerSecond: 1,
+          maxConcurrentRequests: 0,
+          maxQueuedRequests: 0,
+          maxQueueMs: 0,
+          onGranted: () => grants++,
+          onRejected: (reason) => rejections.push(reason),
+        },
+      }),
+      (agent) => agent.close(),
     )
+
     const res = await agent.request({ origin, path: '/', method: 'GET' })
-    await res.body.text()
-
-    expect(arrivals()).toBe(2)
-    expect(limiter.acquisitions).toBe(2)
-  })
-
-  it('does not retry a request the limiter turned away', async ({
-    upstream: { origin, arrivals },
-  }) => {
-    const limiter = new CountingLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 0,
-      maxQueueMs: 0,
-    })
-    await using stack = new AsyncDisposableStack()
-    const agent = stack.adopt(buildProxyAgent(proxyConfig, limiter), (agent) =>
-      agent.close(),
-    )
-    // Released before the agent closes (the stack disposes in reverse order).
-    const release = await limiter.acquire()
-    stack.defer(() => release())
+    expect(await res.body.text()).toBe('ok')
 
     await expect(
       agent.request({ origin, path: '/', method: 'GET' }),
-    ).rejects.toBeInstanceOf(ProxyLimitExceededError)
+    ).rejects.toBeInstanceOf(RequestLimitExceededError)
 
-    // One for the slot held above, one for the request: a retry would be a third.
-    expect(limiter.acquisitions).toBe(2)
-    expect(arrivals()).toBe(0)
+    expect(arrivals()).toBe(1)
+    expect(grants).toBe(1)
+    expect(rejections).toEqual(['queue_full'])
+  })
+
+  it('fails a request whose body is sent too slowly, and frees its slot', async ({
+    upstream: { origin, arrivals },
+  }) => {
+    await using stack = new AsyncDisposableStack()
+    const agent = stack.adopt(
+      buildProxyAgent({
+        ...proxyConfig,
+        requestTimeout: 200,
+        headersTimeout: 100,
+        limiter: {
+          maxRequestsPerSecond: 0,
+          maxConcurrentRequests: 1,
+          maxQueuedRequests: 1,
+          maxQueueMs: 10e3,
+        },
+      }),
+      (agent) => agent.close(),
+    )
+    // A client that writes its body one byte every 50 ms
+    const body = new Readable({ read() {} })
+    const drip = setInterval(() => body.push('.'), 50)
+    stack.defer(() => clearInterval(drip))
+    stack.defer(() => void body.destroy())
+
+    const slow = agent.request({ origin, path: '/', method: 'POST', body })
+    const next = agent.request({ origin, path: '/', method: 'GET' })
+
+    await expect(slow).rejects.toBeInstanceOf(RequestTimeoutError)
+    const res = await next
+    expect(await res.body.text()).toBe('ok')
+    expect(arrivals()).toBe(2)
   })
 })
 
@@ -202,8 +219,6 @@ describe('buildProxyAgent hostname resolution', () => {
       ...proxyConfig,
       disableSsrfProtection: false,
       useSystemDnsLookup: true,
-      // A retry would queue another lookup, never answered
-      maxRetries: 0,
     }
     await using stack = new AsyncDisposableStack()
     const agents = [0, 1].map(() =>
@@ -244,14 +259,6 @@ async function until(condition: () => boolean) {
     await new Promise((resolve) => setImmediate(resolve))
   }
 }
-
-describe('retryAfterSeconds', () => {
-  it('spreads clients over 5 seconds past the time the queue needs to drain', () => {
-    expect(retryAfterSeconds(2500, () => 0)).toBe(3)
-    expect(retryAfterSeconds(2500, () => 0.5)).toBe(6)
-    expect(retryAfterSeconds(2500, () => 0.999)).toBe(8)
-  })
-})
 
 describe(computeProxyTo, () => {
   const req = {
@@ -353,15 +360,18 @@ describe(parseProxyHeader, () => {
         did,
         url,
         serviceId: 'atproto_test',
-        isConfiguredAppView: false,
-        isConfiguredChat: false,
+        dispatcher: undefined,
+        timeout: 60e3,
       },
     )
   })
 
   it('uses the configured Chat URL only for the canonical Chat service', async () => {
+    // Only compared by identity
+    const chatProxyAgent = {} as Dispatcher
     const chatCtx = {
       ...ctx,
+      chatProxyAgent,
       cfg: envToCfg({
         blobstoreDiskLocation: '/tmp/blobs',
         bskyChatUrl: 'https://chat.invalid',
@@ -375,8 +385,7 @@ describe(parseProxyHeader, () => {
       did,
       url: 'https://chat.invalid',
       serviceId: 'bsky_chat',
-      isConfiguredAppView: false,
-      isConfiguredChat: true,
+      dispatcher: chatProxyAgent,
     })
     await expect(
       parseProxyHeader(chatCtx, `${did}#atproto_test`),
@@ -384,8 +393,8 @@ describe(parseProxyHeader, () => {
       did,
       url,
       serviceId: 'atproto_test',
-      isConfiguredAppView: false,
-      isConfiguredChat: false,
+      dispatcher: undefined,
+      timeout: 60e3,
     })
   })
 })

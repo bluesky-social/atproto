@@ -7,7 +7,6 @@ import { app } from '../../../../lexicons/index.js'
 import {
   PipethroughUpstreamError,
   computeProxyTo,
-  throwIfLimitExceeded,
 } from '../../../../pipethrough.js'
 import {
   type LocalViewer,
@@ -50,7 +49,7 @@ export default function (server: Server, ctx: AppContext) {
           const { auth, params } = reqCtx
           const requester = auth.credentials.did
 
-          const rev = err.headers?.['atproto-repo-rev']
+          const rev = err.headers?.get('atproto-repo-rev')
           if (!rev) throw err
 
           const uri = new AtUri(params.uri)
@@ -65,24 +64,17 @@ export default function (server: Server, ctx: AppContext) {
           }
           if (uri.hostname !== requester) throw err
 
-          const local = await ctx.actorStore
-            .read(requester, (store) => {
-              const localViewer = ctx.localViewer(store)
-              return readAfterWriteNotFound(
-                ctx,
-                localViewer,
-                params,
-                requester,
-                rev,
-                uri,
-              )
-            })
-            .catch((localErr: unknown) => {
-              // Building the local view can call the AppView, for the post a
-              // quote post quotes.
-              throwIfLimitExceeded(reqCtx.res, localErr)
-              throw localErr
-            })
+          const local = await ctx.actorStore.read(requester, (store) => {
+            const localViewer = ctx.localViewer(store)
+            return readAfterWriteNotFound(
+              ctx,
+              localViewer,
+              params,
+              requester,
+              rev,
+              uri,
+            )
+          })
           if (local === null) {
             throw err
           } else {

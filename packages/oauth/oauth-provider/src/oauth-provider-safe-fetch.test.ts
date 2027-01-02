@@ -36,24 +36,33 @@ describe('OAuthProvider safeFetch', () => {
   })
 
   it('refuses http: in the safe fetch it creates, even with allowHttp', async () => {
-    const fetch = vi.fn(async () => Response.json({}))
     vi.mocked(createSafeFetch).mockClear()
+    // The global fetch: the url policy of the safe fetch is applied by its
+    // dispatcher, which a stubbed fetch would not use.
     const { provider } = await setupProvider({
       safeFetch: null,
       allowHttp: true,
-      fetch,
     })
     await using _ = provider
 
-    expect(createSafeFetch).toHaveBeenCalledExactlyOnceWith({ fetch })
+    expect(createSafeFetch).toHaveBeenCalledExactlyOnceWith({
+      fetch: globalThis.fetch,
+    })
     const safeFetch = vi.mocked(createSafeFetch).mock.results[0].value
 
+    // Refused by the url policy, before any connection.
     await expect(
       safeFetch('http://client.example.com/client-metadata.json', {
         redirect: 'error',
       }),
-    ).rejects.toThrow('Forbidden protocol "http:"')
-    expect(fetch).not.toHaveBeenCalled()
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(TypeError)
+      expect((err as TypeError).cause).toMatchObject({
+        message:
+          'Blocked by url policy (http://client.example.com): Forbidden protocol "http:"',
+      })
+      return true
+    })
   })
 
   it('does not dispose of a handle resolver it was given', async () => {

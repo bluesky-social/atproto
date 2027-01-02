@@ -94,6 +94,59 @@ describe('appview request limit config', () => {
   })
 })
 
+describe('proxy timeout config', () => {
+  const baseEnv: ServerEnvironment = { blobstoreDiskLocation: '/tmp/blobs' }
+
+  it('keeps 0 as 0.', () => {
+    expect(
+      envToCfg({
+        ...baseEnv,
+        proxyHeadersTimeout: 0,
+        proxyBodyTimeout: 0,
+        proxyRequestTimeout: 0,
+        proxyTimeout: 0,
+      }).proxy,
+    ).toMatchObject({
+      headersTimeout: 0,
+      bodyTimeout: 0,
+      requestTimeout: 0,
+      timeout: 0,
+    })
+  })
+
+  it.each([
+    { headers: undefined, request: 30e3 },
+    { headers: 0, request: 30e3 },
+    { headers: 45e3, request: 45e3 },
+  ])(
+    'defaults requestTimeout to $request with a headersTimeout of $headers.',
+    ({ headers, request }) => {
+      expect(
+        envToCfg({ ...baseEnv, proxyHeadersTimeout: headers }).proxy
+          .requestTimeout,
+      ).toBe(request)
+    },
+  )
+
+  it('rejects a PDS_PROXY_TIMEOUT that setTimeout cannot wait.', () => {
+    expect(() => envToCfg({ ...baseEnv, proxyTimeout: 2 ** 31 })).toThrow(
+      'PDS_PROXY_TIMEOUT',
+    )
+    expect(
+      envToCfg({ ...baseEnv, proxyTimeout: 2 ** 31 - 1 }).proxy.timeout,
+    ).toBe(2 ** 31 - 1)
+  })
+
+  it.each([
+    ['proxyHeadersTimeout', 'PDS_PROXY_HEADERS_TIMEOUT'],
+    ['proxyBodyTimeout', 'PDS_PROXY_BODY_TIMEOUT'],
+    ['proxyRequestTimeout', 'PDS_PROXY_REQUEST_TIMEOUT'],
+    ['proxyTimeout', 'PDS_PROXY_TIMEOUT'],
+  ] as const)('rejects a negative %s, naming %s.', (key, name) => {
+    expect(() => envToCfg({ ...baseEnv, [key]: -1 })).toThrow(name)
+  })
+})
+
 describe('bsky chat config', () => {
   const baseEnv: ServerEnvironment = { blobstoreDiskLocation: '/tmp/blobs' }
 

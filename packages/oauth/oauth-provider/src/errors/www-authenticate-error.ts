@@ -28,7 +28,7 @@ export class WWWAuthenticateError extends OAuthError {
     return formatWWWAuthenticateHeader(this.wwwAuthenticate)
   }
 
-  *getResponseHeaders(): Generator<[string, string], void, unknown> {
+  override *getResponseHeaders(): Generator<[string, string], void, unknown> {
     yield* super.getResponseHeaders()
     yield ['WWW-Authenticate', this.wwwAuthenticateHeader]
   }

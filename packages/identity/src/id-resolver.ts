@@ -13,8 +13,10 @@ export type IdentityResolverOpts = {
   backupNameservers?: string[]
   /**
    * Used for the hosts the operator trusts (the PLC directory), and as the
-   * inner fetch of the default {@link IdentityResolverOpts.safeFetch}. An
-   * SSRF-protected fetch must be passed as `safeFetch` instead.
+   * inner fetch of the default {@link IdentityResolverOpts.safeFetch}, which
+   * requires it to pass on the `dispatcher` of its `RequestInit`, as
+   * `globalThis.fetch` does. An SSRF-protected fetch must be passed as
+   * `safeFetch` instead.
    *
    * @default globalThis.fetch
    */

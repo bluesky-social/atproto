@@ -307,13 +307,37 @@ export const envToCfg = (env: ServerEnvironment): ServerConfig => {
     allowHTTP2: env.proxyAllowHTTP2 ?? false,
     headersTimeout: env.proxyHeadersTimeout ?? 10e3,
     bodyTimeout: env.proxyBodyTimeout ?? 30e3,
+    // It also bounds the wait for the response headers, so it never cuts one
+    // shorter than a headersTimeout that sets a bound. With no headersTimeout,
+    // it stays bounded, so that a client that writes its request body slowly
+    // cannot hold a limiter slot for good.
+    requestTimeout:
+      env.proxyRequestTimeout ?? Math.max(30e3, env.proxyHeadersTimeout ?? 0),
+    timeout: env.proxyTimeout ?? 60e3,
     maxResponseSize: env.proxyMaxResponseSize ?? 10 * 1024 * 1024, // 10mb
-    maxRetries:
-      env.proxyMaxRetries != null && env.proxyMaxRetries > 0
-        ? env.proxyMaxRetries
-        : 0,
     preferCompressed: env.proxyPreferCompressed ?? false,
   }
+  assert(
+    proxyCfg.headersTimeout >= 0,
+    'PDS_PROXY_HEADERS_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  assert(
+    proxyCfg.bodyTimeout >= 0,
+    'PDS_PROXY_BODY_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  assert(
+    proxyCfg.requestTimeout >= 0,
+    'PDS_PROXY_REQUEST_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  assert(
+    proxyCfg.timeout >= 0,
+    'PDS_PROXY_TIMEOUT must not be negative (0 means no timeout).',
+  )
+  // AbortSignal.timeout() fires at once above the longest setTimeout delay.
+  assert(
+    proxyCfg.timeout <= 2 ** 31 - 1,
+    `PDS_PROXY_TIMEOUT must be at most ${2 ** 31 - 1} (0 means no timeout).`,
+  )
 
   const brandingCfg = {
     name: env.serviceName ?? `${hostname} PDS`,
@@ -547,6 +571,7 @@ export type EntrywayConfig = {
 }
 
 export type FetchConfig = {
+  allowHTTP2?: boolean
   disableSsrfProtection: boolean
   /**
    * Resolve the hostnames of user provided urls with `dns.lookup` (e.g.
@@ -561,20 +586,30 @@ export type FetchConfig = {
   maxResponseSize: number
 }
 
-export type ProxyConfig = {
-  disableSsrfProtection: boolean
-  /** @see {@link FetchConfig.useSystemDnsLookup} */
-  useSystemDnsLookup: boolean
-  allowHTTP2: boolean
+export type ProxyConfig = FetchConfig & {
   headersTimeout: number
   bodyTimeout: number
-  maxResponseSize: number
-  maxRetries: number
+  /**
+   * Maximum time, in milliseconds, to send a proxied request, its body
+   * included, so that a client that writes its body slowly cannot keep the
+   * request open (and its slot of an AppView limit). A request fails if its
+   * response has not started this long after it was sent. `0` disables it.
+   */
+  requestTimeout: number
+  /**
+   * Maximum time, in milliseconds, for a whole request to a service that a DID
+   * document names, response body included. Unlike {@link headersTimeout} and
+   * {@link bodyTimeout}, no activity of the service extends it, so that a
+   * service that drips its response cannot keep the request open. `0`
+   * disables it. It does not apply to the configured AppView and chat
+   * services.
+   */
+  timeout: number
 
   /**
    * When proxying requests that might get intercepted (for read-after-write) we
    * negotiate the encoding based on the client's preferences. We will however
-   * use or own weights in order to be able to better control if the PDS will
+   * use our own weights in order to be able to better control if the PDS will
    * need to perform content decoding. This settings allows to prefer compressed
    * content over uncompressed one.
    */
@@ -672,24 +707,24 @@ export type BksyAppViewConfig = {
    * (PDS_BSKY_APP_VIEW_MAX_CONCURRENT_REQUESTS). Defaults to 0 (no limit).
    * Requests over the cap wait in the same queue as requests over the rate.
    *
-   * A slot is held until response headers arrive. Proxied requests with
-   * streamed bodies release their slot before sending, so slow clients
-   * cannot hold up other requests.
+   * A slot is held until the response headers arrive.
+   * PDS_PROXY_REQUEST_TIMEOUT bounds how long a client that writes its request
+   * body slowly holds one.
    */
   maxConcurrentRequests: number
   /**
    * Most requests this PDS process holds waiting for the rate or the
    * concurrency cap (PDS_BSKY_APP_VIEW_MAX_QUEUED_REQUESTS). Default 1500.
-   * 0 means no queue: a request that cannot be sent at once is answered 429.
-   * The queue is bounded so that a surge is shed with 429 instead of growing
+   * 0 means no queue: a request that cannot be sent at once is answered 503.
+   * The queue is bounded so that a surge is shed with 503 instead of growing
    * memory and client wait times without limit.
    */
   maxQueuedRequests: number
   /**
    * Longest time, in milliseconds, a request may wait in the queue before it
-   * is sent (PDS_BSKY_APP_VIEW_MAX_QUEUE_MS); after that it is answered 429.
+   * is sent (PDS_BSKY_APP_VIEW_MAX_QUEUE_MS); after that it is answered 503.
    * Defaults to 5000. 0 means never wait: a request that
-   * cannot be sent at once is answered 429. Per PDS process, like the queue.
+   * cannot be sent at once is answered 503. Per PDS process, like the queue.
    *
    * This is separate from PDS_PROXY_HEADERS_TIMEOUT, which bounds the wait
    * for the AppView's response after the request has been sent.

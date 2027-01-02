@@ -4,7 +4,6 @@ import type express from 'express'
 import type { Redis } from 'ioredis'
 import * as nodemailer from 'nodemailer'
 import * as ui8 from 'uint8arrays'
-import type * as undici from 'undici'
 import { KmsKeypair, S3BlobStore } from '@atproto/aws'
 import * as crypto from '@atproto/crypto'
 import { IdResolver } from '@atproto/identity'
@@ -23,7 +22,12 @@ import {
   createServiceAuthHeaders,
   createServiceJwt,
 } from '@atproto/xrpc-server'
-import { type Fetch, createSafeFetch } from '@atproto-labs/fetch-node'
+import {
+  type Dispatcher,
+  type Fetch,
+  createDispatcherFetch,
+  createSafeFetch,
+} from '@atproto-labs/fetch-node'
 import { AccountDeleter } from './account-deleter.js'
 import { AccountManager } from './account-manager/account-manager.js'
 import { OAuthStore } from './account-manager/oauth-store.js'
@@ -54,8 +58,7 @@ import { ImageUrlBuilder } from './image/image-url-builder.js'
 import { fetchLogger, lexiconResolverLogger, oauthLogger } from './logger.js'
 import { ServerMailer } from './mailer/index.js'
 import { ModerationMailer } from './mailer/moderation.js'
-import { buildProxyAgent, safeSystemDnsLookup } from './pipethrough.js'
-import { ProxyLimiter, limiterFetch } from './proxy-limiter.js'
+import { buildProxyAgent } from './pipethrough.js'
 import { buildOAuthRateLimiterFactory } from './rate-limits.js'
 import {
   LocalViewer,
@@ -93,9 +96,9 @@ export type AppContextOptions = {
   reportingClient?: Client
   entrywayClient?: Client
   entrywayAdminClient?: Client
-  proxyAgent: undici.Dispatcher
-  appViewProxyAgent?: undici.Dispatcher
-  chatProxyAgent?: undici.Dispatcher
+  proxyAgent: Dispatcher
+  appViewProxyAgent?: Dispatcher
+  chatProxyAgent?: Dispatcher
   safeFetch: Fetch
   clientAttestationVerifier: ClientAttestationVerifier
   spacePolicyManager: SpacePolicyManager
@@ -138,9 +141,9 @@ export class AppContext implements AsyncDisposable {
   public reportingClient: Client | undefined
   public entrywayClient: Client | undefined
   public entrywayAdminClient: Client | undefined
-  public proxyAgent: undici.Dispatcher
-  public appViewProxyAgent: undici.Dispatcher | undefined
-  public chatProxyAgent: undici.Dispatcher | undefined
+  public proxyAgent: Dispatcher
+  public appViewProxyAgent: Dispatcher | undefined
+  public chatProxyAgent: Dispatcher | undefined
   public safeFetch: Fetch
   public clientAttestationVerifier: ClientAttestationVerifier
   public spaceNotifications: SpaceNotifications
@@ -279,14 +282,11 @@ export class AppContext implements AsyncDisposable {
     const safeFetch = createSafeFetch({
       allowIpHost: false,
       allowImplicitRedirect: false,
+      allowH2: cfg.fetch.allowHTTP2,
       responseMaxSize: cfg.fetch.maxResponseSize,
       ssrfProtection: !cfg.fetch.disableSsrfProtection,
-      // Defaults to a `dns.Resolver` based lookup, or to `dns.lookup` without
-      // SSRF protection
-      lookup:
-        cfg.fetch.useSystemDnsLookup && !cfg.fetch.disableSsrfProtection
-          ? safeSystemDnsLookup
-          : undefined,
+      // Shares one limit on `dns.lookup` with the proxy agents.
+      useSystemDnsLookup: cfg.fetch.useSystemDnsLookup,
       fetch,
     })
 
@@ -329,33 +329,41 @@ export class AppContext implements AsyncDisposable {
       ? new FailOpenReplayStore(redisScratch)
       : undefined
 
-    // One limiter for every request this PDS sends to the AppView: those it
-    // proxies (appViewProxyAgent, below) and those its own handlers make
-    // (bskyAppView.client). Counting only the first kind would leave the
-    // second free to add to a surge the limit is there to hold back.
-    const appViewLimiter =
-      cfg.bskyAppView &&
-      (cfg.bskyAppView.maxRequestsPerSecond > 0 ||
-        cfg.bskyAppView.maxConcurrentRequests > 0)
-        ? new ProxyLimiter(
-            {
-              maxRequestsPerSecond: cfg.bskyAppView.maxRequestsPerSecond,
-              maxConcurrentRequests: cfg.bskyAppView.maxConcurrentRequests,
-              maxQueuedRequests: cfg.bskyAppView.maxQueuedRequests,
-              maxQueueMs: cfg.bskyAppView.maxQueueMs,
-            },
-            {
-              granted: (waitMs) => events.appViewRequestGranted({ waitMs }),
-              rejected: (reason) => events.appViewRequestRejected({ reason }),
-            },
-          )
-        : undefined
+    // An agent for performing HTTP requests based on user provided URLs.
+    const proxyAgent = buildProxyAgent(cfg.proxy)
+
+    // The operator sets the AppView's URL, so unlike a DID document's service
+    // endpoint, it is allowed to resolve to a private address.
+    //
+    // Only the AppView agent is limited. The general proxy agent serves whatever
+    // service a user names in `atproto-proxy`: a shared cap there would let one
+    // user's slow service hold every slot and starve all other proxied services.
+    const appViewProxyAgent = cfg.bskyAppView
+      ? buildProxyAgent({
+          ...cfg.proxy,
+          disableSsrfProtection: true,
+          limiter: {
+            maxRequestsPerSecond: cfg.bskyAppView.maxRequestsPerSecond,
+            maxConcurrentRequests: cfg.bskyAppView.maxConcurrentRequests,
+            maxQueuedRequests: cfg.bskyAppView.maxQueuedRequests,
+            maxQueueMs: cfg.bskyAppView.maxQueueMs,
+            onGranted: (waitMs) => events.appViewRequestGranted({ waitMs }),
+            onRejected: (reason) => events.appViewRequestRejected({ reason }),
+          },
+        })
+      : undefined
+
+    const chatProxyAgent = cfg.bskyChat
+      ? buildProxyAgent({ ...cfg.proxy, disableSsrfProtection: true })
+      : undefined
 
     const bskyAppView = cfg.bskyAppView
       ? new BskyAppView({
           ...cfg.bskyAppView,
           validateResponse: cfg.service.devMode,
-          fetch: appViewLimiter && limiterFetch(appViewLimiter),
+          // Through the AppView proxy agent, for its limit to count these
+          // requests too.
+          fetch: appViewProxyAgent && createDispatcherFetch(appViewProxyAgent),
         })
       : undefined
 
@@ -369,6 +377,7 @@ export class AppContext implements AsyncDisposable {
           },
         )
       : undefined
+
     const reportingClient = cfg.reportService
       ? new Client(
           { service: cfg.reportService.url },
@@ -379,6 +388,7 @@ export class AppContext implements AsyncDisposable {
           },
         )
       : undefined
+
     const entrywayClient = cfg.entryway
       ? new Client(
           { service: cfg.entryway.apiUrl },
@@ -389,6 +399,7 @@ export class AppContext implements AsyncDisposable {
           },
         )
       : undefined
+
     const entrywayAdminClient =
       cfg.entryway && secrets.entrywayAdminToken
         ? new Client(
@@ -539,25 +550,6 @@ export class AppContext implements AsyncDisposable {
       imageUrlBuilder,
       bskyAppView,
     )
-
-    // An agent for performing HTTP requests based on user provided URLs.
-    const proxyAgent = buildProxyAgent(cfg.proxy)
-    // The operator sets the AppView's URL, so unlike a DID document's service
-    // endpoint, it is allowed to resolve to a private address.
-    //
-    // Only the AppView agent is limited. The general proxy agent serves whatever
-    // service a user names in `atproto-proxy`: a shared cap there would let one
-    // user's slow service hold every slot and starve all other proxied services.
-    const appViewProxyAgent = cfg.bskyAppView
-      ? buildProxyAgent(
-          { ...cfg.proxy, disableSsrfProtection: true },
-          appViewLimiter,
-        )
-      : undefined
-
-    const chatProxyAgent = cfg.bskyChat
-      ? buildProxyAgent({ ...cfg.proxy, disableSsrfProtection: true })
-      : undefined
 
     // The OAuth provider's hooks prioritize accounts granted space access
     const spacesMigrationProgress = new SpacesMigrationProgress(

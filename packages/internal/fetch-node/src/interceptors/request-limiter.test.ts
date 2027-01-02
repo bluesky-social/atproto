@@ -2,14 +2,15 @@ import { once } from 'node:events'
 import http from 'node:http'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { Agent } from 'undici'
-import { describe, expect, it, test, vi } from 'vitest'
+import type { Dispatcher } from 'undici'
+import { assert, describe, expect, it, test, vi } from 'vitest'
+import { buildSafeDispatcher } from '../safe-dispatcher.js'
 import {
-  ProxyLimitExceededError,
-  ProxyLimiter,
-  limiterFetch,
+  RequestLimitExceededError,
+  RequestLimiter,
   limiterInterceptor,
-} from './proxy-limiter.js'
+} from './request-limiter.js'
+import { RequestTimeoutError } from './request-timeout.js'
 
 type Observed = {
   state: 'pending' | 'granted' | 'rejected'
@@ -30,7 +31,7 @@ const observe = (acquisition: Promise<() => void>): Observed => {
   return observed
 }
 
-describe('ProxyLimiter', () => {
+describe('RequestLimiter', () => {
   // These tests advance time themselves, hence a chain of their own: the
   // others wait on real sockets.
   const it = test.extend('fakeTimers', { auto: true }, ({}, { onCleanup }) => {
@@ -41,7 +42,7 @@ describe('ProxyLimiter', () => {
   })
 
   it('grants at most N acquisitions in any 1000 ms window', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 2,
       maxConcurrentRequests: 100,
       maxQueuedRequests: 100,
@@ -74,7 +75,7 @@ describe('ProxyLimiter', () => {
   })
 
   it('holds the M+1th acquisition until an in-flight grant is released', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 1000,
       maxConcurrentRequests: 2,
       maxQueuedRequests: 100,
@@ -95,7 +96,7 @@ describe('ProxyLimiter', () => {
   })
 
   it('frees one slot when a release function is called twice', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 1000,
       maxConcurrentRequests: 2,
       maxQueuedRequests: 100,
@@ -114,7 +115,7 @@ describe('ProxyLimiter', () => {
   })
 
   it('rejects an acquisition when the queue is full', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 2,
       maxConcurrentRequests: 100,
       maxQueuedRequests: 3,
@@ -137,13 +138,13 @@ describe('ProxyLimiter', () => {
       'pending',
     ])
     expect(overflow.state).toBe('rejected')
-    expect(overflow.error).toBeInstanceOf(ProxyLimitExceededError)
+    expect(overflow.error).toBeInstanceOf(RequestLimitExceededError)
     // 3 queued requests drain in 1.5 s at 2 requests per second
     expect(overflow.error).toMatchObject({ retryAfterMs: 1500 })
   })
 
   it('grants an acquisition that need not wait even with no queue', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 1,
       maxConcurrentRequests: 100,
       maxQueuedRequests: 0,
@@ -158,7 +159,7 @@ describe('ProxyLimiter', () => {
   })
 
   it('rejects a waiter that has queued for maxQueueMs', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 1000,
       maxConcurrentRequests: 1,
       maxQueuedRequests: 100,
@@ -175,7 +176,7 @@ describe('ProxyLimiter', () => {
 
     await vi.advanceTimersByTimeAsync(1)
     expect([early.state, late.state]).toEqual(['rejected', 'pending'])
-    expect(early.error).toBeInstanceOf(ProxyLimitExceededError)
+    expect(early.error).toBeInstanceOf(RequestLimitExceededError)
 
     // The expired waiter no longer holds a place: the next slot goes to late
     release()
@@ -186,7 +187,7 @@ describe('ProxyLimiter', () => {
   // A zero-length queue has no drain time, but "retry after 0 seconds" would
   // bring the caller straight back into the limit that turned it away.
   it('never tells a rejected acquisition to retry sooner than one second', async () => {
-    const limiter = new ProxyLimiter({
+    const limiter = new RequestLimiter({
       maxRequestsPerSecond: 1,
       maxConcurrentRequests: 0,
       maxQueuedRequests: 0,
@@ -199,8 +200,35 @@ describe('ProxyLimiter', () => {
     expect(overflow.error).toMatchObject({ retryAfterMs: 1000 })
   })
 
+  it('spreads the requests it turns away at the pace it admits them', async () => {
+    const limiter = new RequestLimiter({
+      maxRequestsPerSecond: 2,
+      maxConcurrentRequests: 100,
+      maxQueuedRequests: 0,
+      maxQueueMs: 60_000,
+    })
+    await limiter.acquire()
+    await limiter.acquire()
+
+    const rejected = [
+      limiter.acquire(),
+      limiter.acquire(),
+      limiter.acquire(),
+      limiter.acquire(),
+    ].map(observe)
+    await vi.advanceTimersByTimeAsync(0)
+
+    // One window to drain, then one more retry every 500 ms (2 per second)
+    expect(rejected.map((o) => o.error)).toMatchObject([
+      { retryAfterMs: 1000 },
+      { retryAfterMs: 1500 },
+      { retryAfterMs: 2000 },
+      { retryAfterMs: 2500 },
+    ])
+  })
+
   it('treats 0 as no limit for the rate and for the in-flight cap', async () => {
-    const unrated = new ProxyLimiter({
+    const unrated = new RequestLimiter({
       maxRequestsPerSecond: 0,
       maxConcurrentRequests: 3,
       maxQueuedRequests: 1,
@@ -215,8 +243,8 @@ describe('ProxyLimiter', () => {
     const overflow = observe(unrated.acquire())
     await vi.advanceTimersByTimeAsync(0)
     expect([queued.state, overflow.state]).toEqual(['pending', 'rejected'])
-    if (!(overflow.error instanceof ProxyLimitExceededError)) {
-      throw new Error('expected a ProxyLimitExceededError')
+    if (!(overflow.error instanceof RequestLimitExceededError)) {
+      throw new Error('expected a RequestLimitExceededError')
     }
     // No rate to estimate a drain time from
     expect(overflow.error.retryAfterMs).toBeGreaterThanOrEqual(1000)
@@ -224,7 +252,7 @@ describe('ProxyLimiter', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(queued.state).toBe('granted')
 
-    const uncapped = new ProxyLimiter({
+    const uncapped = new RequestLimiter({
       maxRequestsPerSecond: 3,
       maxConcurrentRequests: 0,
       maxQueuedRequests: 100,
@@ -248,13 +276,13 @@ describe('ProxyLimiter', () => {
   })
 })
 
-class InspectableLimiter extends ProxyLimiter {
+class InspectableLimiter extends RequestLimiter {
   get recordedGrants(): number {
     return this.grantTimes.length
   }
 }
 
-describe('ProxyLimiter memory', () => {
+describe('RequestLimiter memory', () => {
   it('keeps no record of grants when there is no rate limit', async () => {
     const limiter = new InspectableLimiter({
       maxRequestsPerSecond: 0,
@@ -272,7 +300,7 @@ describe('ProxyLimiter memory', () => {
   })
 })
 
-describe('ProxyLimiter observer', () => {
+describe('RequestLimiter callbacks', () => {
   // These tests advance time themselves, hence a chain of their own: the
   // others wait on real sockets.
   const it = test.extend('fakeTimers', { auto: true }, ({}, { onCleanup }) => {
@@ -284,15 +312,13 @@ describe('ProxyLimiter observer', () => {
 
   it('reports each grant with the time the request waited', async () => {
     const waits: number[] = []
-    const limiter = new ProxyLimiter(
-      {
-        maxRequestsPerSecond: 1,
-        maxConcurrentRequests: 100,
-        maxQueuedRequests: 100,
-        maxQueueMs: 60_000,
-      },
-      { granted: (waitMs) => waits.push(waitMs), rejected: () => {} },
-    )
+    const limiter = new RequestLimiter({
+      maxRequestsPerSecond: 1,
+      maxConcurrentRequests: 100,
+      maxQueuedRequests: 100,
+      maxQueueMs: 60_000,
+      onGranted: (waitMs) => waits.push(waitMs),
+    })
 
     await limiter.acquire()
     expect(waits).toEqual([0])
@@ -307,15 +333,13 @@ describe('ProxyLimiter observer', () => {
 
   it('reports a request turned away by a full queue', async () => {
     const rejections: string[] = []
-    const limiter = new ProxyLimiter(
-      {
-        maxRequestsPerSecond: 1,
-        maxConcurrentRequests: 100,
-        maxQueuedRequests: 0,
-        maxQueueMs: 60_000,
-      },
-      { granted: () => {}, rejected: (reason) => rejections.push(reason) },
-    )
+    const limiter = new RequestLimiter({
+      maxRequestsPerSecond: 1,
+      maxConcurrentRequests: 100,
+      maxQueuedRequests: 0,
+      maxQueueMs: 60_000,
+      onRejected: (reason) => rejections.push(reason),
+    })
 
     await limiter.acquire()
     const overflow = observe(limiter.acquire())
@@ -326,15 +350,13 @@ describe('ProxyLimiter observer', () => {
 
   it('reports a request that queued too long', async () => {
     const rejections: string[] = []
-    const limiter = new ProxyLimiter(
-      {
-        maxRequestsPerSecond: 1000,
-        maxConcurrentRequests: 1,
-        maxQueuedRequests: 100,
-        maxQueueMs: 500,
-      },
-      { granted: () => {}, rejected: (reason) => rejections.push(reason) },
-    )
+    const limiter = new RequestLimiter({
+      maxRequestsPerSecond: 1000,
+      maxConcurrentRequests: 1,
+      maxQueuedRequests: 100,
+      maxQueueMs: 500,
+      onRejected: (reason) => rejections.push(reason),
+    })
 
     await limiter.acquire()
     const waiting = observe(limiter.acquire())
@@ -343,23 +365,22 @@ describe('ProxyLimiter observer', () => {
     expect(rejections).toEqual(['queue_timeout'])
   })
 
-  it('keeps working when the observer throws', async () => {
+  it('keeps working when a callback throws', async () => {
     const failing = () => {
       throw new Error('metrics are broken')
     }
-    const limiter = new ProxyLimiter(
-      {
-        maxRequestsPerSecond: 1000,
-        maxConcurrentRequests: 1,
-        maxQueuedRequests: 0,
-        maxQueueMs: 60_000,
-      },
-      { granted: failing, rejected: failing },
-    )
+    const limiter = new RequestLimiter({
+      maxRequestsPerSecond: 1000,
+      maxConcurrentRequests: 1,
+      maxQueuedRequests: 0,
+      maxQueueMs: 60_000,
+      onGranted: failing,
+      onRejected: failing,
+    })
 
     const release = await limiter.acquire()
     await expect(limiter.acquire()).rejects.toBeInstanceOf(
-      ProxyLimitExceededError,
+      RequestLimitExceededError,
     )
     // The slot of the first grant was counted once and is freed once
     release()
@@ -367,7 +388,7 @@ describe('ProxyLimiter observer', () => {
   })
 })
 
-describe('limiterInterceptor', () => {
+describe('buildSafeDispatcher limiter', () => {
   // A server holding each response until the test answers it
   const it = test.extend('upstream', async ({}, { onCleanup }) => {
     await using stack = new AsyncDisposableStack()
@@ -420,13 +441,15 @@ describe('limiterInterceptor', () => {
   it('sends a request only once the limiter grants it', async ({
     upstream: { origin, arrivals, respond, releaseAll },
   }) => {
-    const limiter = new ProxyLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 10,
-      maxQueueMs: 60_000,
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
-    const agent = new Agent().compose(limiterInterceptor(limiter))
     try {
       const first = agent.request({ origin, path: '/', method: 'GET' })
       const second = agent.request({ origin, path: '/', method: 'GET' })
@@ -452,13 +475,15 @@ describe('limiterInterceptor', () => {
   it('frees the slot when the response headers arrive, before the body ends', async ({
     upstream: { origin, arrivals, held, respond, releaseAll },
   }) => {
-    const limiter = new ProxyLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 10,
-      maxQueueMs: 60_000,
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
-    const agent = new Agent().compose(limiterInterceptor(limiter))
     try {
       const first = agent.request({ origin, path: '/', method: 'GET' })
       const second = agent.request({ origin, path: '/', method: 'GET' })
@@ -482,17 +507,22 @@ describe('limiterInterceptor', () => {
     }
   })
 
-  it('holds no slot for a request whose body is a stream', async ({
+  it('holds the slot while a body is streamed, until requestTimeout', async ({
     upstream: { origin, arrivals, releaseAll },
   }) => {
-    const limiter = new ProxyLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 10,
-      maxQueueMs: 60_000,
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      requestTimeout: 500,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
-    const agent = new Agent().compose(limiterInterceptor(limiter))
+    // A chunk every 100 ms, as a slow client of a proxy would send it
     const upload = new PassThrough()
+    const timer = setInterval(() => upload.write('.'), 100)
     try {
       const first = agent.request({
         origin,
@@ -500,18 +530,19 @@ describe('limiterInterceptor', () => {
         method: 'POST',
         body: upload,
       })
-      upload.write('the start of a body that does not end yet')
       const second = agent.request({ origin, path: '/', method: 'GET' })
 
+      await sleep(300)
+      expect(arrivals()).toBe(1)
+
+      await expect(first).rejects.toBeInstanceOf(RequestTimeoutError)
       await sleep(100)
       expect(arrivals()).toBe(2)
 
-      // Both at once: the two requests may have arrived in either order.
-      upload.end()
       releaseAll()
-      await (await first).body.text()
       await (await second).body.text()
     } finally {
+      clearInterval(timer)
       upload.destroy()
       releaseAll()
       await agent.close()
@@ -521,13 +552,15 @@ describe('limiterInterceptor', () => {
   it('frees the slot of a request that failed', async ({
     upstream: { origin, arrivals, respond, releaseAll },
   }) => {
-    const limiter = new ProxyLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 10,
-      maxQueueMs: 60_000,
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 10,
+        maxQueueMs: 60_000,
+      },
     })
-    const agent = new Agent().compose(limiterInterceptor(limiter))
     try {
       // Port 9 (discard) is closed, so the connection is refused.
       const failed = agent.request({
@@ -552,18 +585,20 @@ describe('limiterInterceptor', () => {
   it('fails a request the limiter turns away with the limiter error', async ({
     upstream: { origin, arrivals, respond, releaseAll },
   }) => {
-    const limiter = new ProxyLimiter({
-      maxRequestsPerSecond: 0,
-      maxConcurrentRequests: 1,
-      maxQueuedRequests: 0,
-      maxQueueMs: 60_000,
+    const agent = buildSafeDispatcher({
+      ssrfProtection: false,
+      limiter: {
+        maxRequestsPerSecond: 0,
+        maxConcurrentRequests: 1,
+        maxQueuedRequests: 0,
+        maxQueueMs: 60_000,
+      },
     })
-    const agent = new Agent().compose(limiterInterceptor(limiter))
     try {
       const first = agent.request({ origin, path: '/', method: 'GET' })
       const second = agent.request({ origin, path: '/', method: 'GET' })
 
-      await expect(second).rejects.toBeInstanceOf(ProxyLimitExceededError)
+      await expect(second).rejects.toBeInstanceOf(RequestLimitExceededError)
       await sleep(100)
       expect(arrivals()).toBe(1)
 
@@ -576,82 +611,144 @@ describe('limiterInterceptor', () => {
   })
 })
 
-describe('limiterFetch', () => {
-  type Call = {
-    resolve: (response: Response) => void
-    reject: (error: unknown) => void
+describe('limiterInterceptor options', () => {
+  const valid = {
+    maxRequestsPerSecond: 0,
+    maxConcurrentRequests: 0,
+    maxQueuedRequests: 0,
+    maxQueueMs: 0,
   }
 
-  /** A fetch whose calls stay pending until the test settles them. */
-  const pendingFetch = () => {
-    const calls: Call[] = []
-    const fetch: typeof globalThis.fetch = () =>
-      new Promise<Response>((resolve, reject) => {
-        calls.push({ resolve, reject })
-      })
-    return { calls, fetch }
-  }
+  test.each([
+    { note: 'a negative rate', options: { maxRequestsPerSecond: -1 } },
+    { note: 'a NaN rate', options: { maxRequestsPerSecond: NaN } },
+    { note: 'a fractional rate', options: { maxRequestsPerSecond: 0.5 } },
+    { note: 'an infinite rate', options: { maxRequestsPerSecond: Infinity } },
+    {
+      note: 'a negative in-flight cap',
+      options: { maxConcurrentRequests: -1 },
+    },
+    { note: 'a NaN in-flight cap', options: { maxConcurrentRequests: NaN } },
+    { note: 'a negative queue size', options: { maxQueuedRequests: -1 } },
+    { note: 'a fractional queue size', options: { maxQueuedRequests: 1.5 } },
+    { note: 'a negative queue time', options: { maxQueueMs: -1 } },
+    { note: 'a NaN queue time', options: { maxQueueMs: NaN } },
+    {
+      note: 'a queue time setTimeout cannot wait',
+      options: { maxQueueMs: 2 ** 31 },
+    },
+  ])('refuses $note', ({ options }) => {
+    expect(() => limiterInterceptor({ ...valid, ...options })).toThrow(
+      TypeError,
+    )
+  })
 
-  const oneAtATime = (maxQueuedRequests: number) =>
-    new ProxyLimiter({
+  it('returns no interceptor when it sets no limit', () => {
+    expect(limiterInterceptor(valid)).toBeUndefined()
+  })
+
+  it('accepts the longest queue time setTimeout can wait', () => {
+    expect(
+      limiterInterceptor({
+        ...valid,
+        maxConcurrentRequests: 1,
+        maxQueueMs: 2 ** 31 - 1,
+      }),
+    ).toBeTypeOf('function')
+  })
+})
+
+describe('limiterInterceptor handlers', () => {
+  // One request in flight and no queue: a second one is turned away at once.
+  const oneAtATime = () => {
+    const interceptor = limiterInterceptor({
       maxRequestsPerSecond: 0,
       maxConcurrentRequests: 1,
-      maxQueuedRequests,
+      maxQueuedRequests: 0,
       maxQueueMs: 60_000,
     })
+    assert(interceptor)
+    const dispatched: Record<string, (...args: any[]) => unknown>[] = []
+    let throwing = false
+    const dispatch = interceptor((_opts, handler) => {
+      if (throwing) throw new Error('dispatch failed')
+      dispatched.push(handler as (typeof dispatched)[number])
+      return true
+    })
+    return {
+      dispatch: (handler: Dispatcher.DispatchHandler) =>
+        dispatch({ origin: 'http://x', path: '/', method: 'GET' }, handler),
+      dispatched,
+      throwOnDispatch: (value: boolean) => (throwing = value),
+    }
+  }
 
   /** Lets every promise callback that is already due run. */
   const settle = () => new Promise((resolve) => setImmediate(resolve))
 
-  it('holds a call until the limiter grants it, and frees the slot when the response arrives', async () => {
-    const { calls, fetch } = pendingFetch()
-    const limited = limiterFetch(oneAtATime(10), fetch)
+  it('frees the slot at the response start of a controller handler, and fails one it turns away with onResponseError', async () => {
+    const { dispatch, dispatched } = oneAtATime()
+    const handler = () => ({
+      onRequestStart: vi.fn(),
+      onResponseStart: vi.fn(),
+      onResponseError: vi.fn(),
+    })
+    const first = handler()
+    const second = handler()
 
-    const first = limited('http://appview.test/first')
-    const second = limited('http://appview.test/second')
+    dispatch(first)
+    dispatch(second)
     await settle()
-    expect(calls).toHaveLength(1)
-
-    calls[0].resolve(new Response('one'))
-    expect(await (await first).text()).toBe('one')
-    await settle()
-    expect(calls).toHaveLength(2)
-
-    calls[1].resolve(new Response('two'))
-    expect(await (await second).text()).toBe('two')
-  })
-
-  it('frees the slot when the call fails', async () => {
-    const { calls, fetch } = pendingFetch()
-    const limited = limiterFetch(oneAtATime(10), fetch)
-
-    const first = limited('http://appview.test/first')
-    const second = limited('http://appview.test/second')
-    await settle()
-    expect(calls).toHaveLength(1)
-
-    calls[0].reject(new Error('connection refused'))
-    await expect(first).rejects.toThrow('connection refused')
-    await settle()
-    expect(calls).toHaveLength(2)
-
-    calls[1].resolve(new Response('two'))
-    expect(await (await second).text()).toBe('two')
-  })
-
-  // Nothing to change for this one: acquire() rejects before fetch is reached.
-  it('fails a call the limiter turns away with the limiter error, without sending it', async () => {
-    const { calls, fetch } = pendingFetch()
-    const limited = limiterFetch(oneAtATime(0), fetch)
-
-    const first = limited('http://appview.test/first')
-    await settle()
-    await expect(limited('http://appview.test/second')).rejects.toBeInstanceOf(
-      ProxyLimitExceededError,
+    expect(dispatched).toHaveLength(1)
+    expect(second.onResponseError).toHaveBeenCalledWith(
+      expect.objectContaining({ aborted: true }),
+      expect.any(RequestLimitExceededError),
     )
-    expect(calls).toHaveLength(1)
 
-    calls[0].resolve(new Response('one'))
-    await first
+    dispatched[0].onResponseStart({}, 200, {}, 'OK')
+    expect(first.onResponseStart).toHaveBeenCalledWith({}, 200, {}, 'OK')
+
+    dispatch(handler())
+    await settle()
+    expect(dispatched).toHaveLength(2)
+  })
+
+  it('calls the wrapped handler with itself as this', async () => {
+    const { dispatch, dispatched } = oneAtATime()
+    const controller = {}
+    const handler = {
+      controller: undefined as unknown,
+      onRequestStart(this: { controller: unknown }, c: unknown) {
+        this.controller = c
+      },
+      onResponseStart: vi.fn(function (this: { controller: unknown }) {
+        expect(this.controller).toBe(controller)
+      }),
+      onResponseError() {},
+    }
+
+    dispatch(handler)
+    await settle()
+    dispatched[0].onRequestStart(controller, {})
+    dispatched[0].onResponseStart(controller, 200, {}, 'OK')
+    expect(handler.onResponseStart).toHaveBeenCalledOnce()
+  })
+
+  it('frees the slot of, and fails, a request whose dispatch throws', async () => {
+    const { dispatch, dispatched, throwOnDispatch } = oneAtATime()
+    const failing = { onResponseError: vi.fn() }
+
+    throwOnDispatch(true)
+    dispatch(failing)
+    await settle()
+    expect(failing.onResponseError).toHaveBeenCalledWith(
+      expect.objectContaining({ aborted: true }),
+      expect.objectContaining({ message: 'dispatch failed' }),
+    )
+
+    throwOnDispatch(false)
+    dispatch({ onResponseError: vi.fn() })
+    await settle()
+    expect(dispatched).toHaveLength(1)
   })
 })

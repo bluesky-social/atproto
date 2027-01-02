@@ -9,8 +9,6 @@ export class OAuthError extends Error {
   ) {
     super(error_description, { cause })
 
-    Error.captureStackTrace?.(this, this.constructor)
-
     this.name = this.constructor.name
     this.expose = status < 500
   }

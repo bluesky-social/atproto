@@ -341,8 +341,8 @@ const skeletonFromFeedGen = async (
     // Pass through structurally valid XRPC error response (4xx/5xx), such as
     // auth errors
     if (cause instanceof XrpcResponseError) {
-      const { status, body } = cause.toDownstreamError()
-      throw new XRPCError(status, body.message, body.error, { cause })
+      const { status, headers, body } = cause.toDownstreamError()
+      throw new XRPCError(status, body.message, body.error, { cause, headers })
     }
 
     // The response does not match the schema

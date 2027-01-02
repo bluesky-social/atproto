@@ -402,16 +402,19 @@ export class HashPassThrough extends Transform {
 export function decodeStream(
   stream: Readable,
   contentEncoding?: string | string[],
+  options?: CreateDecodersOptions,
 ): Readable
 export function decodeStream(
   stream: AsyncIterable<Uint8Array>,
   contentEncoding?: string | string[],
+  options?: CreateDecodersOptions,
 ): AsyncIterable<Uint8Array> | Readable
 export function decodeStream(
   stream: Readable | AsyncIterable<Uint8Array>,
   contentEncoding?: string | string[],
+  options?: CreateDecodersOptions,
 ): Readable | AsyncIterable<Uint8Array> {
-  const decoders = createDecoders(contentEncoding)
+  const decoders = createDecoders(contentEncoding, options)
   if (decoders.length === 0) return stream
   return pipeline([stream as Readable, ...decoders], () => {}) as Duplex
 }

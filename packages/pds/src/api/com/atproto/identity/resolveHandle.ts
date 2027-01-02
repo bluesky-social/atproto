@@ -4,10 +4,9 @@ import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { baseNormalizeAndValidate } from '../../../../handle/index.js'
 import { com } from '../../../../lexicons/index.js'
-import { throwIfLimitExceeded } from '../../../../pipethrough.js'
 
 export default function (server: Server, ctx: AppContext) {
-  server.add(com.atproto.identity.resolveHandle, async ({ params, res }) => {
+  server.add(com.atproto.identity.resolveHandle, async ({ params }) => {
     const handle = baseNormalizeAndValidate(params.handle)
 
     // when behind an entryway, the entryway is authoritative for handles
@@ -36,25 +35,25 @@ export default function (server: Server, ctx: AppContext) {
     const did: DidString = ctx.bskyAppView
       ? await ctx.bskyAppView.client
           .call(com.atproto.identity.resolveHandle, { handle })
-          .then(
-            (r) => r.did,
-            (err: unknown) => {
-              throwIfLimitExceeded(res, err)
-              throwInvalidRequestError(err)
-            },
-          )
+          .then(extractDid, throwInvalidRequestError)
       : await ctx.idResolver.handle
           .resolve(handle)
-          .then(
-            (v) => (v && isDidString(v) ? v : throwInvalidRequestError()),
-            throwInvalidRequestError,
-          )
+          .then(asDidString, throwInvalidRequestError)
 
     return {
       encoding: 'application/json' as const,
       body: { did },
     }
   })
+}
+
+function extractDid<T extends { did?: unknown }>(value: T): T['did'] {
+  return value.did
+}
+
+function asDidString(value: unknown): DidString {
+  if (value && isDidString(value)) return value
+  throwInvalidRequestError()
 }
 
 function throwInvalidRequestError(cause?: unknown): never {

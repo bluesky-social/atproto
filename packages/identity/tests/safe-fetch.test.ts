@@ -1,3 +1,7 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import net, { type AddressInfo } from 'node:net'
+import tls from 'node:tls'
 import { describe, expect, it, vi } from 'vitest'
 import { createSafeFetch } from '@atproto-labs/fetch-node'
 import { DidResolver, HandleResolver } from '../src/index.js'
@@ -70,10 +74,18 @@ describe('injected safeFetch', () => {
     // throws 'Request redirect must be "error" or "manual"' and resolveHttp
     // silently returns undefined. A plain stub fetch cannot catch that; only a
     // real strict wrapper can.
-    const safeFetch = createSafeFetch({
+    await using server = createServer((_req, res) => {
+      res.end('did:plc:abc123\n')
+    })
+    await once(server.listen(0, '127.0.0.1'), 'listening')
+    const { port } = server.address() as AddressInfo
+
+    // Sends every request to `server`, through the dispatcher of the safe
+    // fetch, which refuses the response of a request that does not use it.
+    await using safeFetch = createSafeFetch({
       allowImplicitRedirect: false,
       ssrfProtection: false,
-      fetch: async () => new Response('did:plc:abc123\n'),
+      fetch: (_input, init) => fetch(`http://127.0.0.1:${port}/`, init),
     })
     const resolver = new HandleResolver({ safeFetch })
 
@@ -171,70 +183,72 @@ describe('response body cancellation', () => {
 
 describe('default fetch is SSRF-protected', () => {
   // Each case asserts the request is refused *before* it reaches the network.
-  // `rejects.toThrow()` alone would pass without the change, since dialing
-  // 127.0.0.1:443 fails with ECONNREFUSED anyway. Spying on globalThis.fetch
-  // separates "blocked by policy" from "connection refused". createSafeFetch
-  // captures globalThis.fetch when the resolver is constructed, so the spy has
-  // to be installed first.
+  // `rejects.toThrow()` alone would pass without the protection, since dialing
+  // 127.0.0.1:443 fails with ECONNREFUSED anyway. The dispatcher of the default
+  // fetch refuses the url before it connects, so spying on the socket
+  // constructors separates "blocked by policy" from "connection refused".
+  function spyDial() {
+    const spies = [vi.spyOn(net, 'connect'), vi.spyOn(tls, 'connect')]
+    return {
+      calls: () => spies.reduce((n, s) => n + s.mock.calls.length, 0),
+      [Symbol.dispose]: () => spies.forEach((s) => s.mockRestore()),
+    }
+  }
 
   it('refuses did:web on a loopback address without dialing', async () => {
-    using spy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('should not be dialed'))
+    using dial = spyDial()
     const resolver = new DidResolver({ timeout: 1000 })
     await expect(resolver.resolveNoCheck('did:web:127.0.0.1')).rejects.toThrow()
-    expect(spy).not.toHaveBeenCalled()
+    expect(dial.calls()).toBe(0)
   })
 
   it('refuses did:web on a link-local address without dialing', async () => {
-    using spy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('should not be dialed'))
+    using dial = spyDial()
     const resolver = new DidResolver({ timeout: 1000 })
     await expect(
       resolver.resolveNoCheck('did:web:169.254.169.254'),
     ).rejects.toThrow()
-    expect(spy).not.toHaveBeenCalled()
+    expect(dial.calls()).toBe(0)
   })
 
   it('refuses did:web on a custom port without dialing', async () => {
-    using spy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('should not be dialed'))
+    using dial = spyDial()
     const resolver = new DidResolver({ timeout: 1000 })
     await expect(
       resolver.resolveNoCheck('did:web:example.social%3A3000'),
     ).rejects.toThrow()
-    expect(spy).not.toHaveBeenCalled()
+    expect(dial.calls()).toBe(0)
   })
 
   it('refuses did:web on localhost without dialing', async () => {
-    using spy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('should not be dialed'))
+    using dial = spyDial()
     const resolver = new DidResolver({ timeout: 1000 })
     await expect(resolver.resolveNoCheck('did:web:localhost')).rejects.toThrow()
-    expect(spy).not.toHaveBeenCalled()
+    expect(dial.calls()).toBe(0)
   })
 
   it('refuses a loopback handle host without dialing', async () => {
-    using spy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockRejectedValue(new Error('should not be dialed'))
+    using dial = spyDial()
     const resolver = new HandleResolver({ timeout: 1000 })
     // resolveHttp swallows every error, so a block surfaces as undefined.
     expect(await resolver.resolveHttp('127.0.0.1')).toBeUndefined()
-    expect(spy).not.toHaveBeenCalled()
+    expect(dial.calls()).toBe(0)
   })
 
-  it('dials through the default fetch for a public host', async () => {
+  it('sends a public host through the default fetch and its dispatcher', async () => {
     using spy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(Response.json({ id: 'did:web:example.social' }))
     // The spy must be installed before construction: createSafeFetch captures
     // globalThis.fetch when createDefaultFetch() runs, which is at construction.
     const resolver = new DidResolver({ timeout: 1000 })
-    await resolver.resolveNoCheck('did:web:example.social')
-    expect(spy).toHaveBeenCalled()
+    // The spy does not use the dispatcher, so its response is refused.
+    await expect(
+      resolver.resolveNoCheck('did:web:example.social'),
+    ).rejects.toThrow()
+    expect(spy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ dispatcher: expect.anything() }),
+    )
   })
 })

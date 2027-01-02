@@ -2,7 +2,10 @@ import { createSafeFetch } from '@atproto-labs/fetch-node'
 
 export type CreateDefaultFetchOptions = {
   /**
-   * The fetch the default safe fetch sends its requests with.
+   * The fetch the default safe fetch sends its requests with. It must pass on
+   * the `dispatcher` of its `RequestInit`, as `globalThis.fetch` does: the
+   * default safe fetch refuses the response to a request that did not go
+   * through its dispatcher.
    *
    * @default globalThis.fetch
    */

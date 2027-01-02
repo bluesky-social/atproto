@@ -7,17 +7,11 @@ import 'express-async-errors'
 import events, { once } from 'node:events'
 import type http from 'node:http'
 import type net from 'node:net'
-import { PlcClientError } from '@did-plc/lib'
 import cors from 'cors'
 import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import { DAY, SECOND } from '@atproto/common'
-import {
-  type MethodHandler,
-  ResponseType,
-  XRPCError,
-  createServer,
-} from '@atproto/xrpc-server'
+import { type MethodHandler, createServer } from '@atproto/xrpc-server'
 import apiRoutes from './api/index.js'
 import * as authRoutes from './auth-routes.js'
 import { createPublicKeyObject } from './auth-verifier.js'
@@ -35,7 +29,7 @@ import {
   entrywayAttribution,
   entrywayRateLimitBypass,
 } from './entryway-attribution.js'
-import * as error from './error.js'
+import { errorHandler, errorParser } from './error.js'
 import type { app } from './lexicons.js'
 import { loggerMiddleware, pdsLogger } from './logger.js'
 import { proxyHandler } from './pipethrough.js'
@@ -180,28 +174,7 @@ export class PDS implements AsyncDisposable {
         blobLimit: cfg.service.blobUploadLimit,
       },
       catchall: proxyHandler(ctx),
-      errorParser: (err) => {
-        if (err instanceof PlcClientError) {
-          const payloadMessage =
-            typeof err.data === 'object' &&
-            err.data != null &&
-            'message' in err.data &&
-            typeof err.data.message === 'string' &&
-            err.data.message
-
-          const type =
-            err.status >= 500
-              ? ResponseType.UpstreamFailure
-              : ResponseType.InvalidRequest
-
-          return new XRPCError(
-            type,
-            payloadMessage || 'Unable to perform PLC operation',
-          )
-        }
-
-        return XRPCError.fromError(err)
-      },
+      errorParser,
       rateLimits: buildRateLimitsConfig(
         rateLimits,
         ctx.redisScratch,
@@ -239,7 +212,7 @@ export class PDS implements AsyncDisposable {
     app.use(basicRoutes.createRouter(ctx))
     app.use(wellKnown.createRouter(ctx))
     app.use(server.router)
-    app.use(error.handler)
+    app.use(errorHandler)
 
     return new PDS({
       ctx,

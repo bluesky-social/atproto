@@ -88,6 +88,7 @@ export function cacheControlMiddleware(maxAge: number): Middleware<void> {
 }
 
 export type JsonResponse<P = unknown> = WriteResponseOptions & {
+  headers?: Iterable<[name: string, value: string]>
   json: P
 }
 
@@ -111,7 +112,39 @@ export function jsonHandler<
     void (async () => {
       try {
         const jsonResponse = await buildJson.call(this, req, res)
-        const { json, status = 200, ...options } = jsonResponse
+
+        // Noop if the response was aborted.
+        if (res.destroyed) return
+        // Error if something has already been sent.
+        if (res.headersSent) throw new Error('Headers already sent')
+
+        const { json, status = 200, headers, ...options } = jsonResponse
+        if (headers) {
+          const exposed = new Set<string>()
+
+          for (const [rawName, value] of headers) {
+            const name = rawName.toLowerCase()
+            if (name === 'access-control-expose-headers') {
+              for (const listed of value.split(',')) {
+                const str = listed.trim().toLowerCase()
+                if (str) exposed.add(str)
+              }
+            } else if (name === 'set-cookie') {
+              res.appendHeader(name, value)
+            } else {
+              res.appendHeader(name, value)
+              exposed.add(name)
+            }
+          }
+
+          if (exposed.size > 0) {
+            res.appendHeader(
+              'Access-Control-Expose-Headers',
+              Array.from(exposed).join(', '),
+            )
+          }
+        }
+
         writeJson(res, json, { ...options, status })
       } catch (err) {
         next(asError(err, 'Failed to build JSON response'))

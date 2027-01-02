@@ -18,7 +18,11 @@ export class RateLimitExceededError extends OAuthError {
     this.retryAfter = Math.max(0, Math.ceil(msBeforeNext / 1e3))
   }
 
-  *getResponseHeaders(): Generator<[name: string, val: string], void, unknown> {
+  override *getResponseHeaders(): Generator<
+    [name: string, val: string],
+    void,
+    unknown
+  > {
     yield* super.getResponseHeaders()
 
     // https://datatracker.ietf.org/doc/html/rfc9126#section-2.3

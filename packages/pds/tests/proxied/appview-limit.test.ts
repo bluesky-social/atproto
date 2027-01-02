@@ -146,6 +146,44 @@ const it = test
     onCleanup(() => cleanup.disposeAsync())
     return { appview, network, accessJwt, createPost }
   })
+  // As `limited`, with a PDS_PROXY_REQUEST_TIMEOUT short enough for a test to
+  // wait for.
+  .extend(
+    'requestTimeLimited',
+    { scope: 'file' },
+    async ({}, { onCleanup }) => {
+      await using stack = new AsyncDisposableStack()
+      const appview = stack.use(await FakeUpstream.start())
+      const network = stack.use(
+        await createNetworkWithAppView(appview, {
+          bskyAppViewMaxRequestsPerSecond: 0,
+          bskyAppViewMaxConcurrentRequests: 1,
+          bskyAppViewMaxQueuedRequests: 1,
+          bskyAppViewMaxQueueMs: 60_000,
+          proxyRequestTimeout: 1000,
+        }),
+      )
+      const res = await network.pds.getAgent().createAccount({
+        email: 'alice@test.com',
+        handle: 'alice.test',
+        password: 'alice-pass',
+      })
+      const accessJwt = res.data.accessJwt
+      await network.processAll()
+
+      const getAuthorFeed = () =>
+        pdsGet(
+          network.pds.url,
+          'app.bsky.feed.getAuthorFeed',
+          { actor: 'did:example:alice' },
+          { accessJwt },
+        )
+
+      const cleanup = stack.move()
+      onCleanup(() => cleanup.disposeAsync())
+      return { appview, network, accessJwt, getAuthorFeed }
+    },
+  )
 
 describe('PDS requests to a fake AppView', () => {
   it.beforeEach(({ unlimited: { appview, otherService } }) => {
@@ -266,7 +304,7 @@ describe('PDS limit on requests to the AppView', () => {
   })
 
   // Catch-all path (appViewProxyAgent.stream()).
-  it('answers 429 with Retry-After when the queue is full', async ({
+  it('answers 503 with Retry-After when the queue is full', async ({
     limited: { appview, getLikes },
   }) => {
     appview.hold()
@@ -278,8 +316,8 @@ describe('PDS limit on requests to the AppView', () => {
     await sleep(200)
 
     const rejected = await getLikes()
-    expect(rejected.status).toBe(429)
-    expect(await rejected.json()).toMatchObject({ error: 'RateLimitExceeded' })
+    expect(rejected.status).toBe(503)
+    expect(await rejected.json()).toMatchObject({ error: 'NotEnoughResources' })
     expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThanOrEqual(
       1,
     )
@@ -293,7 +331,7 @@ describe('PDS limit on requests to the AppView', () => {
 
   // Buffered path (pipethrough(), appViewProxyAgent.request()): the handler
   // has only `req`, so this also proves the header reaches the response there.
-  it('answers 429 with Retry-After from a pipethrough() handler too', async ({
+  it('answers 503 with Retry-After from a pipethrough() handler too', async ({
     limited: { appview, network, getLikes },
   }) => {
     appview.hold()
@@ -311,8 +349,8 @@ describe('PDS limit on requests to the AppView', () => {
         rkey: 'abc',
       },
     )
-    expect(rejected.status).toBe(429)
-    expect(await rejected.json()).toMatchObject({ error: 'RateLimitExceeded' })
+    expect(rejected.status).toBe(503)
+    expect(await rejected.json()).toMatchObject({ error: 'NotEnoughResources' })
     expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThanOrEqual(
       1,
     )
@@ -355,7 +393,7 @@ describe('PDS limit on requests to the AppView', () => {
   // app.bsky.feed.getFeed first fetches the feed's record from the AppView
   // with ctx.bskyAppView.client. A limiter rejection there comes back from the
   // lex client wrapped in a fetch error, which would otherwise answer 502.
-  it("answers 429 with Retry-After when the limit turns away a handler's own call", async ({
+  it("answers 503 with Retry-After when the limit turns away a handler's own call", async ({
     limited: { appview, network, accessJwt, getLikes },
   }) => {
     appview.hold()
@@ -370,8 +408,8 @@ describe('PDS limit on requests to the AppView', () => {
       { feed: 'at://did:example:feedgen/app.bsky.feed.generator/test' },
       { accessJwt },
     )
-    expect(rejected.status).toBe(429)
-    expect(await rejected.json()).toMatchObject({ error: 'RateLimitExceeded' })
+    expect(rejected.status).toBe(503)
+    expect(await rejected.json()).toMatchObject({ error: 'NotEnoughResources' })
     expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThanOrEqual(
       1,
     )
@@ -388,7 +426,7 @@ describe('PDS limit on requests to the AppView', () => {
     'app.bsky.notification.registerPush',
     'app.bsky.notification.unregisterPush',
   ])(
-    'answers 429 with Retry-After from %s too',
+    'answers 503 with Retry-After from %s too',
     async (nsid, { limited: { appview, network, accessJwt, getLikes } }) => {
       appview.hold()
       const inFlight = getLikes()
@@ -407,9 +445,9 @@ describe('PDS limit on requests to the AppView', () => {
         },
         { accessJwt },
       )
-      expect(rejected.status).toBe(429)
+      expect(rejected.status).toBe(503)
       expect(await rejected.json()).toMatchObject({
-        error: 'RateLimitExceeded',
+        error: 'NotEnoughResources',
       })
       expect(
         Number(rejected.headers.get('retry-after')),
@@ -425,7 +463,7 @@ describe('PDS limit on requests to the AppView', () => {
   // resolveHandle answers every failure of its AppView lookup with 400
   // "Unable to resolve handle". A limiter rejection is not one of those: the
   // handle was never looked up, and a client told 400 would not try again.
-  it('answers 429, not 400, when the limit turns away a handle lookup', async ({
+  it('answers 503, not 400, when the limit turns away a handle lookup', async ({
     limited: { appview, network, getLikes },
   }) => {
     appview.hold()
@@ -439,8 +477,8 @@ describe('PDS limit on requests to the AppView', () => {
       'com.atproto.identity.resolveHandle',
       { handle: 'bob.example.com' },
     )
-    expect(rejected.status).toBe(429)
-    expect(await rejected.json()).toMatchObject({ error: 'RateLimitExceeded' })
+    expect(rejected.status).toBe(503)
+    expect(await rejected.json()).toMatchObject({ error: 'NotEnoughResources' })
     expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThanOrEqual(
       1,
     )
@@ -477,8 +515,8 @@ describe('PDS limit on requests to the AppView', () => {
     }
   })
 
-  it('holds no slot for a client that stalls while sending its request', async ({
-    limited: { appview, network, accessJwt, getAuthorFeed },
+  it('holds the slot of a client that stalls while sending its request until PDS_PROXY_REQUEST_TIMEOUT', async ({
+    requestTimeLimited: { appview, network, accessJwt, getAuthorFeed },
   }) => {
     const stalled = await openStalledRequest(
       network.pds.url,
@@ -487,8 +525,11 @@ describe('PDS limit on requests to the AppView', () => {
     )
     let next: Promise<Response> | undefined
     try {
+      // The AppView answers once the whole request has arrived, which the
+      // stalled client never lets happen.
       await appview.waitForArrivals(1)
       next = getAuthorFeed()
+      expect(await statusWithin(next, 500)).toBeUndefined()
       expect(await statusWithin(next, 3000)).toBe(200)
     } finally {
       stalled.destroy()
@@ -533,7 +574,7 @@ describe('PDS limit on a read-after-write lookup', () => {
   // When the AppView has not indexed the requester's new post yet,
   // getPostThread builds the thread from the local record. For a quote post
   // that takes a lookup of the quoted post, with ctx.bskyAppView.client.
-  it('answers 429 with Retry-After when the limit turns away the lookup of a quoted post', async ({
+  it('answers 503 with Retry-After when the limit turns away the lookup of a quoted post', async ({
     rateLimited: { appview, network, accessJwt, createPost },
   }) => {
     const quoted = await createPost({ text: 'first' })
@@ -559,8 +600,8 @@ describe('PDS limit on a read-after-write lookup', () => {
       { uri: quote.uri },
       { accessJwt },
     )
-    expect(rejected.status).toBe(429)
-    expect(await rejected.json()).toMatchObject({ error: 'RateLimitExceeded' })
+    expect(rejected.status).toBe(503)
+    expect(await rejected.json()).toMatchObject({ error: 'NotEnoughResources' })
     expect(Number(rejected.headers.get('retry-after'))).toBeGreaterThanOrEqual(
       1,
     )
